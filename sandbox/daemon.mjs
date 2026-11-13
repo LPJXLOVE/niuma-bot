@@ -41,7 +41,19 @@ function exec({ command, cwd, timeoutMs = 120_000 }) {
 // ---------------- 浏览器（持久化登录状态） ----------------
 let ctx = null;
 let page = null;
+let launching = null;
+const START_URL = 'file:///opt/openbot/start.html';
+const HEADED = process.env.HEADED === '1' && !!process.env.DISPLAY;
+
 async function getPage() {
+  if (page && !page.isClosed()) return page;
+  // 并发调用只启动一次浏览器
+  if (launching) return launching;
+  launching = openPage().finally(() => (launching = null));
+  return launching;
+}
+
+async function openPage() {
   if (page && !page.isClosed()) return page;
   if (!ctx) {
     const { chromium } = await import('playwright').catch(() => {
@@ -51,12 +63,14 @@ async function getPage() {
     const profile = path.join(ROOT, '.browser-profile');
     await Promise.all(['SingletonLock', 'SingletonSocket', 'SingletonCookie'].map((f) => rm(path.join(profile, f), { force: true })));
     // HEADED=1 时浏览器显示在虚拟屏幕上，用户可以通过远程画面看到并接管
-    const headed = process.env.HEADED === '1' && !!process.env.DISPLAY;
+    const headed = HEADED;
     ctx = await chromium.launchPersistentContext(profile, {
       headless: !headed,
       viewport: headed ? null : { width: 1280, height: 860 },
       args: [
         '--hide-crash-restore-bubble',
+        '--lang=zh-CN',
+        '--disable-features=Translate,TranslateUI',
         '--no-first-run',
         '--no-default-browser-check',
         ...(headed ? ['--start-maximized', '--window-position=0,0', '--window-size=1280,860'] : []),
@@ -65,8 +79,20 @@ async function getPage() {
     });
     ctx.on('close', () => { ctx = null; page = null; });
   }
-  page = ctx.pages()[0] ?? (await ctx.newPage());
+  // 用户在接管时关掉了最后一个标签页：换一个还开着的，或者新开
+  page = ctx.pages().find((p) => !p.isClosed()) ?? (await ctx.newPage());
+  page.on('close', () => {
+    const rest = ctx?.pages().filter((p) => !p.isClosed()) ?? [];
+    page = rest[0] ?? null;
+  });
+  if (page.url() === 'about:blank') await page.goto(START_URL).catch(() => {});
   return page;
+}
+
+// 有画面模式：开机就打开浏览器，并在被关掉后自动重开，避免远程画面一片黑
+if (HEADED) {
+  setTimeout(() => getPage().catch((e) => console.error('[sandbox] browser start failed', e.message)), 1500);
+  setInterval(() => getPage().catch(() => {}), 10_000);
 }
 
 async function snapshot(p) {
@@ -102,6 +128,9 @@ async function browser(body) {
       return snapshot(p);
     case 'snapshot':
       return snapshot(p);
+    case 'wake':
+      await p.bringToFront().catch(() => {});
+      return { url: p.url(), title: await p.title() };
     case 'click':
       await loc(body.ref).click({ timeout: 10_000 });
       await p.waitForLoadState('domcontentloaded').catch(() => {});

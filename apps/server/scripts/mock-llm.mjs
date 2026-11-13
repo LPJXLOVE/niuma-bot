@@ -17,6 +17,9 @@ function decide(messages, tools) {
   const text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c) => c.text ?? '').join('');
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
+  const dg = text.match(/委派给 (bot_[a-z0-9]+)[:：]?\s*([\s\S]*)/);
+  if (dg && has('delegate_task')) return { tool: 'delegate_task', args: { botId: dg[1], task: dg[2] || '帮我查一下' } };
+  if (/^【委派结果：/.test(text)) return { text: `汇总：${text.split('\n')[1] ?? ''}` };
   if (/接管/.test(text) && has('request_human_takeover')) return { tool: 'request_human_takeover', args: { reason: '请在云电脑的浏览器里登录 example.com 账号，完成后点“完成，交还给 Bot”' } };
   if (/截图/.test(text) && has('browser_screenshot')) return { tool: 'browser_screenshot', args: {} };
   if (/打开/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'https://example.com' } };

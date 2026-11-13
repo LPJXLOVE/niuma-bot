@@ -131,7 +131,9 @@ export function skillTools(ctx: RunContext, skillNames: string[]): ToolSet {
   };
 }
 
-export function teamTools(ctx: RunContext, enqueueDelegation: (botId: string, task: string, fromBot: string) => Promise<{ conversationId: string; runId: string }>): ToolSet {
+export const MAX_DELEGATION_DEPTH = 3;
+
+export function teamTools(ctx: RunContext, depth: number, enqueueDelegation: (botId: string, task: string, fromBot: string) => Promise<{ conversationId: string; runId: string }>): ToolSet {
   return {
     list_bots: tool({
       description: '列出团队里的其他 Bot 及其角色',
@@ -145,13 +147,16 @@ export function teamTools(ctx: RunContext, enqueueDelegation: (botId: string, ta
       },
     }),
     delegate_task: tool({
-      description: '把任务交给另一个更专业的 Bot 异步处理。对方会在自己的对话里执行，用户可以在界面上查看结果。',
+      description:
+        '把任务交给另一个更专业的 Bot 异步处理。对方在自己的对话里执行，完成后结果会自动发回这个对话（以「【委派结果：…】」开头的消息），届时你再继续汇总给用户。委派后不要空等，告诉用户已经安排即可。',
       inputSchema: z.object({ botId: z.string(), task: z.string().describe('清楚完整的任务说明，包括背景和期望产出') }),
       execute: async ({ botId, task }) => {
         const [target] = await db.select().from(schema.bots).where(eq(schema.bots.id, botId));
         if (!target) return { error: 'Bot 不存在，请先调用 list_bots' };
+        if (botId === ctx.bot.id) return { error: '不能委派给自己' };
+        if (depth >= MAX_DELEGATION_DEPTH) return { error: `委派层级已达上限（${MAX_DELEGATION_DEPTH} 层），请自己完成或请用户处理` };
         const r = await enqueueDelegation(botId, task, ctx.bot.name);
-        return { ok: true, delegatedTo: target.name, ...r };
+        return { ok: true, delegatedTo: target.name, botId, ...r, note: '已委派，结果会自动发回这个对话' };
       },
     }),
     get_current_time: tool({

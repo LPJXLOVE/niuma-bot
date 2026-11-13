@@ -5,7 +5,7 @@ import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { redis } from '../lib/redis.js';
 import { getModelForBot } from '../models/registry.js';
-import { cancelKey, nextSeq, startRun } from '../queue/index.js';
+import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { needsApproval, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
 import { memoryTools, sandboxTools, skillTools, teamTools } from './tools/builtin.js';
@@ -14,7 +14,7 @@ import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext } from './context.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
-import { notify, publishGlobal, summarizeReply } from '../lib/notify.js';
+import { fullReply, notify, publishGlobal, summarizeReply } from '../lib/notify.js';
 
 /** 给前端展示用：去掉截图 base64 等大字段 */
 function slim(value: unknown): unknown {
@@ -131,8 +131,14 @@ export async function executeRun(runId: string, userId = 'default') {
       ...sandboxTools(ctx),
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
-      ...teamTools(ctx, (botId, task, fromBot) =>
-        startRun({ botId, text: `【来自 ${fromBot} 的委派任务】\n${task}`, trigger: 'delegate', title: `委派：${task.slice(0, 24)}` }),
+      ...teamTools(ctx, run.delegationDepth, (botId, task, fromBot) =>
+        startRun({
+          botId,
+          text: `【来自 ${fromBot} 的委派任务】\n${task}`,
+          trigger: 'delegate',
+          title: `委派：${task.slice(0, 24)}`,
+          parent: { runId, conversationId, botId: bot.id, depth: run.delegationDepth },
+        }),
       ),
       ...mcp.tools,
     };
@@ -217,6 +223,26 @@ export async function executeRun(runId: string, userId = 'default') {
     await publishGlobal({ type: 'bots-changed' });
     if (bot && status !== 'cancelled') {
       const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
+      // 委派任务：把结果送回委派方
+      if (run.parentConversationId && run.parentBotId) {
+        const result = fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content));
+        await deliveryQueue
+          .add(
+            'deliver',
+            {
+              parentBotId: run.parentBotId,
+              parentConversationId: run.parentConversationId,
+              fromBotId: bot.id,
+              fromBotName: bot.name,
+              childConversationId: conversationId,
+              status,
+              result: status === 'succeeded' ? result : `任务失败：${error ?? '未知错误'}`,
+              depth: run.delegationDepth,
+            },
+            { attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500 },
+          )
+          .catch((e) => console.error('[deliver]', e));
+      }
       const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
       await notify({
         botId: bot.id,

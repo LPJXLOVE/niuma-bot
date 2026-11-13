@@ -21,7 +21,7 @@ export interface RunContext {
 /** 不需要审批的只读工具 */
 const SAFE_TOOLS = new Set([
   'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
-  'remember', 'forget', 'use_skill', 'list_bots', 'get_current_time',
+  'remember', 'forget', 'use_skill', 'list_bots', 'get_current_time', 'delegate_task', 'list_secrets',
 ]);
 
 export function needsApproval(ctx: RunContext, toolName: string): boolean {

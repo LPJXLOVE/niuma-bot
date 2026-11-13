@@ -65,6 +65,24 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
 
         if (m.role === 'user') {
           const text = userText(m.content.content);
+          const callback = text.match(/^【委派结果：(.+?)】(（失败）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
+          if (callback) {
+            return (
+              <div key={m.id}>
+                {divider}
+                <SystemLine icon={<BoltIcon className="size-3.5" />}>
+                  {callback[1]} {callback[2] ? '委派任务失败' : '交回了委派结果'}
+                  {callback[4] && (
+                    <a className="ml-1.5 text-accent hover:underline" href={`/b/${callback[4]}?c=${callback[5]}`}>查看对话 →</a>
+                  )}
+                </SystemLine>
+                <details className="mx-auto mt-1 max-w-[85%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
+                  <summary className="cursor-pointer select-none">结果内容</summary>
+                  <div className="mt-1 whitespace-pre-wrap">{callback[3]}</div>
+                </details>
+              </div>
+            );
+          }
           const routine = text.match(/^【定时任务：(.+?)】\n?([\s\S]*)$/);
           const delegated = text.match(/^【来自 (.+?) 的委派任务】\n?([\s\S]*)$/);
           if (routine || delegated) {

@@ -1,7 +1,7 @@
 import net from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
-import { getVncTarget } from '../sandbox/index.js';
+import { getVncTarget, sandboxCall } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 
 const WS_PATH = '/api/sandbox/vnc/ws';
@@ -11,8 +11,12 @@ export async function sandboxRoutes(app: FastifyInstance) {
   app.get('/api/sandbox/vnc', async (_req, reply) => {
     const t = await getVncTarget('default');
     if (!t) return reply.code(404).send({ error: '远程画面只在 Docker 云电脑模式下可用' });
-    return { wsPath: WS_PATH, password: t.password };
+    // 屏幕尺寸和镜像里的 SCREEN_SIZE 一致，前端按这个比例显示，避免黑边
+    return { wsPath: WS_PATH, password: t.password, width: 1280, height: 860 };
   });
+
+  /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的） */
+  app.post('/api/sandbox/wake', async () => sandboxCall('default', '/browser', { action: 'wake' }, 60_000));
 
   // WebSocket 升级请求不走 Fastify 路由，在 HTTP server 上直接处理（TCP 透传）
   app.server.on('upgrade', async (req, socket, head) => {

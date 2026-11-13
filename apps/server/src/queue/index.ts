@@ -9,6 +9,9 @@ import { uploadRef, type Attachment } from '../lib/media.js';
 export const connection = createRedis();
 export const runQueue = new Queue<{ runId: string }>('runs', { connection });
 export const routineQueue = new Queue<{ routineId: string }>('routines', { connection });
+/** 委派结果回流：把子任务的结果送回委派方的对话 */
+export interface Delivery { parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number }
+export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
 
 export async function nextSeq(conversationId: string): Promise<number> {
   const [r] = await db.select({ m: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, conversationId));
@@ -29,8 +32,9 @@ export async function startRun(opts: {
   botId: string;
   conversationId?: string | null;
   text: string;
-  trigger: 'user' | 'routine' | 'delegate';
+  trigger: 'user' | 'routine' | 'delegate' | 'callback';
   routineId?: string;
+  parent?: { runId: string; conversationId: string; botId: string; depth: number };
   title?: string;
   attachments?: Attachment[];
 }): Promise<{ conversationId: string; runId: string }> {
@@ -74,7 +78,17 @@ export async function startRun(opts: {
     content: { role: 'user', content } as any,
     seq: await nextSeq(conversationId),
   });
-  await db.insert(schema.runs).values({ id: runId, conversationId, botId: opts.botId, trigger: opts.trigger, routineId: opts.routineId });
+  await db.insert(schema.runs).values({
+    id: runId,
+    conversationId,
+    botId: opts.botId,
+    trigger: opts.trigger,
+    routineId: opts.routineId,
+    parentRunId: opts.parent?.runId,
+    parentConversationId: opts.parent?.conversationId,
+    parentBotId: opts.parent?.botId,
+    delegationDepth: opts.parent ? opts.parent.depth + 1 : 0,
+  });
   await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, conversationId));
   await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });
   await publish(conversationId, { type: 'conversation-updated', conversationId });

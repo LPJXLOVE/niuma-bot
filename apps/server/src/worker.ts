@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { db, schema } from './db/index.js';
 import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
-import { startRun } from './queue/index.js';
+import { startRun, type Delivery } from './queue/index.js';
 
 initSlots(config.workerConcurrency);
 
@@ -41,7 +41,22 @@ const routineWorker = new Worker<{ routineId: string }>(
   { connection: createRedis() },
 );
 
-for (const w of [runWorker, routineWorker]) {
+// 委派结果回流：委派方对话忙时抛错，BullMQ 会稍后重试
+const deliveryWorker = new Worker<Delivery>(
+  'deliveries',
+  async (job) => {
+    const d = job.data;
+    await startRun({
+      botId: d.parentBotId,
+      conversationId: d.parentConversationId,
+      text: `【委派结果：${d.fromBotName}】${d.status === 'succeeded' ? '' : '（失败）'}\n${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`,
+      trigger: 'callback',
+    });
+  },
+  { connection: createRedis(), concurrency: 4 },
+);
+
+for (const w of [runWorker, routineWorker, deliveryWorker]) {
   w.on('failed', (job, err) => console.error(`[${w.name}] job ${job?.id} failed:`, err));
 }
 
@@ -52,7 +67,7 @@ console.log(`[worker] started, concurrency=${config.workerConcurrency}, sandbox=
 
 const shutdown = async () => {
   killAllAgents();
-  await Promise.all([runWorker.close(), routineWorker.close()]);
+  await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close()]);
   process.exit(0);
 };
 process.on('SIGINT', shutdown);

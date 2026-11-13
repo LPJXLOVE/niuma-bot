@@ -55,3 +55,17 @@ export function summarizeReply(contents: unknown[]): string {
   }
   return '';
 }
+
+/** 子任务的完整回复（用于回传给委派方） */
+export function fullReply(contents: unknown[]): string {
+  return contents
+    .map((m: any) => {
+      const c = m?.content;
+      return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
+    })
+    .filter((t) => t.trim())
+    .join('\n\n')
+    .replace(/<remember>[\s\S]*?<\/remember>/g, '')
+    .trim()
+    .slice(0, 6000);
+}

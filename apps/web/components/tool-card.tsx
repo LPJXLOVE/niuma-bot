@@ -56,6 +56,11 @@ export function ToolCard({ name, input, output, isError, pending }: { name: stri
         {summary && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}
         <ChevronIcon className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} />
       </button>
+      {name === 'delegate_task' && (output as any)?.conversationId && (
+        <a href={`/b/${(output as any).botId}?c=${(output as any).conversationId}`} className="mt-0.5 ml-7 inline-block text-xs text-accent hover:underline">
+          查看 {(output as any).delegatedTo} 的进展 →
+        </a>
+      )}
       {media.length > 0 && (
         <div className="mt-1 mb-1 ml-6">
           <MediaGallery paths={media} compact />

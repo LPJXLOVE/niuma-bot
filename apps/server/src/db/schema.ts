@@ -89,7 +89,13 @@ export const runs = pgTable('runs', {
   id: id(),
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate'] }).notNull(),
+  /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流 */
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback'] }).notNull(),
+  /** 委派链：这个任务是谁委派的、委派深度 */
+  parentRunId: text('parent_run_id'),
+  parentConversationId: text('parent_conversation_id'),
+  parentBotId: text('parent_bot_id'),
+  delegationDepth: integer('delegation_depth').notNull().default(0),
   routineId: text('routine_id'),
   status: text('status', { enum: ['queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled'] })
     .notNull()

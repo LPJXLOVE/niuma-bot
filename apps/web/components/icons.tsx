@@ -26,3 +26,6 @@ export const BoltIcon = base(<path d="M13 2 3 14h9l-1 8 10-12h-9Z" />);
 export const ClockIcon = base(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>);
 export const BellIcon = base(<><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>);
 export const MonitorIcon = base(<><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></>);
+export const ExpandIcon = base(<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />);
+export const ShrinkIcon = base(<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />);
+export const RefreshIcon = base(<><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></>);
