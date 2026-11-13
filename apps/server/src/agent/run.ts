@@ -1,0 +1,166 @@
+import { stepCountIs, streamText, type ModelMessage, type ToolSet } from 'ai';
+import { asc, eq } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
+import { publish } from '../lib/events.js';
+import { newId } from '../lib/id.js';
+import { redis } from '../lib/redis.js';
+import { getModelForBot } from '../models/registry.js';
+import { cancelKey, nextSeq, startRun } from '../queue/index.js';
+import { needsApproval, requestApproval, type RunContext } from './approval.js';
+import { buildSystemPrompt } from './prompt.js';
+import { memoryTools, sandboxTools, skillTools, teamTools } from './tools/builtin.js';
+import { connectMcpServers } from './tools/mcp.js';
+
+/** 给前端展示用：去掉截图 base64 等大字段 */
+function slim(value: unknown): unknown {
+  return JSON.parse(
+    JSON.stringify(value ?? null, (k, v) => (k === 'base64' ? '[image]' : typeof v === 'string' && v.length > 20_000 ? v.slice(0, 20_000) + '…' : v)),
+  );
+}
+
+/** 给工具加上审批和取消检查 */
+function guardTools(ctx: RunContext, tools: ToolSet): ToolSet {
+  const out: ToolSet = {};
+  for (const [name, t] of Object.entries(tools)) {
+    const orig = (t as any).execute;
+    if (!orig) {
+      out[name] = t;
+      continue;
+    }
+    out[name] = {
+      ...t,
+      execute: async (input: unknown, opts: any) => {
+        if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
+        if (needsApproval(ctx, name)) {
+          const status = await requestApproval(ctx, name, input);
+          // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
+          if (await redis.get(cancelKey(ctx.runId))) {
+            ctx.abort?.();
+            throw new Error('任务已被用户停止');
+          }
+          if (status !== 'approved') {
+            return { denied: true, message: status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作，未执行。请换个方案或询问用户。' };
+          }
+        }
+        return orig(input, opts);
+      },
+    } as any;
+  }
+  return out;
+}
+
+export async function executeRun(runId: string, userId = 'default') {
+  const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
+  if (!run || run.status === 'cancelled') return;
+  const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
+  const conversationId = run.conversationId;
+
+  const abort = new AbortController();
+  const ctx: RunContext = { runId, conversationId, bot, userId, abortSignal: abort.signal, abort: () => abort.abort() };
+  const cancelPoll = setInterval(async () => {
+    if (await redis.get(cancelKey(runId))) abort.abort();
+  }, 1000);
+
+  await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, runId));
+  await publish(conversationId, { type: 'run-start', runId });
+
+  const mcp = await connectMcpServers(bot?.mcpServers ?? []);
+  let status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded';
+  let error: string | undefined;
+
+  try {
+    if (!bot) throw new Error('Bot 已被删除');
+    const model = await getModelForBot(bot);
+
+    const [history, memories, skills] = await Promise.all([
+      db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
+      db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(asc(schema.memories.createdAt)),
+      db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
+    ]);
+
+    let tools: ToolSet = {
+      ...sandboxTools(ctx),
+      ...memoryTools(ctx),
+      ...skillTools(ctx, skills.map((s) => s.name)),
+      ...teamTools(ctx, (botId, task, fromBot) =>
+        startRun({ botId, text: `【来自 ${fromBot} 的委派任务】\n${task}`, trigger: 'delegate', title: `委派：${task.slice(0, 24)}` }),
+      ),
+      ...mcp.tools,
+    };
+    if (bot.enabledTools) {
+      const allow = new Set(bot.enabledTools);
+      tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__')));
+    }
+
+    const result = streamText({
+      model,
+      system: buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }),
+      messages: history.map((m) => m.content as ModelMessage),
+      tools: guardTools(ctx, tools),
+      stopWhen: stepCountIs(bot.maxSteps),
+      temperature: bot.temperature ?? undefined,
+      abortSignal: abort.signal,
+      maxRetries: 2,
+    });
+
+    for await (const part of result.fullStream) {
+      switch (part.type) {
+        case 'text-delta':
+          await publish(conversationId, { type: 'text-delta', runId, text: part.text });
+          break;
+        case 'reasoning-delta':
+          await publish(conversationId, { type: 'reasoning-delta', runId, text: (part as any).text });
+          break;
+        case 'tool-call':
+          await publish(conversationId, { type: 'tool-call', runId, toolCallId: part.toolCallId, toolName: part.toolName, input: slim(part.input) });
+          break;
+        case 'tool-result':
+          await publish(conversationId, { type: 'tool-result', runId, toolCallId: part.toolCallId, toolName: part.toolName, output: slim(part.output) });
+          break;
+        case 'tool-error':
+          await publish(conversationId, {
+            type: 'tool-result',
+            runId,
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            output: { error: String((part as any).error?.message ?? (part as any).error) },
+            isError: true,
+          });
+          break;
+        case 'error':
+          throw (part as any).error;
+      }
+    }
+
+    const responseMessages = await result.responseMessages;
+    let seq = await nextSeq(conversationId);
+    if (responseMessages.length) {
+      await db.insert(schema.messages).values(
+        responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', content: m as any, seq: seq++ })),
+      );
+    }
+    await db.update(schema.runs).set({ usage: (await result.totalUsage) as any }).where(eq(schema.runs.id, runId));
+  } catch (e: any) {
+    if (abort.signal.aborted) {
+      status = 'cancelled';
+      error = '已停止';
+    } else {
+      status = 'failed';
+      error = e?.responseBody ? `${e.message}: ${String(e.responseBody).slice(0, 500)}` : (e?.message ?? String(e));
+    }
+    // 把失败信息作为助手消息记下来，保证对话可以继续
+    await db.insert(schema.messages).values({
+      id: newId('msg'),
+      conversationId,
+      runId,
+      role: 'assistant',
+      content: { role: 'assistant', content: `⚠️ 任务${status === 'cancelled' ? '已停止' : `失败：${error}`}` } as any,
+      seq: await nextSeq(conversationId),
+    });
+  } finally {
+    clearInterval(cancelPoll);
+    await mcp.close();
+    await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
+    await publish(conversationId, { type: 'run-end', runId, status, error });
+  }
+}

@@ -1,0 +1,61 @@
+import { eq } from 'drizzle-orm';
+import { config } from '../config.js';
+import { db, schema } from '../db/index.js';
+import { approvalChannel, publish } from '../lib/events.js';
+import { newId } from '../lib/id.js';
+import { createRedis } from '../lib/redis.js';
+
+export interface RunContext {
+  runId: string;
+  conversationId: string;
+  bot: typeof schema.bots.$inferSelect;
+  userId: string;
+  abortSignal?: AbortSignal;
+  /** 立即中止本次运行 */
+  abort?: () => void;
+}
+
+/** 不需要审批的只读工具 */
+const SAFE_TOOLS = new Set([
+  'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
+  'remember', 'forget', 'use_skill', 'list_bots', 'get_current_time',
+]);
+
+export function needsApproval(ctx: RunContext, toolName: string): boolean {
+  if (ctx.bot.approvalMode === 'auto') return false;
+  if (SAFE_TOOLS.has(toolName)) return false;
+  return !ctx.bot.alwaysAllow.includes(toolName);
+}
+
+/**
+ * 发起审批并阻塞等待结果。
+ * 结果由 API 写入 Redis（approval:<id> 列表），worker 用 BLPOP 等待，超时视为过期。
+ */
+export async function requestApproval(ctx: RunContext, toolName: string, input: unknown): Promise<'approved' | 'denied' | 'expired'> {
+  const approvalId = newId('apr');
+  await db.insert(schema.approvals).values({
+    id: approvalId,
+    runId: ctx.runId,
+    conversationId: ctx.conversationId,
+    botId: ctx.bot.id,
+    toolName,
+    input: input as any,
+  });
+  await db.update(schema.runs).set({ status: 'waiting_approval' }).where(eq(schema.runs.id, ctx.runId));
+  await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input });
+
+  const r = createRedis();
+  let status: 'approved' | 'denied' | 'expired' = 'expired';
+  try {
+    const res = await r.blpop(approvalChannel(approvalId), Math.ceil(config.approvalTimeoutMs / 1000));
+    if (res) status = res[1] === 'approved' ? 'approved' : 'denied';
+  } finally {
+    r.disconnect();
+  }
+  if (status === 'expired') {
+    await db.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() }).where(eq(schema.approvals.id, approvalId));
+  }
+  await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, ctx.runId));
+  await publish(ctx.conversationId, { type: 'approval-resolved', runId: ctx.runId, approvalId, status });
+  return status;
+}

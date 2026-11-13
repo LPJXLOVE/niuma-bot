@@ -1,0 +1,148 @@
+import { and, desc, eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { db, schema } from '../db/index.js';
+import { newId } from '../lib/id.js';
+import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
+
+const mcpServer = z.union([
+  z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional() }),
+  z.object({ name: z.string().min(1), type: z.literal('http'), url: z.string().url(), headers: z.record(z.string(), z.string()).optional() }),
+]);
+
+const botBody = z.object({
+  name: z.string().min(1),
+  avatar: z.string().optional(),
+  role: z.string().optional(),
+  providerId: z.string().nullish(),
+  modelId: z.string().nullish(),
+  temperature: z.number().min(0).max(2).nullish(),
+  maxSteps: z.number().int().min(1).max(200).optional(),
+  isPrimary: z.boolean().optional(),
+  approvalMode: z.enum(['ask', 'auto']).optional(),
+  alwaysAllow: z.array(z.string()).optional(),
+  mcpServers: z.array(mcpServer).optional(),
+  enabledTools: z.array(z.string()).nullish(),
+});
+
+const skillBody = z.object({
+  name: z.string().regex(/^[a-zA-Z0-9_\-一-龥]+$/, '技能名只能包含字母、数字、下划线、短横线或中文'),
+  description: z.string().default(''),
+  content: z.string().min(1),
+});
+
+const routineBody = z.object({
+  name: z.string().min(1),
+  cron: z.string().min(1),
+  timezone: z.string().default('Asia/Shanghai'),
+  prompt: z.string().min(1),
+  enabled: z.boolean().default(true),
+});
+
+async function clearOtherPrimary(id: string) {
+  await db.update(schema.bots).set({ isPrimary: false }).where(eq(schema.bots.isPrimary, true));
+  await db.update(schema.bots).set({ isPrimary: true }).where(eq(schema.bots.id, id));
+}
+
+export async function botRoutes(app: FastifyInstance) {
+  // ---------- Bots ----------
+  app.get('/api/bots', async () => db.select().from(schema.bots).orderBy(desc(schema.bots.isPrimary), schema.bots.createdAt));
+
+  app.get<{ Params: { id: string } }>('/api/bots/:id', async (req, reply) => {
+    const [b] = await db.select().from(schema.bots).where(eq(schema.bots.id, req.params.id));
+    return b ?? reply.code(404).send({ error: 'Bot 不存在' });
+  });
+
+  app.post('/api/bots', async (req) => {
+    const b = botBody.parse(req.body);
+    const id = newId('bot');
+    const count = await db.$count(schema.bots);
+    await db.insert(schema.bots).values({ ...b, id, isPrimary: false } as any);
+    if (b.isPrimary || count === 0) await clearOtherPrimary(id);
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, id));
+    return bot;
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/bots/:id', async (req) => {
+    const b = botBody.partial().parse(req.body);
+    const { isPrimary, ...rest } = b;
+    if (Object.keys(rest).length) await db.update(schema.bots).set(rest as any).where(eq(schema.bots.id, req.params.id));
+    if (isPrimary) await clearOtherPrimary(req.params.id);
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, req.params.id));
+    return bot;
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/bots/:id', async (req) => {
+    const rs = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id));
+    await Promise.all(rs.map((r) => removeRoutineSchedule(r.id)));
+    await db.delete(schema.bots).where(eq(schema.bots.id, req.params.id));
+    return { ok: true };
+  });
+
+  // ---------- 记忆 ----------
+  app.get<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) =>
+    db.select().from(schema.memories).where(eq(schema.memories.botId, req.params.id)).orderBy(schema.memories.createdAt),
+  );
+  app.post<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) => {
+    const { content } = z.object({ content: z.string().min(1) }).parse(req.body);
+    const [m] = await db.insert(schema.memories).values({ id: newId('mem'), botId: req.params.id, content }).returning();
+    return m;
+  });
+  app.delete<{ Params: { mid: string } }>('/api/memories/:mid', async (req) => {
+    await db.delete(schema.memories).where(eq(schema.memories.id, req.params.mid));
+    return { ok: true };
+  });
+
+  // ---------- 技能 ----------
+  app.get<{ Params: { id: string } }>('/api/bots/:id/skills', async (req) =>
+    db.select().from(schema.skills).where(eq(schema.skills.botId, req.params.id)).orderBy(schema.skills.name),
+  );
+  app.post<{ Params: { id: string } }>('/api/bots/:id/skills', async (req) => {
+    const b = skillBody.parse(req.body);
+    const [s] = await db.insert(schema.skills).values({ id: newId('skill'), botId: req.params.id, ...b }).returning();
+    return s;
+  });
+  app.patch<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {
+    const b = skillBody.partial().parse(req.body);
+    const [s] = await db.update(schema.skills).set(b).where(eq(schema.skills.id, req.params.sid)).returning();
+    return s;
+  });
+  app.delete<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {
+    await db.delete(schema.skills).where(eq(schema.skills.id, req.params.sid));
+    return { ok: true };
+  });
+
+  // ---------- 定时任务 ----------
+  app.get<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) =>
+    db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id)).orderBy(schema.routines.createdAt),
+  );
+  app.post<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
+    const b = routineBody.parse(req.body);
+    const [r] = await db.insert(schema.routines).values({ id: newId('rtn'), botId: req.params.id, ...b }).returning();
+    try {
+      await syncRoutine(r);
+    } catch (e: any) {
+      await db.delete(schema.routines).where(eq(schema.routines.id, r.id));
+      throw Object.assign(new Error(`cron 表达式无效：${e.message}`), { statusCode: 400 });
+    }
+    return r;
+  });
+  app.patch<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
+    const b = routineBody.partial().parse(req.body);
+    const [r] = await db.update(schema.routines).set(b).where(eq(schema.routines.id, req.params.rid)).returning();
+    await syncRoutine(r);
+    return r;
+  });
+  app.delete<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
+    await removeRoutineSchedule(req.params.rid);
+    await db.delete(schema.routines).where(eq(schema.routines.id, req.params.rid));
+    return { ok: true };
+  });
+  app.post<{ Params: { rid: string } }>('/api/routines/:rid/run', async (req) => {
+    const [r] = await db.select().from(schema.routines).where(eq(schema.routines.id, req.params.rid));
+    if (!r) throw Object.assign(new Error('定时任务不存在'), { statusCode: 404 });
+    const res = await startRun({ botId: r.botId, conversationId: r.conversationId, text: `【定时任务：${r.name}（手动触发）】\n${r.prompt}`, trigger: 'routine', routineId: r.id, title: `⏰ ${r.name}` });
+    await db.update(schema.routines).set({ lastRunAt: new Date(), conversationId: res.conversationId }).where(eq(schema.routines.id, r.id));
+    return res;
+  });
+}

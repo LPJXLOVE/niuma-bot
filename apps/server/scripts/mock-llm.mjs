@@ -1,0 +1,56 @@
+// 本地测试用的“假模型”：OpenAI 兼容接口，支持流式输出和工具调用。
+// 用法：node scripts/mock-llm.mjs  → http://127.0.0.1:11999/v1 ，模型名任意
+// 规则：用户消息含「命令」→ 调用 bash；含「记住」→ 调用 remember；含「写文件」→ 调用 write_file；
+//       上一条是工具结果 → 总结结果；否则复述用户消息。
+import http from 'node:http';
+
+const PORT = Number(process.env.PORT || 11999);
+
+function decide(messages, tools) {
+  const last = messages[messages.length - 1];
+  const has = (n) => tools.some((t) => t.function?.name === n);
+  if (last.role === 'tool') {
+    return { text: `工具执行完毕，结果如下：\n\n\`\`\`\n${String(last.content).slice(0, 400)}\n\`\`\`` };
+  }
+  const text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c) => c.text ?? '').join('');
+  if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
+  if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
+  if (/写文件/.test(text) && has('write_file')) return { tool: 'write_file', args: { path: '/workspace/notes/hello.md', content: '# Hello\n由 OpenBot 写入\n' } };
+  return { text: `收到：${text}` };
+}
+
+const chunk = (res, obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+
+http
+  .createServer(async (req, res) => {
+    if (req.url.endsWith('/models')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ data: [{ id: 'mock-1' }, { id: 'mock-2' }] }));
+    }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const body = JSON.parse(raw || '{}');
+    const d = decide(body.messages ?? [], body.tools ?? []);
+    const base = { id: 'mock-' + Date.now(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: body.model };
+    const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+
+    if (!body.stream) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: d.text ?? '' }, finish_reason: 'stop' }], usage }));
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (d.tool) {
+      chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_' + Date.now(), type: 'function', function: { name: d.tool, arguments: '' } }] } }] });
+      chunk(res, { ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: JSON.stringify(d.args) } }] } }] });
+      chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    } else {
+      for (const piece of d.text.match(/[\s\S]{1,6}/g)) {
+        chunk(res, { ...base, choices: [{ index: 0, delta: { content: piece } }] });
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+    }
+    chunk(res, { ...base, choices: [], usage });
+    res.end('data: [DONE]\n\n');
+  })
+  .listen(PORT, '127.0.0.1', () => console.log(`[mock-llm] http://127.0.0.1:${PORT}/v1`));

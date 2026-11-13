@@ -1,0 +1,17 @@
+{
+  "name": "openbot",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev": "concurrently -n api,worker,web -c blue,magenta,green \"npm:dev:api\" \"npm:dev:worker\" \"npm:dev:web\"",
+    "dev:api": "npm run dev:api -w @openbot/server",
+    "dev:worker": "npm run dev:worker -w @openbot/server",
+    "dev:web": "npm run dev -w @openbot/web",
+    "db:push": "npm run db:push -w @openbot/server",
+    "sandbox:build": "docker build -t openbot-sandbox:latest ./sandbox",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

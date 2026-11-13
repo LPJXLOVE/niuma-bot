@@ -1,0 +1,334 @@
+'use client';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { api, toolLabel, type Bot, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
+
+const TABS = ['基本设置', '记忆', '技能', '定时任务', 'MCP 工具'] as const;
+type Tab = (typeof TABS)[number];
+
+export default function BotDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const [bot, setBot] = useState<Bot | null>(null);
+  const [tab, setTab] = useState<Tab>('基本设置');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<Bot>(`/api/bots/${id}`).then(setBot).catch((e) => setError(e.message));
+  }, [id]);
+
+  async function patch(body: Partial<Bot>) {
+    setError(null);
+    try {
+      setBot(await api<Bot>(`/api/bots/${id}`, { method: 'PATCH', body }));
+      return true;
+    } catch (e: any) {
+      setError(e.message);
+      return false;
+    }
+  }
+
+  async function remove() {
+    if (!confirm(`删除「${bot?.name}」？它的对话、记忆、技能和定时任务都会删除。`)) return;
+    await api(`/api/bots/${id}`, { method: 'DELETE' });
+    router.push('/bots');
+  }
+
+  if (!bot) return <div className="p-6 text-muted">{error ?? '加载中…'}</div>;
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
+        <div className="flex items-center gap-3">
+          <Link href="/bots" className="text-muted hover:text-fg">←</Link>
+          <span className="text-3xl">{bot.avatar}</span>
+          <h1 className="text-xl font-semibold">{bot.name}</h1>
+          <Link href="/" className="btn ml-auto" onClick={() => { try { localStorage.setItem('openbot_bot', bot.id); } catch {} }}>去对话</Link>
+        </div>
+        <div className="flex gap-1 overflow-x-auto border-b border-line">
+          {TABS.map((t) => (
+            <button key={t} onClick={() => setTab(t)} className={`shrink-0 border-b-2 px-3 py-2 ${tab === t ? 'border-accent text-accent' : 'border-transparent text-muted'}`}>{t}</button>
+          ))}
+        </div>
+        {error && <div className="text-err">{error}</div>}
+        {tab === '基本设置' && <BasicTab bot={bot} patch={patch} onRemove={remove} />}
+        {tab === '记忆' && <MemoryTab botId={bot.id} />}
+        {tab === '技能' && <SkillsTab botId={bot.id} />}
+        {tab === '定时任务' && <RoutinesTab botId={bot.id} />}
+        {tab === 'MCP 工具' && <McpTab bot={bot} patch={patch} />}
+      </div>
+    </div>
+  );
+}
+
+function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean>; onRemove: () => void }) {
+  const [f, setF] = useState(bot);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { api<Provider[]>('/api/providers').then(setProviders).catch(() => {}); }, []);
+  useEffect(() => setF(bot), [bot]);
+  const provider = providers.find((p) => p.id === f.providerId);
+
+  async function save() {
+    const ok = await patch({
+      name: f.name, avatar: f.avatar, role: f.role, providerId: f.providerId, modelId: f.modelId,
+      temperature: f.temperature, maxSteps: f.maxSteps, isPrimary: f.isPrimary, approvalMode: f.approvalMode,
+    });
+    if (ok) { setSaved(true); setTimeout(() => setSaved(false), 1500); }
+  }
+
+  return (
+    <div className="card space-y-4 p-4">
+      <div className="grid gap-3 sm:grid-cols-[80px_1fr]">
+        <label><span className="label">头像</span><input className="input text-center text-lg" value={f.avatar} onChange={(e) => setF({ ...f, avatar: e.target.value })} /></label>
+        <label><span className="label">名称</span><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+      </div>
+      <label className="block">
+        <span className="label">角色说明（写清楚它负责什么、怎么做、有什么边界，会进入系统提示词）</span>
+        <textarea className="input" rows={6} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} />
+      </label>
+
+      <div className="rounded-lg border border-line p-3">
+        <div className="mb-2 font-medium">🧠 模型</div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label>
+            <span className="label">服务商</span>
+            <select className="input" value={f.providerId ?? ''} onChange={(e) => { const p = providers.find((x) => x.id === e.target.value); setF({ ...f, providerId: e.target.value || null, modelId: p?.models[0] ?? null }); }}>
+              <option value="">— 选择 —</option>
+              {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <label>
+            <span className="label">模型（可从列表选，也可直接输入模型名）</span>
+            <input className="input font-mono" list="model-options" value={f.modelId ?? ''} onChange={(e) => setF({ ...f, modelId: e.target.value || null })} />
+            <datalist id="model-options">{provider?.models.map((m) => <option key={m} value={m} />)}</datalist>
+          </label>
+          <label>
+            <span className="label">温度（留空用模型默认值）</span>
+            <input className="input" type="number" step="0.1" min="0" max="2" value={f.temperature ?? ''} onChange={(e) => setF({ ...f, temperature: e.target.value === '' ? null : Number(e.target.value) })} />
+          </label>
+          <label>
+            <span className="label">单次任务最多步数</span>
+            <input className="input" type="number" min="1" max="200" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Number(e.target.value) || 30 })} />
+          </label>
+        </div>
+        {providers.length === 0 && <p className="mt-2 text-xs text-warn">还没有服务商，请先到 <Link className="underline" href="/models">模型</Link> 页面添加。</p>}
+      </div>
+
+      <div className="rounded-lg border border-line p-3">
+        <div className="mb-2 font-medium">🛡️ 审批</div>
+        <label className="flex items-center gap-2">
+          <input type="radio" checked={f.approvalMode === 'ask'} onChange={() => setF({ ...f, approvalMode: 'ask' })} />
+          执行命令、点击、写文件、MCP 工具等操作前先征求我同意（推荐）
+        </label>
+        <label className="mt-1 flex items-center gap-2">
+          <input type="radio" checked={f.approvalMode === 'auto'} onChange={() => setF({ ...f, approvalMode: 'auto' })} />
+          全部自动执行（定时任务无人值守时可用）
+        </label>
+        {bot.alwaysAllow.length > 0 && (
+          <div className="mt-3">
+            <div className="label">已设为「始终允许」的工具（点击移除）</div>
+            <div className="flex flex-wrap gap-1.5">
+              {bot.alwaysAllow.map((t) => (
+                <button key={t} className="btn text-xs" onClick={() => patch({ alwaysAllow: bot.alwaysAllow.filter((x) => x !== t) })}>{toolLabel(t)} ×</button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={f.isPrimary} onChange={(e) => setF({ ...f, isPrimary: e.target.checked })} />
+        设为主 Bot（负责日常请求，并可把任务分派给其他 Bot）
+      </label>
+
+      <div className="flex items-center gap-2">
+        <button className="btn-primary" onClick={save}>保存</button>
+        {saved && <span className="text-ok">已保存</span>}
+        <button className="btn-danger ml-auto" onClick={onRemove}>删除 Bot</button>
+      </div>
+    </div>
+  );
+}
+
+function MemoryTab({ botId }: { botId: string }) {
+  const [list, setList] = useState<Memory[]>([]);
+  const [text, setText] = useState('');
+  const load = useCallback(() => api<Memory[]>(`/api/bots/${botId}/memories`).then(setList), [botId]);
+  useEffect(() => { load(); }, [load]);
+  return (
+    <div className="space-y-3">
+      <p className="text-muted">Bot 在对话中会自动记下你的偏好；你也可以手动添加或删除。每条记忆都会在每次任务开始时提供给模型。</p>
+      <div className="flex gap-2">
+        <input className="input" placeholder="例如：周报用表格，金额统一用人民币" value={text} onChange={(e) => setText(e.target.value)} />
+        <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={async () => { await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text } }); setText(''); load(); }}>添加</button>
+      </div>
+      {list.length === 0 && <div className="card p-4 text-center text-muted">暂无记忆</div>}
+      {list.map((m) => (
+        <div key={m.id} className="card flex items-start gap-2 p-3">
+          <div className="flex-1 whitespace-pre-wrap">{m.content}</div>
+          <button className="text-muted hover:text-err" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SkillsTab({ botId }: { botId: string }) {
+  const [list, setList] = useState<Skill[]>([]);
+  const [edit, setEdit] = useState<Partial<Skill> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setList), [botId]);
+  useEffect(() => { load(); }, [load]);
+
+  async function save() {
+    if (!edit) return;
+    setError(null);
+    try {
+      const body = { name: edit.name, description: edit.description ?? '', content: edit.content };
+      await api(edit.id ? `/api/skills/${edit.id}` : `/api/bots/${botId}/skills`, { method: edit.id ? 'PATCH' : 'POST', body });
+      setEdit(null);
+      load();
+    } catch (e: any) { setError(e.message); }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-muted">技能是可复用的操作说明。Bot 会在任务匹配时自动加载，你也可以在对话里输入 <code className="rounded bg-code px-1">/技能名</code> 直接调用。</p>
+        <button className="btn-primary shrink-0" onClick={() => setEdit({ content: '## 输入\n\n## 步骤\n1. \n\n## 产出\n\n## 需要用户确认的操作\n' })}>＋ 新技能</button>
+      </div>
+      {edit && (
+        <div className="card space-y-3 p-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label><span className="label">名称（用于 / 调用）</span><input className="input font-mono" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+            <label><span className="label">一句话描述（帮助 Bot 判断何时使用）</span><input className="input" value={edit.description ?? ''} onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></label>
+          </div>
+          <label className="block"><span className="label">操作说明（Markdown）</span><textarea className="input font-mono text-xs" rows={12} value={edit.content ?? ''} onChange={(e) => setEdit({ ...edit, content: e.target.value })} /></label>
+          {error && <div className="text-err">{error}</div>}
+          <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || !edit.content}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
+        </div>
+      )}
+      {list.map((s) => (
+        <div key={s.id} className="card flex items-center gap-2 p-3">
+          <div className="min-w-0 flex-1"><span className="font-mono font-medium">/{s.name}</span> <span className="text-muted">{s.description}</span></div>
+          <button className="btn text-xs" onClick={() => setEdit(s)}>编辑</button>
+          <button className="btn-danger text-xs" onClick={async () => { if (confirm('删除技能？')) { await api(`/api/skills/${s.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
+        </div>
+      ))}
+      {list.length === 0 && !edit && <div className="card p-4 text-center text-muted">暂无技能</div>}
+    </div>
+  );
+}
+
+const CRON_PRESETS = [
+  { label: '每天 9:00', cron: '0 9 * * *' },
+  { label: '工作日 9:00', cron: '0 9 * * 1-5' },
+  { label: '每周日 20:00', cron: '0 20 * * 0' },
+  { label: '每小时', cron: '0 * * * *' },
+];
+
+function RoutinesTab({ botId }: { botId: string }) {
+  const [list, setList] = useState<Routine[]>([]);
+  const [edit, setEdit] = useState<Partial<Routine> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const load = useCallback(() => api<Routine[]>(`/api/bots/${botId}/routines`).then(setList), [botId]);
+  useEffect(() => { load(); }, [load]);
+
+  async function save() {
+    if (!edit) return;
+    setError(null);
+    try {
+      const body = { name: edit.name, cron: edit.cron, prompt: edit.prompt, timezone: edit.timezone ?? 'Asia/Shanghai', enabled: edit.enabled ?? true };
+      await api(edit.id ? `/api/routines/${edit.id}` : `/api/bots/${botId}/routines`, { method: edit.id ? 'PATCH' : 'POST', body });
+      setEdit(null);
+      load();
+    } catch (e: any) { setError(e.message); }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-muted">按计划自动执行的任务。即使你关掉浏览器也会运行，结果保存在对应的对话里。无人值守时建议把审批模式设为「全部自动执行」或预先「始终允许」所需工具。</p>
+        <button className="btn-primary shrink-0" onClick={() => setEdit({ cron: '0 9 * * *', enabled: true })}>＋ 新任务</button>
+      </div>
+      {notice && <div className="text-ok">{notice}</div>}
+      {edit && (
+        <div className="card space-y-3 p-4">
+          <label className="block"><span className="label">名称</span><input className="input" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+          <div>
+            <span className="label">执行时间（cron 表达式：分 时 日 月 周，时区 Asia/Shanghai）</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <input className="input w-44 font-mono" value={edit.cron ?? ''} onChange={(e) => setEdit({ ...edit, cron: e.target.value })} />
+              {CRON_PRESETS.map((p) => <button key={p.cron} className="btn text-xs" onClick={() => setEdit({ ...edit, cron: p.cron })}>{p.label}</button>)}
+            </div>
+          </div>
+          <label className="block"><span className="label">要做什么</span><textarea className="input" rows={4} placeholder="例如：查看 Hacker News 和 36氪 今天的科技新闻，挑 5 条最重要的写成摘要，保存到 /workspace/daily/日期.md" value={edit.prompt ?? ''} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })} /></label>
+          {error && <div className="text-err">{error}</div>}
+          <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || !edit.cron || !edit.prompt}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
+        </div>
+      )}
+      {list.map((r) => (
+        <div key={r.id} className="card space-y-1 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">⏰ {r.name}</span>
+            <code className="rounded bg-code px-1.5 text-xs">{r.cron}</code>
+            {!r.enabled && <span className="text-xs text-warn">已暂停</span>}
+            <div className="ml-auto flex gap-1.5">
+              <button className="btn text-xs" onClick={async () => { await api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => setNotice(`已触发「${r.name}」，可在对话页查看`)).catch((e) => setError(e.message)); load(); }}>立即运行</button>
+              <button className="btn text-xs" onClick={async () => { await api(`/api/routines/${r.id}`, { method: 'PATCH', body: { enabled: !r.enabled } }); load(); }}>{r.enabled ? '暂停' : '启用'}</button>
+              <button className="btn text-xs" onClick={() => setEdit(r)}>编辑</button>
+              <button className="btn-danger text-xs" onClick={async () => { if (confirm('删除定时任务？')) { await api(`/api/routines/${r.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
+            </div>
+          </div>
+          <div className="line-clamp-2 text-muted">{r.prompt}</div>
+          <div className="text-xs text-muted">上次运行：{r.lastRunAt ? new Date(r.lastRunAt).toLocaleString('zh-CN') : '从未'}</div>
+        </div>
+      ))}
+      {list.length === 0 && !edit && <div className="card p-4 text-center text-muted">暂无定时任务</div>}
+    </div>
+  );
+}
+
+const MCP_EXAMPLE = `[
+  {
+    "name": "fetch",
+    "type": "stdio",
+    "command": "uvx",
+    "args": ["mcp-server-fetch"]
+  },
+  {
+    "name": "notion",
+    "type": "http",
+    "url": "https://mcp.example.com/mcp",
+    "headers": { "Authorization": "Bearer xxx" }
+  }
+]`;
+
+function McpTab({ bot, patch }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean> }) {
+  const [text, setText] = useState(JSON.stringify(bot.mcpServers, null, 2));
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  async function save() {
+    setError(null);
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (e: any) { setError(`JSON 格式错误：${e.message}`); return; }
+    if (await patch({ mcpServers: parsed })) { setSaved(true); setTimeout(() => setSaved(false), 1500); }
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-muted">
+        接入任意 MCP 服务，扩展 Bot 的工具（Gmail、Notion、数据库、内部系统……）。支持本地命令（stdio，在 worker 所在机器上启动）和远程 HTTP 服务。每次任务开始时连接，工具名形如 <code className="rounded bg-code px-1">mcp__服务名__工具名</code>。
+      </p>
+      <textarea className="input font-mono text-xs" rows={14} value={text} onChange={(e) => setText(e.target.value)} />
+      {error && <div className="text-err">{error}</div>}
+      <div className="flex items-center gap-2">
+        <button className="btn-primary" onClick={save}>保存</button>
+        <button className="btn" onClick={() => setText(MCP_EXAMPLE)}>填入示例</button>
+        {saved && <span className="text-ok">已保存</span>}
+      </div>
+    </div>
+  );
+}

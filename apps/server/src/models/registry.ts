@@ -1,0 +1,59 @@
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createOpenAI } from '@ai-sdk/openai';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import type { LanguageModel } from 'ai';
+import { eq } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
+import { decrypt } from '../lib/crypto.js';
+
+type Provider = typeof schema.providers.$inferSelect;
+
+/** 常用服务商预设，前端“添加服务商”时一键填充 */
+export const providerPresets = [
+  { name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-5', 'gpt-5-mini'] },
+  { name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
+  { name: 'DeepSeek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'] },
+  { name: '通义千问', kind: 'openai-compatible', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: ['qwen-max', 'qwen-plus'] },
+  { name: 'Kimi', kind: 'openai-compatible', baseUrl: 'https://api.moonshot.cn/v1', models: ['kimi-k2-turbo-preview'] },
+  { name: '智谱 GLM', kind: 'openai-compatible', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4.6'] },
+  { name: 'OpenRouter', kind: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', models: [] },
+  { name: 'xAI Grok', kind: 'openai-compatible', baseUrl: 'https://api.x.ai/v1', models: ['grok-4'] },
+  { name: 'Ollama（本地）', kind: 'openai-compatible', baseUrl: 'http://localhost:11434/v1', models: [] },
+] as const;
+
+export function buildModel(p: Provider, modelId: string): LanguageModel {
+  const apiKey = p.apiKeyEnc ? decrypt(p.apiKeyEnc) : undefined;
+  const baseURL = p.baseUrl || undefined;
+  switch (p.kind) {
+    case 'anthropic':
+      return createAnthropic({ apiKey, baseURL })(modelId);
+    case 'openai':
+      return createOpenAI({ apiKey, baseURL })(modelId);
+    case 'openai-compatible':
+      if (!baseURL) throw new Error(`服务商 ${p.name} 缺少 Base URL`);
+      return createOpenAICompatible({ name: p.name, baseURL, apiKey, includeUsage: true })(modelId);
+  }
+}
+
+export async function getModelForBot(bot: typeof schema.bots.$inferSelect): Promise<LanguageModel> {
+  if (!bot.providerId || !bot.modelId) throw new Error(`Bot「${bot.name}」还没有配置模型，请在 Bot 设置里选择服务商和模型`);
+  const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, bot.providerId));
+  if (!p) throw new Error('Bot 绑定的模型服务商已被删除');
+  return buildModel(p, bot.modelId);
+}
+
+/** 调用服务商的 /models 接口拉取可用模型（OpenAI 兼容格式 & Anthropic） */
+export async function fetchRemoteModels(p: Provider): Promise<string[]> {
+  const apiKey = p.apiKeyEnc ? decrypt(p.apiKeyEnc) : '';
+  const base = (p.baseUrl || (p.kind === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1')).replace(/\/$/, '');
+  const headers: Record<string, string> =
+    p.kind === 'anthropic'
+      ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
+      : apiKey
+        ? { Authorization: `Bearer ${apiKey}` }
+        : {};
+  const res = await fetch(`${base}/models`, { headers, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`拉取模型列表失败：HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+  const body = (await res.json()) as { data?: { id: string }[] };
+  return (body.data ?? []).map((m) => m.id).sort();
+}

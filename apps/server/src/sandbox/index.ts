@@ -1,0 +1,138 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Docker from 'dockerode';
+import { config } from '../config.js';
+
+/** 一个用户的执行环境（云电脑）。所有 Bot 共享同一个，文件和浏览器登录状态都会持久保存。 */
+export interface Sandbox {
+  call<T = any>(route: '/exec' | '/fs/read' | '/fs/write' | '/fs/list' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
+}
+
+class HttpSandbox implements Sandbox {
+  constructor(private baseUrl: string, private token: string) {}
+  async call<T>(route: string, body: unknown = {}, timeoutMs = 180_000): Promise<T> {
+    const res = await fetch(this.baseUrl + route, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${this.token}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const json = (await res.json()) as any;
+    if (!res.ok) throw new Error(json?.error ?? `sandbox HTTP ${res.status}`);
+    return json as T;
+  }
+}
+
+async function waitHealthy(sb: Sandbox) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    try {
+      await sb.call('/health', {}, 2000);
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  throw new Error('执行环境启动超时');
+}
+
+// ---------------- Docker 驱动 ----------------
+const docker = new Docker();
+
+async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
+  const name = `openbot-sandbox-${userId}`;
+  let container = docker.getContainer(name);
+  let info = await container.inspect().catch(() => null);
+  if (!info) {
+    const token = randomBytes(24).toString('hex');
+    container = await docker.createContainer({
+      name,
+      Image: config.sandboxImage,
+      Env: [`SANDBOX_TOKEN=${token}`],
+      Labels: { 'openbot.user': userId, 'openbot.token': token },
+      ExposedPorts: { '7070/tcp': {} },
+      HostConfig: {
+        PortBindings: { '7070/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }] },
+        Binds: [`openbot-ws-${userId}:/workspace`],
+        Memory: 2 * 1024 ** 3,
+        NanoCpus: 2e9,
+        PidsLimit: 512,
+        RestartPolicy: { Name: 'unless-stopped' },
+        ShmSize: 512 * 1024 ** 2,
+      },
+    });
+    info = await container.inspect();
+  }
+  if (!info.State.Running) {
+    await container.start();
+    info = await container.inspect();
+  }
+  const port = info.NetworkSettings.Ports['7070/tcp']?.[0]?.HostPort;
+  if (!port) throw new Error('无法获取执行环境端口');
+  const sb = new HttpSandbox(`http://127.0.0.1:${port}`, info.Config.Labels['openbot.token']);
+  await waitHealthy(sb);
+  return sb;
+}
+
+// ---------------- 本机驱动（仅开发用，命令直接在宿主机执行） ----------------
+const localProcs = new Map<string, ChildProcess>();
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const port = (s.address() as net.AddressInfo).port;
+      s.close(() => resolve(port));
+    });
+  });
+
+async function ensureLocalSandbox(userId: string): Promise<Sandbox> {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const daemon = path.resolve(here, '../../../../sandbox/daemon.mjs');
+  const workspace = path.resolve(here, '../../../../data/workspace', userId);
+  mkdirSync(workspace, { recursive: true });
+  const port = await freePort();
+  const token = randomBytes(24).toString('hex');
+  const child = spawn(process.execPath, [daemon], {
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', SANDBOX_TOKEN: token, WORKSPACE: workspace, STRICT_ROOT: '1' },
+    stdio: 'inherit',
+  });
+  localProcs.set(userId, child);
+  child.on('exit', () => {
+    localProcs.delete(userId);
+    cache.delete(userId);
+  });
+  const sb = new HttpSandbox(`http://127.0.0.1:${port}`, token);
+  await waitHealthy(sb);
+  return sb;
+}
+
+process.on('exit', () => localProcs.forEach((p) => p.kill()));
+
+const cache = new Map<string, Promise<Sandbox>>();
+
+export function getSandbox(userId = 'default'): Promise<Sandbox> {
+  let p = cache.get(userId);
+  if (!p) {
+    p = (config.sandboxDriver === 'local' ? ensureLocalSandbox(userId) : ensureDockerSandbox(userId)).catch((e) => {
+      cache.delete(userId);
+      throw e;
+    });
+    cache.set(userId, p);
+  }
+  return p;
+}
+
+/** 带一次自动重连的调用：容器被重启/删除后自动重新拉起 */
+export async function sandboxCall<T = any>(userId: string, route: Parameters<Sandbox['call']>[0], body?: unknown, timeoutMs?: number): Promise<T> {
+  try {
+    return await (await getSandbox(userId)).call<T>(route, body, timeoutMs);
+  } catch (e: any) {
+    if (e?.name === 'TimeoutError' || !/fetch failed|ECONNREFUSED|socket/i.test(String(e?.message) + String(e?.cause))) throw e;
+    cache.delete(userId);
+    return (await getSandbox(userId)).call<T>(route, body, timeoutMs);
+  }
+}

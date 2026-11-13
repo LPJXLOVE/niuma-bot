@@ -1,0 +1,126 @@
+import { boolean, index, integer, jsonb, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
+
+const id = () => text('id').primaryKey();
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+
+/** 模型服务商：任意 OpenAI 兼容接口 / Anthropic / OpenAI */
+export const providers = pgTable('providers', {
+  id: id(),
+  name: text('name').notNull(),
+  kind: text('kind', { enum: ['openai-compatible', 'anthropic', 'openai'] }).notNull(),
+  baseUrl: text('base_url'),
+  /** AES-GCM 加密后的 API Key */
+  apiKeyEnc: text('api_key_enc'),
+  /** 可选模型列表，供界面下拉选择 */
+  models: jsonb('models').$type<string[]>().notNull().default([]),
+  createdAt: createdAt(),
+});
+
+export type McpServerConfig =
+  | { name: string; type: 'stdio'; command: string; args?: string[]; env?: Record<string, string> }
+  | { name: string; type: 'http'; url: string; headers?: Record<string, string> };
+
+export const bots = pgTable('bots', {
+  id: id(),
+  name: text('name').notNull(),
+  avatar: text('avatar').notNull().default('🤖'),
+  /** 角色说明，会进入系统提示词 */
+  role: text('role').notNull().default(''),
+  providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
+  modelId: text('model_id'),
+  temperature: real('temperature'),
+  maxSteps: integer('max_steps').notNull().default(30),
+  isPrimary: boolean('is_primary').notNull().default(false),
+  /** ask: 敏感工具都要审批；auto: 全部自动执行 */
+  approvalMode: text('approval_mode', { enum: ['ask', 'auto'] }).notNull().default('ask'),
+  /** 用户点过“始终允许”的工具 */
+  alwaysAllow: jsonb('always_allow').$type<string[]>().notNull().default([]),
+  mcpServers: jsonb('mcp_servers').$type<McpServerConfig[]>().notNull().default([]),
+  enabledTools: jsonb('enabled_tools').$type<string[] | null>(),
+  createdAt: createdAt(),
+});
+
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: id(),
+    botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    title: text('title').notNull().default('新对话'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('conv_bot_idx').on(t.botId)],
+);
+
+/** 存的是 AI SDK 的 ModelMessage，可以直接回放给模型 */
+export const messages = pgTable(
+  'messages',
+  {
+    id: id(),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    runId: text('run_id'),
+    role: text('role', { enum: ['user', 'assistant', 'tool'] }).notNull(),
+    content: jsonb('content').notNull(),
+    seq: integer('seq').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('msg_conv_idx').on(t.conversationId, t.seq)],
+);
+
+export const runs = pgTable('runs', {
+  id: id(),
+  conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  botId: text('bot_id').notNull(),
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate'] }).notNull(),
+  routineId: text('routine_id'),
+  status: text('status', { enum: ['queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled'] })
+    .notNull()
+    .default('queued'),
+  error: text('error'),
+  usage: jsonb('usage'),
+  createdAt: createdAt(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+});
+
+export const approvals = pgTable('approvals', {
+  id: id(),
+  runId: text('run_id').notNull(),
+  conversationId: text('conversation_id').notNull(),
+  botId: text('bot_id').notNull(),
+  toolName: text('tool_name').notNull(),
+  input: jsonb('input'),
+  status: text('status', { enum: ['pending', 'approved', 'denied', 'expired'] }).notNull().default('pending'),
+  createdAt: createdAt(),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+});
+
+export const memories = pgTable('memories', {
+  id: id(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  content: text('content').notNull(),
+  createdAt: createdAt(),
+});
+
+export const skills = pgTable('skills', {
+  id: id(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  content: text('content').notNull(),
+  createdAt: createdAt(),
+});
+
+export const routines = pgTable('routines', {
+  id: id(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** 标准 cron 表达式，例如 "0 9 * * 1-5" */
+  cron: text('cron').notNull(),
+  timezone: text('timezone').notNull().default('Asia/Shanghai'),
+  prompt: text('prompt').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  /** 每次运行进同一个对话，便于查看历史 */
+  conversationId: text('conversation_id'),
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});

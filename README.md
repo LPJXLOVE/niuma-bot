@@ -1,0 +1,90 @@
+# OpenBot
+
+一个参照 xAI **Grok Bot** 功能形态的开源 AI 同事平台，**模型可以自由配置**：任意 OpenAI 兼容接口（DeepSeek、通义千问、Kimi、智谱、OpenRouter、xAI、Ollama、vLLM…）、Anthropic 原生、OpenAI 官方，每个 Bot 可以用不同的模型。
+
+## 功能（MVP）
+
+| 功能 | 说明 |
+|---|---|
+| 🧠 自定义模型 | 在「模型」页添加服务商（Base URL + API Key），一键拉取模型列表、测试连接。API Key 用 AES-256-GCM 加密存储，不会返回给前端 |
+| 🤖 多 Bot 团队 | 每个 Bot 有自己的名字、角色、模型、温度、步数上限；一个主 Bot 可以把任务委派给其他 Bot |
+| 💻 云电脑 | 每个用户一个 Docker 容器（Ubuntu + Chromium + git/python/node），`/workspace` 持久化，所有 Bot 共享；浏览器登录状态会保留 |
+| 🛠️ 工具 | bash、读写文件、浏览器（打开/读取/点击/输入/滚动/截图）、长期记忆、技能、团队委派 |
+| 🔌 MCP | 每个 Bot 可以接入任意 MCP 服务（stdio 或 HTTP） |
+| 📚 技能 | Markdown 写的可复用流程，Bot 自动按需加载，也可以在对话中输入 `/技能名` 调用 |
+| 🧷 记忆 | Bot 自动记下你的偏好，可在设置中查看、增删 |
+| ⏰ 定时任务 | cron 表达式，关掉浏览器也会执行，结果进入对应对话 |
+| 🛡️ 审批 | 执行命令、点击、写文件、MCP 工具等操作前弹出确认卡片：允许一次 / 始终允许 / 拒绝；可切换为全自动 |
+| ⚡ 实时 | 通过 SSE 实时显示模型输出和每一步工具调用，可随时停止 |
+
+## 架构
+
+```
+Next.js（apps/web）──REST + SSE──▶ Fastify API（apps/server/src/api.ts）
+                                        │
+                     Postgres ◀─────────┼─────────▶ Redis（BullMQ 队列 / 定时任务 / 事件 pub-sub / 审批）
+                                        │
+                              Worker（apps/server/src/worker.ts，可开多个）
+                                ├─ 智能体循环：Vercel AI SDK streamText + 多步工具调用
+                                ├─ 模型层：openai-compatible / anthropic / openai
+                                ├─ MCP 客户端
+                                └─ 云电脑：Docker 容器内的 sandbox daemon（sandbox/daemon.mjs）
+```
+
+## 快速开始
+
+依赖：Node.js ≥ 22、Docker。
+
+```bash
+cp .env.example .env            # 然后把 SECRET_KEY 改成随机值：openssl rand -hex 32
+npm install
+docker compose up -d            # Postgres(5433) + Redis(6380)
+npm run db:push                 # 建表
+npm run sandbox:build           # 构建云电脑镜像（约 1GB，首次需要几分钟）
+npm run dev                     # 同时启动 API(4000)、Worker、Web(3000)
+```
+
+打开 http://localhost:3000：
+
+1. **模型** → 添加 → 点预设（如 DeepSeek）→ 填 API Key → 保存 → 测试连接
+2. **Bots** → 从模板创建 → 选择服务商和模型
+3. **对话** → 交代任务
+
+> 没有 Docker 时可以设置 `SANDBOX_DRIVER=local`，命令会直接在本机 `data/workspace/` 下执行（**没有隔离，仅限开发**；浏览器功能需要本机安装 playwright）。
+
+### 不花钱测试
+
+`npm run mock-llm -w @openbot/server` 会启动一个本地的假模型（http://127.0.0.1:11999/v1，OpenAI 兼容）。把它添加为服务商后：消息里带「命令」会触发 bash，带「写文件」会触发 write_file，带「记住」会触发 remember。
+
+## 目录
+
+```
+apps/server/src
+  api.ts / worker.ts        入口
+  agent/run.ts              智能体循环（流式、审批、取消、持久化）
+  agent/prompt.ts           系统提示词
+  agent/approval.ts         审批策略
+  agent/tools/              内置工具、MCP 桥接
+  models/registry.ts        模型服务商与预设
+  sandbox/index.ts          云电脑管理（docker / local 驱动）
+  queue/index.ts            任务队列、定时任务
+  routes/                   REST API
+apps/web                    Next.js 前端
+sandbox/                    云电脑镜像（Dockerfile + daemon）
+```
+
+## 安全说明
+
+- 设置 `ADMIN_TOKEN` 后所有 API 都需要 `Authorization: Bearer <token>`（前端在 localStorage 的 `openbot_token` 中读取）。
+- API 默认只监听 127.0.0.1；对外提供服务请放在带 HTTPS 的反向代理后面，并设置 `ADMIN_TOKEN`。
+- 云电脑容器以非 root 用户运行，限制 2 CPU / 2GB 内存 / 512 进程，端口只绑定到 127.0.0.1，并用随机 token 鉴权。
+- MCP 的 stdio 服务运行在 worker 所在机器上，不在容器里，只配置你信任的命令。
+
+## 路线图（与 Grok Bot 的差距）
+
+- [ ] 多用户与登录（目前是单租户，所有 Bot 共享一个 `default` 云电脑）
+- [ ] Telegram / Slack / 邮件触发
+- [ ] Bot 群聊与同步协作（目前委派是异步的）
+- [ ] 录屏教学生成技能、远程桌面接管（处理登录和验证码）
+- [ ] 密钥保险箱、审计日志、用量统计与限额
+- [ ] 桌面端和手机端

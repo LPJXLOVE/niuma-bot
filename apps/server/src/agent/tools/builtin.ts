@@ -1,0 +1,160 @@
+import { tool, type ToolSet } from 'ai';
+import { and, eq, ne } from 'drizzle-orm';
+import { z } from 'zod';
+import { db, schema } from '../../db/index.js';
+import { newId } from '../../lib/id.js';
+import { sandboxCall } from '../../sandbox/index.js';
+import type { RunContext } from '../approval.js';
+
+export function sandboxTools(ctx: RunContext): ToolSet {
+  const call = (route: Parameters<typeof sandboxCall>[1], body: unknown, timeoutMs?: number) => sandboxCall(ctx.userId, route, body, timeoutMs);
+  const browser = (body: Record<string, unknown>) => call('/browser', body, 90_000);
+
+  return {
+    bash: tool({
+      description:
+        '在你的云电脑（Linux，工作目录 /workspace）里执行 bash 命令。可用 git、curl、python3、node、jq、rg 等。长时间运行的命令请加超时；需要持久保存的文件放在 /workspace 下。',
+      inputSchema: z.object({
+        command: z.string().describe('要执行的命令'),
+        cwd: z.string().optional().describe('工作目录，默认 /workspace'),
+        timeoutSec: z.number().int().min(1).max(1800).optional().describe('超时秒数，默认 120'),
+      }),
+      execute: ({ command, cwd, timeoutSec = 120 }) => call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000 }, timeoutSec * 1000 + 10_000),
+    }),
+    read_file: tool({
+      description: '读取云电脑上的文本文件（按行分页）',
+      inputSchema: z.object({ path: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() }),
+      execute: (input) => call('/fs/read', input),
+    }),
+    write_file: tool({
+      description: '在云电脑上创建或覆盖文本文件，父目录会自动创建',
+      inputSchema: z.object({ path: z.string(), content: z.string() }),
+      execute: (input) => call('/fs/write', input),
+    }),
+    list_files: tool({
+      description: '列出云电脑上某个目录的内容',
+      inputSchema: z.object({ path: z.string().optional().describe('默认 /workspace') }),
+      execute: (input) => call('/fs/list', input),
+    }),
+    browser_navigate: tool({
+      description:
+        '用云电脑上的浏览器打开网址。返回页面标题、正文文本和可交互元素列表，每个元素前的 [数字] 是 ref，可用于 browser_click / browser_type。浏览器的登录状态会持久保存。',
+      inputSchema: z.object({ url: z.string() }),
+      execute: ({ url }) => browser({ action: 'navigate', url }),
+    }),
+    browser_snapshot: tool({
+      description: '重新获取当前页面的文本和可交互元素列表',
+      inputSchema: z.object({}),
+      execute: () => browser({ action: 'snapshot' }),
+    }),
+    browser_click: tool({
+      description: '点击页面上的元素（ref 来自最近一次快照）',
+      inputSchema: z.object({ ref: z.string() }),
+      execute: ({ ref }) => browser({ action: 'click', ref }),
+    }),
+    browser_type: tool({
+      description: '在输入框中填入文字，submit=true 时随后按回车',
+      inputSchema: z.object({ ref: z.string(), text: z.string(), submit: z.boolean().optional() }),
+      execute: (input) => browser({ action: 'type', ...input }),
+    }),
+    browser_press: tool({
+      description: '按下键盘按键，例如 Enter、Escape、ArrowDown',
+      inputSchema: z.object({ key: z.string() }),
+      execute: ({ key }) => browser({ action: 'press', key }),
+    }),
+    browser_scroll: tool({
+      description: '上下滚动页面',
+      inputSchema: z.object({ direction: z.enum(['up', 'down']) }),
+      execute: ({ direction }) => browser({ action: 'scroll', direction }),
+    }),
+    browser_back: tool({
+      description: '浏览器后退',
+      inputSchema: z.object({}),
+      execute: () => browser({ action: 'back' }),
+    }),
+    browser_screenshot: tool({
+      description: '对当前页面截图，截图保存在 /workspace/screenshots。当文字快照不足以理解页面时使用。',
+      inputSchema: z.object({ fullPage: z.boolean().optional() }),
+      execute: (input: { fullPage?: boolean }) => browser({ action: 'screenshot', ...input }),
+      // 把截图作为图片交给模型（支持视觉的模型能看到）
+      toModelOutput: ({ output }: { output: any }) => ({
+        type: 'content',
+        value: [
+          { type: 'text', text: `截图已保存：${output.path}（${output.url}）` },
+          { type: 'file', mediaType: 'image/png', data: { type: 'data', data: output.base64 } },
+        ],
+      }),
+    } as any),
+  };
+}
+
+export function memoryTools(ctx: RunContext): ToolSet {
+  return {
+    remember: tool({
+      description: '把用户的偏好、长期有用的事实或工作约定写入你的长期记忆。之后每次对话你都能看到。不要记录一次性的信息或密码。',
+      inputSchema: z.object({ content: z.string() }),
+      execute: async ({ content }) => {
+        const id = newId('mem');
+        await db.insert(schema.memories).values({ id, botId: ctx.bot.id, content });
+        return { ok: true, id };
+      },
+    }),
+    forget: tool({
+      description: '删除一条已经过时或错误的长期记忆',
+      inputSchema: z.object({ id: z.string() }),
+      execute: async ({ id }) => {
+        await db.delete(schema.memories).where(and(eq(schema.memories.id, id), eq(schema.memories.botId, ctx.bot.id)));
+        return { ok: true };
+      },
+    }),
+  };
+}
+
+export function skillTools(ctx: RunContext, skillNames: string[]): ToolSet {
+  if (!skillNames.length) return {};
+  return {
+    use_skill: tool({
+      description: '加载一个技能的完整操作说明。当任务与某个技能匹配时，先调用它再按说明执行。',
+      inputSchema: z.object({ name: z.enum(skillNames as [string, ...string[]]) }),
+      execute: async ({ name }) => {
+        const [s] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, ctx.bot.id), eq(schema.skills.name, name)));
+        return s ? { name: s.name, instructions: s.content } : { error: '技能不存在' };
+      },
+    }),
+  };
+}
+
+export function teamTools(ctx: RunContext, enqueueDelegation: (botId: string, task: string, fromBot: string) => Promise<{ conversationId: string; runId: string }>): ToolSet {
+  return {
+    list_bots: tool({
+      description: '列出团队里的其他 Bot 及其角色',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const rows = await db
+          .select({ id: schema.bots.id, name: schema.bots.name, role: schema.bots.role })
+          .from(schema.bots)
+          .where(ne(schema.bots.id, ctx.bot.id));
+        return rows.map((r) => ({ ...r, role: r.role.slice(0, 300) }));
+      },
+    }),
+    delegate_task: tool({
+      description: '把任务交给另一个更专业的 Bot 异步处理。对方会在自己的对话里执行，用户可以在界面上查看结果。',
+      inputSchema: z.object({ botId: z.string(), task: z.string().describe('清楚完整的任务说明，包括背景和期望产出') }),
+      execute: async ({ botId, task }) => {
+        const [target] = await db.select().from(schema.bots).where(eq(schema.bots.id, botId));
+        if (!target) return { error: 'Bot 不存在，请先调用 list_bots' };
+        const r = await enqueueDelegation(botId, task, ctx.bot.name);
+        return { ok: true, delegatedTo: target.name, ...r };
+      },
+    }),
+    get_current_time: tool({
+      description: '获取当前日期时间',
+      inputSchema: z.object({ timezone: z.string().optional() }),
+      execute: async ({ timezone = 'Asia/Shanghai' }) => ({
+        iso: new Date().toISOString(),
+        local: new Date().toLocaleString('zh-CN', { timeZone: timezone }),
+        timezone,
+      }),
+    }),
+  };
+}

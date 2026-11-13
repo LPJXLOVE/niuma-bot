@@ -1,0 +1,175 @@
+// OpenBot sandbox daemon：在执行环境（Docker 容器或本机目录）里提供命令、文件、浏览器能力。
+// 只依赖 Node 内置模块；浏览器功能需要 playwright（容器镜像里已安装）。
+import { spawn } from 'node:child_process';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+
+const PORT = Number(process.env.PORT || 7070);
+const HOST = process.env.HOST || '0.0.0.0';
+const TOKEN = process.env.SANDBOX_TOKEN || '';
+const ROOT = path.resolve(process.env.WORKSPACE || '/workspace');
+const STRICT_ROOT = process.env.STRICT_ROOT === '1';
+const MAX_OUTPUT = 60_000;
+
+await mkdir(ROOT, { recursive: true });
+
+function resolvePath(p = '.') {
+  const abs = path.resolve(ROOT, p);
+  if (STRICT_ROOT && abs !== ROOT && !abs.startsWith(ROOT + path.sep)) throw new Error(`路径必须在工作区 ${ROOT} 内`);
+  return abs;
+}
+
+const clip = (s) => (s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT / 2) + `\n…[已截断 ${s.length - MAX_OUTPUT} 字符]…\n` + s.slice(-MAX_OUTPUT / 2) : s);
+
+function exec({ command, cwd, timeoutMs = 120_000 }) {
+  return new Promise((resolve) => {
+    const child = spawn('bash', ['-lc', command], { cwd: resolvePath(cwd), env: { ...process.env, SANDBOX_TOKEN: '' } });
+    let stdout = '', stderr = '', timedOut = false;
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ exitCode: code, timedOut, stdout: clip(stdout), stderr: clip(stderr) });
+    });
+  });
+}
+
+// ---------------- 浏览器（持久化登录状态） ----------------
+let ctx = null;
+let page = null;
+async function getPage() {
+  if (page && !page.isClosed()) return page;
+  if (!ctx) {
+    const { chromium } = await import('playwright').catch(() => {
+      throw new Error('执行环境中没有安装 playwright，无法使用浏览器（请使用 docker 执行环境，或在本机 npm i -g playwright && npx playwright install chromium）');
+    });
+    ctx = await chromium.launchPersistentContext(path.join(ROOT, '.browser-profile'), {
+      headless: true,
+      viewport: { width: 1280, height: 860 },
+      locale: 'zh-CN',
+    });
+    ctx.on('close', () => { ctx = null; page = null; });
+  }
+  page = ctx.pages()[0] ?? (await ctx.newPage());
+  return page;
+}
+
+async function snapshot(p) {
+  const data = await p.evaluate(() => {
+    const sel = 'a,button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true]';
+    const out = [];
+    let n = 0;
+    document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.display === 'none') continue;
+      const ref = String(++n);
+      el.setAttribute('data-ob-ref', ref);
+      const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+      const tag = el.tagName.toLowerCase();
+      const type = el.getAttribute('type');
+      out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${tag === 'a' && el.href ? ` -> ${el.href.slice(0, 120)}` : ''}`);
+      if (n >= 300) break;
+    }
+    return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '' };
+  });
+  return { url: p.url(), title: await p.title(), interactiveElements: data.elements.join('\n'), text: data.text };
+}
+
+async function browser(body) {
+  const p = await getPage();
+  const loc = (ref) => p.locator(`[data-ob-ref="${ref}"]`).first();
+  switch (body.action) {
+    case 'navigate':
+      await p.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+      await p.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+      return snapshot(p);
+    case 'snapshot':
+      return snapshot(p);
+    case 'click':
+      await loc(body.ref).click({ timeout: 10_000 });
+      await p.waitForLoadState('domcontentloaded').catch(() => {});
+      await p.waitForTimeout(800);
+      return snapshot(p);
+    case 'type':
+      await loc(body.ref).fill(body.text ?? '', { timeout: 10_000 });
+      if (body.submit) await loc(body.ref).press('Enter');
+      await p.waitForTimeout(800);
+      return snapshot(p);
+    case 'press':
+      await p.keyboard.press(body.key);
+      await p.waitForTimeout(500);
+      return snapshot(p);
+    case 'scroll':
+      await p.mouse.wheel(0, body.direction === 'up' ? -700 : 700);
+      await p.waitForTimeout(400);
+      return snapshot(p);
+    case 'back':
+      await p.goBack();
+      return snapshot(p);
+    case 'screenshot': {
+      const dir = path.join(ROOT, 'screenshots');
+      await mkdir(dir, { recursive: true });
+      const file = path.join(dir, `shot-${Date.now()}.png`);
+      const buf = await p.screenshot({ path: file, fullPage: !!body.fullPage });
+      return { path: file, url: p.url(), base64: buf.toString('base64') };
+    }
+    default:
+      throw new Error(`未知的浏览器操作: ${body.action}`);
+  }
+}
+
+// ---------------- 文件 ----------------
+async function fsRead({ path: p, offset = 0, limit = 2000 }) {
+  const text = await readFile(resolvePath(p), 'utf8');
+  const lines = text.split('\n');
+  return { path: resolvePath(p), totalLines: lines.length, content: clip(lines.slice(offset, offset + limit).join('\n')) };
+}
+async function fsWrite({ path: p, content }) {
+  const abs = resolvePath(p);
+  await mkdir(path.dirname(abs), { recursive: true });
+  await writeFile(abs, content ?? '');
+  return { path: abs, bytes: Buffer.byteLength(content ?? '') };
+}
+async function fsList({ path: p = '.' }) {
+  const abs = resolvePath(p);
+  const entries = await readdir(abs, { withFileTypes: true });
+  const items = await Promise.all(
+    entries.filter((e) => e.name !== '.browser-profile').slice(0, 500).map(async (e) => {
+      const s = await stat(path.join(abs, e.name)).catch(() => null);
+      return { name: e.name, type: e.isDirectory() ? 'dir' : 'file', size: s?.size ?? 0, modified: s?.mtime.toISOString() };
+    }),
+  );
+  return { path: abs, items };
+}
+
+const routes = {
+  '/health': async () => ({ ok: true, root: ROOT }),
+  '/exec': exec,
+  '/fs/read': fsRead,
+  '/fs/write': fsWrite,
+  '/fs/list': fsList,
+  '/browser': browser,
+};
+
+http
+  .createServer(async (req, res) => {
+    const send = (code, obj) => {
+      res.writeHead(code, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(obj));
+    };
+    if (TOKEN && req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, { error: 'unauthorized' });
+    const handler = routes[req.url];
+    if (!handler) return send(404, { error: 'not found' });
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    try {
+      send(200, await handler(raw ? JSON.parse(raw) : {}));
+    } catch (e) {
+      send(500, { error: e?.message ?? String(e) });
+    }
+  })
+  .listen(PORT, HOST, () => console.log(`[sandbox] listening on ${HOST}:${PORT}, workspace=${ROOT}`));

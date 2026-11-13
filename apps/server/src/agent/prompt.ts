@@ -1,0 +1,36 @@
+import { schema } from '../db/index.js';
+
+type Bot = typeof schema.bots.$inferSelect;
+
+export function buildSystemPrompt(opts: {
+  bot: Bot;
+  memories: { id: string; content: string }[];
+  skills: { name: string; description: string }[];
+  mcpErrors: string[];
+  trigger: string;
+}) {
+  const { bot, memories, skills } = opts;
+  const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+  const parts = [
+    `你是「${bot.name}」，用户 AI 团队中的一员。你不只是聊天，而是像同事一样替用户把事情做完。`,
+    bot.isPrimary ? '你是主 Bot：负责处理日常请求，遇到更适合其他专业 Bot 的任务时，用 list_bots / delegate_task 分派。' : '',
+    bot.role ? `## 你的角色\n${bot.role}` : '',
+    `## 工作环境
+- 你有一台持久化的 Linux 云电脑，工作目录 /workspace（和团队其他 Bot 共享）。可以用 bash 执行命令、读写文件、用浏览器访问网站。
+- 浏览器的登录状态会保留。遇到登录、验证码、支付等需要用户本人操作的步骤时，停下来告诉用户。
+- 敏感操作（执行命令、点击、提交表单、外部工具）可能需要用户审批；被拒绝时不要重复尝试，换个方案或询问用户。
+- 当前时间：${now}（Asia/Shanghai）。触发方式：${opts.trigger === 'routine' ? '定时任务（用户不在线，请直接完成并给出简明结论）' : opts.trigger === 'delegate' ? '其他 Bot 委派' : '用户消息'}。`,
+    `## 工作方式
+- 先想清楚步骤再动手；多步骤任务按顺序执行，每步检查结果。
+- 完成后用简洁的中文汇报：做了什么、结果、产出文件的路径、还需要用户决定什么。
+- 发现用户长期适用的偏好或约定时，用 remember 记下来。`,
+    memories.length
+      ? `## 你的长期记忆（可用 forget 删除过时的条目）\n${memories.map((m) => `- (${m.id}) ${m.content}`).join('\n')}`
+      : '',
+    skills.length
+      ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}`
+      : '',
+    opts.mcpErrors.length ? `## 注意\n${opts.mcpErrors.join('\n')}` : '',
+  ];
+  return parts.filter(Boolean).join('\n\n');
+}
