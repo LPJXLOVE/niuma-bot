@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { existsSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
+import { hostUploadPath } from '../agent/attachments.js';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { approvalChannel, subscribe } from '../lib/events.js';
@@ -38,7 +40,18 @@ export async function chatRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/chat', async (req) => {
-    const b = z.object({ botId: z.string(), conversationId: z.string().nullish(), text: z.string().min(1) }).parse(req.body);
+    const b = z
+      .object({
+        botId: z.string(),
+        conversationId: z.string().nullish(),
+        text: z.string().default(''),
+        attachments: z.array(z.object({ id: z.string().regex(/^up_[a-z0-9]+$/), name: z.string(), mediaType: z.string(), size: z.number() })).max(10).default([]),
+      })
+      .parse(req.body);
+    if (!b.text.trim() && !b.attachments.length) throw Object.assign(new Error('消息不能为空'), { statusCode: 400 });
+    for (const a of b.attachments) {
+      if (!existsSync(hostUploadPath(a))) throw Object.assign(new Error(`附件 ${a.name} 不存在，请重新上传`), { statusCode: 400 });
+    }
     return startRun({ ...b, trigger: 'user' });
   });
 

@@ -1,5 +1,6 @@
 'use client';
-import type { StoredMessage } from '@/lib/api';
+import { findMediaPaths, kindOf, uploadUrl, type Attachment, type StoredMessage } from '@/lib/api';
+import { FileChip, MediaGallery, MediaPreview } from './media';
 import { ClockIcon, BoltIcon } from './icons';
 import { Markdown } from './markdown';
 import { ToolCard } from './tool-card';
@@ -11,7 +12,17 @@ function unwrapOutput(o: any): { value: unknown; isError: boolean } {
   return { value: o.value, isError };
 }
 
-const userText = (content: any): string => (typeof content === 'string' ? content : (content ?? []).map((p: any) => p.text ?? '').join(''));
+const userText = (content: any): string => (typeof content === 'string' ? content : (content ?? []).filter((p: any) => p.type === 'text').map((p: any) => p.text ?? '').join(''));
+
+/** 用户消息里的附件（openbot-upload://<id>/<name>） */
+function userAttachments(content: any): Attachment[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((p: any) => {
+    const ref: string | undefined = p.type === 'image' ? p.image : p.type === 'file' ? p.data : undefined;
+    const m = typeof ref === 'string' ? /^openbot-upload:\/\/([^/]+)\/(.+)$/.exec(ref) : null;
+    return m ? [{ id: m[1], name: decodeURIComponent(m[2]), mediaType: p.mediaType ?? '', size: 0 }] : [];
+  });
+}
 
 export function timeLabel(iso: string) {
   const d = new Date(iso);
@@ -70,7 +81,7 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
           return (
             <div key={m.id}>
               {divider}
-              <UserBubble text={text.replace(/^【用户调用了技能 \/(\S+)，[^】]*】\n?/, '/$1 ')} />
+              <UserBubble text={text.replace(/^【用户调用了技能 \/(\S+)[^】]*】\n?(<skill[\s\S]*?<\/skill>\n*)?/, '/$1 ')} attachments={userAttachments(m.content.content)} />
             </div>
           );
         }
@@ -96,20 +107,31 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
   );
 }
 
-export function UserBubble({ text }: { text: string }) {
+export function UserBubble({ text, attachments = [], localPreviews }: { text: string; attachments?: Attachment[]; localPreviews?: Record<string, string> }) {
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[min(560px,80%)] rounded-[20px] rounded-br-md bg-accent px-3.5 py-2 whitespace-pre-wrap text-white">{text}</div>
+    <div className="flex flex-col items-end gap-1.5">
+      {attachments.length > 0 && (
+        <div className="flex max-w-[80%] flex-wrap justify-end gap-2">
+          {attachments.map((a) => {
+            const src = localPreviews?.[a.id] ?? uploadUrl(a.id, a.name);
+            const k = kindOf(a.mediaType || a.name);
+            return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} size={a.size || undefined} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} compact />;
+          })}
+        </div>
+      )}
+      {text.trim() && <div className="max-w-[min(560px,80%)] rounded-[20px] rounded-br-md bg-accent px-3.5 py-2 whitespace-pre-wrap text-white">{text}</div>}
     </div>
   );
 }
 
 export function BotBubble({ text, streaming }: { text: string; streaming?: boolean }) {
+  const files = streaming ? [] : findMediaPaths(text);
   return (
-    <div className="flex">
+    <div className="flex flex-col items-start gap-1.5">
       <div className={`max-w-[min(680px,85%)] rounded-[20px] rounded-bl-md bg-bubble px-3.5 py-2 ${streaming ? 'after:ml-0.5 after:inline-block after:h-3.5 after:w-1.5 after:animate-pulse after:rounded-sm after:bg-fg/40' : ''}`}>
         <Markdown text={text} />
       </div>
+      <MediaGallery paths={files} />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { db, schema } from '../db/index.js';
 import { newId } from '../lib/id.js';
 import { publish } from '../lib/events.js';
 import { createRedis } from '../lib/redis.js';
+import { uploadRef, type Attachment } from '../lib/media.js';
 
 export const connection = createRedis();
 export const runQueue = new Queue<{ runId: string }>('runs', { connection });
@@ -31,14 +32,17 @@ export async function startRun(opts: {
   trigger: 'user' | 'routine' | 'delegate';
   routineId?: string;
   title?: string;
+  attachments?: Attachment[];
 }): Promise<{ conversationId: string; runId: string }> {
+  const atts = opts.attachments ?? [];
+  const titleText = opts.text || (atts.length ? `附件：${atts.map((a) => a.name).join('、')}` : '');
   let conversationId = opts.conversationId ?? null;
   if (!conversationId) {
     conversationId = newId('conv');
     await db.insert(schema.conversations).values({
       id: conversationId,
       botId: opts.botId,
-      title: opts.title ?? (opts.text.replace(/\s+/g, ' ').slice(0, 30) || '新对话'),
+      title: opts.title ?? (titleText.replace(/\s+/g, ' ').slice(0, 30) || '新对话'),
     });
   } else {
     const active = await db
@@ -50,7 +54,18 @@ export async function startRun(opts: {
     }
   }
   const runId = newId('run');
-  const content = await expandSlashSkill(opts.botId, opts.text);
+  const text = await expandSlashSkill(opts.botId, opts.text);
+  // 有附件时用多段内容；附件用 openbot-upload:// 引用，运行时再换成真实内容
+  const content = atts.length
+    ? [
+        ...(text ? [{ type: 'text', text }] : []),
+        ...atts.map((a) =>
+          a.mediaType.startsWith('image/')
+            ? { type: 'image', image: uploadRef(a), mediaType: a.mediaType }
+            : { type: 'file', data: uploadRef(a), mediaType: a.mediaType || 'application/octet-stream', filename: a.name },
+        ),
+      ]
+    : text;
   await db.insert(schema.messages).values({
     id: newId('msg'),
     conversationId,

@@ -9,11 +9,18 @@ import { config } from '../config.js';
 
 /** 一个用户的执行环境（云电脑）。所有 Bot 共享同一个，文件和浏览器登录状态都会持久保存。 */
 export interface Sandbox {
+  raw(filePath: string, range?: string): Promise<Response>;
   call<T = any>(route: '/exec' | '/fs/read' | '/fs/write' | '/fs/list' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
 }
 
 class HttpSandbox implements Sandbox {
   constructor(private baseUrl: string, private token: string) {}
+  /** 直接取文件原始字节（流式），用于在聊天里显示图片/视频 */
+  raw(filePath: string, range?: string) {
+    return fetch(`${this.baseUrl}/fs/raw?path=${encodeURIComponent(filePath)}`, {
+      headers: { authorization: `Bearer ${this.token}`, ...(range ? { range } : {}) },
+    });
+  }
   async call<T>(route: string, body: unknown = {}, timeoutMs = 180_000): Promise<T> {
     const res = await fetch(this.baseUrl + route, {
       method: 'POST',

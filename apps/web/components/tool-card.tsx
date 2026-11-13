@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
-import { toolLabel } from '@/lib/api';
+import { findMediaPaths, kindOf, toolLabel } from '@/lib/api';
+import { MediaGallery } from './media';
 import { CheckIcon, ChevronIcon, XIcon } from './icons';
 
 function summarize(name: string, input: any): string {
@@ -23,11 +24,28 @@ function summarize(name: string, input: any): string {
 
 const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
+const SCREENSHOT = /screenshot/i;
+const WRITERS = new Set(['write_file', 'Write', 'edit_files']);
+/** 工具产生的媒体文件：截图类看输出，写文件类看输入 */
+function producedMedia(name: string, input: any, output: unknown, ok: boolean): string[] {
+  if (!ok) return [];
+  if (SCREENSHOT.test(name)) {
+    const p = (output as any)?.path;
+    return typeof p === 'string' ? [p] : findMediaPaths(typeof output === 'string' ? output : JSON.stringify(output ?? ''));
+  }
+  if (WRITERS.has(name)) {
+    const paths: string[] = [input?.path, input?.file_path, ...(Array.isArray(input?.changes) ? input.changes.map((c: any) => c.path) : [])].filter(Boolean);
+    return paths.filter((p) => kindOf(p) !== 'file');
+  }
+  return [];
+}
+
 /** 工具调用：一行轻量的“活动”记录，点击展开输入输出 */
 export function ToolCard({ name, input, output, isError, pending }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean }) {
   const [open, setOpen] = useState(false);
   const denied = (output as any)?.denied;
   const summary = summarize(name, input);
+  const media = pending ? [] : producedMedia(name, input as any, output, !isError && !denied);
   return (
     <div className="max-w-[min(680px,85%)]">
       <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 text-[13px] text-muted transition hover:bg-hover hover:text-fg">
@@ -38,6 +56,11 @@ export function ToolCard({ name, input, output, isError, pending }: { name: stri
         {summary && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}
         <ChevronIcon className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} />
       </button>
+      {media.length > 0 && (
+        <div className="mt-1 mb-1 ml-6">
+          <MediaGallery paths={media} compact />
+        </div>
+      )}
       {open && (
         <div className="mt-1 mb-2 ml-6 space-y-2 rounded-2xl border border-line bg-panel p-3 text-xs">
           <div>

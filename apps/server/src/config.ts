@@ -14,7 +14,10 @@ export const config = {
   webOrigin: env('WEB_ORIGIN', 'http://localhost:3000'),
   sandboxDriver: env('SANDBOX_DRIVER', 'docker') as 'docker' | 'local',
   sandboxImage: env('SANDBOX_IMAGE', 'openbot-sandbox:latest'),
+  /** 同时“真正在跑”的任务数；等待审批的任务不占名额 */
   workerConcurrency: Number(env('WORKER_CONCURRENCY', '4')),
+  /** 发给模型的上下文预算（估算 token），超过后压缩较早的对话 */
+  contextTokenBudget: Number(env('CONTEXT_TOKEN_BUDGET', '60000')),
   /** 审批卡片超时时间 */
   approvalTimeoutMs: 30 * 60 * 1000,
 };

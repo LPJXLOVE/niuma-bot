@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { botRoutes } from './routes/bots.js';
 import { chatRoutes } from './routes/chat.js';
 import { internalRoutes } from './routes/internal.js';
+import { mediaRoutes } from './routes/media.js';
 import { providerRoutes } from './routes/providers.js';
 
 const app = Fastify({ logger: { level: 'info', transport: undefined } });
@@ -32,5 +33,6 @@ await app.register(providerRoutes);
 await app.register(botRoutes);
 await app.register(chatRoutes);
 await app.register(internalRoutes);
+await app.register(mediaRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

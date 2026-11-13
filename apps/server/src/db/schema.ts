@@ -61,6 +61,9 @@ export const conversations = pgTable(
     title: text('title').notNull().default('新对话'),
     /** 本机 Agent 的会话 ID（Codex thread / Claude Code session），用于续接上下文 */
     agentSessionId: text('agent_session_id'),
+    /** 长对话压缩：较早消息的摘要，以及它覆盖到的消息序号 */
+    contextSummary: text('context_summary'),
+    contextSummarySeq: integer('context_summary_seq').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

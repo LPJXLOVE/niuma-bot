@@ -3,10 +3,11 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
-import { BackIcon, EditIcon, GearIcon, HistoryIcon, PlusIcon, SendIcon, StopIcon, TrashIcon } from '@/components/icons';
+import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, PlusIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
+import { BotContext, FileChip } from '@/components/media';
 import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble } from '@/components/messages';
 import { ToolCard } from '@/components/tool-card';
-import { api, botReady, ENGINE_LABEL, eventsUrl, refreshSidebar, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
+import { api, botReady, ENGINE_LABEL, eventsUrl, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
 
 type LiveSeg =
   | { kind: 'text'; text: string }
@@ -20,7 +21,9 @@ export default function BotChatPage() {
   const [convId, setConvId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [live, setLive] = useState<LiveSeg[]>([]);
-  const [pendingUser, setPendingUser] = useState<string | null>(null);
+  const [pendingUser, setPendingUser] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -109,11 +112,11 @@ export default function BotChatPage() {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
   }, [detail, live, approvals, pendingUser]);
 
-  async function send(text: string) {
+  async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}) {
     setError(null);
-    setPendingUser(text);
+    setPendingUser({ text, attachments, previews });
     try {
-      const r = await api<{ conversationId: string; runId: string }>('/api/chat', { method: 'POST', body: { botId, conversationId: convId, text } });
+      const r = await api<{ conversationId: string; runId: string }>('/api/chat', { method: 'POST', body: { botId, conversationId: convId, text, attachments } });
       setRunId(r.runId);
       if (r.conversationId !== convId) {
         setConvId(r.conversationId);
@@ -162,7 +165,18 @@ export default function BotChatPage() {
   const empty = ready && !convId && !pendingUser;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <BotContext.Provider value={botId}>
+    <div
+      className="relative flex h-full min-h-0 flex-col"
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+      onDrop={(e) => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) addFilesRef.current?.([...e.dataTransfer.files]); }}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-accent bg-accent-soft/80 text-lg font-medium text-accent">
+          松开即可添加附件
+        </div>
+      )}
       {/* 顶部：居中的胶囊名片 */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
         <Link href="/" className="icon-btn pointer-events-auto md:invisible" aria-label="返回"><BackIcon /></Link>
@@ -202,9 +216,9 @@ export default function BotChatPage() {
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
-          {empty && bot && <Welcome bot={bot} onPick={send} />}
+          {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
           {detail && <MessageList messages={detail.messages} />}
-          {pendingUser && <UserBubble text={pendingUser} />}
+          {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
           {live.length > 0 && (
             <div className="space-y-1.5">
               {live.map((s, i) =>
@@ -234,17 +248,25 @@ export default function BotChatPage() {
         </div>
       </div>
 
-      <Composer name={bot?.name ?? ''} disabled={!bot} running={!!runId} onSend={send} onStop={stop} skills={skills} />
+      <Composer name={bot?.name ?? ''} disabled={!bot} running={!!runId} onSend={send} onStop={stop} skills={skills} addFilesRef={addFilesRef} />
     </div>
+    </BotContext.Provider>
   );
 }
 
-function Composer({ name, disabled, running, onSend, onStop, skills }: { name: string; disabled: boolean; running: boolean; onSend: (t: string) => void; onStop: () => void; skills: Skill[] }) {
+interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
+
+function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef }: {
+  name: string; disabled: boolean; running: boolean;
+  onSend: (t: string, atts: Attachment[], previews: Record<string, string>) => void;
+  onStop: () => void; skills: Skill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
+}) {
   const [text, setText] = useState('');
   const [menu, setMenu] = useState(false);
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const slash = text.startsWith('/') && !text.includes(' ') ? skills.filter((s) => s.name.startsWith(text.slice(1))) : [];
-  const list = menu ? skills : slash;
 
   useEffect(() => {
     const el = ref.current;
@@ -253,48 +275,104 @@ function Composer({ name, disabled, running, onSend, onStop, skills }: { name: s
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
+  // 选中文件后立即上传
+  const addFiles = (list: File[]) => {
+    const items: PendingFile[] = list.slice(0, 10).map((file) => ({
+      key: `${file.name}-${file.size}-${Math.random()}`,
+      file,
+      preview: file.type.startsWith('image/') || file.type.startsWith('video/') ? URL.createObjectURL(file) : undefined,
+      status: 'uploading',
+    }));
+    setFiles((f) => [...f, ...items].slice(0, 10));
+    for (const it of items) {
+      uploadFiles([it.file])
+        .then(([att]) => setFiles((f) => f.map((x) => (x.key === it.key ? { ...x, status: 'done', att } : x))))
+        .catch((e) => setFiles((f) => f.map((x) => (x.key === it.key ? { ...x, status: 'error', error: e.message } : x))));
+    }
+  };
+  addFilesRef.current = addFiles;
+
+  const uploading = files.some((f) => f.status === 'uploading');
+  const ready = files.filter((f) => f.status === 'done' && f.att);
+  const canSend = !disabled && !running && !uploading && (!!text.trim() || ready.length > 0);
+
   const submit = () => {
-    const t = text.trim();
-    if (!t || running) return;
-    onSend(t);
+    if (!canSend) return;
+    const previews = Object.fromEntries(ready.filter((f) => f.preview).map((f) => [f.att!.id, f.preview!]));
+    onSend(text.trim(), ready.map((f) => f.att!), previews);
     setText('');
+    setFiles([]);
   };
 
   return (
     <div className="px-4 pb-4">
       <div className="relative mx-auto max-w-3xl">
-        {list.length > 0 && (
-          <div className="absolute bottom-full mb-2 w-full max-w-sm overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
-            <div className="px-3 py-1 text-xs text-muted">技能</div>
-            {list.map((s) => (
-              <button key={s.id} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { setText(`/${s.name} `); setMenu(false); ref.current?.focus(); }}>
-                <span className="font-mono">/{s.name}</span> <span className="text-sm text-muted">{s.description}</span>
-              </button>
-            ))}
-          </div>
+        {(menu || slash.length > 0) && (
+          <>
+            {menu && <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />}
+            <div className="absolute bottom-full z-20 mb-2 w-full max-w-sm overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
+              {menu && (
+                <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { setMenu(false); fileInput.current?.click(); }}>
+                  <FolderIcon className="size-4" /> 上传图片、视频或文件
+                </button>
+              )}
+              {(menu ? skills : slash).length > 0 && <div className="px-3 pt-2 pb-1 text-xs text-muted">技能</div>}
+              {(menu ? skills : slash).map((s) => (
+                <button key={s.id} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { setText(`/${s.name} `); setMenu(false); ref.current?.focus(); }}>
+                  <span className="font-mono">/{s.name}</span> <span className="text-sm text-muted">{s.description}</span>
+                </button>
+              ))}
+            </div>
+          </>
         )}
-        <div className="flex items-end gap-1.5 rounded-[26px] border border-line bg-panel p-1.5 shadow-soft transition focus-within:border-accent/50">
-          <button className="icon-btn size-9" title={skills.length ? '使用技能' : '暂无技能'} disabled={!skills.length} onClick={() => setMenu(!menu)}><PlusIcon /></button>
-          <textarea
-            ref={ref}
-            className="max-h-[200px] min-h-9 flex-1 resize-none bg-transparent py-2 leading-5 outline-none placeholder:text-muted"
-            rows={1}
-            placeholder={disabled ? '' : `给 ${name} 发消息`}
-            value={text}
-            disabled={disabled}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-          />
-          {running ? (
-            <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80" onClick={onStop} title="停止"><StopIcon /></button>
-          ) : (
-            <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" onClick={submit} disabled={disabled || !text.trim()} title="发送"><SendIcon /></button>
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) addFiles([...e.target.files]); e.target.value = ''; }} />
+        <div className="rounded-[26px] border border-line bg-panel p-1.5 shadow-soft transition focus-within:border-accent/50">
+          {files.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto px-1.5 pt-1.5 pb-1">
+              {files.map((f) => (
+                <div key={f.key} className="relative shrink-0">
+                  {f.preview && kindOf(f.file.type) === 'image' ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={f.preview} alt="" className="size-16 rounded-xl border border-line object-cover" />
+                  ) : f.preview && kindOf(f.file.type) === 'video' ? (
+                    <video src={f.preview} className="size-16 rounded-xl border border-line bg-black object-cover" muted />
+                  ) : (
+                    <FileChip name={f.file.name} note={f.status === 'error' ? f.error : undefined} size={f.file.size} />
+                  )}
+                  {f.status === 'uploading' && <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-panel/60"><span className="size-4 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /></div>}
+                  {f.status === 'error' && <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-err/20 text-xs font-medium text-err" title={f.error}>失败</div>}
+                  <button className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-fg text-bg shadow" onClick={() => setFiles((x) => x.filter((y) => y.key !== f.key))} aria-label="移除"><XIcon className="size-3" /></button>
+                </div>
+              ))}
+            </div>
           )}
+          <div className="flex items-end gap-1.5">
+            <button className="icon-btn size-9" title="添加附件或技能" disabled={disabled} onClick={() => setMenu(!menu)}><PlusIcon /></button>
+            <textarea
+              ref={ref}
+              className="max-h-[200px] min-h-9 flex-1 resize-none bg-transparent py-2 leading-5 outline-none placeholder:text-muted"
+              rows={1}
+              placeholder={disabled ? '' : `给 ${name} 发消息`}
+              value={text}
+              disabled={disabled}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={(e) => {
+                const pasted = [...e.clipboardData.files];
+                if (pasted.length) { e.preventDefault(); addFiles(pasted); }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+            />
+            {running ? (
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80" onClick={onStop} title="停止"><StopIcon /></button>
+            ) : (
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" onClick={submit} disabled={!canSend} title={uploading ? '附件上传中…' : '发送'}><SendIcon /></button>
+            )}
+          </div>
         </div>
       </div>
     </div>

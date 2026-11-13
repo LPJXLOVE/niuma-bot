@@ -4,6 +4,7 @@ import { db, schema } from '../db/index.js';
 import { approvalChannel, publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { createRedis } from '../lib/redis.js';
+import { markWaiting } from '../lib/slots.js';
 
 export interface RunContext {
   runId: string;
@@ -46,11 +47,13 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
 
   const r = createRedis();
   let status: 'approved' | 'denied' | 'expired' = 'expired';
+  await markWaiting(ctx.runId, true);
   try {
     const res = await r.blpop(approvalChannel(approvalId), Math.ceil(config.approvalTimeoutMs / 1000));
     if (res) status = res[1] === 'approved' ? 'approved' : 'denied';
   } finally {
     r.disconnect();
+    await markWaiting(ctx.runId, false);
   }
   if (status === 'expired') {
     await db.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() }).where(eq(schema.approvals.id, approvalId));

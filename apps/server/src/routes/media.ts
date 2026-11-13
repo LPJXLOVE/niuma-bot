@@ -1,0 +1,100 @@
+import { createReadStream } from 'node:fs';
+import { mkdir, realpath, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import multipart from '@fastify/multipart';
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { db, schema } from '../db/index.js';
+import { newId } from '../lib/id.js';
+import { mimeOf } from '../lib/media.js';
+import { defaultAgentCwd, uploadsDir } from '../lib/paths.js';
+import { getSandbox } from '../sandbox/index.js';
+
+export { uploadsDir };
+
+/** 发送宿主机上的文件，支持 Range */
+async function sendHostFile(req: FastifyRequest, reply: FastifyReply, abs: string, downloadName?: string) {
+  const st = await stat(abs).catch(() => null);
+  if (!st?.isFile()) return reply.code(404).send({ error: '文件不存在' });
+  const type = mimeOf(abs);
+  reply.header('accept-ranges', 'bytes').header('content-type', type).header('cache-control', 'private, max-age=300');
+  if (downloadName) reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`);
+  const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? '');
+  if (m) {
+    const start = m[1] ? Number(m[1]) : 0;
+    const end = m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
+    reply.code(206).header('content-range', `bytes ${start}-${end}/${st.size}`).header('content-length', end - start + 1);
+    return reply.send(createReadStream(abs, { start, end }));
+  }
+  reply.header('content-length', st.size);
+  return reply.send(createReadStream(abs));
+}
+
+/** 解析出路径，并确认它在允许的根目录内（防止通过 ../ 或软链接读取任意文件） */
+async function resolveInside(root: string, p: string): Promise<string | null> {
+  const abs = path.resolve(root, p);
+  const real = await realpath(abs).catch(() => null);
+  const realRoot = await realpath(root).catch(() => root);
+  if (!real) return null;
+  return real === realRoot || real.startsWith(realRoot + path.sep) ? real : null;
+}
+
+export async function mediaRoutes(app: FastifyInstance) {
+  await app.register(multipart, { limits: { fileSize: 100 * 1024 * 1024, files: 10 } });
+
+  /** Bot 产出的文件：模型引擎 → 云电脑；本机 Agent → 它的工作目录 */
+  app.get<{ Params: { id: string }; Querystring: { path: string; download?: string } }>('/api/bots/:id/media', async (req, reply) => {
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, req.params.id));
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const p = req.query.path ?? '';
+    const name = req.query.download ? path.basename(p) : undefined;
+
+    // 用户上传的附件也可能被 Bot 引用
+    const up = await resolveInside(uploadsDir, p);
+    if (up) return sendHostFile(req, reply, up, name);
+
+    if (bot.engine !== 'model') {
+      const root = bot.agentConfig?.cwd || defaultAgentCwd(bot.id);
+      const abs = await resolveInside(root, p);
+      if (!abs) return reply.code(403).send({ error: '只能访问这个 Bot 工作目录里的文件' });
+      return sendHostFile(req, reply, abs, name);
+    }
+
+    // 云电脑：只允许访问 /workspace 下的文件
+    const sbPath = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
+    if (!sbPath.startsWith('/workspace/')) return reply.code(403).send({ error: '只能访问云电脑 /workspace 里的文件' });
+    const sb = await getSandbox('default');
+    const res = await sb.raw(sbPath, req.headers.range);
+    if (!res.ok && res.status !== 206) return reply.code(res.status).send({ error: '文件不存在' });
+    reply.code(res.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const v = res.headers.get(h);
+      if (v) reply.header(h, v);
+    }
+    if (name) reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+    reply.header('cache-control', 'private, max-age=300');
+    return reply.send(Readable.fromWeb(res.body as any));
+  });
+
+  /** 上传附件 */
+  app.post('/api/uploads', async (req) => {
+    const out = [];
+    for await (const part of req.files()) {
+      const id = newId('up');
+      const name = path.basename(part.filename || 'file').replace(/[\\/\0]/g, '_').slice(0, 200) || 'file';
+      const dir = path.join(uploadsDir, id);
+      await mkdir(dir, { recursive: true });
+      const buf = await part.toBuffer();
+      await writeFile(path.join(dir, name), buf);
+      out.push({ id, name, mediaType: part.mimetype || mimeOf(name), size: buf.length });
+    }
+    return out;
+  });
+
+  app.get<{ Params: { id: string; name: string } }>('/api/uploads/:id/:name', async (req, reply) => {
+    const abs = await resolveInside(uploadsDir, path.join(req.params.id, req.params.name));
+    if (!abs) return reply.code(404).send({ error: '文件不存在' });
+    return sendHostFile(req, reply, abs);
+  });
+}

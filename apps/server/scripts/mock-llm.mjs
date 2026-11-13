@@ -10,11 +10,19 @@ function decide(messages, tools) {
   const last = messages[messages.length - 1];
   const has = (n) => tools.some((t) => t.function?.name === n);
   if (last.role === 'tool') {
+    const shot = /"path":"([^"]+\.png)"/.exec(String(last.content)) ?? /(\/workspace\/screenshots\/[^\s"）]+\.png)/.exec(String(last.content));
+    if (shot) return { text: `截好了，保存在 \`${shot[1]}\`` };
     return { text: `工具执行完毕，结果如下：\n\n\`\`\`\n${String(last.content).slice(0, 400)}\n\`\`\`` };
   }
   const text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c) => c.text ?? '').join('');
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
+  if (/截图/.test(text) && has('browser_screenshot')) return { tool: 'browser_screenshot', args: {} };
+  if (/打开/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'https://example.com' } };
+  if (/看图/.test(text)) {
+    const imgs = (last.content ?? []).filter?.((c) => c.type === 'image_url').length ?? 0;
+    return { text: `我收到了 ${imgs} 张图片。` };
+  }
   if (/写文件/.test(text) && has('write_file')) return { tool: 'write_file', args: { path: '/workspace/notes/hello.md', content: '# Hello\n由 OpenBot 写入\n' } };
   return { text: `收到：${text}` };
 }

@@ -11,6 +11,9 @@ import { buildSystemPrompt } from './prompt.js';
 import { memoryTools, sandboxTools, skillTools, teamTools } from './tools/builtin.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { runExternalAgent } from './external.js';
+import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
+import { fitContext } from './context.js';
+import { getSlots, waitingKey } from '../lib/slots.js';
 
 /** 给前端展示用：去掉截图 base64 等大字段 */
 function slim(value: unknown): unknown {
@@ -58,8 +61,24 @@ export async function executeRun(runId: string, userId = 'default') {
 
   const abort = new AbortController();
   const ctx: RunContext = { runId, conversationId, bot, userId, abortSignal: abort.signal, abort: () => abort.abort() };
+  // 运行名额：等待审批时让出，结束等待后拿回
+  const slots = getSlots();
+  let holding = false;
+  if (slots) {
+    await slots.acquire();
+    holding = true;
+  }
   const cancelPoll = setInterval(async () => {
-    if (await redis.get(cancelKey(runId))) abort.abort();
+    const [cancelled, waiting] = await redis.mget(cancelKey(runId), waitingKey(runId));
+    if (cancelled) abort.abort();
+    if (!slots) return;
+    if (waiting && holding) {
+      slots.release();
+      holding = false;
+    } else if (!waiting && !holding) {
+      slots.forceAcquire();
+      holding = true;
+    }
   }, 1000);
 
   await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, runId));
@@ -85,7 +104,7 @@ export async function executeRun(runId: string, userId = 'default') {
       const lastUser = [...history].reverse().find((m) => m.role === 'user');
       const c = (lastUser?.content as any)?.content;
       const prompt = typeof c === 'string' ? c : (c ?? []).map((p: any) => p.text ?? '').join('');
-      const r = await runExternalAgent(ctx, { prompt, sessionId: conv?.agentSessionId ?? null, memories, skills });
+      const r = await runExternalAgent(ctx, { prompt, attachments: attachmentsOf(c), sessionId: conv?.agentSessionId ?? null, memories, skills });
       let seq = await nextSeq(conversationId);
       if (r.messages.length) {
         await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, content: m as any, seq: seq++ })));
@@ -96,6 +115,14 @@ export async function executeRun(runId: string, userId = 'default') {
     }
 
     const model = await getModelForBot(bot);
+
+    // 本次消息的附件放进云电脑，历史里的附件引用换成真实内容
+    const lastUser = [...history].reverse().find((m) => m.role === 'user');
+    const newAtts = attachmentsOf((lastUser?.content as any)?.content);
+    if (newAtts.length) await copyToSandbox(userId, newAtts);
+    const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+    const fitted = await fitContext(model, conv, history);
+    const modelMessages = await resolveForModel(fitted.messages);
 
     let tools: ToolSet = {
       ...sandboxTools(ctx),
@@ -113,8 +140,10 @@ export async function executeRun(runId: string, userId = 'default') {
 
     const result = streamText({
       model,
-      system: buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }),
-      messages: history.map((m) => m.content as ModelMessage),
+      system:
+        buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }) +
+        (fitted.summary ? `\n\n## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : ''),
+      messages: modelMessages,
       tools: guardTools(ctx, tools),
       stopWhen: stepCountIs(bot.maxSteps),
       temperature: bot.temperature ?? undefined,
@@ -178,6 +207,7 @@ export async function executeRun(runId: string, userId = 'default') {
     });
   } finally {
     clearInterval(cancelPoll);
+    if (slots && holding) slots.release();
     await mcp.close();
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });

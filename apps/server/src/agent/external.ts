@@ -13,17 +13,24 @@ import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
+import { defaultAgentCwd } from '../lib/paths.js';
 import type { RunContext } from './approval.js';
+import { copyToDir, type UploadRefPart } from './attachments.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, '../../../..');
-
-export const defaultAgentCwd = (botId: string) => path.join(repoRoot, 'data', 'agents', botId);
+export { defaultAgentCwd } from '../lib/paths.js';
 
 /** 审批桥的鉴权 token：只有本次运行能用 */
 export const approvalToken = (runId: string) => createHmac('sha256', config.secretKey).update(`approval:${runId}`).digest('hex');
 
 type Msg = { role: 'assistant' | 'tool'; content: any[] };
+
+/** 正在运行的 Agent 子进程；worker 退出时一并结束，避免留下孤儿进程 */
+const children = new Set<import('node:child_process').ChildProcess>();
+export function killAllAgents() {
+  for (const c of children) c.kill('SIGTERM');
+}
+process.on('exit', killAllAgents);
 
 /** 把事件累积成 ModelMessage 序列（assistant[text, tool-call…] → tool[tool-result] → …） */
 class Transcript {
@@ -76,7 +83,7 @@ interface AgentSpec {
   onEvent: (e: any) => Promise<void>;
 }
 
-export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; sessionId: string | null; memories: { content: string }[]; skills: { name: string; description: string }[] }) {
+export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; memories: { content: string }[]; skills: { name: string; description: string }[] }) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
   const cwd = cfg.cwd || defaultAgentCwd(bot.id);
@@ -91,12 +98,18 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const emit = (e: Parameters<typeof publish>[1]) => publish(conversationId, e);
   const context = buildContext(bot, opts.memories, opts.skills);
 
+  // 附件复制到工作目录，并在任务里写明路径
+  const attPaths = opts.attachments.length ? await copyToDir(cwd, opts.attachments) : [];
+  const imagePaths = attPaths.filter((_, i) => opts.attachments[i].isImage);
+  const taskText =
+    (opts.prompt || '请查看附件') + (attPaths.length ? `\n\n用户上传的附件（已放在工作目录里）：\n${attPaths.map((p) => `- ${p}`).join('\n')}` : '');
+
   let spec: AgentSpec;
 
   if (bot.engine === 'codex') {
     // Codex 没有“追加系统提示词”的参数：首轮把上下文放在任务前面，续接时会话里已经有了
-    const prompt = sessionId ? opts.prompt : `${context}\n\n---\n\n## 任务\n${opts.prompt}`;
-    const common = ['--json', '--skip-git-repo-check', ...(cfg.model ? ['-m', cfg.model] : [])];
+    const prompt = sessionId ? taskText : `${context}\n\n---\n\n## 任务\n${taskText}`;
+    const common = ['--json', '--skip-git-repo-check', ...(cfg.model ? ['-m', cfg.model] : []), ...imagePaths.flatMap((p) => ['-i', p])];
     const sandbox = cfg.sandbox ?? 'workspace-write';
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
     spec = {
@@ -135,7 +148,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     };
   } else {
     // Claude Code
-    const args = ['-p', opts.prompt, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--append-system-prompt', context];
+    const args = ['-p', taskText, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--append-system-prompt', context];
     if (sessionId) args.push('--resume', sessionId);
     if (cfg.model) args.push('--model', cfg.model);
     const mcpServers: Record<string, unknown> = {};
@@ -200,6 +213,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const env = { ...process.env };
   delete env.CLAUDECODE; // 避免被识别成嵌套在另一个 Claude Code 会话里
   const child = spawn(spec.command, spec.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env });
+  children.add(child);
+  child.on('close', () => children.delete(child));
   let stderr = '';
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)));
   const onAbort = () => {
@@ -254,7 +269,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
 function codexToolCall(it: any): { name: string; input: unknown } | null {
   switch (it.type) {
     case 'command_execution':
-      return { name: 'bash', input: { command: String(it.command ?? '').replace(/^\/bin\/(ba|z)sh -lc '([\s\S]*)'$/, '$2') } };
+      return { name: 'bash', input: { command: String(it.command ?? '').replace(/^\/bin\/(?:ba|z)?sh -lc (['"])([\s\S]*)\1$/, '$2') } };
     case 'file_change':
       return { name: 'edit_files', input: { changes: it.changes } };
     case 'mcp_tool_call':

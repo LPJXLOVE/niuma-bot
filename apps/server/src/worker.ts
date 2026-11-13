@@ -1,14 +1,19 @@
 import { Worker } from 'bullmq';
 import { eq } from 'drizzle-orm';
+import { killAllAgents } from './agent/external.js';
 import { executeRun } from './agent/run.js';
 import { config } from './config.js';
 import { db, schema } from './db/index.js';
 import { createRedis } from './lib/redis.js';
+import { initSlots } from './lib/slots.js';
 import { startRun } from './queue/index.js';
 
+initSlots(config.workerConcurrency);
+
+// 队列层面多接一些任务（等待审批的不占真正的运行名额，由 slots 控制）
 const runWorker = new Worker<{ runId: string }>('runs', (job) => executeRun(job.data.runId), {
   connection: createRedis(),
-  concurrency: config.workerConcurrency,
+  concurrency: Math.max(config.workerConcurrency * 8, 32),
   // 等待审批的任务可能挂起很久，锁时间放宽，避免被判定为卡死
   lockDuration: 5 * 60 * 1000,
 });
@@ -46,6 +51,7 @@ await db.update(schema.runs).set({ status: 'failed', error: 'worker 重启，任
 console.log(`[worker] started, concurrency=${config.workerConcurrency}, sandbox=${config.sandboxDriver}`);
 
 const shutdown = async () => {
+  killAllAgents();
   await Promise.all([runWorker.close(), routineWorker.close()]);
   process.exit(0);
 };

@@ -1,6 +1,7 @@
 // OpenBot sandbox daemon：在执行环境（Docker 容器或本机目录）里提供命令、文件、浏览器能力。
 // 只依赖 Node 内置模块；浏览器功能需要 playwright（容器镜像里已安装）。
 import { spawn } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -128,11 +129,38 @@ async function fsRead({ path: p, offset = 0, limit = 2000 }) {
   const lines = text.split('\n');
   return { path: resolvePath(p), totalLines: lines.length, content: clip(lines.slice(offset, offset + limit).join('\n')) };
 }
-async function fsWrite({ path: p, content }) {
+async function fsWrite({ path: p, content, encoding }) {
   const abs = resolvePath(p);
   await mkdir(path.dirname(abs), { recursive: true });
-  await writeFile(abs, content ?? '');
-  return { path: abs, bytes: Buffer.byteLength(content ?? '') };
+  const data = encoding === 'base64' ? Buffer.from(content ?? '', 'base64') : (content ?? '');
+  await writeFile(abs, data);
+  return { path: abs, bytes: Buffer.byteLength(data) };
+}
+
+const MIME = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/mp4',
+  mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg', flac: 'audio/flac',
+  pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8', json: 'application/json', csv: 'text/csv; charset=utf-8', html: 'text/plain; charset=utf-8',
+};
+
+/** GET /fs/raw?path=…：按原始字节返回文件，支持 Range（视频拖动进度） */
+async function fsRaw(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const abs = resolvePath(url.searchParams.get('path') || '');
+  const st = await stat(abs);
+  if (!st.isFile()) throw new Error('不是文件');
+  const type = MIME[path.extname(abs).slice(1).toLowerCase()] || 'application/octet-stream';
+  const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+  if (range) {
+    const start = range[1] ? Number(range[1]) : 0;
+    const end = range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
+    res.writeHead(206, { 'content-type': type, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${st.size}`, 'accept-ranges': 'bytes' });
+    createReadStream(abs, { start, end }).pipe(res);
+  } else {
+    res.writeHead(200, { 'content-type': type, 'content-length': st.size, 'accept-ranges': 'bytes' });
+    createReadStream(abs).pipe(res);
+  }
 }
 async function fsList({ path: p = '.' }) {
   const abs = resolvePath(p);
@@ -162,6 +190,9 @@ http
       res.end(JSON.stringify(obj));
     };
     if (TOKEN && req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, { error: 'unauthorized' });
+    if (req.url.startsWith('/fs/raw')) {
+      return fsRaw(req, res).catch((e) => send(e?.code === 'ENOENT' ? 404 : 500, { error: e?.message ?? String(e) }));
+    }
     const handler = routes[req.url];
     if (!handler) return send(404, { error: 'not found' });
     let raw = '';
