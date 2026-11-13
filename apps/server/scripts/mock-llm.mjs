@@ -62,4 +62,4 @@ http
     chunk(res, { ...base, choices: [], usage });
     res.end('data: [DONE]\n\n');
   })
-  .listen(PORT, '127.0.0.1', () => console.log(`[mock-llm] http://127.0.0.1:${PORT}/v1`));
+  .listen(PORT, process.env.HOST || '127.0.0.1', () => console.log(`[mock-llm] http://${process.env.HOST || '127.0.0.1'}:${PORT}/v1`));

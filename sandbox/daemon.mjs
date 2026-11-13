@@ -2,6 +2,7 @@
 // 只依赖 Node 内置模块；浏览器功能需要 playwright（容器镜像里已安装）。
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -46,12 +47,20 @@ async function getPage() {
     const { chromium } = await import('playwright').catch(() => {
       throw new Error('执行环境中没有安装 playwright，无法使用浏览器（请使用 docker 执行环境，或在本机 npm i -g playwright && npx playwright install chromium）');
     });
+    // 容器重建后主机名变了，旧容器留下的 Singleton 锁会让 Chromium 拒绝启动：先清掉
+    const profile = path.join(ROOT, '.browser-profile');
+    await Promise.all(['SingletonLock', 'SingletonSocket', 'SingletonCookie'].map((f) => rm(path.join(profile, f), { force: true })));
     // HEADED=1 时浏览器显示在虚拟屏幕上，用户可以通过远程画面看到并接管
     const headed = process.env.HEADED === '1' && !!process.env.DISPLAY;
-    ctx = await chromium.launchPersistentContext(path.join(ROOT, '.browser-profile'), {
+    ctx = await chromium.launchPersistentContext(profile, {
       headless: !headed,
       viewport: headed ? null : { width: 1280, height: 860 },
-      args: headed ? ['--start-maximized', '--window-position=0,0', '--window-size=1280,860', '--no-first-run', '--no-default-browser-check'] : [],
+      args: [
+        '--hide-crash-restore-bubble',
+        '--no-first-run',
+        '--no-default-browser-check',
+        ...(headed ? ['--start-maximized', '--window-position=0,0', '--window-size=1280,860'] : []),
+      ],
       locale: 'zh-CN',
     });
     ctx.on('close', () => { ctx = null; page = null; });
@@ -118,7 +127,18 @@ async function browser(body) {
       const dir = path.join(ROOT, 'screenshots');
       await mkdir(dir, { recursive: true });
       const file = path.join(dir, `shot-${Date.now()}.png`);
-      const buf = await p.screenshot({ path: file, fullPage: !!body.fullPage });
+      // 有画面模式下，浏览器刚启动时窗口可能还没显示，截图会失败：稍等重试
+      let buf;
+      for (let i = 0; ; i++) {
+        try {
+          await p.bringToFront().catch(() => {});
+          buf = await p.screenshot({ path: file, fullPage: !!body.fullPage, timeout: 15_000 });
+          break;
+        } catch (e) {
+          if (i >= 3) throw e;
+          await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+        }
+      }
       return { path: file, url: p.url(), base64: buf.toString('base64') };
     }
     default:

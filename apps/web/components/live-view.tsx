@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { api, API_URL, getToken } from '@/lib/api';
+import { api, wsBase } from '@/lib/api';
 import { MonitorIcon, XIcon } from './icons';
 
 type Status = 'connecting' | 'connected' | 'disconnected' | 'error';
@@ -27,8 +27,7 @@ export function LiveView({ onClose, control, onControlChange, banner }: {
         const info = await api<{ wsPath: string; password: string }>('/api/sandbox/vnc');
         const { default: RFB } = await import('@novnc/novnc');
         if (cancelled || !screen.current) return;
-        const token = getToken();
-        const url = API_URL.replace(/^http/, 'ws') + info.wsPath + (token ? `?token=${encodeURIComponent(token)}` : '');
+        const url = wsBase() + info.wsPath;
         const rfb = new RFB(screen.current, url, { credentials: { password: info.password }, shared: true });
         rfb.scaleViewport = true;
         rfb.background = 'transparent';

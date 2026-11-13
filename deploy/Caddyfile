@@ -1,0 +1,21 @@
+# Caddy 会自动为 {$DOMAIN} 申请并续期 HTTPS 证书（Let's Encrypt）
+{$DOMAIN} {
+	# API（含 SSE 和远程画面 WebSocket）：不压缩，保证实时推送
+	handle /api/* {
+		reverse_proxy api:4000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy web:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

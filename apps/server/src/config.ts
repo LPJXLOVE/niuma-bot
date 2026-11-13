@@ -25,6 +25,14 @@ export const config = {
   notifyWebhookUrl: process.env.NOTIFY_WEBHOOK_URL || '',
   /** 通知里的链接前缀 */
   webUrl: process.env.WEB_URL || env('WEB_ORIGIN', 'http://localhost:3000'),
+  /** Cookie 只走 HTTPS；生产环境（Caddy 后面）设为 1 */
+  cookieSecure: process.env.COOKIE_SECURE === '1',
+  /** 云电脑容器加入的 Docker 网络（Worker 自己也在容器里运行时设置，例如 openbot_default） */
+  sandboxNetwork: process.env.SANDBOX_NETWORK || '',
+  /** 云电脑容器名前缀（同一台机器跑多套 OpenBot 时区分） */
+  sandboxPrefix: process.env.SANDBOX_PREFIX || 'openbot-sandbox',
+  /** 启动时执行数据库迁移（生产环境） */
+  runMigrations: process.env.RUN_MIGRATIONS === '1',
   /** 审批卡片超时时间 */
   approvalTimeoutMs: 30 * 60 * 1000,
 };

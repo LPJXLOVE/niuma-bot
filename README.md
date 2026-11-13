@@ -35,7 +35,11 @@ Next.js（apps/web）──REST + SSE──▶ Fastify API（apps/server/src/api
                                 └─ 云电脑：Docker 容器内的 sandbox daemon（sandbox/daemon.mjs）
 ```
 
-## 快速开始
+## 部署到服务器
+
+一条命令拉起整套服务（含自动 HTTPS、登录、云电脑）：见 **[deploy/README.md](deploy/README.md)**。
+
+## 快速开始（本机开发）
 
 依赖：Node.js ≥ 22、Docker。
 
@@ -48,7 +52,7 @@ npm run sandbox:build           # 构建云电脑镜像（约 1GB，首次需要
 npm run dev                     # 同时启动 API(4000)、Worker、Web(3000)
 ```
 
-打开 http://localhost:3000：
+打开 http://localhost:3000，第一次会让你创建管理员账号，然后：
 
 1. **模型** → 添加 → 点预设（如 DeepSeek）→ 填 API Key → 保存 → 测试连接
 2. **Bots** → 从模板创建 → 选择服务商和模型
@@ -96,15 +100,17 @@ sandbox/                    云电脑镜像（Dockerfile + daemon）
 
 ## 安全说明
 
-- 设置 `ADMIN_TOKEN` 后所有 API 都需要 `Authorization: Bearer <token>`（前端在 localStorage 的 `openbot_token` 中读取）。
-- API 默认只监听 127.0.0.1；对外提供服务请放在带 HTTPS 的反向代理后面，并设置 `ADMIN_TOKEN`。
+- 网页使用账号密码登录（首次访问创建管理员，之后可在「账号」里添加成员）；会话为 httpOnly Cookie，登录有失败次数限制。
+- `ADMIN_TOKEN`（可选）供脚本调用 API：`Authorization: Bearer <token>`。
+- API 默认只监听 127.0.0.1；对外提供服务请用 `deploy/` 里的配置（Caddy 自动 HTTPS）。
 - 云电脑容器以非 root 用户运行，限制 2 CPU / 2GB 内存 / 512 进程，端口只绑定到 127.0.0.1，并用随机 token 鉴权。
 - MCP 的 stdio 服务运行在 worker 所在机器上，不在容器里，只配置你信任的命令。
 
 ## 路线图（与 Grok Bot 的差距）
 
 - [x] 通知与收件箱、实时画面与接管、多媒体、长对话压缩、审批不占运行名额
-- [ ] 多用户与登录、HTTPS 部署（目前是单租户，所有 Bot 共享一个 `default` 云电脑）
+- [x] 登录、HTTPS 一键部署
+- [ ] 多团队隔离（目前所有账号共享同一个团队和一个 `default` 云电脑）
 - [ ] Telegram / Slack / 邮件触发
 - [ ] Bot 群聊与同步协作（目前委派是异步的）
 - [ ] 录屏教学生成技能、远程桌面接管（处理登录和验证码）

@@ -1,0 +1,61 @@
+import { createHash, randomBytes, scrypt as _scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { and, eq, gt } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
+
+const scrypt = promisify(_scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+
+export const SESSION_COOKIE = 'ob_session';
+export const SESSION_DAYS = 30;
+
+export async function hashPassword(pw: string): Promise<string> {
+  const salt = randomBytes(16);
+  const key = await scrypt(pw, salt, 64);
+  return `scrypt$${salt.toString('base64')}$${key.toString('base64')}`;
+}
+
+export async function verifyPassword(pw: string, stored: string): Promise<boolean> {
+  const [algo, salt, key] = stored.split('$');
+  if (algo !== 'scrypt' || !salt || !key) return false;
+  const expected = Buffer.from(key, 'base64');
+  const got = await scrypt(pw, Buffer.from(salt, 'base64'), expected.length);
+  return timingSafeEqual(expected, got);
+}
+
+const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+
+export async function createSession(userId: string): Promise<string> {
+  const token = randomBytes(32).toString('base64url');
+  await db.insert(schema.sessions).values({ id: hashToken(token), userId, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) });
+  return token;
+}
+
+export async function userFromSession(token: string | undefined) {
+  if (!token) return null;
+  const [row] = await db
+    .select({ id: schema.users.id, email: schema.users.email, role: schema.users.role })
+    .from(schema.sessions)
+    .innerJoin(schema.users, eq(schema.users.id, schema.sessions.userId))
+    .where(and(eq(schema.sessions.id, hashToken(token)), gt(schema.sessions.expiresAt, new Date())));
+  return row ?? null;
+}
+
+export const deleteSession = (token: string) => db.delete(schema.sessions).where(eq(schema.sessions.id, hashToken(token)));
+
+/** 从 Cookie 头里取会话 token（WebSocket 升级请求没有经过 cookie 插件） */
+export function tokenFromCookieHeader(header: string | undefined): string | undefined {
+  return header?.split(/;\s*/).find((c) => c.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
+}
+
+/** 简单的登录限速：同一 IP 15 分钟内最多 10 次失败 */
+const failures = new Map<string, { n: number; until: number }>();
+export function loginBlocked(ip: string) {
+  const f = failures.get(ip);
+  return !!f && f.n >= 10 && f.until > Date.now();
+}
+export function recordLoginFailure(ip: string) {
+  const f = failures.get(ip);
+  const fresh = !f || f.until < Date.now();
+  failures.set(ip, { n: fresh ? 1 : f!.n + 1, until: Date.now() + 15 * 60_000 });
+}
+export const clearLoginFailures = (ip: string) => failures.delete(ip);

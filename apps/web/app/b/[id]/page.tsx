@@ -8,7 +8,7 @@ import { LiveView } from '@/components/live-view';
 import { BotContext, FileChip } from '@/components/media';
 import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble } from '@/components/messages';
 import { ToolCard } from '@/components/tool-card';
-import { api, botReady, ENGINE_LABEL, eventsUrl, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
+import { api, botReady, ENGINE_LABEL, eventsUrl, openEvents, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
 
 type LiveSeg =
   | { kind: 'text'; text: string }
@@ -93,7 +93,7 @@ function BotChatPage() {
     if (!convId) return;
     setLive([]);
     loadDetail(convId);
-    const es = new EventSource(eventsUrl(convId));
+    const es = openEvents(eventsUrl(convId));
     es.onmessage = (msg) => {
       const e = JSON.parse(msg.data);
       switch (e.type) {

@@ -159,3 +159,20 @@ export const notifications = pgTable(
   },
   (t) => [index('notif_read_idx').on(t.read, t.createdAt)],
 );
+
+/** 登录账号（目前所有账号共享同一个团队） */
+export const users = pgTable('users', {
+  id: id(),
+  email: text('email').notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+  role: text('role', { enum: ['owner', 'member'] }).notNull().default('member'),
+  createdAt: createdAt(),
+});
+
+/** 登录会话：只存 token 的哈希 */
+export const sessions = pgTable('sessions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});

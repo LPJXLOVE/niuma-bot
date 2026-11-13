@@ -2,12 +2,36 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { api, botReady, globalEventsUrl, relTime, type AppNotification, type BotOverview } from '@/lib/api';
+import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type BotOverview, type SessionUser } from '@/lib/api';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
 import { ChipIcon, FolderIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
 export function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  // 登录页不显示侧栏
+  if (path.startsWith('/login')) return <>{children}</>;
+  return <AppShell>{children}</AppShell>;
+}
+
+/** 先确认登录，再渲染应用（避免未登录时发出一堆请求、页面闪一下） */
+function AppShell({ children }: { children: React.ReactNode }) {
+  const [me, setMe] = useState<SessionUser | null>(null);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    api<{ user: SessionUser | null; needsSetup: boolean }>('/api/auth/state')
+      .then((s) => {
+        if (!s.user) window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+        else setMe(s.user);
+      })
+      .catch(() => setOffline(true));
+  }, []);
+  if (offline) return <div className="flex h-dvh items-center justify-center p-6 text-center text-muted">无法连接 OpenBot 服务，请确认后端已启动后刷新页面。</div>;
+  if (!me) return <div className="flex h-dvh items-center justify-center"><span className="size-6 animate-spin rounded-full border-2 border-line border-t-accent" /></div>;
+  return <SignedInShell me={me}>{children}</SignedInShell>;
+}
+
+function SignedInShell({ children, me }: { children: React.ReactNode; me: SessionUser }) {
   const path = usePathname();
   const [bots, setBots] = useState<BotOverview[] | null>(null);
   const [query, setQuery] = useState<string | null>(null);
@@ -23,7 +47,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     load();
     // 实时：通知和 Bot 状态变化；轮询只作为兜底
-    const es = new EventSource(globalEventsUrl());
+    const es = openEvents(globalEventsUrl());
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       if (e.type === 'notification') setIncoming(e.notification);
@@ -96,10 +120,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="flex items-center gap-1 border-t border-line px-3 py-2.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
-            <div className="flex size-7 items-center justify-center rounded-full bg-active text-xs">我</div>
-            <span className="truncate text-sm">我的团队</span>
-          </div>
+          <Link href="/account" className={`flex min-w-0 flex-1 items-center gap-2 rounded-full px-1 py-0.5 transition hover:bg-hover ${path.startsWith('/account') ? 'bg-active' : ''}`} title="账号">
+            <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-active text-xs uppercase">{me?.email[0] ?? '我'}</div>
+            <span className="truncate text-sm">{me?.email ?? '我的团队'}</span>
+          </Link>
           <Link href="/models" className={`icon-btn ${path.startsWith('/models') ? 'bg-active' : ''}`} title="模型服务商"><ChipIcon /></Link>
           <Link href="/files" className={`icon-btn ${path.startsWith('/files') ? 'bg-active' : ''}`} title="云电脑文件"><FolderIcon /></Link>
         </div>

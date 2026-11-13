@@ -1,0 +1,9 @@
+**/node_modules
+**/.next
+**/dist
+data
+.env
+.git
+apps/web/public/gen
+**/*.log
+**/tsconfig.tsbuildinfo

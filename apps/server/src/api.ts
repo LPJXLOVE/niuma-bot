@@ -1,7 +1,11 @@
+import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { ZodError } from 'zod';
 import { config } from './config.js';
+import { runMigrations } from './db/migrate.js';
+import { SESSION_COOKIE, userFromSession } from './lib/auth.js';
+import { authRoutes } from './routes/auth.js';
 import { botRoutes } from './routes/bots.js';
 import { chatRoutes } from './routes/chat.js';
 import { internalRoutes } from './routes/internal.js';
@@ -10,17 +14,30 @@ import { notificationRoutes } from './routes/notifications.js';
 import { sandboxRoutes } from './routes/sandbox.js';
 import { providerRoutes } from './routes/providers.js';
 
-const app = Fastify({ logger: { level: 'info', transport: undefined } });
+if (config.runMigrations) await runMigrations();
 
-await app.register(cors, { origin: [config.webOrigin], methods: ['GET', 'POST', 'PATCH', 'DELETE'] });
+// trustProxy：在 Caddy 后面时拿到真实 IP 和协议
+const app = Fastify({ logger: { level: 'info' }, trustProxy: true, bodyLimit: 10 * 1024 * 1024 });
 
+await app.register(cookie);
+await app.register(cors, { origin: [config.webOrigin], methods: ['GET', 'POST', 'PATCH', 'DELETE'], credentials: true });
+
+const PUBLIC = ['/api/health', '/api/auth/state', '/api/auth/setup', '/api/auth/login', '/api/auth/logout'];
+
+/** 鉴权：登录会话（Cookie）或 ADMIN_TOKEN（给脚本 / 自动化用） */
 app.addHook('onRequest', async (req, reply) => {
-  if (!config.adminToken || req.url === '/api/health' || req.url.startsWith('/api/internal/')) return;
-  const header = req.headers.authorization;
-  const query = (req.query as Record<string, string> | undefined)?.token;
-  if (header !== `Bearer ${config.adminToken}` && query !== config.adminToken) {
-    return reply.code(401).send({ error: 'unauthorized' });
+  const path = req.url.split('?')[0];
+  if (PUBLIC.includes(path) || path.startsWith('/api/internal/')) return;
+  const user = await userFromSession(req.cookies[SESSION_COOKIE]);
+  if (user) {
+    (req as any).user = user;
+    return;
   }
+  if (config.adminToken) {
+    const query = (req.query as Record<string, string> | undefined)?.token;
+    if (req.headers.authorization === `Bearer ${config.adminToken}` || query === config.adminToken) return;
+  }
+  return reply.code(401).send({ error: '请先登录' });
 });
 
 app.setErrorHandler((err: any, _req, reply) => {
@@ -31,6 +48,7 @@ app.setErrorHandler((err: any, _req, reply) => {
 });
 
 app.get('/api/health', async () => ({ ok: true }));
+await app.register(authRoutes);
 await app.register(providerRoutes);
 await app.register(botRoutes);
 await app.register(chatRoutes);

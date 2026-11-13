@@ -2,6 +2,7 @@ import net from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { getVncTarget } from '../sandbox/index.js';
+import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 
 const WS_PATH = '/api/sandbox/vnc/ws';
 
@@ -21,9 +22,17 @@ export async function sandboxRoutes(app: FastifyInstance) {
       socket.write(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\n\r\n`);
       socket.destroy();
     };
-    if (config.adminToken && url.searchParams.get('token') !== config.adminToken) return fail(401, 'Unauthorized');
+    const user = await userFromSession(tokenFromCookieHeader(req.headers.cookie)).catch(() => null);
+    const tokenOk = !!config.adminToken && url.searchParams.get('token') === config.adminToken;
+    if (!user && !tokenOk) return fail(401, 'Unauthorized');
+    // 防跨站：来源必须是配置的网页地址，或与请求同源（经过反向代理时）
     const origin = req.headers.origin;
-    if (origin && origin !== config.webOrigin) return fail(403, 'Forbidden');
+    const fwdHost = (req.headers['x-forwarded-host'] as string | undefined) ?? req.headers.host;
+    let sameHost = false;
+    try {
+      sameHost = !!origin && new URL(origin).host === fwdHost;
+    } catch {}
+    if (origin && origin !== config.webOrigin && !sameHost) return fail(403, 'Forbidden');
     const t = await getVncTarget('default').catch(() => null);
     if (!t) return fail(503, 'Sandbox Unavailable');
 

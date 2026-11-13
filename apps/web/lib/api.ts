@@ -1,32 +1,37 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+/** API 地址：生产环境和网页同域（Caddy 转发 /api），开发环境是 http://localhost:4000 */
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '';
 
-export function getToken(): string {
-  try {
-    return localStorage.getItem('openbot_token') ?? '';
-  } catch {
-    return '';
+/** WebSocket 地址前缀 */
+export const wsBase = () => (API_URL || window.location.origin).replace(/^http/, 'ws');
+
+/** 未登录时跳到登录页 */
+function toLogin() {
+  if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
   }
 }
 
 export async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const token = getToken();
   const res = await fetch(API_URL + path, {
     method: init.method ?? 'GET',
-    headers: {
-      ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
+    credentials: 'include',
+    headers: init.body !== undefined ? { 'content-type': 'application/json' } : {},
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   const json = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith('/api/auth/')) toLogin();
   if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
   return json as T;
 }
 
+/** 实时事件（Cookie 鉴权） */
+export const openEvents = (url: string) => new EventSource(url, { withCredentials: true });
+
 export function eventsUrl(conversationId: string) {
-  const token = getToken();
-  return `${API_URL}/api/conversations/${conversationId}/events${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  return `${API_URL}/api/conversations/${conversationId}/events`;
 }
+
+export interface SessionUser { id: string; email: string; role: 'owner' | 'member' }
 
 // ---------- 类型 ----------
 export type ProviderKind = 'openai-compatible' | 'anthropic' | 'openai';
@@ -91,10 +96,7 @@ export const botSubtitle = (b: { engine: Engine; modelId: string | null }) => (b
 // ---------- 多媒体 ----------
 export interface Attachment { id: string; name: string; mediaType: string; size: number }
 
-const withToken = (url: string) => {
-  const t = getToken();
-  return t ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(t)}` : url;
-};
+const withToken = (url: string) => url;
 /** Bot 产出的文件（云电脑 / 本机 Agent 工作目录） */
 export const mediaUrl = (botId: string, path: string, download = false) =>
   withToken(`${API_URL}/api/bots/${botId}/media?path=${encodeURIComponent(path)}${download ? '&download=1' : ''}`);
@@ -103,8 +105,7 @@ export const uploadUrl = (id: string, name: string) => withToken(`${API_URL}/api
 export async function uploadFiles(files: File[]): Promise<Attachment[]> {
   const fd = new FormData();
   for (const f of files) fd.append('file', f, f.name);
-  const token = getToken();
-  const res = await fetch(`${API_URL}/api/uploads`, { method: 'POST', body: fd, headers: token ? { authorization: `Bearer ${token}` } : {} });
+  const res = await fetch(`${API_URL}/api/uploads`, { method: 'POST', body: fd, credentials: 'include' });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json?.error ?? `上传失败 HTTP ${res.status}`);
   return json;
