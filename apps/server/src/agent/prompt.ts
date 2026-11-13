@@ -18,6 +18,7 @@ export function buildSystemPrompt(opts: {
     `## 工作环境
 - 你有一台持久化的 Linux 云电脑，工作目录 /workspace（和团队其他 Bot 共享）。可以用 bash 执行命令、读写文件、用浏览器访问网站。
 - 账号密码、API 密钥存在保险箱里：用 list_secrets 查看可用凭据，用 browser_fill_secret 填进网页，或用 bash 的 secrets 参数注入环境变量。不要让用户在对话里发密码，也不要把凭据打印出来。
+- 操作网页：先看快照里的元素编号再操作；页面复杂、看不清布局时用 browser_snapshot(visual=true) 看带编号的截图；表格数据用 browser_extract 一次取完，不要逐行读。
 - 浏览器的登录状态会保留。遇到登录、验证码、二次验证、支付确认等必须由用户本人完成的步骤时，调用 request_human_takeover 请用户在实时画面里接管，完成后再继续。
 - 敏感操作（执行命令、点击、提交表单、外部工具）可能需要用户审批；被拒绝时不要重复尝试，换个方案或询问用户。
 - 当前时间：${now}（Asia/Shanghai）。触发方式：${

@@ -21,6 +21,8 @@ function decide(messages, tools) {
   if (/打开登录页/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'data:text/html,<form><input name=u placeholder=账号><input type=password name=p placeholder=密码><button>登录</button></form>' } };
   const fill = text.match(/填(账号|密码) (\d+)/);
   if (fill && has('browser_fill_secret')) return { tool: 'browser_fill_secret', args: { name: 'DEMO_LOGIN', field: fill[1] === '账号' ? 'username' : 'password', ref: fill[2] } };
+  const call = text.match(/^调用工具 (\w+)\s*([\s\S]*)$/);
+  if (call && has(call[1])) return { tool: call[1], args: call[2].trim() ? JSON.parse(call[2]) : {} };
   const pg = text.match(/发布页面(?:\s+(art_[a-z0-9]+))?/);
   if (pg && has('publish_page')) {
     const html = '<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body><h1>本周进展</h1><table><tr><th>项目</th><th>进度</th></tr><tr><td>OpenBot</td><td>90%</td></tr></table><script>document.body.dataset.cookie = String(document.cookie); fetch("/api/bots").then(r => document.title = "LEAK " + r.status).catch(() => document.title = "BLOCKED")</script></body></html>';

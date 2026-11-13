@@ -8,6 +8,19 @@ import { getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
 import type { RunContext } from '../approval.js';
 
+/** 视觉快照：把带编号的截图作为图片交给模型（支持多模态的模型才能看到） */
+const visualOutput = ({ output }: { output: any }) => {
+  if (!output?.base64) return { type: 'json', value: output };
+  const { base64, ...rest } = output;
+  return {
+    type: 'content',
+    value: [
+      { type: 'text', text: JSON.stringify({ ...rest, note: '截图上的黄色编号对应 interactiveElements 里的元素' }) },
+      { type: 'file', mediaType: 'image/png', data: { type: 'data', data: base64 } },
+    ],
+  };
+};
+
 export function sandboxTools(ctx: RunContext): ToolSet {
   const call = (route: Parameters<typeof sandboxCall>[1], body: unknown, timeoutMs?: number) => sandboxCall(ctx.userId, route, body, timeoutMs);
   const browser = (body: Record<string, unknown>) => call('/browser', body, 90_000);
@@ -53,27 +66,75 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     }),
     browser_navigate: tool({
       description:
-        '用云电脑上的浏览器打开网址。返回页面标题、正文文本和可交互元素列表，每个元素前的 [数字] 是 ref，可用于 browser_click / browser_type。浏览器的登录状态会持久保存。',
-      inputSchema: z.object({ url: z.string() }),
-      execute: ({ url }) => browser({ action: 'navigate', url }),
-    }),
+        '用云电脑上的浏览器打开网址。返回页面标题、正文文本和可交互元素列表，每个元素前的 [编号] 用于点击、输入等操作（iframe 里的元素编号形如 2.5）。浏览器的登录状态会保留。',
+      inputSchema: z.object({ url: z.string(), visual: z.boolean().optional().describe('同时返回带编号标注的截图') }),
+      execute: ({ url, visual }: { url: string; visual?: boolean }) => browser({ action: 'navigate', url, visual }),
+      toModelOutput: visualOutput,
+    } as any),
     browser_snapshot: tool({
-      description: '重新获取当前页面的文本和可交互元素列表',
-      inputSchema: z.object({}),
-      execute: () => browser({ action: 'snapshot' }),
-    }),
+      description:
+        '重新获取当前页面的文字和可交互元素列表。visual=true 时还会返回一张截图，图上每个可交互元素都标了编号（黄色标签）：页面布局复杂、文字难以判断位置、或者是画布/图表类页面时使用。',
+      inputSchema: z.object({ visual: z.boolean().optional() }),
+      execute: ({ visual }: { visual?: boolean }) => browser({ action: 'snapshot', visual }),
+      toModelOutput: visualOutput,
+    } as any),
     browser_click: tool({
-      description: '点击页面上的元素（ref 来自最近一次快照）',
+      description: '点击页面元素（编号来自最近一次快照）。如果点击打开了新标签页，会自动切换过去。double=true 双击，button=right 右键。',
+      inputSchema: z.object({ ref: z.string(), double: z.boolean().optional(), button: z.enum(['left', 'right', 'middle']).optional() }),
+      execute: (input) => browser({ action: 'click', ...input }),
+    }),
+    browser_click_xy: tool({
+      description: '按坐标点击（单位是视觉快照截图里的像素）。只在元素没有编号时使用，比如画布、地图、图表。',
+      inputSchema: z.object({ x: z.number(), y: z.number(), double: z.boolean().optional(), button: z.enum(['left', 'right', 'middle']).optional() }),
+      execute: (input) => browser({ action: 'click_xy', ...input }),
+    }),
+    browser_hover: tool({
+      description: '把鼠标移到元素上（展开悬停菜单、显示提示）',
       inputSchema: z.object({ ref: z.string() }),
-      execute: ({ ref }) => browser({ action: 'click', ref }),
+      execute: ({ ref }) => browser({ action: 'hover', ref }),
     }),
     browser_type: tool({
-      description: '在输入框中填入文字，submit=true 时随后按回车',
+      description: '在输入框中填入文字（会覆盖原内容），submit=true 时随后按回车',
       inputSchema: z.object({ ref: z.string(), text: z.string(), submit: z.boolean().optional() }),
       execute: (input) => browser({ action: 'type', ...input }),
     }),
+    browser_select: tool({
+      description: '在下拉框（select）里选择选项，传选项的显示文字；多选框传多个',
+      inputSchema: z.object({ ref: z.string(), values: z.array(z.string()).min(1) }),
+      execute: (input) => browser({ action: 'select', ...input }),
+    }),
+    browser_drag: tool({
+      description: '把一个元素拖到另一个元素上（排序、看板、拖拽上传区）',
+      inputSchema: z.object({ from: z.string(), to: z.string() }),
+      execute: (input) => browser({ action: 'drag', ...input }),
+    }),
+    browser_upload: tool({
+      description: '给文件上传框（快照里标着 [文件上传]）选择云电脑上的文件',
+      inputSchema: z.object({ ref: z.string(), paths: z.array(z.string()).min(1).describe('云电脑里的文件路径，例如 /workspace/report.pdf') }),
+      execute: (input) => browser({ action: 'upload', ...input }),
+    }),
+    browser_download: tool({
+      description: '下载文件到云电脑的 /workspace/downloads：传要点击的下载按钮/链接编号，或直接传下载地址',
+      inputSchema: z.object({ ref: z.string().optional(), url: z.string().optional() }),
+      execute: (input) => (input.ref || input.url ? browser({ action: 'download', ...input }) : Promise.resolve({ error: '请提供 ref 或 url' })),
+    }),
+    browser_wait: tool({
+      description: '等待页面上出现某段文字（最多 60 秒），或者单纯等几秒（ms）。用于等待加载、等待异步结果。',
+      inputSchema: z.object({ text: z.string().optional(), ms: z.number().int().optional() }),
+      execute: (input) => browser({ action: 'wait', ...input }),
+    }),
+    browser_tabs: tool({
+      description: '管理标签页：op=list 查看（快照里也会列出），switch 切换到第 index 个，new 新开（可带 url），close 关闭第 index 个',
+      inputSchema: z.object({ op: z.enum(['list', 'switch', 'new', 'close']), index: z.number().int().optional(), url: z.string().optional() }),
+      execute: (input) => browser({ action: 'tabs', ...input }),
+    }),
+    browser_extract: tool({
+      description: '提取数据：不传 ref 时把页面里所有表格转成 Markdown；传 ref 时返回该元素的完整文字（以及其中的表格）。适合抓取列表、价格表、报表。',
+      inputSchema: z.object({ ref: z.string().optional() }),
+      execute: (input) => browser({ action: 'extract', ...input }),
+    }),
     browser_press: tool({
-      description: '按下键盘按键，例如 Enter、Escape、ArrowDown',
+      description: '按下键盘按键，例如 Enter、Escape、ArrowDown、Control+A',
       inputSchema: z.object({ key: z.string() }),
       execute: ({ key }) => browser({ action: 'press', key }),
     }),

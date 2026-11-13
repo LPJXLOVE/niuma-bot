@@ -76,8 +76,10 @@ async function openPage() {
         ...(headed ? ['--start-maximized', '--window-position=0,0', '--window-size=1280,860'] : []),
       ],
       locale: 'zh-CN',
+      acceptDownloads: true,
     });
     ctx.on('close', () => { ctx = null; page = null; });
+    ctx.on('page', (pg) => wirePage(pg));
   }
   // 用户在接管时关掉了最后一个标签页：换一个还开着的，或者新开
   page = ctx.pages().find((p) => !p.isClosed()) ?? (await ctx.newPage());
@@ -95,61 +97,264 @@ if (HEADED) {
   setInterval(() => getPage().catch(() => {}), 10_000);
 }
 
-async function snapshot(p) {
-  const data = await p.evaluate(() => {
-    const sel = 'a,button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true]';
-    const out = [];
-    let n = 0;
-    document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
-    for (const el of document.querySelectorAll(sel)) {
-      const r = el.getBoundingClientRect();
-      const style = getComputedStyle(el);
-      if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.display === 'none') continue;
-      const ref = String(++n);
-      el.setAttribute('data-ob-ref', ref);
-      // 密码框永远不读取内容
-      const value = el.type === 'password' ? (el.value ? '••••••' : '') : el.value;
-      const label = (el.getAttribute('aria-label') || el.innerText || value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-      const tag = el.tagName.toLowerCase();
-      const type = el.getAttribute('type');
-      out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${tag === 'a' && el.href ? ` -> ${el.href.slice(0, 120)}` : ''}`);
-      if (n >= 300) break;
-    }
-    return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '' };
+// ---------------- 页面快照 ----------------
+let lastDialog = null;
+/** 每个标签页：自动接受 alert / confirm，记录内容告诉模型 */
+function wirePage(pg) {
+  if (pg.__obWired) return;
+  pg.__obWired = true;
+  pg.on('dialog', async (d) => {
+    lastDialog = `${d.type()}：${d.message()}`.slice(0, 300);
+    await d.accept().catch(() => {});
   });
-  return { url: p.url(), title: await p.title(), interactiveElements: data.elements.join('\n'), text: data.text };
+}
+
+/** 在一个 frame 里给可交互元素编号，收集文字（在页面里执行） */
+function collect({ prefix, max }) {
+  const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable=true],[onclick]';
+  const out = [];
+  let n = 0;
+  document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
+  for (const el of document.querySelectorAll(sel)) {
+    const r = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.display === 'none') continue;
+    const ref = prefix + String(++n);
+    el.setAttribute('data-ob-ref', ref);
+    // 密码框永远不读取内容
+    const value = el.type === 'password' ? (el.value ? '••••••' : '') : el.value;
+    const label = (el.getAttribute('aria-label') || el.innerText || value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .slice(0, 80);
+    const tag = el.tagName.toLowerCase();
+    const type = el.getAttribute('type');
+    let extra = '';
+    if (tag === 'a' && el.href) extra = ` -> ${el.href.slice(0, 120)}`;
+    if (tag === 'select') extra = ` 选项: ${[...el.options].slice(0, 15).map((o) => (o.selected ? `*${o.label}` : o.label)).join(' | ')}`;
+    if (type === 'checkbox' || type === 'radio') extra = el.checked ? ' [已选中]' : ' [未选中]';
+    if (type === 'file') extra = ' [文件上传]';
+    if (el.disabled) extra += ' [不可用]';
+    out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${extra}`);
+    if (n >= max) break;
+  }
+  return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '' };
+}
+
+/** 把编号画到页面上（视觉快照用），只画在当前可见区域 */
+function drawLabels() {
+  const box = document.createElement('div');
+  box.id = '__ob_overlay';
+  box.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+  for (const el of document.querySelectorAll('[data-ob-ref]')) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
+    const outline = document.createElement('div');
+    outline.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;outline:2px solid rgba(255,190,0,.9);border-radius:3px`;
+    const tag = document.createElement('div');
+    tag.textContent = el.getAttribute('data-ob-ref');
+    tag.style.cssText = `position:fixed;left:${Math.max(0, r.left - 2)}px;top:${Math.max(0, r.top - 14)}px;background:#ffbe00;color:#000;font:bold 11px/14px sans-serif;padding:0 3px;border-radius:3px`;
+    box.append(outline, tag);
+  }
+  document.documentElement.appendChild(box);
+}
+
+async function shoot(p, file, fullPage = false) {
+  // 有画面模式下，浏览器刚启动时窗口可能还没显示，截图会失败：稍等重试
+  for (let i = 0; ; i++) {
+    try {
+      await p.bringToFront().catch(() => {});
+      return await p.screenshot({ path: file, fullPage, timeout: 15_000 });
+    } catch (e) {
+      if (i >= 3) throw e;
+      await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+    }
+  }
+}
+
+async function snapshot(p, opts = {}) {
+  const frames = p.frames();
+  const lists = [];
+  let text = '';
+  for (let i = 0; i < frames.length; i++) {
+    try {
+      const d = await frames[i].evaluate(collect, { prefix: i === 0 ? '' : `${i}.`, max: i === 0 ? 300 : 80 });
+      if (d.elements.length) lists.push(i === 0 ? d.elements.join('\n') : `—— iframe ${i}（${frames[i].url().slice(0, 80)}）——\n${d.elements.join('\n')}`);
+      if (i === 0) text = d.text;
+      else if (d.text.trim()) text += `\n\n[iframe ${i}]\n${d.text.slice(0, 3000)}`;
+    } catch {
+      /* 跨域或已销毁的 frame 跳过 */
+    }
+  }
+  const pages = ctx?.pages() ?? [p];
+  const out = {
+    url: p.url(),
+    title: await p.title(),
+    ...(pages.length > 1 ? { tabs: await Promise.all(pages.map(async (pg, i) => `${pg === p ? '▶' : ' '} [${i}] ${(await pg.title().catch(() => '')).slice(0, 40)} ${pg.url().slice(0, 80)}`)) } : {}),
+    ...(lastDialog ? { dialog: `页面弹窗已自动确认 —— ${lastDialog}` } : {}),
+    interactiveElements: lists.join('\n'),
+    text: text.slice(0, 15000),
+  };
+  lastDialog = null;
+  if (opts.visual) {
+    await p.evaluate(drawLabels).catch(() => {});
+    const dir = path.join(ROOT, 'screenshots');
+    await mkdir(dir, { recursive: true });
+    const file = path.join(dir, `snap-${Date.now()}.png`);
+    try {
+      out.base64 = (await shoot(p, file)).toString('base64');
+      out.path = file;
+    } finally {
+      await p.evaluate(() => document.getElementById('__ob_overlay')?.remove()).catch(() => {});
+    }
+  }
+  return out;
+}
+
+/** ref → 元素（支持 iframe 里的 “2.5” 形式） */
+function locate(p, ref) {
+  const m = String(ref ?? '').match(/^(?:(\d+)\.)?(\d+)$/);
+  if (!m) throw new Error(`元素编号格式不对：${ref}`);
+  const frame = m[1] ? p.frames()[Number(m[1])] : p.mainFrame();
+  if (!frame) throw new Error('页面结构已经变化，请重新获取快照');
+  return frame.locator(`[data-ob-ref="${ref}"]`).first();
+}
+
+/** 点击等操作后：如果打开了新标签页，切过去 */
+async function settle(p, before) {
+  await p.waitForLoadState('domcontentloaded').catch(() => {});
+  await p.waitForTimeout(700);
+  const pages = ctx?.pages() ?? [];
+  if (pages.length > before) {
+    page = pages.at(-1);
+    wirePage(page);
+    await page.waitForLoadState('domcontentloaded').catch(() => {});
+    return page;
+  }
+  return p;
+}
+
+async function tableMarkdown(p, handle) {
+  return p.evaluate((root) => {
+    const el = root || document;
+    const tables = el.tagName === 'TABLE' ? [el] : [...el.querySelectorAll('table')];
+    const md = (t) => {
+      const rows = [...t.rows].map((r) => [...r.cells].map((c) => c.innerText.trim().replace(/\s+/g, ' ').replace(/\|/g, '\\|')));
+      if (!rows.length) return '';
+      const w = Math.max(...rows.map((r) => r.length));
+      const pad = (r) => [...r, ...Array(w - r.length).fill('')];
+      return [`| ${pad(rows[0]).join(' | ')} |`, `| ${Array(w).fill('---').join(' | ')} |`, ...rows.slice(1).map((r) => `| ${pad(r).join(' | ')} |`)].join('\n');
+    };
+    return tables.slice(0, 10).map(md).filter(Boolean);
+  }, handle);
 }
 
 async function browser(body) {
-  const p = await getPage();
-  const loc = (ref) => p.locator(`[data-ob-ref="${ref}"]`).first();
+  let p = await getPage();
+  wirePage(p);
+  const count = () => ctx?.pages().length ?? 1;
   switch (body.action) {
     case 'navigate':
       await p.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       await p.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
-      return snapshot(p);
+      return snapshot(p, body);
     case 'snapshot':
-      return snapshot(p);
+      return snapshot(p, body);
     case 'wake':
       await p.bringToFront().catch(() => {});
       return { url: p.url(), title: await p.title() };
-    case 'click':
-      await loc(body.ref).click({ timeout: 10_000 });
-      await p.waitForLoadState('domcontentloaded').catch(() => {});
-      await p.waitForTimeout(800);
+    case 'click': {
+      const before = count();
+      await locate(p, body.ref).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
+      return snapshot(await settle(p, before));
+    }
+    case 'click_xy': {
+      const before = count();
+      await p.mouse.click(Number(body.x), Number(body.y), { clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
+      return snapshot(await settle(p, before));
+    }
+    case 'hover':
+      await locate(p, body.ref).hover({ timeout: 10_000 });
+      await p.waitForTimeout(500);
       return snapshot(p);
     case 'type':
-      await loc(body.ref).fill(body.text ?? '', { timeout: 10_000 });
-      if (body.submit) await loc(body.ref).press('Enter');
-      await p.waitForTimeout(800);
+      await locate(p, body.ref).fill(body.text ?? '', { timeout: 10_000 });
+      if (body.submit) {
+        const before = count();
+        await locate(p, body.ref).press('Enter');
+        return snapshot(await settle(p, before));
+      }
+      await p.waitForTimeout(500);
+      return snapshot(p);
+    case 'select': {
+      const loc = locate(p, body.ref);
+      const values = [].concat(body.values ?? body.value ?? []);
+      // 先按显示文字匹配，不行再按 value
+      await loc.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => loc.selectOption(values, { timeout: 10_000 }));
+      await p.waitForTimeout(400);
+      return snapshot(p);
+    }
+    case 'drag':
+      await locate(p, body.from).dragTo(locate(p, body.to), { timeout: 15_000 });
+      await p.waitForTimeout(500);
+      return snapshot(p);
+    case 'upload':
+      await locate(p, body.ref).setInputFiles([].concat(body.paths).map((x) => resolvePath(x)), { timeout: 15_000 });
+      await p.waitForTimeout(500);
+      return snapshot(p);
+    case 'download': {
+      const dir = path.join(ROOT, 'downloads');
+      await mkdir(dir, { recursive: true });
+      const [dl] = await Promise.all([
+        p.waitForEvent('download', { timeout: 30_000 }),
+        body.ref ? locate(p, body.ref).click({ timeout: 10_000 }) : p.goto(body.url).catch(() => {}),
+      ]);
+      const name = (dl.suggestedFilename() || `download-${Date.now()}`).replace(/[\\/\0]/g, '_');
+      const file = path.join(dir, name);
+      await dl.saveAs(file);
+      const st = await stat(file);
+      return { path: file, filename: name, size: st.size, url: dl.url().slice(0, 200) };
+    }
+    case 'wait': {
+      const ms = Math.min(Number(body.ms) || 15_000, 60_000);
+      if (body.text) await p.getByText(body.text).first().waitFor({ timeout: ms });
+      else await p.waitForTimeout(Math.min(ms, 30_000));
+      return snapshot(p);
+    }
+    case 'tabs': {
+      const pages = ctx.pages();
+      if (body.op === 'new') {
+        page = await ctx.newPage();
+        wirePage(page);
+        if (body.url) await page.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+      } else if (body.op === 'switch' || body.op === 'close') {
+        const target = pages[Number(body.index)];
+        if (!target) throw new Error(`没有第 ${body.index} 个标签页`);
+        if (body.op === 'close') {
+          await target.close();
+          page = ctx.pages().at(-1) ?? null;
+        } else {
+          page = target;
+          await page.bringToFront().catch(() => {});
+        }
+      }
+      return snapshot(await getPage());
+    }
+    case 'extract': {
+      if (body.ref) {
+        const loc = locate(p, body.ref);
+        const tables = await tableMarkdown(p, await loc.elementHandle());
+        return { text: (await loc.innerText({ timeout: 10_000 })).slice(0, 20000), tables };
+      }
+      return { url: p.url(), tables: await tableMarkdown(p, null) };
+    }
+    case 'scroll':
+      await p.mouse.wheel(0, body.direction === 'up' ? -700 : 700);
+      await p.waitForTimeout(400);
       return snapshot(p);
     case 'press':
       await p.keyboard.press(body.key);
       await p.waitForTimeout(500);
-      return snapshot(p);
-    case 'scroll':
-      await p.mouse.wheel(0, body.direction === 'up' ? -700 : 700);
-      await p.waitForTimeout(400);
       return snapshot(p);
     case 'back':
       await p.goBack();
@@ -158,18 +363,7 @@ async function browser(body) {
       const dir = path.join(ROOT, 'screenshots');
       await mkdir(dir, { recursive: true });
       const file = path.join(dir, `shot-${Date.now()}.png`);
-      // 有画面模式下，浏览器刚启动时窗口可能还没显示，截图会失败：稍等重试
-      let buf;
-      for (let i = 0; ; i++) {
-        try {
-          await p.bringToFront().catch(() => {});
-          buf = await p.screenshot({ path: file, fullPage: !!body.fullPage, timeout: 15_000 });
-          break;
-        } catch (e) {
-          if (i >= 3) throw e;
-          await new Promise((r) => setTimeout(r, 800 * (i + 1)));
-        }
-      }
+      const buf = await shoot(p, file, !!body.fullPage);
       return { path: file, url: p.url(), base64: buf.toString('base64') };
     }
     default:

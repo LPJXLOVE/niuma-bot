@@ -4,6 +4,8 @@ const NAMES: Record<string, string> = {
   browser_navigate: '打开网页', browser_snapshot: '读取页面', browser_click: '点击网页', browser_type: '在网页输入', browser_press: '按键',
   browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
   remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
+  browser_click_xy: '按坐标点击', browser_hover: '悬停', browser_select: '选择选项', browser_drag: '拖拽', browser_upload: '上传文件',
+  browser_download: '下载文件', browser_wait: '等待', browser_tabs: '标签页', browser_extract: '提取数据', publish_page: '发布网页',
   list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', request_human_takeover: '接管云电脑', TodoWrite: '更新待办', todo_list: '更新待办',
 };
 export const toolTitle = (n: string) => NAMES[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
