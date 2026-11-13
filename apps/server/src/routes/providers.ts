@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
+import { auditReq } from '../lib/audit.js';
 import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
 import { buildModel, fetchRemoteModels, providerPresets } from '../models/registry.js';
@@ -59,6 +60,7 @@ export async function providerRoutes(app: FastifyInstance) {
       .insert(schema.providers)
       .values({ id: newId('prov'), teamId: tenant(req).teamId, name: b.name, kind: b.kind, baseUrl: b.baseUrl ?? null, apiKeyEnc: b.apiKey ? encrypt(b.apiKey) : null, models: b.models ?? [] })
       .returning();
+    await auditReq(req, { action: 'provider.create', target: { type: 'provider', id: p.id }, summary: `添加模型服务商「${p.name}」` });
     return present(p);
   });
 
@@ -77,7 +79,8 @@ export async function providerRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
-    await providerOf(req, req.params.id);
+    const gone = await providerOf(req, req.params.id);
+    await auditReq(req, { action: 'provider.delete', target: { type: 'provider', id: gone.id }, summary: `删除模型服务商「${gone.name}」` });
     await db.delete(schema.providers).where(eq(schema.providers.id, req.params.id));
     return { ok: true };
   });

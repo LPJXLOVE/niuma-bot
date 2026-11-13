@@ -113,6 +113,10 @@ export const runs = pgTable('runs', {
     .default('queued'),
   error: text('error'),
   usage: jsonb('usage'),
+  /** 归一化后的用量（不同引擎的原始格式不同） */
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  costUsd: real('cost_usd'),
   createdAt: createdAt(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
 });
@@ -249,3 +253,23 @@ export const settings = pgTable('settings', {
   value: jsonb('value').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** 审计日志：谁在什么时候做了什么（工具调用、审批、凭据、成员与设置变更） */
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: id(),
+    teamId: teamId(),
+    actorType: text('actor_type', { enum: ['user', 'bot', 'system'] }).notNull(),
+    actorId: text('actor_id'),
+    actorName: text('actor_name').notNull(),
+    action: text('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    summary: text('summary').notNull(),
+    detail: jsonb('detail'),
+    status: text('status', { enum: ['ok', 'error', 'denied'] }).notNull().default('ok'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('audit_team_time_idx').on(t.teamId, t.createdAt)],
+);

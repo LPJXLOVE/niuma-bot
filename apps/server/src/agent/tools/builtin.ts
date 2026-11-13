@@ -5,6 +5,7 @@ import { db, schema } from '../../db/index.js';
 import { newId } from '../../lib/id.js';
 import { sandboxCall } from '../../sandbox/index.js';
 import { getSecret, secretEnv } from '../../lib/vault.js';
+import { audit } from '../../lib/audit.js';
 import type { RunContext } from '../approval.js';
 
 export function sandboxTools(ctx: RunContext): ToolSet {
@@ -30,6 +31,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           const s = await getSecret(ctx.bot.teamId, name);
           if (!s) return { error: `保险箱里没有名为 ${name} 的凭据，请先调用 list_secrets` };
           env = { ...env, ...secretEnv(name, s.value) };
+          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `以环境变量使用凭据 ${name}`, detail: { runId: ctx.runId } });
         }
         return call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env }, timeoutSec * 1000 + 10_000);
       },
@@ -133,6 +135,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
         if (!s) return { error: `保险箱里没有名为 ${name} 的凭据` };
         const text = s.value[field];
         if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
+        await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `把凭据 ${name} 的 ${field} 填入网页`, detail: { runId: ctx.runId } });
         return sandboxCall(ctx.userId, '/browser', { action: 'type', ref, text, submit }, 90_000);
       },
     }),

@@ -5,6 +5,8 @@ import { startSse } from '../lib/sse.js';
 import { hostUploadPath } from '../agent/attachments.js';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
+import { auditReq } from '../lib/audit.js';
+import { toolTitle } from '../agent/tool-names.js';
 import { approvalChannel, subscribe } from '../lib/events.js';
 import { redis } from '../lib/redis.js';
 import { cancelKey, startRun } from '../queue/index.js';
@@ -98,6 +100,13 @@ export async function chatRoutes(app: FastifyInstance) {
       }
     }
     await db.update(schema.approvals).set({ status, decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+    await auditReq(req, {
+      action: 'approval.decide',
+      target: { type: 'conversation', id: a.conversationId },
+      summary: `${decision === 'deny' ? '拒绝' : decision === 'always' ? '始终允许' : '允许'}「${toolTitle(a.toolName)}」`,
+      detail: { approvalId: a.id, tool: a.toolName, input: a.input, runId: a.runId },
+      status: decision === 'deny' ? 'denied' : 'ok',
+    });
     await redis.rpush(approvalChannel(a.id), status);
     await redis.expire(approvalChannel(a.id), 3600);
     return { ok: true, status };

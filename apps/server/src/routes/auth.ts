@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
+import { audit, auditReq } from '../lib/audit.js';
 import {
   clearLoginFailures,
   createSession,
@@ -94,6 +95,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!teams.length) return reply.code(403).send({ error: '这个账号还没有加入任何团队，请联系团队管理员' });
     clearLoginFailures(ip);
     setCookie(req, reply, await createSession(u.id, teams[0].id));
+    await audit({ teamId: teams[0].id, actor: { type: 'user', id: u.id, name: u.email }, action: 'auth.login', summary: '登录', detail: { ip, userAgent: req.headers['user-agent'] } });
     return { ok: true };
   });
 
@@ -140,6 +142,7 @@ export async function authRoutes(app: FastifyInstance) {
     const { teamId } = requireTeamAdmin(req);
     const { name } = z.object({ name: teamName }).parse(req.body);
     await db.update(schema.teams).set({ name }).where(eq(schema.teams.id, teamId));
+    await auditReq(req, { action: 'team.update', summary: `团队改名为「${name}」` });
     return { ok: true };
   });
 
@@ -180,6 +183,7 @@ export async function authRoutes(app: FastifyInstance) {
     const [m] = await db.select().from(schema.memberships).where(and(eq(schema.memberships.teamId, teamId), eq(schema.memberships.userId, u.id)));
     if (m) return reply.code(409).send({ error: '这个账号已经在团队里了' });
     await db.insert(schema.memberships).values({ teamId, userId: u.id, role: b.role });
+    await auditReq(req, { action: 'member.add', target: { type: 'user', id: u.id }, summary: `添加成员 ${u.email}（${b.role === 'admin' ? '管理员' : '成员'}）${b.password ? '，新建账号' : ''}` });
     return { ok: true, created: !!b.password };
   });
 
@@ -191,6 +195,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!m) return reply.code(404).send({ error: '成员不存在' });
     if (m.role === 'owner' && role !== 'owner' && (await ownerCount(teamId)) <= 1) return reply.code(400).send({ error: '团队至少要有一个所有者' });
     await db.update(schema.memberships).set({ role }).where(and(eq(schema.memberships.teamId, teamId), eq(schema.memberships.userId, m.userId)));
+    await auditReq(req, { action: 'member.role', target: { type: 'user', id: m.userId }, summary: `角色 ${m.role} → ${role}` });
     return { ok: true };
   });
 
@@ -205,6 +210,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (m.role === 'owner' && teamRole !== 'owner') return reply.code(403).send({ error: '管理员不能移除所有者' });
     if (m.role === 'owner' && (await ownerCount(teamId)) <= 1) return reply.code(400).send({ error: '团队至少要有一个所有者，请先把所有权交给别人' });
     if (self && (await myTeams(u.id)).length <= 1) return reply.code(400).send({ error: '这是你唯一的团队，不能退出' });
+    await auditReq(req, { action: self ? 'member.leave' : 'member.remove', target: { type: 'user', id: m.userId }, summary: self ? '退出团队' : '移除成员' });
     await db.delete(schema.memberships).where(and(eq(schema.memberships.teamId, teamId), eq(schema.memberships.userId, m.userId)));
     // 被移除的人在这个团队的登录会话失效（会自动切到他的其他团队）
     await db.update(schema.sessions).set({ teamId: null }).where(and(eq(schema.sessions.userId, m.userId), eq(schema.sessions.teamId, teamId)));

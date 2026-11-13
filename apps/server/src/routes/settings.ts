@@ -1,3 +1,4 @@
+import { auditReq } from '../lib/audit.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MAILBOX_KEY, MAILBOX_STATE_KEY, sealPassword, testMailbox, type MailboxConfig, type MailboxState } from '../lib/mailbox.js';
@@ -38,6 +39,7 @@ export async function settingsRoutes(app: FastifyInstance) {
       // 换了邮箱：重新从最新位置开始
       if (!old || old.host !== cfg.host || old.user !== cfg.user || old.folder !== cfg.folder) await deleteSetting(MAILBOX_STATE_KEY(teamId));
       await mailQueue.add('poll', {}, { removeOnComplete: true, removeOnFail: true });
+      await auditReq(req, { action: 'settings.mailbox', summary: `连接邮箱 ${cfg.user}@${cfg.host}` });
       return { ok: true, messages: t.messages };
     } catch (e: any) {
       return reply.code(400).send({ error: `连接邮箱失败：${e?.responseText ?? e?.message ?? e}` });
@@ -48,6 +50,7 @@ export async function settingsRoutes(app: FastifyInstance) {
     const { teamId } = requireTeamAdmin(req);
     await deleteSetting(MAILBOX_KEY(teamId));
     await deleteSetting(MAILBOX_STATE_KEY(teamId));
+    await auditReq(req, { action: 'settings.mailbox', summary: '断开邮箱' });
     return { ok: true };
   });
 

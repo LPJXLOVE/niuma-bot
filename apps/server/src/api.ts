@@ -11,6 +11,7 @@ import { SESSION_COOKIE, userFromSession } from './lib/auth.js';
 import { authRoutes } from './routes/auth.js';
 import { botRoutes } from './routes/bots.js';
 import { chatRoutes } from './routes/chat.js';
+import { insightRoutes } from './routes/insights.js';
 import { internalRoutes } from './routes/internal.js';
 import { mediaRoutes } from './routes/media.js';
 import { notificationRoutes } from './routes/notifications.js';
@@ -68,5 +69,6 @@ await app.register(notificationRoutes);
 await app.register(sandboxRoutes);
 await app.register(secretRoutes);
 await app.register(settingsRoutes);
+await app.register(insightRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

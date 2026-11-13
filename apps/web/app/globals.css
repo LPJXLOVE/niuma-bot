@@ -18,6 +18,10 @@
   --err: #dc2626;
   --code: #f4f4f5;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.06);
+  /* 图表系列色（已通过色盲与对比度校验） */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --grid: #ececee;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -38,6 +42,9 @@
     --err: #f87171;
     --code: #232327;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.3);
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --grid: #2a2a2e;
   }
 }
 

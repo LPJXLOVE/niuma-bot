@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
+import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
 import { openSecret, publicSecret, sealSecret, SECRET_NAME } from '../lib/vault.js';
 import { secretOf, tenant } from '../lib/tenant.js';
@@ -32,6 +33,7 @@ export async function secretRoutes(app: FastifyInstance) {
       .insert(schema.secrets)
       .values({ id: newId('sec'), teamId, name: b.name, kind: b.kind, description: b.description, domain: b.domain ?? null, valueEnc: sealSecret({ username: b.username, password: b.password, value: b.value }) })
       .returning();
+    await auditReq(req, { action: 'secret.create', target: { type: 'secret', id: row.id }, summary: `添加凭据 ${row.name}` });
     return publicSecret(row);
   });
 
@@ -50,11 +52,13 @@ export async function secretRoutes(app: FastifyInstance) {
       .set({ description: b.description ?? row.description, domain: b.domain !== undefined ? b.domain : row.domain, valueEnc: sealSecret(next), updatedAt: new Date() })
       .where(eq(schema.secrets.id, row.id))
       .returning();
+    await auditReq(req, { action: 'secret.update', target: { type: 'secret', id: u.id }, summary: `修改凭据 ${u.name}${b.password || b.value ? '（更新了值）' : ''}` });
     return publicSecret(u);
   });
 
   app.delete<{ Params: { id: string } }>('/api/secrets/:id', async (req) => {
-    await secretOf(req, req.params.id);
+    const sec = await secretOf(req, req.params.id);
+    await auditReq(req, { action: 'secret.delete', target: { type: 'secret', id: sec.id }, summary: `删除凭据 ${sec.name}` });
     await db.delete(schema.secrets).where(eq(schema.secrets.id, req.params.id));
     return { ok: true };
   });

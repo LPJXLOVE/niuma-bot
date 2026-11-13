@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
+import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
 import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
@@ -120,6 +121,7 @@ export async function botRoutes(app: FastifyInstance) {
     await db.insert(schema.bots).values({ ...b, id, teamId, isPrimary: false } as any);
     if (b.isPrimary || count === 0) await clearOtherPrimary(id, teamId);
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, id));
+    await auditReq(req, { action: 'bot.create', target: { type: 'bot', id }, summary: `创建 Bot「${bot.name}」` });
     return bot;
   });
 
@@ -135,7 +137,8 @@ export async function botRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { id: string } }>('/api/bots/:id', async (req) => {
-    await botOf(req, req.params.id);
+    const gone = await botOf(req, req.params.id);
+    await auditReq(req, { action: 'bot.delete', target: { type: 'bot', id: gone.id }, summary: `删除 Bot「${gone.name}」` });
     const rs = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id));
     await Promise.all(rs.map((r) => removeRoutineSchedule(r.id)));
     await db.delete(schema.bots).where(eq(schema.bots.id, req.params.id));

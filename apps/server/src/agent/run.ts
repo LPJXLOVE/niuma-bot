@@ -10,6 +10,9 @@ import { needsApproval, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
 import { memoryTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
+import { audit } from '../lib/audit.js';
+import { normalizeUsage } from '../lib/usage.js';
+import { toolTitle } from './tool-names.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
@@ -33,6 +36,16 @@ function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet
       out[name] = t;
       continue;
     }
+    const record = (status: 'ok' | 'error' | 'denied', input: unknown, extra?: unknown) =>
+      audit({
+        teamId: ctx.bot.teamId,
+        actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+        action: 'tool.call',
+        target: { type: 'conversation', id: ctx.conversationId },
+        summary: `${toolTitle(name)}${status === 'denied' ? '（未获批准）' : status === 'error' ? '（失败）' : ''}`,
+        detail: { tool: name, runId: ctx.runId, input: scrub(input, needles), ...(extra ? { error: extra } : {}) },
+        status,
+      });
     out[name] = {
       ...t,
       execute: async (input: unknown, opts: any) => {
@@ -45,11 +58,19 @@ function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet
             throw new Error('任务已被用户停止');
           }
           if (status !== 'approved') {
+            await record('denied', input);
             if (name === 'request_human_takeover') return { done: false, message: status === 'expired' ? '用户长时间没有接管，已超时。' : '用户取消了接管。请换个方案或告诉用户需要什么。' };
             return { denied: true, message: status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作，未执行。请换个方案或询问用户。' };
           }
         }
-        return scrub(await orig(input, opts), needles);
+        try {
+          const result = scrub(await orig(input, opts), needles);
+          await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input);
+          return result;
+        } catch (e: any) {
+          await record('error', input, scrub(String(e?.message ?? e), needles));
+          throw e;
+        }
       },
     } as any;
   }
@@ -115,7 +136,21 @@ export async function executeRun(runId: string) {
       if (r.messages.length) {
         await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, content: m as any, seq: seq++ })));
       }
-      await db.update(schema.runs).set({ usage: r.usage as any }).where(eq(schema.runs.id, runId));
+      await db.update(schema.runs).set({ usage: r.usage as any, ...normalizeUsage(r.usage) }).where(eq(schema.runs.id, runId));
+      const results = new Map<string, boolean>();
+      for (const m of r.messages) for (const p of m.content) if (p.type === 'tool-result') results.set(p.toolCallId, p.output?.type === 'error-text');
+      for (const m of r.messages)
+        for (const p of m.content)
+          if (p.type === 'tool-call')
+            await audit({
+              teamId: bot.teamId,
+              actor: { type: 'bot', id: bot.id, name: bot.name },
+              action: 'tool.call',
+              target: { type: 'conversation', id: conversationId },
+              summary: `${toolTitle(p.toolName)}（${bot.engine === 'codex' ? 'Codex' : 'Claude Code'}）`,
+              detail: { tool: p.toolName, runId, input: p.input },
+              status: results.get(p.toolCallId) ? 'error' : 'ok',
+            });
       if (r.failure) throw new Error(r.failure);
       return;
     }
@@ -200,7 +235,8 @@ export async function executeRun(runId: string) {
         responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', content: m as any, seq: seq++ })),
       );
     }
-    await db.update(schema.runs).set({ usage: (await result.totalUsage) as any }).where(eq(schema.runs.id, runId));
+    const total = await result.totalUsage;
+    await db.update(schema.runs).set({ usage: total as any, ...normalizeUsage(total) }).where(eq(schema.runs.id, runId));
   } catch (e: any) {
     if (abort.signal.aborted) {
       status = 'cancelled';

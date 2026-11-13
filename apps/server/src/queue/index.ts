@@ -5,6 +5,7 @@ import { newId } from '../lib/id.js';
 import { publish } from '../lib/events.js';
 import { createRedis } from '../lib/redis.js';
 import { uploadRef, type Attachment } from '../lib/media.js';
+import { assertWithinLimit } from '../lib/usage.js';
 
 export const connection = createRedis();
 export const runQueue = new Queue<{ runId: string }>('runs', { connection });
@@ -40,6 +41,9 @@ export async function startRun(opts: {
   title?: string;
   attachments?: Attachment[];
 }): Promise<{ conversationId: string; runId: string }> {
+  const [owner] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, opts.botId));
+  if (!owner) throw Object.assign(new Error('Bot 不存在'), { statusCode: 404 });
+  await assertWithinLimit(owner.teamId);
   const atts = opts.attachments ?? [];
   const titleText = opts.text || (atts.length ? `附件：${atts.map((a) => a.name).join('、')}` : '');
   let conversationId = opts.conversationId ?? null;
