@@ -18,6 +18,13 @@ export const config = {
   workerConcurrency: Number(env('WORKER_CONCURRENCY', '4')),
   /** 发给模型的上下文预算（估算 token），超过后压缩较早的对话 */
   contextTokenBudget: Number(env('CONTEXT_TOKEN_BUDGET', '60000')),
+  /** 可选：任务通知推送到 Telegram */
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  telegramChatId: process.env.TELEGRAM_CHAT_ID || '',
+  /** 可选：任务通知 POST 到这个地址（JSON） */
+  notifyWebhookUrl: process.env.NOTIFY_WEBHOOK_URL || '',
+  /** 通知里的链接前缀 */
+  webUrl: process.env.WEB_URL || env('WEB_ORIGIN', 'http://localhost:3000'),
   /** 审批卡片超时时间 */
   approvalTimeoutMs: 30 * 60 * 1000,
 };

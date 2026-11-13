@@ -1,0 +1,57 @@
+import { eq } from 'drizzle-orm';
+import { config } from '../config.js';
+import { db, schema } from '../db/index.js';
+import { newId } from './id.js';
+import { redis } from './redis.js';
+
+export const GLOBAL_CHANNEL = 'events:global';
+
+export type GlobalEvent =
+  | { type: 'notification'; notification: typeof schema.notifications.$inferSelect & { botName: string; botAvatar: string } }
+  | { type: 'bots-changed' };
+
+export const publishGlobal = (e: GlobalEvent) => redis.publish(GLOBAL_CHANNEL, JSON.stringify(e));
+
+/** 生成一条通知：写入收件箱、实时推给页面、转发到外部渠道 */
+export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover'; title: string; body?: string }) {
+  const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(eq(schema.bots.id, n.botId));
+  if (!bot) return;
+  const [row] = await db
+    .insert(schema.notifications)
+    .values({ id: newId('ntf'), botId: n.botId, conversationId: n.conversationId ?? null, runId: n.runId ?? null, kind: n.kind, title: n.title, body: (n.body ?? '').slice(0, 500) })
+    .returning();
+  await publishGlobal({ type: 'notification', notification: { ...row, botName: bot.name, botAvatar: bot.avatar } });
+
+  const link = `${config.webUrl}/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
+  const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️' }[n.kind];
+  const text = `${icon} ${bot.name}：${n.title}${n.body ? `\n\n${n.body.slice(0, 500)}` : ''}\n\n${link}`;
+  await Promise.allSettled([
+    config.telegramBotToken && config.telegramChatId
+      ? fetch(`https://api.telegram.org/bot${config.telegramBotToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chat_id: config.telegramChatId, text, disable_web_page_preview: true }),
+          signal: AbortSignal.timeout(10_000),
+        })
+      : null,
+    config.notifyWebhookUrl
+      ? fetch(config.notifyWebhookUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          // 同时带 text 字段，方便直接对接飞书/钉钉/Slack 等“文本消息”机器人
+          body: JSON.stringify({ ...row, botName: bot.name, link, text, msg_type: 'text', content: { text } }),
+          signal: AbortSignal.timeout(10_000),
+        })
+      : null,
+  ]);
+}
+
+/** 从助手消息里取最后一段文字作为通知摘要 */
+export function summarizeReply(contents: unknown[]): string {
+  for (let i = contents.length - 1; i >= 0; i--) {
+    const c: any = (contents[i] as any)?.content;
+    const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
+    if (text.trim()) return text.replace(/<remember>[\s\S]*?<\/remember>/g, '').replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  }
+  return '';
+}

@@ -1,8 +1,9 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
-import { api, botReady, relTime, type BotOverview } from '@/lib/api';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { api, botReady, globalEventsUrl, relTime, type AppNotification, type BotOverview } from '@/lib/api';
+import { Inbox } from './inbox';
 import { Avatar } from './avatar';
 import { ChipIcon, FolderIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
@@ -11,6 +12,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [bots, setBots] = useState<BotOverview[] | null>(null);
   const [query, setQuery] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [incoming, setIncoming] = useState<AppNotification | null>(null);
 
   const load = useCallback(() => {
     api<BotOverview[]>('/api/bots/overview')
@@ -20,9 +22,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 8000);
+    // 实时：通知和 Bot 状态变化；轮询只作为兜底
+    const es = new EventSource(globalEventsUrl());
+    es.onmessage = (m) => {
+      const e = JSON.parse(m.data);
+      if (e.type === 'notification') setIncoming(e.notification);
+      load();
+    };
+    const t = setInterval(load, 60_000);
     window.addEventListener('openbot:refresh', load);
-    return () => { clearInterval(t); window.removeEventListener('openbot:refresh', load); };
+    return () => { es.close(); clearInterval(t); window.removeEventListener('openbot:refresh', load); };
   }, [load]);
 
   const activeBot = path.match(/^\/b\/([^/]+)/)?.[1];
@@ -42,6 +51,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 OpenBot
               </Link>
               <div className="ml-auto flex gap-0.5">
+                <Suspense><Inbox incoming={incoming} /></Suspense>
                 <button className="icon-btn" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>
                 <Link className="icon-btn" href="/new" aria-label="新建 Bot"><PlusIcon /></Link>
               </div>
@@ -73,7 +83,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     {b.isPrimary && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 text-[10px] font-medium text-accent">主</span>}
                     <span className="ml-auto shrink-0 text-[11px] text-muted">{b.lastConversationId ? relTime(b.lastActivityAt) : ''}</span>
                   </div>
-                  <div className="truncate text-[13px] text-muted">{b.busy ? '正在工作…' : b.preview || (botReady(b) ? '还没有消息' : '⚠️ 未配置模型')}</div>
+                  <div className="flex items-center gap-2">
+                    <span className={`min-w-0 flex-1 truncate text-[13px] ${b.waiting ? 'font-medium text-warn' : 'text-muted'}`}>
+                      {b.waiting ? '🛡️ 等待你批准' : b.busy ? '正在工作…' : b.preview || (botReady(b) ? '还没有消息' : '⚠️ 未配置模型')}
+                    </span>
+                    {b.unread > 0 && !active && <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-white">{b.unread}</span>}
+                  </div>
                 </div>
               </Link>
             );

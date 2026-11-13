@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, PlusIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
 import { BotContext, FileChip } from '@/components/media';
@@ -14,8 +14,19 @@ type LiveSeg =
   | { kind: 'reasoning'; text: string }
   | { kind: 'tool'; id: string; name: string; input: unknown; output?: unknown; isError?: boolean; done: boolean };
 
-export default function BotChatPage() {
+export default function Page() {
+  return (
+    <Suspense>
+      <BotChatPage />
+    </Suspense>
+  );
+}
+
+function BotChatPage() {
   const { id: botId } = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const wantConv = searchParams.get('c');
   const [bot, setBot] = useState<Bot | null>(null);
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
@@ -50,9 +61,24 @@ export default function BotChatPage() {
     api<Bot>(`/api/bots/${botId}`).then(setBot).catch((e) => setError(e.message));
     api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => setSkills([]));
     loadConvs()
-      .then((list) => setConvId(list[0]?.id ?? null))
+      .then((list) => setConvId(wantConv && list.some((c) => c.id === wantConv) ? wantConv : (list[0]?.id ?? null)))
       .finally(() => setReady(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botId, loadConvs]);
+
+  // 从通知点进来：切到对应对话
+  useEffect(() => {
+    if (wantConv && ready && wantConv !== convId) setConvId(wantConv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantConv]);
+
+  // 正在看的对话：把它的通知标记为已读；地址栏同步 ?c=
+  useEffect(() => {
+    if (!convId) return;
+    api('/api/notifications/read', { method: 'POST', body: { conversationId: convId } }).then(refreshSidebar).catch(() => {});
+    if (searchParams.get('c') !== convId) router.replace(`/b/${botId}?c=${convId}`, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [convId, detail?.messages.length]);
 
   const loadDetail = useCallback(async (id: string) => {
     const d = await api<ConversationDetail>(`/api/conversations/${id}`);
@@ -146,6 +172,7 @@ export default function BotChatPage() {
   }
 
   function newChat() {
+    router.replace(`/b/${botId}`, { scroll: false });
     setConvId(null);
     setDetail(null);
     setLive([]);

@@ -14,6 +14,7 @@ import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext } from './context.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
+import { notify, publishGlobal, summarizeReply } from '../lib/notify.js';
 
 /** 给前端展示用：去掉截图 base64 等大字段 */
 function slim(value: unknown): unknown {
@@ -83,6 +84,7 @@ export async function executeRun(runId: string, userId = 'default') {
 
   await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, runId));
   await publish(conversationId, { type: 'run-start', runId });
+  await publishGlobal({ type: 'bots-changed' });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
   const mcp = await connectMcpServers(bot && bot.engine === 'model' ? bot.mcpServers : []);
@@ -211,5 +213,18 @@ export async function executeRun(runId: string, userId = 'default') {
     await mcp.close();
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
+    await publishGlobal({ type: 'bots-changed' });
+    if (bot && status !== 'cancelled') {
+      const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
+      const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
+      await notify({
+        botId: bot.id,
+        conversationId,
+        runId,
+        kind: status === 'succeeded' ? 'done' : 'failed',
+        title: status === 'succeeded' ? `${label}完成` : `${label}失败`,
+        body: status === 'succeeded' ? summarizeReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : (error ?? ''),
+      }).catch((e) => console.error('[notify]', e));
+    }
   }
 }

@@ -5,6 +5,8 @@ import { approvalChannel, publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { createRedis } from '../lib/redis.js';
 import { markWaiting } from '../lib/slots.js';
+import { notify } from '../lib/notify.js';
+import { toolTitle } from './tool-names.js';
 
 export interface RunContext {
   runId: string;
@@ -44,6 +46,14 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
   });
   await db.update(schema.runs).set({ status: 'waiting_approval' }).where(eq(schema.runs.id, ctx.runId));
   await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input });
+  await notify({
+    botId: ctx.bot.id,
+    conversationId: ctx.conversationId,
+    runId: ctx.runId,
+    kind: toolName === 'request_human_takeover' ? 'takeover' : 'approval',
+    title: toolName === 'request_human_takeover' ? '需要你接管云电脑' : `等待你批准：${toolTitle(toolName)}`,
+    body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : JSON.stringify(input).slice(0, 300),
+  }).catch((e) => console.error('[notify]', e));
 
   const r = createRedis();
   let status: 'approved' | 'denied' | 'expired' = 'expired';

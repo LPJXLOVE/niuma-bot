@@ -67,7 +67,7 @@ export const TOOL_LABELS: Record<string, string> = {
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
 
 export interface BotOverview {
-  id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; engine: Engine; busy: boolean;
+  id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; engine: Engine; busy: boolean; waiting: boolean; unread: number;
   lastConversationId: string | null; lastActivityAt: string; preview: string;
 }
 
@@ -139,3 +139,12 @@ export function findMediaPaths(text: string): string[] {
   }
   return [...out];
 }
+
+// ---------- 通知 ----------
+export interface AppNotification {
+  id: string; botId: string; conversationId: string | null; runId: string | null;
+  kind: 'done' | 'failed' | 'approval' | 'takeover'; title: string; body: string; read: boolean; createdAt: string;
+  botName: string; botAvatar: string;
+}
+export const globalEventsUrl = () => withToken(`${API_URL}/api/events`);
+export const notificationLink = (n: Pick<AppNotification, 'botId' | 'conversationId'>) => `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;

@@ -60,7 +60,9 @@ export async function botRoutes(app: FastifyInstance) {
   app.get('/api/bots/overview', async () => {
     const rows = await db.execute(sql`
       select b.*, c.id as conv_id, c.updated_at as conv_updated_at, m.content as last_content, m.role as last_role,
-        exists(select 1 from runs r where r.bot_id = b.id and r.status in ('queued','running','waiting_approval')) as busy
+        exists(select 1 from runs r where r.bot_id = b.id and r.status in ('queued','running','waiting_approval')) as busy,
+        exists(select 1 from runs r where r.bot_id = b.id and r.status = 'waiting_approval') as waiting,
+        (select count(*)::int from notifications n where n.bot_id = b.id and n.read = false) as unread
       from bots b
       left join lateral (select id, updated_at from conversations where bot_id = b.id order by updated_at desc limit 1) c on true
       left join lateral (select content, role from messages where conversation_id = c.id and role <> 'tool' order by seq desc limit 1) m on true
@@ -92,6 +94,8 @@ export async function botRoutes(app: FastifyInstance) {
       modelId: r.model_id,
       engine: r.engine,
       busy: r.busy,
+      waiting: r.waiting,
+      unread: r.unread,
       lastConversationId: r.conv_id,
       lastActivityAt: r.conv_updated_at ?? r.created_at,
       preview: stripMd(preview(r.last_content)).slice(0, 80),

@@ -24,3 +24,5 @@ export const XIcon = base(<path d="M18 6 6 18M6 6l12 12" />);
 export const ChevronIcon = base(<path d="m9 18 6-6-6-6" />);
 export const BoltIcon = base(<path d="M13 2 3 14h9l-1 8 10-12h-9Z" />);
 export const ClockIcon = base(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>);
+export const BellIcon = base(<><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>);
+export const MonitorIcon = base(<><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></>);

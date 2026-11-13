@@ -142,3 +142,20 @@ export const routines = pgTable('routines', {
   lastRunAt: timestamp('last_run_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
+
+/** 收件箱：任务完成 / 失败 / 需要审批 等通知 */
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: id(),
+    botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
+    runId: text('run_id'),
+    kind: text('kind', { enum: ['done', 'failed', 'approval', 'takeover'] }).notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull().default(''),
+    read: boolean('read').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index('notif_read_idx').on(t.read, t.createdAt)],
+);
