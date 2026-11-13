@@ -21,6 +21,10 @@ function decide(messages, tools) {
   if (/打开登录页/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'data:text/html,<form><input name=u placeholder=账号><input type=password name=p placeholder=密码><button>登录</button></form>' } };
   const fill = text.match(/填(账号|密码) (\d+)/);
   if (fill && has('browser_fill_secret')) return { tool: 'browser_fill_secret', args: { name: 'DEMO_LOGIN', field: fill[1] === '账号' ? 'username' : 'password', ref: fill[2] } };
+  // 群聊历史会合并成一段：只看最新的交接说明或用户消息
+  const latest = text.includes('【交接：') ? text.slice(text.lastIndexOf('【交接：')) : text.slice(Math.max(0, text.lastIndexOf('[用户]：')));
+  const ho = latest.match(/交给 ([^\s:：]+)[:：]\s*([\s\S]*)/);
+  if (ho && has('handoff')) return { tool: 'handoff', args: { to: ho[1], message: ho[2] || '请接手' } };
   const call = text.match(/^调用工具 (\w+)\s*([\s\S]*)$/);
   if (call && has(call[1])) return { tool: call[1], args: call[2].trim() ? JSON.parse(call[2]) : {} };
   const pg = text.match(/发布页面(?:\s+(art_[a-z0-9]+))?/);

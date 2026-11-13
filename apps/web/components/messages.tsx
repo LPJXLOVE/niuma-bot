@@ -1,6 +1,9 @@
 'use client';
 import { findMediaPaths, kindOf, uploadUrl, type Attachment, type StoredMessage } from '@/lib/api';
-import { FileChip, MediaGallery, MediaPreview } from './media';
+import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
+import { Avatar } from './avatar';
+
+export interface Speaker { id: string; name: string; avatar: string }
 import { ClockIcon, BoltIcon } from './icons';
 import { Markdown } from './markdown';
 import { ToolCard } from './tool-card';
@@ -47,7 +50,7 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages }: { messages: StoredMessage[] }) {
+export function MessageList({ messages, speakers }: { messages: StoredMessage[]; speakers?: Map<string, Speaker> }) {
   const results = new Map<string, { value: unknown; isError: boolean }>();
   for (const m of messages) {
     if (m.role !== 'tool') continue;
@@ -55,6 +58,7 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
   }
 
   let lastTime = 0;
+  let lastSpeaker: string | null = null;
   return (
     <>
       {messages.map((m) => {
@@ -65,6 +69,19 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
 
         if (m.role === 'user') {
           const text = userText(m.content.content);
+          // 群聊：交接和提示
+          const handoff = text.match(/^【交接：(.+?) → (.+?)】([\s\S]*)$/);
+          if (handoff || text.startsWith('【群聊提示】')) {
+            lastSpeaker = null;
+            return (
+              <div key={m.id}>
+                {divider}
+                <SystemLine icon={<BoltIcon className="size-3.5" />}>
+                  {handoff ? `${handoff[1]} 把话头交给了 ${handoff[2]}：${handoff[3].slice(0, 80)}` : text.replace('【群聊提示】', '')}
+                </SystemLine>
+              </div>
+            );
+          }
           const callback = text.match(/^【委派结果：(.+?)】(（失败）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
           if (callback) {
             return (
@@ -105,6 +122,7 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
               </div>
             );
           }
+          lastSpeaker = null;
           return (
             <div key={m.id}>
               {divider}
@@ -115,9 +133,17 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
 
         const c = m.content.content;
         const parts: any[] = typeof c === 'string' ? [{ type: 'text', text: c }] : (c ?? []);
-        return (
+        const who = speakers && m.authorBotId ? speakers.get(m.authorBotId) : undefined;
+        const showWho = !!who && who.id !== lastSpeaker;
+        if (who) lastSpeaker = who.id;
+        const body = (
           <div key={m.id} className="space-y-1.5">
             {divider}
+            {showWho && (
+              <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted">
+                <Avatar id={who!.id} emoji={who!.avatar} size={20} /> {who!.name}
+              </div>
+            )}
             {parts.map((p, i) => {
               if (p.type === 'text' && p.text?.trim()) return <BotBubble key={i} text={p.text} />;
               if (p.type === 'reasoning' && p.text) return <Reasoning key={i} text={p.text} />;
@@ -129,6 +155,8 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
             })}
           </div>
         );
+        // 群聊里每个 Bot 的文件在它自己的工作区
+        return who ? <BotContext.Provider key={m.id} value={who.id}>{body}</BotContext.Provider> : body;
       })}
     </>
   );

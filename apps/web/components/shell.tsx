@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type SessionUser } from '@/lib/api';
+import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
 import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
@@ -35,6 +35,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
 function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: SessionUser; auth: AuthState }) {
   const path = usePathname();
   const [bots, setBots] = useState<BotOverview[] | null>(null);
+  const [groups, setGroups] = useState<GroupInfo[]>([]);
+  const [newMenu, setNewMenu] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [incoming, setIncoming] = useState<AppNotification | null>(null);
@@ -43,6 +45,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
     api<BotOverview[]>('/api/bots/overview')
       .then((b) => { setBots(b); setOffline(false); })
       .catch(() => setOffline(true));
+    api<GroupInfo[]>('/api/groups').then(setGroups).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -60,6 +63,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   }, [load]);
 
   const activeBot = path.match(/^\/b\/([^/]+)/)?.[1];
+  const activeGroup = path.match(/^\/g\/([^/]+)/)?.[1];
   const filtered = bots?.filter((b) => !query || b.name.toLowerCase().includes(query.toLowerCase()) || b.preview.toLowerCase().includes(query.toLowerCase()));
   // 手机上：首页只显示侧栏，其他页面只显示内容
   const isHome = path === '/';
@@ -74,7 +78,18 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
               <div className="ml-auto flex gap-0.5">
                 <Suspense><Inbox incoming={incoming} /></Suspense>
                 <button className="icon-btn" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>
-                <Link className="icon-btn" href="/new" aria-label="新建 Bot"><PlusIcon /></Link>
+                <div className="relative">
+                  <button className="icon-btn" onClick={() => setNewMenu(!newMenu)} aria-label="新建"><PlusIcon /></button>
+                  {newMenu && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setNewMenu(false)} />
+                      <div className="absolute top-10 right-0 z-40 w-40 rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
+                        <Link href="/new" onClick={() => setNewMenu(false)} className="block rounded-xl px-3 py-2 text-sm hover:bg-hover">🤖 新建 Bot</Link>
+                        <Link href="/groups/new" onClick={() => setNewMenu(false)} className="block rounded-xl px-3 py-2 text-sm hover:bg-hover">👥 新建群聊</Link>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             </>
           ) : (
@@ -92,6 +107,32 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
             <Link href="/new" className="m-2 block rounded-2xl border border-dashed border-line p-4 text-center text-muted hover:bg-hover">
               <div className="text-2xl">＋</div>创建你的第一个 Bot
             </Link>
+          )}
+          {groups.filter((g) => !query || g.title.toLowerCase().includes(query.toLowerCase())).length > 0 && (
+            <>
+              <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted">群聊</div>
+              {groups
+                .filter((g) => !query || g.title.toLowerCase().includes(query.toLowerCase()))
+                .map((g) => (
+                  <Link key={g.id} href={`/g/${g.id}`} className={`flex items-center gap-3 rounded-xl px-2.5 py-2 transition ${g.id === activeGroup ? 'bg-active' : 'hover:bg-hover'}`}>
+                    <span className="relative size-11 shrink-0">
+                      {g.members.slice(0, 3).map((m, i) => (
+                        <span key={m.id} className="absolute rounded-full ring-2 ring-sidebar" style={{ left: [0, 18, 9][i], top: [0, 4, 20][i] }}>
+                          <Avatar id={m.id} emoji={m.avatar} size={24} />
+                        </span>
+                      ))}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <span className="truncate font-medium">{g.title}</span>
+                        <span className="ml-auto shrink-0 text-[11px] text-muted">{relTime(g.updatedAt)}</span>
+                      </span>
+                      <span className="block truncate text-[13px] text-muted">{g.busy ? '正在讨论…' : g.preview || `${g.members.length} 个 Bot`}</span>
+                    </span>
+                  </Link>
+                ))}
+              <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted">Bot</div>
+            </>
           )}
           {filtered?.map((b) => {
             const active = b.id === activeBot;

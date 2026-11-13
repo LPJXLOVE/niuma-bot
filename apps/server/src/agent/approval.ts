@@ -22,7 +22,7 @@ export interface RunContext {
 const SAFE_TOOLS = new Set([
   'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
   'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page',
-  'remember', 'forget', 'use_skill', 'list_bots', 'get_current_time', 'delegate_task', 'list_secrets',
+  'remember', 'forget', 'use_skill', 'list_bots', 'get_current_time', 'delegate_task', 'list_secrets', 'handoff',
 ]);
 
 export function needsApproval(ctx: RunContext, toolName: string): boolean {

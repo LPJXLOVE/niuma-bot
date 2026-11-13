@@ -70,6 +70,12 @@ export const conversations = pgTable(
     id: id(),
     botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
     title: text('title').notNull().default('新对话'),
+    /** direct：和一个 Bot 的对话；group：群聊（botId 为协调者） */
+    kind: text('kind', { enum: ['direct', 'group'] }).notNull().default('direct'),
+    /** 群聊成员（Bot ID，按顺序，第一个是协调者） */
+    members: jsonb('members').$type<string[]>(),
+    /** 群聊里本机 Agent 成员各自的会话 ID */
+    agentSessions: jsonb('agent_sessions').$type<Record<string, string>>().notNull().default({}),
     /** 本机 Agent 的会话 ID（Codex thread / Claude Code session），用于续接上下文 */
     agentSessionId: text('agent_session_id'),
     /** 长对话压缩：较早消息的摘要，以及它覆盖到的消息序号 */
@@ -89,6 +95,8 @@ export const messages = pgTable(
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     runId: text('run_id'),
     role: text('role', { enum: ['user', 'assistant', 'tool'] }).notNull(),
+    /** 群聊里是哪个 Bot 说的（assistant / tool 消息） */
+    authorBotId: text('author_bot_id'),
     content: jsonb('content').notNull(),
     seq: integer('seq').notNull(),
     createdAt: createdAt(),
@@ -100,8 +108,8 @@ export const runs = pgTable('runs', {
   id: id(),
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
-  /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback'] }).notNull(),
+  /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group'] }).notNull(),
   /** 委派链：这个任务是谁委派的、委派深度 */
   parentRunId: text('parent_run_id'),
   parentConversationId: text('parent_conversation_id'),

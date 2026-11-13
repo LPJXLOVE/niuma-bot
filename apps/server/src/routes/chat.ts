@@ -22,7 +22,7 @@ export async function chatRoutes(app: FastifyInstance) {
       .select({ c: schema.conversations })
       .from(schema.conversations)
       .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
-      .where(and(eq(schema.bots.teamId, teamId), req.query.botId ? eq(schema.conversations.botId, req.query.botId) : undefined))
+      .where(and(eq(schema.bots.teamId, teamId), eq(schema.conversations.kind, 'direct'), req.query.botId ? eq(schema.conversations.botId, req.query.botId) : undefined))
       .orderBy(desc(schema.conversations.updatedAt))
       .limit(200);
     return rows.map((r) => r.c);
@@ -35,7 +35,13 @@ export async function chatRoutes(app: FastifyInstance) {
       db.select().from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE]))),
       db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, conv.id), eq(schema.approvals.status, 'pending'))),
     ]);
-    return { ...conv, messages, activeRun: activeRuns[0] ?? null, pendingApprovals: pending };
+    let groupMembers: { id: string; name: string; avatar: string; engine: string }[] | undefined;
+    if (conv.kind === 'group') {
+      const ids = conv.members ?? [];
+      const rows = ids.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar, engine: schema.bots.engine }).from(schema.bots).where(inArray(schema.bots.id, ids)) : [];
+      groupMembers = ids.map((id) => rows.find((r) => r.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
+    }
+    return { ...conv, messages, activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers };
   });
 
   app.patch<{ Params: { id: string } }>('/api/conversations/:id', async (req) => {
@@ -54,7 +60,7 @@ export async function chatRoutes(app: FastifyInstance) {
   app.post('/api/chat', async (req) => {
     const b = z
       .object({
-        botId: z.string(),
+        botId: z.string().optional(),
         conversationId: z.string().nullish(),
         text: z.string().default(''),
         attachments: z.array(z.object({ id: z.string().regex(/^up_[a-z0-9]+$/), name: z.string(), mediaType: z.string(), size: z.number() })).max(10).default([]),
@@ -62,17 +68,25 @@ export async function chatRoutes(app: FastifyInstance) {
       .parse(req.body);
     if (!b.text.trim() && !b.attachments.length) throw Object.assign(new Error('消息不能为空'), { statusCode: 400 });
     const { teamId } = tenant(req);
-    await botOf(req, b.botId);
+    let botId = b.botId;
     if (b.conversationId) {
       const conv = await conversationOf(req, b.conversationId);
-      if (conv.botId !== b.botId) throw Object.assign(new Error('对话不属于这个 Bot'), { statusCode: 400 });
+      if (conv.kind === 'group') {
+        // 群聊：按 @ 决定谁回答，其余排队
+        const { planSpeakers } = await import('../lib/groups.js');
+        botId = await planSpeakers(conv, b.text);
+      } else if (botId && conv.botId !== botId) {
+        throw Object.assign(new Error('对话不属于这个 Bot'), { statusCode: 400 });
+      } else botId = conv.botId;
     }
+    if (!botId) throw Object.assign(new Error('请指定 Bot'), { statusCode: 400 });
+    await botOf(req, botId);
     for (const a of b.attachments) {
       const [u] = await db.select().from(schema.uploads).where(and(eq(schema.uploads.id, a.id), eq(schema.uploads.teamId, teamId)));
       if (!u || !existsSync(hostUploadPath({ id: u.id, name: u.name }))) throw Object.assign(new Error(`附件 ${a.name} 不存在，请重新上传`), { statusCode: 400 });
       Object.assign(a, { name: u.name, mediaType: u.mediaType, size: u.size });
     }
-    return startRun({ ...b, trigger: 'user' });
+    return startRun({ ...b, botId, trigger: 'user' });
   });
 
   app.post<{ Params: { id: string } }>('/api/runs/:id/cancel', async (req) => {

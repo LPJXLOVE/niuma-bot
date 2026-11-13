@@ -35,7 +35,9 @@ export async function startRun(opts: {
   botId: string;
   conversationId?: string | null;
   text: string;
-  trigger: 'user' | 'routine' | 'delegate' | 'callback';
+  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group';
+  /** 群聊里轮到下一个 Bot 发言：不新增用户消息 */
+  noMessage?: boolean;
   routineId?: string;
   parent?: { runId: string; conversationId: string; botId: string; depth: number };
   title?: string;
@@ -88,14 +90,16 @@ export async function startRun(opts: {
     parentBotId: opts.parent?.botId,
     delegationDepth: opts.parent ? opts.parent.depth + 1 : 0,
   });
-  await db.insert(schema.messages).values({
-    id: newId('msg'),
-    conversationId,
-    runId,
-    role: 'user',
-    content: { role: 'user', content } as any,
-    seq: await nextSeq(conversationId),
-  });
+  if (!opts.noMessage) {
+    await db.insert(schema.messages).values({
+      id: newId('msg'),
+      conversationId,
+      runId,
+      role: 'user',
+      content: { role: 'user', content } as any,
+      seq: await nextSeq(conversationId),
+    });
+  }
   await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, conversationId));
   await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });
   await publish(conversationId, { type: 'conversation-updated', conversationId });

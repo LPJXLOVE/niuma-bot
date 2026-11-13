@@ -52,9 +52,14 @@ export interface Bot {
   alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string }
-export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string }
+export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string }
+export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
+
 export interface ConversationDetail extends Conversation {
+  kind?: 'direct' | 'group';
+  members?: string[] | null;
+  groupMembers?: { id: string; name: string; avatar: string; engine: Engine }[];
   messages: StoredMessage[];
   activeRun: { id: string; status: string } | null;
   pendingApprovals: Approval[];
@@ -71,7 +76,7 @@ export const TOOL_LABELS: Record<string, string> = {
   Bash: '执行命令', Read: '读取文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件', NotebookEdit: '编辑笔记本',
   Glob: '查找文件', Grep: '搜索内容', LS: '列出文件', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
   TodoWrite: '更新待办', todo_list: '更新待办', Task: '子任务', Agent: '子任务', edit_files: '修改文件', Skill: '使用技能',
-  request_human_takeover: '请你接管', publish_page: '发布网页', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
+  request_human_takeover: '请你接管', publish_page: '发布网页', handoff: '交给其他成员', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
 };
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
 

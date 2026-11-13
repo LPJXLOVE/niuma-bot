@@ -14,6 +14,7 @@ import { chatRoutes } from './routes/chat.js';
 import { insightRoutes } from './routes/insights.js';
 import { telegramRoutes } from './routes/telegram.js';
 import { artifactRoutes } from './routes/artifacts.js';
+import { groupRoutes } from './routes/groups.js';
 import { internalRoutes } from './routes/internal.js';
 import { mediaRoutes } from './routes/media.js';
 import { notificationRoutes } from './routes/notifications.js';
@@ -74,5 +75,6 @@ await app.register(settingsRoutes);
 await app.register(insightRoutes);
 await app.register(telegramRoutes);
 await app.register(artifactRoutes);
+await app.register(groupRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

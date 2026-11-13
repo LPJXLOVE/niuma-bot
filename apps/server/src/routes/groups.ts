@@ -1,0 +1,72 @@
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { db, schema } from '../db/index.js';
+import { auditReq } from '../lib/audit.js';
+import { newId } from '../lib/id.js';
+import { conversationOf, tenant } from '../lib/tenant.js';
+
+const members = z.array(z.string()).min(2, '群聊至少需要 2 个 Bot').max(6, '群聊最多 6 个 Bot');
+
+async function assertBots(teamId: string, ids: string[]) {
+  const unique = [...new Set(ids)];
+  const rows = await db.select({ id: schema.bots.id }).from(schema.bots).where(and(inArray(schema.bots.id, unique), eq(schema.bots.teamId, teamId)));
+  if (rows.length !== unique.length) throw Object.assign(new Error('有 Bot 不存在'), { statusCode: 404 });
+  return unique;
+}
+
+export async function groupRoutes(app: FastifyInstance) {
+  app.get('/api/groups', async (req) => {
+    const { teamId } = tenant(req);
+    const rows = await db.execute(sql`
+      select c.id, c.title, c.members, c.updated_at,
+        (select m.content from messages m where m.conversation_id = c.id and m.role <> 'tool' order by m.seq desc limit 1) as last_content,
+        exists(select 1 from runs r where r.conversation_id = c.id and r.status in ('queued','running','waiting_approval')) as busy
+      from conversations c join bots b on b.id = c.bot_id
+      where b.team_id = ${teamId} and c.kind = 'group'
+      order by c.updated_at desc`);
+    const ids = [...new Set((rows.rows as any[]).flatMap((r) => r.members ?? []))];
+    const bots = ids.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, ids)) : [];
+    const byId = new Map(bots.map((b) => [b.id, b]));
+    const preview = (c: any) => {
+      const x = c?.content;
+      const t = typeof x === 'string' ? x : Array.isArray(x) ? x.filter((p: any) => p.type === 'text').map((p: any) => p.text).join(' ') : '';
+      return t.replace(/<!--[\s\S]*?-->/g, '').replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    };
+    return (rows.rows as any[]).map((r) => ({
+      id: r.id,
+      title: r.title,
+      members: (r.members ?? []).map((id: string) => byId.get(id)).filter(Boolean),
+      updatedAt: r.updated_at,
+      busy: r.busy,
+      preview: preview(r.last_content),
+    }));
+  });
+
+  app.post('/api/groups', async (req) => {
+    const { teamId } = tenant(req);
+    const b = z.object({ title: z.string().trim().min(1).max(60), botIds: members }).parse(req.body);
+    const ids = await assertBots(teamId, b.botIds);
+    if (ids.length < 2) throw Object.assign(new Error('群聊至少需要 2 个不同的 Bot'), { statusCode: 400 });
+    const [c] = await db.insert(schema.conversations).values({ id: newId('conv'), botId: ids[0], kind: 'group', members: ids, title: b.title }).returning();
+    await auditReq(req, { action: 'group.create', target: { type: 'conversation', id: c.id }, summary: `创建群聊「${b.title}」（${ids.length} 个 Bot）` });
+    return c;
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/groups/:id', async (req) => {
+    const { teamId } = tenant(req);
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const b = z.object({ title: z.string().trim().min(1).max(60).optional(), botIds: members.optional() }).parse(req.body);
+    const patch: Partial<typeof schema.conversations.$inferInsert> = {};
+    if (b.title) patch.title = b.title;
+    if (b.botIds) {
+      const ids = await assertBots(teamId, b.botIds);
+      if (ids.length < 2) throw Object.assign(new Error('群聊至少需要 2 个不同的 Bot'), { statusCode: 400 });
+      patch.members = ids;
+      patch.botId = ids[0];
+    }
+    const [u] = await db.update(schema.conversations).set(patch).where(eq(schema.conversations.id, c.id)).returning();
+    return u;
+  });
+}

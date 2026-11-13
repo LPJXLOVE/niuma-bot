@@ -10,6 +10,9 @@ import { needsApproval, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
 import { memoryTools, pageTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
+import { afterGroupRun, groupHistoryFor, groupMembers, groupPromptForAgent, requestHandoff } from '../lib/groups.js';
+import { tool } from 'ai';
+import { z } from 'zod';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { audit } from '../lib/audit.js';
 import { normalizeUsage } from '../lib/usage.js';
@@ -116,7 +119,11 @@ export async function executeRun(runId: string) {
   }, 1000);
 
   await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, runId));
-  await publish(conversationId, { type: 'run-start', runId });
+  await publish(conversationId, { type: 'run-start', runId, botId: run.botId });
+  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+  const group = conv?.kind === 'group';
+  const members = group ? await groupMembers(conv) : [];
+  const names = new Map(members.map((m) => [m.id, m.name]));
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
@@ -135,14 +142,25 @@ export async function executeRun(runId: string) {
 
     // ---------- 本机 Agent 引擎（Codex / Claude Code） ----------
     if (bot.engine !== 'model') {
-      const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
       const lastUser = [...history].reverse().find((m) => m.role === 'user');
       const c = (lastUser?.content as any)?.content;
-      const prompt = typeof c === 'string' ? c : (c ?? []).map((p: any) => p.text ?? '').join('');
-      const r = await runExternalAgent(ctx, { prompt, attachments: attachmentsOf(c), sessionId: conv?.agentSessionId ?? null, memories, skills });
+      // 群聊：把它上次发言之后群里的内容作为任务；每个成员有自己的会话
+      const prompt = group
+        ? `${groupContext(conv!, members, bot.id)}\n\n## 群聊新消息\n${groupPromptForAgent(history, bot.id, names)}`
+        : typeof c === 'string'
+          ? c
+          : (c ?? []).map((p: any) => p.text ?? '').join('');
+      const r = await runExternalAgent(ctx, {
+        prompt,
+        attachments: attachmentsOf(c),
+        sessionId: group ? (conv!.agentSessions?.[bot.id] ?? null) : (conv?.agentSessionId ?? null),
+        sessionKey: group ? bot.id : undefined,
+        memories,
+        skills,
+      });
       let seq = await nextSeq(conversationId);
       if (r.messages.length) {
-        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, content: m as any, seq: seq++ })));
+        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: bot.id, content: m as any, seq: seq++ })));
       }
       await db.update(schema.runs).set({ usage: r.usage as any, ...normalizeUsage(r.usage) }).where(eq(schema.runs.id, runId));
       const results = new Map<string, boolean>();
@@ -176,8 +194,7 @@ export async function executeRun(runId: string) {
     const lastUser = [...history].reverse().find((m) => m.role === 'user');
     const newAtts = attachmentsOf((lastUser?.content as any)?.content);
     if (newAtts.length) await copyToSandbox(userId, newAtts);
-    const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
-    const fitted = await fitContext(model, conv, history);
+    const fitted = await fitContext(model, conv!, group ? groupHistoryFor(history, bot.id, names) : history);
     const modelMessages = await resolveForModel(fitted.messages);
 
     let tools: ToolSet = {
@@ -196,6 +213,7 @@ export async function executeRun(runId: string) {
         }),
       ),
       ...mcp.tools,
+      ...(group ? groupTools(ctx, members) : {}),
     };
     if (bot.enabledTools) {
       const allow = new Set(bot.enabledTools);
@@ -206,6 +224,7 @@ export async function executeRun(runId: string) {
       model,
       system:
         buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }) +
+        (group ? `\n\n${groupContext(conv!, members, bot.id)}` : '') +
         (fitted.summary ? `\n\n## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : ''),
       messages: modelMessages,
       tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId)),
@@ -248,7 +267,7 @@ export async function executeRun(runId: string) {
     let seq = await nextSeq(conversationId);
     if (responseMessages.length) {
       await db.insert(schema.messages).values(
-        responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', content: m as any, seq: seq++ })),
+        responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: m as any, seq: seq++ })),
       );
     }
     const total = await result.totalUsage;
@@ -266,6 +285,7 @@ export async function executeRun(runId: string) {
       id: newId('msg'),
       conversationId,
       runId,
+      authorBotId: run.botId,
       role: 'assistant',
       content: { role: 'assistant', content: `⚠️ 任务${status === 'cancelled' ? '已停止' : `失败：${error}`}` } as any,
       seq: await nextSeq(conversationId),
@@ -309,10 +329,46 @@ export async function executeRun(runId: string) {
         body: status === 'succeeded' ? summarizeReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : (error ?? ''),
       }).catch((e) => console.error('[notify]', e));
     }
+    if (bot && group) {
+      await afterGroupRun(conv!, run, bot, status, startRun).catch((e) => console.error('[group]', e));
+    }
     if (bot) {
       const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
       const { telegramRunEnded } = await import('../lib/telegram/service.js');
       await telegramRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[telegram]', e));
     }
   }
+}
+
+/** 群聊里给 Bot 的说明：成员、怎么接力 */
+function groupContext(conv: typeof schema.conversations.$inferSelect, members: (typeof schema.bots.$inferSelect)[], selfId: string) {
+  const others = members.filter((m) => m.id !== selfId);
+  return [
+    `## 群聊「${conv.title}」`,
+    `你和以下成员在同一个群聊里协作（用户也在）：`,
+    ...others.map((m) => `- ${m.name}${m.role ? `：${m.role.replace(/\s+/g, ' ').slice(0, 80)}` : ''}`),
+    '规则：别人发言以「[名字]：」开头；用户用 @名字 点名谁回答。只回答自己负责的部分，不要重复别人说过的内容，保持简洁。',
+    others.length ? '如果某部分更适合别的成员处理，在你的回复结束前调用 handoff 把话头交给他，并写清楚需要他做什么；不需要时不要交接。' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** 群聊专用工具：把话头交给另一个成员 */
+function groupTools(ctx: RunContext, members: (typeof schema.bots.$inferSelect)[]): ToolSet {
+  const others = members.filter((m) => m.id !== ctx.bot.id);
+  if (!others.length) return {};
+  return {
+    handoff: tool({
+      description: `把话头交给群聊里的另一个成员，他会在你发言结束后接着处理。可选：${others.map((m) => m.name).join('、')}`,
+      inputSchema: z.object({ to: z.string().describe('成员名字'), message: z.string().describe('需要他做什么、已经有了哪些信息') }),
+      execute: async ({ to, message }) => {
+        if (to === ctx.bot.name || to === ctx.bot.id) return { error: '不能交接给自己。如果这部分该你做，直接做；否则交给其他成员。' };
+        const target = others.find((m) => m.name === to || m.id === to);
+        if (!target) return { error: `群里没有「${to}」，可选：${others.map((m) => m.name).join('、')}` };
+        await requestHandoff(ctx.runId, target.id, message);
+        return { ok: true, note: `你发言结束后，${target.name} 会接手。请简短收尾，不要再继续做他负责的部分。` };
+      },
+    }),
+  };
 }

@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
@@ -83,7 +83,7 @@ interface AgentSpec {
   onEvent: (e: any) => Promise<void>;
 }
 
-export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; memories: { content: string }[]; skills: { name: string; description: string }[] }) {
+export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: { content: string }[]; skills: { name: string; description: string }[] }) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
   const cwd = cfg.cwd || defaultAgentCwd(bot.id);
@@ -253,7 +253,15 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
 
   // ---------- 保存 ----------
   if (sessionId && sessionId !== opts.sessionId) {
-    await db.update(schema.conversations).set({ agentSessionId: sessionId }).where(eq(schema.conversations.id, conversationId));
+    if (opts.sessionKey) {
+      // 群聊：每个 Agent 成员一个会话
+      await db
+        .update(schema.conversations)
+        .set({ agentSessions: sql`${schema.conversations.agentSessions} || ${JSON.stringify({ [opts.sessionKey]: sessionId })}::jsonb` })
+        .where(eq(schema.conversations.id, conversationId));
+    } else {
+      await db.update(schema.conversations).set({ agentSessionId: sessionId }).where(eq(schema.conversations.id, conversationId));
+    }
   }
   const remembered = [...t.finalText().matchAll(/<remember>([\s\S]*?)<\/remember>/g)].map((m) => m[1].trim()).filter(Boolean);
   if (remembered.length) {

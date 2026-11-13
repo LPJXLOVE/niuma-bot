@@ -2,7 +2,7 @@ import { createRedis, redis } from './redis.js';
 
 /** 推送给前端的实时事件（通过 Redis pub/sub 从 worker 送到 API 的 SSE 连接） */
 export type RunEvent =
-  | { type: 'run-start'; runId: string }
+  | { type: 'run-start'; runId: string; botId?: string }
   | { type: 'text-delta'; runId: string; text: string }
   | { type: 'reasoning-delta'; runId: string; text: string }
   | { type: 'tool-call'; runId: string; toolCallId: string; toolName: string; input: unknown }

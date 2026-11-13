@@ -71,7 +71,7 @@ export async function botRoutes(app: FastifyInstance) {
         exists(select 1 from runs r where r.bot_id = b.id and r.status = 'waiting_approval') as waiting,
         (select count(*)::int from notifications n where n.bot_id = b.id and n.read = false) as unread
       from bots b
-      left join lateral (select id, updated_at from conversations where bot_id = b.id order by updated_at desc limit 1) c on true
+      left join lateral (select id, updated_at from conversations where bot_id = b.id and kind = 'direct' order by updated_at desc limit 1) c on true
       left join lateral (select content, role from messages where conversation_id = c.id and role <> 'tool' order by seq desc limit 1) m on true
       where b.team_id = ${teamId}
       order by coalesce(c.updated_at, b.created_at) desc`);
