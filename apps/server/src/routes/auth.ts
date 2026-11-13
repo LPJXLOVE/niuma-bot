@@ -154,6 +154,9 @@ export async function authRoutes(app: FastifyInstance) {
     if ((await myTeams(u.id)).length <= 1) return reply.code(400).send({ error: '这是你唯一的团队，不能删除' });
     await db.delete(schema.settings).where(eq(schema.settings.key, `mailbox:${teamId}`));
     await db.delete(schema.settings).where(eq(schema.settings.key, `mailbox_state:${teamId}`));
+    await db.delete(schema.settings).where(eq(schema.settings.key, `telegram:${teamId}`));
+    await db.delete(schema.settings).where(eq(schema.settings.key, `telegram_state:${teamId}`));
+    await db.delete(schema.settings).where(eq(schema.settings.key, `limits:${teamId}`));
     await db.delete(schema.teams).where(eq(schema.teams.id, teamId));
     await destroySandbox(teamId).catch((e) => console.error('[team] sandbox cleanup failed', e));
     return { ok: true };

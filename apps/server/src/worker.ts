@@ -11,6 +11,7 @@ import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
 import { mailQueue, startRun, type Delivery } from './queue/index.js';
 import { pollAllMailboxes } from './lib/mailbox.js';
+import { startTelegramManager } from './lib/telegram/poller.js';
 
 initSlots(config.workerConcurrency);
 
@@ -71,10 +72,13 @@ for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker]) {
 // 进程重启时，把上次中断的任务标记为失败
 await db.update(schema.runs).set({ status: 'failed', error: 'worker 重启，任务中断' }).where(eq(schema.runs.status, 'running'));
 
+const stopTelegram = startTelegramManager();
+
 console.log(`[worker] started, concurrency=${config.workerConcurrency}, sandbox=${config.sandboxDriver}`);
 
 const shutdown = async () => {
   killAllAgents();
+  stopTelegram();
   await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close(), mailWorker.close()]);
   process.exit(0);
 };

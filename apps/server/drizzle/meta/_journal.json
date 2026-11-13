@@ -22,6 +22,13 @@
       "when": 1794599125716,
       "tag": "0002_audit_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794599658313,
+      "tag": "0003_telegram",
+      "breakpoints": true
     }
   ]
 }

@@ -76,14 +76,7 @@ export async function startRun(opts: {
         ),
       ]
     : text;
-  await db.insert(schema.messages).values({
-    id: newId('msg'),
-    conversationId,
-    runId,
-    role: 'user',
-    content: { role: 'user', content } as any,
-    seq: await nextSeq(conversationId),
-  });
+  // 先建任务、再写消息：任何时刻看到新消息时，对话都已经处于“进行中”
   await db.insert(schema.runs).values({
     id: runId,
     conversationId,
@@ -94,6 +87,14 @@ export async function startRun(opts: {
     parentConversationId: opts.parent?.conversationId,
     parentBotId: opts.parent?.botId,
     delegationDepth: opts.parent ? opts.parent.depth + 1 : 0,
+  });
+  await db.insert(schema.messages).values({
+    id: newId('msg'),
+    conversationId,
+    runId,
+    role: 'user',
+    content: { role: 'user', content } as any,
+    seq: await nextSeq(conversationId),
   });
   await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, conversationId));
   await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });

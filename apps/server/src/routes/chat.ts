@@ -5,8 +5,8 @@ import { startSse } from '../lib/sse.js';
 import { hostUploadPath } from '../agent/attachments.js';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
-import { auditReq } from '../lib/audit.js';
-import { toolTitle } from '../agent/tool-names.js';
+import { actorOf } from '../lib/audit.js';
+import { decideApproval } from '../lib/approvals.js';
 import { approvalChannel, subscribe } from '../lib/events.js';
 import { redis } from '../lib/redis.js';
 import { cancelKey, startRun } from '../queue/index.js';
@@ -91,24 +91,7 @@ export async function chatRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/approvals/:id', async (req) => {
     const { decision } = z.object({ decision: z.enum(['approve', 'deny', 'always']) }).parse(req.body);
     const a = await approvalOf(req, req.params.id);
-    if (a.status !== 'pending') throw Object.assign(new Error(`该审批已经是 ${a.status} 状态`), { statusCode: 409 });
-    const status = decision === 'deny' ? 'denied' : 'approved';
-    if (decision === 'always') {
-      const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, a.botId));
-      if (bot && !bot.alwaysAllow.includes(a.toolName)) {
-        await db.update(schema.bots).set({ alwaysAllow: [...bot.alwaysAllow, a.toolName] }).where(eq(schema.bots.id, bot.id));
-      }
-    }
-    await db.update(schema.approvals).set({ status, decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
-    await auditReq(req, {
-      action: 'approval.decide',
-      target: { type: 'conversation', id: a.conversationId },
-      summary: `${decision === 'deny' ? '拒绝' : decision === 'always' ? '始终允许' : '允许'}「${toolTitle(a.toolName)}」`,
-      detail: { approvalId: a.id, tool: a.toolName, input: a.input, runId: a.runId },
-      status: decision === 'deny' ? 'denied' : 'ok',
-    });
-    await redis.rpush(approvalChannel(a.id), status);
-    await redis.expire(approvalChannel(a.id), 3600);
+    const status = await decideApproval(a, decision, actorOf(req), tenant(req).teamId);
     return { ok: true, status };
   });
 

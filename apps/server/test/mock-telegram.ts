@@ -13,6 +13,7 @@ const PORT = Number(process.env.PORT || 11997);
 const queues = new Map<string, any[]>();
 const waiters = new Map<string, (() => void)[]>();
 const sent = new Map<string, Sent[]>();
+const files = new Map<string, { path: string; data: Buffer }>();
 let nextUpdate = 1;
 let nextMessage = 1000;
 
@@ -56,6 +57,18 @@ http
       (waiters.get(b.token) ?? []).splice(0).forEach((w) => w());
       return send(res, 200, { ok: true, update_id: update.update_id });
     }
+    if (url.pathname === '/_test/files') {
+      const b = await body(req);
+      files.set(b.file_id, { path: b.path ?? `files/${b.file_id}`, data: Buffer.from(b.base64, 'base64') });
+      return send(res, 200, { ok: true });
+    }
+    const fm = url.pathname.match(/^\/file\/bot[^/]+\/(.+)$/);
+    if (fm) {
+      const f = [...files.values()].find((x) => x.path === fm[1]);
+      if (!f) return send(res, 404, { ok: false });
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return res.end(f.data);
+    }
     if (url.pathname === '/_test/sent') {
       const list = outbox(url.searchParams.get('token') ?? '').filter((m) => !url.searchParams.get('chat_id') || String(m.chat_id) === url.searchParams.get('chat_id'));
       return send(res, 200, list);
@@ -74,6 +87,10 @@ http
       case 'setMyCommands':
       case 'answerCallbackQuery':
         return send(res, 200, { ok: true, result: true });
+      case 'getFile': {
+        const f = files.get(b.file_id);
+        return f ? send(res, 200, { ok: true, result: { file_id: b.file_id, file_path: f.path } }) : send(res, 400, { ok: false, description: 'file not found' });
+      }
       case 'getUpdates': {
         const offset = Number(b.offset ?? 0);
         const q = queue(token);

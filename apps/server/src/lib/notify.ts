@@ -14,7 +14,7 @@ export type GlobalEvent =
 export const publishTeam = (teamId: string, e: GlobalEvent) => redis.publish(teamChannel(teamId), JSON.stringify(e));
 
 /** 生成一条通知：写入收件箱、实时推给页面、转发到外部渠道 */
-export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover'; title: string; body?: string }) {
+export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover'; title: string; body?: string; approvalId?: string }) {
   const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar, teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, n.botId));
   if (!bot) return;
   const [row] = await db
@@ -22,6 +22,10 @@ export async function notify(n: { botId: string; conversationId?: string | null;
     .values({ id: newId('ntf'), teamId: bot.teamId, botId: n.botId, conversationId: n.conversationId ?? null, runId: n.runId ?? null, kind: n.kind, title: n.title, body: (n.body ?? '').slice(0, 500) })
     .returning();
   await publishTeam(bot.teamId, { type: 'notification', notification: { ...row, botName: bot.name, botAvatar: bot.avatar } });
+  const { telegramNotify } = await import('./telegram/service.js');
+  await telegramNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
+    console.error('[telegram]', e),
+  );
 
   const link = `${config.webUrl}/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
   const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️' }[n.kind];

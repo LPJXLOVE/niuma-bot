@@ -273,3 +273,30 @@ export const auditLogs = pgTable(
   },
   (t) => [index('audit_team_time_idx').on(t.teamId, t.createdAt)],
 );
+
+/** Telegram：聊天与 OpenBot 账号的绑定（每个团队、每个聊天一条） */
+export const telegramLinks = pgTable(
+  'telegram_links',
+  {
+    id: id(),
+    teamId: teamId(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    chatId: text('chat_id').notNull(),
+    username: text('username'),
+    /** 当前对话的 Bot 和对话 */
+    activeBotId: text('active_bot_id'),
+    activeConversationId: text('active_conversation_id'),
+    notify: boolean('notify').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('tg_team_chat_idx').on(t.teamId, t.chatId)],
+);
+
+/** 从 Telegram 发起的对话：结果要发回哪个聊天 */
+export const telegramConversations = pgTable('telegram_conversations', {
+  conversationId: text('conversation_id')
+    .primaryKey()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  teamId: teamId(),
+  chatId: text('chat_id').notNull(),
+});

@@ -293,5 +293,10 @@ export async function executeRun(runId: string) {
         body: status === 'succeeded' ? summarizeReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : (error ?? ''),
       }).catch((e) => console.error('[notify]', e));
     }
+    if (bot) {
+      const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
+      const { telegramRunEnded } = await import('../lib/telegram/service.js');
+      await telegramRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[telegram]', e));
+    }
   }
 }
