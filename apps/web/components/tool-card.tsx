@@ -9,6 +9,12 @@ function summarize(name: string, input: any): string {
   if (name === 'browser_navigate') return input.url;
   if (name === 'browser_type') return input.text;
   if (input.path) return input.path;
+  if (input.file_path) return input.file_path;
+  if (input.pattern) return input.pattern;
+  if (input.query) return input.query;
+  if (input.url) return input.url;
+  if (name === 'edit_files' && Array.isArray(input.changes)) return input.changes.map((c: any) => String(c.path).split('/').pop()).join(', ');
+  if (input.description) return input.description;
   if (name === 'remember') return input.content;
   if (name === 'use_skill') return input.name;
   if (name === 'delegate_task') return input.task;

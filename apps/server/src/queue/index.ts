@@ -20,7 +20,7 @@ async function expandSlashSkill(botId: string, text: string): Promise<string> {
   if (!m) return text;
   const [s] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, botId), eq(schema.skills.name, m[1])));
   if (!s) return text;
-  return `【用户调用了技能 /${s.name}，请先调用 use_skill 加载它，然后按技能说明执行】\n${m[2] || '（无额外输入）'}`;
+  return `【用户调用了技能 /${s.name}】\n<skill name="${s.name}">\n${s.content}\n</skill>\n\n${m[2] || '（无额外输入）'}`;
 }
 
 /** 新建一次运行：写入用户消息 → 创建 run → 投递到队列 */

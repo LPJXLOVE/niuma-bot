@@ -4,6 +4,7 @@ import { ZodError } from 'zod';
 import { config } from './config.js';
 import { botRoutes } from './routes/bots.js';
 import { chatRoutes } from './routes/chat.js';
+import { internalRoutes } from './routes/internal.js';
 import { providerRoutes } from './routes/providers.js';
 
 const app = Fastify({ logger: { level: 'info', transport: undefined } });
@@ -11,7 +12,7 @@ const app = Fastify({ logger: { level: 'info', transport: undefined } });
 await app.register(cors, { origin: [config.webOrigin], methods: ['GET', 'POST', 'PATCH', 'DELETE'] });
 
 app.addHook('onRequest', async (req, reply) => {
-  if (!config.adminToken || req.url === '/api/health') return;
+  if (!config.adminToken || req.url === '/api/health' || req.url.startsWith('/api/internal/')) return;
   const header = req.headers.authorization;
   const query = (req.query as Record<string, string> | undefined)?.token;
   if (header !== `Bearer ${config.adminToken}` && query !== config.adminToken) {
@@ -30,5 +31,6 @@ app.get('/api/health', async () => ({ ok: true }));
 await app.register(providerRoutes);
 await app.register(botRoutes);
 await app.register(chatRoutes);
+await app.register(internalRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

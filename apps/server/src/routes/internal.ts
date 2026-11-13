@@ -1,0 +1,27 @@
+import { timingSafeEqual } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { requestApproval } from '../agent/approval.js';
+import { approvalToken } from '../agent/external.js';
+import { db, schema } from '../db/index.js';
+
+/** 给本机 Agent 用的内部接口（不走 ADMIN_TOKEN，用每次运行独立的 token 鉴权） */
+export async function internalRoutes(app: FastifyInstance) {
+  app.post('/api/internal/approvals', async (req, reply) => {
+    const b = z.object({ runId: z.string(), token: z.string(), toolName: z.string(), input: z.unknown() }).parse(req.body);
+    const expected = Buffer.from(approvalToken(b.runId));
+    const got = Buffer.from(b.token);
+    if (expected.length !== got.length || !timingSafeEqual(expected, got)) return reply.code(401).send({ error: 'bad token' });
+
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return { status: 'denied' };
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
+    if (!bot) return { status: 'denied' };
+    if (bot.approvalMode === 'auto' || bot.alwaysAllow.includes(b.toolName)) return { status: 'approved' };
+
+    req.raw.setTimeout?.(0);
+    const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: 'default' }, b.toolName, b.input);
+    return { status };
+  });
+}

@@ -6,7 +6,7 @@ import { Avatar } from '@/components/avatar';
 import { BackIcon, EditIcon, GearIcon, HistoryIcon, PlusIcon, SendIcon, StopIcon, TrashIcon } from '@/components/icons';
 import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble } from '@/components/messages';
 import { ToolCard } from '@/components/tool-card';
-import { api, eventsUrl, refreshSidebar, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
+import { api, botReady, ENGINE_LABEL, eventsUrl, refreshSidebar, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
 
 type LiveSeg =
   | { kind: 'text'; text: string }
@@ -170,6 +170,7 @@ export default function BotChatPage() {
           <Link href={`/b/${botId}/settings`} className="pointer-events-auto absolute left-1/2 flex max-w-[55%] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3.5 pl-1 shadow-soft transition hover:bg-hover">
             <Avatar id={bot.id} emoji={bot.avatar} size={28} />
             <span className="truncate font-medium">{bot.name}</span>
+            {bot.engine !== 'model' && <span className="shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{ENGINE_LABEL[bot.engine]}</span>}
           </Link>
         )}
         <div className="pointer-events-auto relative flex gap-0.5">
@@ -307,7 +308,7 @@ function Welcome({ bot, onPick }: { bot: Bot; onPick: (t: string) => void }) {
       <Avatar id={bot.id} emoji={bot.avatar} size={72} />
       <div className="mt-3 text-xl font-semibold">{bot.name}</div>
       <p className="mt-1 max-w-md text-muted">{bot.role ? bot.role.slice(0, 80) + (bot.role.length > 80 ? '…' : '') : '能用云电脑上的终端和浏览器帮你把事情做完。'}</p>
-      {!bot.modelId && (
+      {!botReady(bot) && (
         <Link href={`/b/${bot.id}/settings`} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</Link>
       )}
       <div className="mt-8 flex max-w-xl flex-wrap justify-center gap-2">

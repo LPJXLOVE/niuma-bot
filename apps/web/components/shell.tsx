@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { api, relTime, type BotOverview } from '@/lib/api';
+import { api, botReady, relTime, type BotOverview } from '@/lib/api';
 import { Avatar } from './avatar';
 import { ChipIcon, FolderIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
@@ -73,7 +73,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     {b.isPrimary && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 text-[10px] font-medium text-accent">主</span>}
                     <span className="ml-auto shrink-0 text-[11px] text-muted">{b.lastConversationId ? relTime(b.lastActivityAt) : ''}</span>
                   </div>
-                  <div className="truncate text-[13px] text-muted">{b.busy ? '正在工作…' : b.preview || (b.modelId ? '还没有消息' : '⚠️ 未配置模型')}</div>
+                  <div className="truncate text-[13px] text-muted">{b.busy ? '正在工作…' : b.preview || (botReady(b) ? '还没有消息' : '⚠️ 未配置模型')}</div>
                 </div>
               </Link>
             );

@@ -6,6 +6,7 @@
 
 | 功能 | 说明 |
 |---|---|
+| 🦾 本机 Agent 引擎 | Bot 可以直接驱动你电脑上已登录的 **Codex** 或 **Claude Code** 干活，不需要配置任何服务商；会话可续接，过程实时显示，Claude Code 的权限请求会变成 OpenBot 的审批卡片 |
 | 🧠 自定义模型 | 在「模型」页添加服务商（Base URL + API Key），一键拉取模型列表、测试连接。API Key 用 AES-256-GCM 加密存储，不会返回给前端 |
 | 🤖 多 Bot 团队 | 每个 Bot 有自己的名字、角色、模型、温度、步数上限；一个主 Bot 可以把任务委派给其他 Bot |
 | 💻 云电脑 | 每个用户一个 Docker 容器（Ubuntu + Chromium + git/python/node），`/workspace` 持久化，所有 Bot 共享；浏览器登录状态会保留 |
@@ -56,6 +57,22 @@ npm run dev                     # 同时启动 API(4000)、Worker、Web(3000)
 
 `npm run mock-llm -w @openbot/server` 会启动一个本地的假模型（http://127.0.0.1:11999/v1，OpenAI 兼容）。把它添加为服务商后：消息里带「命令」会触发 bash，带「写文件」会触发 write_file，带「记住」会触发 remember。
 
+## 本机 Agent 引擎（Codex / Claude Code）
+
+在 Bot 设置的「引擎」里选择 Codex 或 Claude Code 即可（OpenBot 会自动检测本机是否安装）。
+
+| | Codex | Claude Code |
+|---|---|---|
+| 调用方式 | `codex exec --json`，续接用 `codex exec resume <thread>` | `claude -p --output-format stream-json`，续接用 `--resume <session>` |
+| 工作目录 | 默认 `data/agents/<botId>`，可改成任意项目路径 | 同左 |
+| 权限 | 沙箱级别：只读 / 可写工作目录 / 完全访问 | 「先征求同意」时通过 `--permission-prompt-tool` 把权限请求转成 OpenBot 审批卡片（`apps/server/agent-bridge/approval-mcp.mjs`）；「全部自动」= `bypassPermissions` |
+| 上下文 | 首轮把角色、记忆、技能清单放在任务前 | 每轮用 `--append-system-prompt` 注入 |
+| MCP | 使用 Codex 自己的配置 | Bot 配置的 MCP 服务会通过 `--mcp-config` 传入 |
+
+- 使用的是你本机已登录的账号和配置（包括 `~/.claude`、`~/.codex` 里的设置），费用计入该账号。
+- Agent 在回复里写 `<remember>…</remember>` 时，内容会自动存入这个 Bot 的长期记忆。
+- 本机 Agent 运行在 worker 所在的机器上（不在 Docker 云电脑里）。
+
 ## 目录
 
 ```
@@ -65,6 +82,7 @@ apps/server/src
   agent/prompt.ts           系统提示词
   agent/approval.ts         审批策略
   agent/tools/              内置工具、MCP 桥接
+  agent/external.ts         本机 Agent（Codex / Claude Code）驱动
   models/registry.ts        模型服务商与预设
   sandbox/index.ts          云电脑管理（docker / local 驱动）
   queue/index.ts            任务队列、定时任务

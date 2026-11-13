@@ -32,8 +32,13 @@ export function eventsUrl(conversationId: string) {
 export type ProviderKind = 'openai-compatible' | 'anthropic' | 'openai';
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[] }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }
+export type Engine = 'model' | 'codex' | 'claude-code';
+export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access' }
+export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null }
+export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code' };
+
 export interface Bot {
-  id: string; name: string; avatar: string; role: string; providerId: string | null; modelId: string | null;
+  id: string; name: string; avatar: string; role: string; engine: Engine; agentConfig: AgentConfig; providerId: string | null; modelId: string | null;
   temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: 'ask' | 'auto';
   alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
@@ -53,12 +58,16 @@ export const TOOL_LABELS: Record<string, string> = {
   bash: '执行命令', read_file: '读取文件', write_file: '写入文件', list_files: '列出文件',
   browser_navigate: '打开网页', browser_snapshot: '读取页面', browser_click: '点击', browser_type: '输入',
   browser_press: '按键', browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图',
+  // Claude Code / Codex 的工具
+  Bash: '执行命令', Read: '读取文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件', NotebookEdit: '编辑笔记本',
+  Glob: '查找文件', Grep: '搜索内容', LS: '列出文件', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
+  TodoWrite: '更新待办', todo_list: '更新待办', Task: '子任务', Agent: '子任务', edit_files: '修改文件', Skill: '使用技能',
   remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
 };
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
 
 export interface BotOverview {
-  id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; busy: boolean;
+  id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; engine: Engine; busy: boolean;
   lastConversationId: string | null; lastActivityAt: string; preview: string;
 }
 
@@ -74,3 +83,7 @@ export function relTime(iso: string): string {
   if (days < 7) return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
+
+/** Bot 是否已经可以工作（本机 Agent 不需要模型服务商） */
+export const botReady = (b: { engine: Engine; modelId: string | null }) => b.engine !== 'model' || !!b.modelId;
+export const botSubtitle = (b: { engine: Engine; modelId: string | null }) => (b.engine === 'model' ? (b.modelId ?? '未配置模型') : ENGINE_LABEL[b.engine]);

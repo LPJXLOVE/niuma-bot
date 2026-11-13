@@ -4,7 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar, AvatarPicker } from '@/components/avatar';
 import { PageHeader } from '@/components/shell';
-import { api, refreshSidebar, toolLabel, type Bot, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
+import { api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
 const TABS = ['基本设置', '记忆', '技能', '定时任务', 'MCP 工具'] as const;
 type Tab = (typeof TABS)[number];
@@ -53,7 +53,7 @@ export default function BotDetailPage() {
         <div className="flex flex-col items-center gap-2 pb-2 text-center">
           <Avatar id={bot.id} emoji={bot.avatar} size={72} />
           <h1 className="text-xl font-semibold">{bot.name}</h1>
-          <div className="font-mono text-xs text-muted">{bot.modelId ?? '未配置模型'}</div>
+          <div className="font-mono text-xs text-muted">{botSubtitle(bot)}</div>
         </div>
         <div className="mx-auto flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-hover p-1">
           {TABS.map((t) => (
@@ -75,14 +75,21 @@ export default function BotDetailPage() {
 function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean>; onRemove: () => void }) {
   const [f, setF] = useState(bot);
   const [providers, setProviders] = useState<Provider[]>([]);
+  const [agents, setAgents] = useState<LocalAgent[]>([]);
   const [saved, setSaved] = useState(false);
-  useEffect(() => { api<Provider[]>('/api/providers').then(setProviders).catch(() => {}); }, []);
+  useEffect(() => {
+    api<Provider[]>('/api/providers').then(setProviders).catch(() => {});
+    api<LocalAgent[]>('/api/local-agents').then(setAgents).catch(() => {});
+  }, []);
+  const ac = f.agentConfig ?? {};
+  const setAc = (patch: Partial<AgentConfig>) => setF({ ...f, agentConfig: { ...ac, ...patch } });
   useEffect(() => setF(bot), [bot]);
   const provider = providers.find((p) => p.id === f.providerId);
 
   async function save() {
     const ok = await patch({
-      name: f.name, avatar: f.avatar, role: f.role, providerId: f.providerId, modelId: f.modelId,
+      name: f.name, avatar: f.avatar, role: f.role, providerId: f.providerId, modelId: f.modelId, engine: f.engine,
+      agentConfig: { cwd: ac.cwd?.trim() || undefined, model: ac.model?.trim() || undefined, sandbox: ac.sandbox },
       temperature: f.temperature, maxSteps: f.maxSteps, isPrimary: f.isPrimary, approvalMode: f.approvalMode,
     });
     if (ok) { setSaved(true); setTimeout(() => setSaved(false), 1500); }
@@ -97,43 +104,97 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
         <textarea className="input" rows={6} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} />
       </label>
 
-      <div className="rounded-lg border border-line p-3">
-        <div className="mb-2 font-medium">🧠 模型</div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label>
-            <span className="label">服务商</span>
-            <select className="input" value={f.providerId ?? ''} onChange={(e) => { const p = providers.find((x) => x.id === e.target.value); setF({ ...f, providerId: e.target.value || null, modelId: p?.models[0] ?? null }); }}>
-              <option value="">— 选择 —</option>
-              {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </label>
-          <label>
-            <span className="label">模型（可从列表选，也可直接输入模型名）</span>
-            <input className="input font-mono" list="model-options" value={f.modelId ?? ''} onChange={(e) => setF({ ...f, modelId: e.target.value || null })} />
-            <datalist id="model-options">{provider?.models.map((m) => <option key={m} value={m} />)}</datalist>
-          </label>
-          <label>
-            <span className="label">温度（留空用模型默认值）</span>
-            <input className="input" type="number" step="0.1" min="0" max="2" value={f.temperature ?? ''} onChange={(e) => setF({ ...f, temperature: e.target.value === '' ? null : Number(e.target.value) })} />
-          </label>
-          <label>
-            <span className="label">单次任务最多步数</span>
-            <input className="input" type="number" min="1" max="200" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Number(e.target.value) || 30 })} />
-          </label>
+      <div className="rounded-xl border border-line p-3">
+        <div className="mb-1 font-medium">⚙️ 引擎</div>
+        <p className="mb-3 text-xs text-muted">选择由谁来干活：通过模型 API 运行 OpenBot 内置的智能体，或者直接驱动你电脑上已登录的 Codex / Claude Code（不需要配置服务商）。</p>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {(['model', 'codex', 'claude-code'] as Engine[]).map((e) => {
+            const a = agents.find((x) => x.id === e);
+            const disabled = e !== 'model' && agents.length > 0 && !a?.installed;
+            return (
+              <button
+                key={e}
+                type="button"
+                disabled={disabled}
+                onClick={() => setF({ ...f, engine: e })}
+                className={`rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${f.engine === e ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover'}`}
+              >
+                <div className="font-medium">{ENGINE_LABEL[e]}</div>
+                <div className="mt-0.5 truncate text-xs text-muted">
+                  {e === 'model' ? 'DeepSeek / Claude / GPT / Ollama…' : a ? (a.installed ? `本机 · ${a.version}` : '本机未安装') : '检测中…'}
+                </div>
+              </button>
+            );
+          })}
         </div>
-        {providers.length === 0 && <p className="mt-2 text-xs text-warn">还没有服务商，请先到 <Link className="underline" href="/models">模型</Link> 页面添加。</p>}
+
+        {f.engine === 'model' ? (
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label>
+              <span className="label">服务商</span>
+              <select className="input" value={f.providerId ?? ''} onChange={(e) => { const p = providers.find((x) => x.id === e.target.value); setF({ ...f, providerId: e.target.value || null, modelId: p?.models[0] ?? null }); }}>
+                <option value="">— 选择 —</option>
+                {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+            <label>
+              <span className="label">模型（可从列表选，也可直接输入模型名）</span>
+              <input className="input font-mono" list="model-options" value={f.modelId ?? ''} onChange={(e) => setF({ ...f, modelId: e.target.value || null })} />
+              <datalist id="model-options">{provider?.models.map((m) => <option key={m} value={m} />)}</datalist>
+            </label>
+            <label>
+              <span className="label">温度（留空用模型默认值）</span>
+              <input className="input" type="number" step="0.1" min="0" max="2" value={f.temperature ?? ''} onChange={(e) => setF({ ...f, temperature: e.target.value === '' ? null : Number(e.target.value) })} />
+            </label>
+            <label>
+              <span className="label">单次任务最多步数</span>
+              <input className="input" type="number" min="1" max="200" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Number(e.target.value) || 30 })} />
+            </label>
+            {providers.length === 0 && <p className="text-xs text-warn sm:col-span-2">还没有服务商，请先到 <Link className="underline" href="/models">模型</Link> 页面添加；或者改用本机的 Codex / Claude Code。</p>}
+          </div>
+        ) : (
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="sm:col-span-2">
+              <span className="label">工作目录（绝对路径，例如你的项目仓库；留空则使用 OpenBot 为这个 Bot 准备的独立目录）</span>
+              <input className="input font-mono" placeholder={`data/agents/${bot.id}`} value={ac.cwd ?? ''} onChange={(e) => setAc({ cwd: e.target.value })} />
+            </label>
+            <label>
+              <span className="label">模型（可选，留空用 {ENGINE_LABEL[f.engine]} 自己的默认设置）</span>
+              <input className="input font-mono" placeholder={f.engine === 'codex' ? 'gpt-5-codex' : 'sonnet / opus'} value={ac.model ?? ''} onChange={(e) => setAc({ model: e.target.value })} />
+            </label>
+            {f.engine === 'codex' && (
+              <label>
+                <span className="label">沙箱级别</span>
+                <select className="input" value={ac.sandbox ?? 'workspace-write'} onChange={(e) => setAc({ sandbox: e.target.value as AgentConfig['sandbox'] })}>
+                  <option value="read-only">只读（只能查看）</option>
+                  <option value="workspace-write">可写工作目录（推荐）</option>
+                  <option value="danger-full-access">完全访问（无沙箱，谨慎）</option>
+                </select>
+              </label>
+            )}
+            <p className="text-xs text-muted sm:col-span-2">
+              使用你本机已登录的 {ENGINE_LABEL[f.engine]} 账号和配置运行，费用计入该账号。每个对话对应一个 {ENGINE_LABEL[f.engine]} 会话，可以连续追问。
+            </p>
+          </div>
+        )}
       </div>
 
-      <div className="rounded-lg border border-line p-3">
+      <div className="rounded-xl border border-line p-3">
         <div className="mb-2 font-medium">🛡️ 审批</div>
-        <label className="flex items-center gap-2">
-          <input type="radio" checked={f.approvalMode === 'ask'} onChange={() => setF({ ...f, approvalMode: 'ask' })} />
-          执行命令、点击、写文件、MCP 工具等操作前先征求我同意（推荐）
-        </label>
-        <label className="mt-1 flex items-center gap-2">
-          <input type="radio" checked={f.approvalMode === 'auto'} onChange={() => setF({ ...f, approvalMode: 'auto' })} />
-          全部自动执行（定时任务无人值守时可用）
-        </label>
+        {f.engine === 'codex' ? (
+          <p className="text-sm text-muted">Codex 以非交互模式运行，权限由上面的「沙箱级别」控制，不会弹出审批卡片。</p>
+        ) : (
+          <>
+            <label className="flex items-center gap-2">
+              <input type="radio" checked={f.approvalMode === 'ask'} onChange={() => setF({ ...f, approvalMode: 'ask' })} />
+              {f.engine === 'claude-code' ? '需要权限的操作（联网、修改系统等）先弹审批卡片征求我同意（推荐）' : '执行命令、点击、写文件、MCP 工具等操作前先征求我同意（推荐）'}
+            </label>
+            <label className="mt-1 flex items-center gap-2">
+              <input type="radio" checked={f.approvalMode === 'auto'} onChange={() => setF({ ...f, approvalMode: 'auto' })} />
+              {f.engine === 'claude-code' ? '全部自动执行（等同于 --permission-mode bypassPermissions，谨慎）' : '全部自动执行（定时任务无人值守时可用）'}
+            </label>
+          </>
+        )}
         {bot.alwaysAllow.length > 0 && (
           <div className="mt-3">
             <div className="label">已设为「始终允许」的工具（点击移除）</div>

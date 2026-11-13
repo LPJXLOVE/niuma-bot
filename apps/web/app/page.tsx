@@ -27,7 +27,7 @@ export default function Home() {
         <h1 className="mt-4 text-xl font-semibold">组建你的 AI 团队</h1>
         <p className="mt-1 text-muted">每个 Bot 都是一位能用电脑做事的同事，模型由你自己选择。</p>
         <div className="mt-6 space-y-2 text-left">
-          <Step n={1} done={state.providers.length > 0} href="/models" title="接入模型" desc="DeepSeek、通义、Kimi、Claude、OpenAI、本地 Ollama…" />
+          <Step n={1} done={state.providers.length > 0} href="/models" title="接入模型（可选）" desc="DeepSeek、通义、Kimi、Claude、OpenAI、Ollama…；也可以直接用本机的 Codex / Claude Code" />
           <Step n={2} done={false} href="/new" title="创建 Bot" desc="从模板开始，给它一个角色" />
         </div>
       </div>

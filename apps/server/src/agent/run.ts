@@ -10,6 +10,7 @@ import { needsApproval, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
 import { memoryTools, sandboxTools, skillTools, teamTools } from './tools/builtin.js';
 import { connectMcpServers } from './tools/mcp.js';
+import { runExternalAgent } from './external.js';
 
 /** 给前端展示用：去掉截图 base64 等大字段 */
 function slim(value: unknown): unknown {
@@ -64,19 +65,37 @@ export async function executeRun(runId: string, userId = 'default') {
   await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, runId));
   await publish(conversationId, { type: 'run-start', runId });
 
-  const mcp = await connectMcpServers(bot?.mcpServers ?? []);
+  // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
+  const mcp = await connectMcpServers(bot && bot.engine === 'model' ? bot.mcpServers : []);
   let status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded';
   let error: string | undefined;
 
   try {
     if (!bot) throw new Error('Bot 已被删除');
-    const model = await getModelForBot(bot);
 
     const [history, memories, skills] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
       db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(asc(schema.memories.createdAt)),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
     ]);
+
+    // ---------- 本机 Agent 引擎（Codex / Claude Code） ----------
+    if (bot.engine !== 'model') {
+      const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+      const lastUser = [...history].reverse().find((m) => m.role === 'user');
+      const c = (lastUser?.content as any)?.content;
+      const prompt = typeof c === 'string' ? c : (c ?? []).map((p: any) => p.text ?? '').join('');
+      const r = await runExternalAgent(ctx, { prompt, sessionId: conv?.agentSessionId ?? null, memories, skills });
+      let seq = await nextSeq(conversationId);
+      if (r.messages.length) {
+        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, content: m as any, seq: seq++ })));
+      }
+      await db.update(schema.runs).set({ usage: r.usage as any }).where(eq(schema.runs.id, runId));
+      if (r.failure) throw new Error(r.failure);
+      return;
+    }
+
+    const model = await getModelForBot(bot);
 
     let tools: ToolSet = {
       ...sandboxTools(ctx),

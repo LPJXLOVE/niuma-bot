@@ -14,6 +14,14 @@ const botBody = z.object({
   name: z.string().min(1),
   avatar: z.string().optional(),
   role: z.string().optional(),
+  engine: z.enum(['model', 'codex', 'claude-code']).optional(),
+  agentConfig: z
+    .object({
+      cwd: z.string().refine((v) => !v || v.startsWith('/'), '工作目录必须是绝对路径').optional(),
+      model: z.string().optional(),
+      sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
+    })
+    .optional(),
   providerId: z.string().nullish(),
   modelId: z.string().nullish(),
   temperature: z.number().min(0).max(2).nullish(),
@@ -82,6 +90,7 @@ export async function botRoutes(app: FastifyInstance) {
       avatar: r.avatar,
       isPrimary: r.is_primary,
       modelId: r.model_id,
+      engine: r.engine,
       busy: r.busy,
       lastConversationId: r.conv_id,
       lastActivityAt: r.conv_updated_at ?? r.created_at,

@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { generateText } from 'ai';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -26,7 +28,28 @@ async function load(id: string) {
   return p;
 }
 
+const run = promisify(execFile);
+
+/** 检测本机安装的 Agent CLI */
+async function detect(command: string) {
+  try {
+    const { stdout } = await run(command, ['--version'], { timeout: 10_000 });
+    const { stdout: where } = await run('which', [command], { timeout: 5_000 }).catch(() => ({ stdout: '' }));
+    return { installed: true, version: stdout.trim().split('\n')[0], path: where.trim() };
+  } catch {
+    return { installed: false, version: null, path: null };
+  }
+}
+
 export async function providerRoutes(app: FastifyInstance) {
+  app.get('/api/local-agents', async () => {
+    const [codex, claude] = await Promise.all([detect('codex'), detect('claude')]);
+    return [
+      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex },
+      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude },
+    ];
+  });
+
   app.get('/api/provider-presets', async () => providerPresets);
 
   app.get('/api/providers', async () => (await db.select().from(schema.providers).orderBy(schema.providers.createdAt)).map(present));

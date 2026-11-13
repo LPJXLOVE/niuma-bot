@@ -20,12 +20,25 @@ export type McpServerConfig =
   | { name: string; type: 'stdio'; command: string; args?: string[]; env?: Record<string, string> }
   | { name: string; type: 'http'; url: string; headers?: Record<string, string> };
 
+/** 本机 Agent 引擎的配置 */
+export interface AgentConfig {
+  /** 工作目录（绝对路径），默认 data/agents/<botId> */
+  cwd?: string;
+  /** 交给 Agent 的模型名，留空用 Agent 自己的默认值 */
+  model?: string;
+  /** Codex 沙箱级别 */
+  sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
+}
+
 export const bots = pgTable('bots', {
   id: id(),
   name: text('name').notNull(),
   avatar: text('avatar').notNull().default('🤖'),
   /** 角色说明，会进入系统提示词 */
   role: text('role').notNull().default(''),
+  /** model: 通过模型 API 运行内置智能体；codex / claude-code: 直接驱动本机 Agent CLI */
+  engine: text('engine', { enum: ['model', 'codex', 'claude-code'] }).notNull().default('model'),
+  agentConfig: jsonb('agent_config').$type<AgentConfig>().notNull().default({}),
   providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
   modelId: text('model_id'),
   temperature: real('temperature'),
@@ -46,6 +59,8 @@ export const conversations = pgTable(
     id: id(),
     botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
     title: text('title').notNull().default('新对话'),
+    /** 本机 Agent 的会话 ID（Codex thread / Claude Code session），用于续接上下文 */
+    agentSessionId: text('agent_session_id'),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
