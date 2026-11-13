@@ -4,10 +4,19 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requestApproval } from '../agent/approval.js';
 import { approvalToken } from '../agent/external.js';
+import { resetLoginFailures } from '../lib/auth.js';
 import { db, schema } from '../db/index.js';
 
 /** 给本机 Agent 用的内部接口（不走 ADMIN_TOKEN，用每次运行独立的 token 鉴权） */
 export async function internalRoutes(app: FastifyInstance) {
+  // 只在测试环境注册：重置登录限流（所有测试来自同一个 IP）
+  if (process.env.NODE_ENV === 'test') {
+    app.post('/api/internal/test/reset-login-limit', async () => {
+      resetLoginFailures();
+      return { ok: true };
+    });
+  }
+
   app.post('/api/internal/approvals', async (req, reply) => {
     const b = z.object({ runId: z.string(), token: z.string(), toolName: z.string(), input: z.unknown() }).parse(req.body);
     const expected = Buffer.from(approvalToken(b.runId));

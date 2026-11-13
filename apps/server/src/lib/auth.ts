@@ -74,3 +74,6 @@ export function recordLoginFailure(ip: string) {
   failures.set(ip, { n: fresh ? 1 : f!.n + 1, until: Date.now() + 15 * 60_000 });
 }
 export const clearLoginFailures = (ip: string) => failures.delete(ip);
+
+/** 仅测试环境使用：清空登录限流 */
+export const resetLoginFailures = () => failures.clear();

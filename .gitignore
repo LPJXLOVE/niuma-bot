@@ -6,3 +6,4 @@ data/
 *.log
 apps/web/public/gen/
 *.tsbuildinfo
+test/.logs/

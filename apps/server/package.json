@@ -11,7 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:push": "drizzle-kit push",
     "mock-llm": "node scripts/mock-llm.mjs",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "test": "node --import tsx --test --test-concurrency=1 --test-timeout=300000 --test-global-setup=test/global-setup.ts test/*.test.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.104",

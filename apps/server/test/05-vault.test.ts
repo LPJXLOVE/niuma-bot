@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { before, describe, it } from 'node:test';
+import { chat, Client, lastToolOutput, mockBot, newTeam, waitRun } from './helpers.js';
+
+describe('凭据保险箱', () => {
+  let c: Client, bot: string;
+  before(async () => {
+    ({ c } = await newTeam('保险箱测试'));
+    bot = (await mockBot(c, { approvalMode: 'auto' })).id;
+    await c.ok('POST', '/api/secrets', { name: 'test_token', kind: 'token', value: 'sk-super-secret-9876' });
+    await c.ok('POST', '/api/secrets', { name: 'DEMO_LOGIN', kind: 'login', domain: 'example.com', username: 'alice@example.com', password: 'hunter2-secret' });
+  });
+
+  it('名称规范化为大写；列表不含明文', async () => {
+    const list = await c.ok('GET', '/api/secrets');
+    assert.deepEqual(list.map((s: any) => s.name).sort(), ['DEMO_LOGIN', 'TEST_TOKEN']);
+    assert.doesNotMatch(JSON.stringify(list), /sk-super|hunter2|alice@example\.com/);
+  });
+
+  it('重名被拒绝；登录类必须有密码', async () => {
+    assert.equal((await c.post('/api/secrets', { name: 'TEST_TOKEN', kind: 'token', value: 'x' })).status, 409);
+    assert.equal((await c.post('/api/secrets', { name: 'NOPW', kind: 'login', username: 'u' })).status, 400);
+  });
+
+  it('命令通过环境变量拿到真实值，但输出里被替换成 ***', async () => {
+    const r = await chat(c, bot, '用密钥测试一下');
+    const d = await waitRun(c, r.conversationId);
+    const out = lastToolOutput(d);
+    assert.match(out.stdout, /token is \*\*\*/);
+    assert.match(out.stdout, /length 20/);
+    assert.doesNotMatch(JSON.stringify(d), /sk-super-secret-9876/);
+  });
+
+  it('把密码填进网页：快照里看不到密码，整段对话没有明文', async () => {
+    const r = await chat(c, bot, '打开登录页');
+    await waitRun(c, r.conversationId);
+    await waitRun(c, (await chat(c, bot, '填账号 1', r.conversationId)).conversationId);
+    await waitRun(c, (await chat(c, bot, '填密码 2', r.conversationId)).conversationId);
+    const d = await waitRun(c, r.conversationId);
+    const snap = lastToolOutput(d).interactiveElements;
+    assert.match(snap, /\[2\] input\[password\] "••••••"/);
+    assert.doesNotMatch(JSON.stringify(d), /hunter2-secret/);
+  });
+
+  it('修改时不填值保持不变', async () => {
+    const s = (await c.ok('GET', '/api/secrets')).find((x: any) => x.name === 'DEMO_LOGIN');
+    const u = await c.ok('PATCH', `/api/secrets/${s.id}`, { description: '演示账号' });
+    assert.equal(u.username, 'al***om');
+    assert.equal(u.hasPassword, true);
+  });
+});
