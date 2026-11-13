@@ -46,9 +46,12 @@ async function getPage() {
     const { chromium } = await import('playwright').catch(() => {
       throw new Error('执行环境中没有安装 playwright，无法使用浏览器（请使用 docker 执行环境，或在本机 npm i -g playwright && npx playwright install chromium）');
     });
+    // HEADED=1 时浏览器显示在虚拟屏幕上，用户可以通过远程画面看到并接管
+    const headed = process.env.HEADED === '1' && !!process.env.DISPLAY;
     ctx = await chromium.launchPersistentContext(path.join(ROOT, '.browser-profile'), {
-      headless: true,
-      viewport: { width: 1280, height: 860 },
+      headless: !headed,
+      viewport: headed ? null : { width: 1280, height: 860 },
+      args: headed ? ['--start-maximized', '--window-position=0,0', '--window-size=1280,860', '--no-first-run', '--no-default-browser-check'] : [],
       locale: 'zh-CN',
     });
     ctx.on('close', () => { ctx = null; page = null; });

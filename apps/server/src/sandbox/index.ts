@@ -50,20 +50,36 @@ async function waitHealthy(sb: Sandbox) {
 // ---------------- Docker 驱动 ----------------
 const docker = new Docker();
 
+/** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
+const SANDBOX_VERSION = '2';
+
+/** 远程画面（VNC over WebSocket）的连接信息 */
+export interface VncTarget { host: string; port: number; password: string }
+const vncTargets = new Map<string, VncTarget>();
+export async function getVncTarget(userId = 'default'): Promise<VncTarget | null> {
+  if (config.sandboxDriver !== 'docker') return null;
+  await getSandbox(userId);
+  return vncTargets.get(userId) ?? null;
+}
+
 async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
   const name = `openbot-sandbox-${userId}`;
   let container = docker.getContainer(name);
   let info = await container.inspect().catch(() => null);
+  if (info && info.Config.Labels['openbot.version'] !== SANDBOX_VERSION) {
+    await container.remove({ force: true });
+    info = null;
+  }
   if (!info) {
     const token = randomBytes(24).toString('hex');
     container = await docker.createContainer({
       name,
       Image: config.sandboxImage,
       Env: [`SANDBOX_TOKEN=${token}`],
-      Labels: { 'openbot.user': userId, 'openbot.token': token },
-      ExposedPorts: { '7070/tcp': {} },
+      Labels: { 'openbot.user': userId, 'openbot.token': token, 'openbot.version': SANDBOX_VERSION },
+      ExposedPorts: { '7070/tcp': {}, '6080/tcp': {} },
       HostConfig: {
-        PortBindings: { '7070/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }] },
+        PortBindings: { '7070/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }], '6080/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }] },
         Binds: [`openbot-ws-${userId}:/workspace`],
         Memory: 2 * 1024 ** 3,
         NanoCpus: 2e9,
@@ -80,7 +96,10 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
   }
   const port = info.NetworkSettings.Ports['7070/tcp']?.[0]?.HostPort;
   if (!port) throw new Error('无法获取执行环境端口');
-  const sb = new HttpSandbox(`http://127.0.0.1:${port}`, info.Config.Labels['openbot.token']);
+  const token = info.Config.Labels['openbot.token'];
+  const vncPort = info.NetworkSettings.Ports['6080/tcp']?.[0]?.HostPort;
+  if (vncPort) vncTargets.set(userId, { host: '127.0.0.1', port: Number(vncPort), password: token.slice(0, 8) });
+  const sb = new HttpSandbox(`http://127.0.0.1:${port}`, token);
   await waitHealthy(sb);
   return sb;
 }

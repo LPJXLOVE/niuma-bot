@@ -72,6 +72,13 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       inputSchema: z.object({}),
       execute: () => browser({ action: 'back' }),
     }),
+    request_human_takeover: tool({
+      description:
+        '请用户接管云电脑：遇到登录、验证码、二次验证、支付确认等必须由本人完成的步骤时调用。用户会在网页上看到云电脑的实时画面并亲自操作，完成后交还给你。调用前先把浏览器停在需要用户操作的页面上。',
+      inputSchema: z.object({ reason: z.string().describe('需要用户做什么，例如“请登录小红书账号并完成短信验证”') }),
+      // 实际的等待逻辑在审批流程里（必定弹出接管卡片），这里只返回结果说明
+      execute: async () => ({ done: true, message: '用户已完成操作并交还控制权。请先用 browser_snapshot 查看页面当前状态再继续。' }),
+    }),
     browser_screenshot: tool({
       description: '对当前页面截图，截图保存在 /workspace/screenshots。当文字快照不足以理解页面时使用。',
       inputSchema: z.object({ fullPage: z.boolean().optional() }),

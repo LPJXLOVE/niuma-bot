@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
-import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, PlusIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
+import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
+import { LiveView } from '@/components/live-view';
 import { BotContext, FileChip } from '@/components/media';
 import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble } from '@/components/messages';
 import { ToolCard } from '@/components/tool-card';
@@ -34,6 +35,7 @@ function BotChatPage() {
   const [live, setLive] = useState<LiveSeg[]>([]);
   const [pendingUser, setPendingUser] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
@@ -117,6 +119,7 @@ function BotChatPage() {
           setLive((s) => s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, output: e.output, isError: e.isError, done: true } : x)));
           break;
         case 'approval-request':
+          if (e.toolName === 'request_human_takeover') setScreen({ open: true, control: true });
           setApprovals((a) => (a.some((x) => x.id === e.approvalId) ? a : [...a, { id: e.approvalId, runId: e.runId, toolName: e.toolName, input: e.input, status: 'pending' }]));
           break;
         case 'approval-resolved':
@@ -193,8 +196,9 @@ function BotChatPage() {
 
   return (
     <BotContext.Provider value={botId}>
+    <div className="flex h-full min-h-0">
     <div
-      className="relative flex h-full min-h-0 flex-col"
+      className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={(e) => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) addFilesRef.current?.([...e.dataTransfer.files]); }}
@@ -215,6 +219,9 @@ function BotChatPage() {
           </Link>
         )}
         <div className="pointer-events-auto relative flex gap-0.5">
+          {bot?.engine === 'model' && (
+            <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => setScreen((x) => ({ open: !x.open, control: false }))}><MonitorIcon /></button>
+          )}
           <button className="icon-btn" title="历史对话" onClick={() => setShowHistory(!showHistory)}><HistoryIcon /></button>
           <button className="icon-btn" title="新对话" onClick={newChat}><EditIcon /></button>
           <Link className="icon-btn hidden sm:inline-flex" title="设置" href={`/b/${botId}/settings`}><GearIcon /></Link>
@@ -259,7 +266,18 @@ function BotChatPage() {
               )}
             </div>
           )}
-          {approvals.map((a) => (
+          {approvals.map((a) =>
+            a.toolName === 'request_human_takeover' ? (
+              <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-accent/40 bg-accent-soft p-3.5">
+                <div className="font-medium">🖐️ {bot?.name} 需要你接管云电脑</div>
+                <p className="mt-1 text-sm">{String((a.input as any)?.reason ?? '')}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button className="btn" onClick={() => setScreen({ open: true, control: true })}><MonitorIcon className="size-4" /> 打开实时画面</button>
+                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>完成，交还给 Bot</button>
+                  <button className="btn-danger" onClick={() => decide(a, 'deny')}>取消</button>
+                </div>
+              </div>
+            ) : (
             <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-warn/30 bg-warn-soft p-3.5">
               <div className="font-medium">{bot?.name} 想要{toolLabel(a.toolName)}</div>
               <pre className="mt-2 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>
@@ -269,13 +287,32 @@ function BotChatPage() {
                 <button className="btn-danger" onClick={() => decide(a, 'deny')}>拒绝</button>
               </div>
             </div>
-          ))}
+            ),
+          )}
           {runId && approvals.length === 0 && (live.length === 0 || live[live.length - 1].kind === 'tool') && <TypingDots />}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
         </div>
       </div>
 
       <Composer name={bot?.name ?? ''} disabled={!bot} running={!!runId} onSend={send} onStop={stop} skills={skills} addFilesRef={addFilesRef} />
+    </div>
+    {screen.open && (
+      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,720px)] md:shrink-0 md:border-l md:border-line">
+        <LiveView
+          onClose={() => setScreen({ open: false, control: false })}
+          control={screen.control}
+          onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
+          banner={approvals
+            .filter((a) => a.toolName === 'request_human_takeover')
+            .map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-4 py-2.5 text-sm">
+                <span className="min-w-0 flex-1">🖐️ {String((a.input as any)?.reason ?? '')}</span>
+                <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>完成，交还给 Bot</button>
+              </div>
+            ))}
+        />
+      </div>
+    )}
     </div>
     </BotContext.Provider>
   );

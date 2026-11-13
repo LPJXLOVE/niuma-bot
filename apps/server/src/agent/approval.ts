@@ -25,6 +25,8 @@ const SAFE_TOOLS = new Set([
 ]);
 
 export function needsApproval(ctx: RunContext, toolName: string): boolean {
+  // 接管一定要用户本人参与
+  if (toolName === 'request_human_takeover') return true;
   if (ctx.bot.approvalMode === 'auto') return false;
   if (SAFE_TOOLS.has(toolName)) return false;
   return !ctx.bot.alwaysAllow.includes(toolName);

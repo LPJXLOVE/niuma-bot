@@ -17,6 +17,7 @@ function decide(messages, tools) {
   const text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c) => c.text ?? '').join('');
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
+  if (/接管/.test(text) && has('request_human_takeover')) return { tool: 'request_human_takeover', args: { reason: '请在云电脑的浏览器里登录 example.com 账号，完成后点“完成，交还给 Bot”' } };
   if (/截图/.test(text) && has('browser_screenshot')) return { tool: 'browser_screenshot', args: {} };
   if (/打开/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'https://example.com' } };
   if (/看图/.test(text)) {

@@ -44,6 +44,7 @@ function guardTools(ctx: RunContext, tools: ToolSet): ToolSet {
             throw new Error('任务已被用户停止');
           }
           if (status !== 'approved') {
+            if (name === 'request_human_takeover') return { done: false, message: status === 'expired' ? '用户长时间没有接管，已超时。' : '用户取消了接管。请换个方案或告诉用户需要什么。' };
             return { denied: true, message: status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作，未执行。请换个方案或询问用户。' };
           }
         }
