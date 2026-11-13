@@ -24,9 +24,9 @@ function resolvePath(p = '.') {
 
 const clip = (s) => (s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT / 2) + `\n…[已截断 ${s.length - MAX_OUTPUT} 字符]…\n` + s.slice(-MAX_OUTPUT / 2) : s);
 
-function exec({ command, cwd, timeoutMs = 120_000 }) {
+function exec({ command, cwd, timeoutMs = 120_000, env = {} }) {
   return new Promise((resolve) => {
-    const child = spawn('bash', ['-lc', command], { cwd: resolvePath(cwd), env: { ...process.env, SANDBOX_TOKEN: '' } });
+    const child = spawn('bash', ['-lc', command], { cwd: resolvePath(cwd), env: { ...process.env, SANDBOX_TOKEN: '', ...env } });
     let stdout = '', stderr = '', timedOut = false;
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
@@ -107,7 +107,9 @@ async function snapshot(p) {
       if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.display === 'none') continue;
       const ref = String(++n);
       el.setAttribute('data-ob-ref', ref);
-      const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+      // 密码框永远不读取内容
+      const value = el.type === 'password' ? (el.value ? '••••••' : '') : el.value;
+      const label = (el.getAttribute('aria-label') || el.innerText || value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
       const tag = el.tagName.toLowerCase();
       const type = el.getAttribute('type');
       out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${tag === 'a' && el.href ? ` -> ${el.href.slice(0, 120)}` : ''}`);

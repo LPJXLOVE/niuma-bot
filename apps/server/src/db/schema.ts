@@ -182,3 +182,18 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: createdAt(),
 });
+
+/** 凭据保险箱：值加密存储，模型和网页都拿不到明文 */
+export const secrets = pgTable('secrets', {
+  id: id(),
+  /** 引用名，例如 GITHUB_TOKEN、XHS_LOGIN */
+  name: text('name').notNull().unique(),
+  kind: text('kind', { enum: ['login', 'token', 'note'] }).notNull(),
+  description: text('description').notNull().default(''),
+  /** 登录类凭据适用的网站，例如 xiaohongshu.com */
+  domain: text('domain'),
+  /** 加密后的 JSON：{ username?, password?, value? } */
+  valueEnc: text('value_enc').notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

@@ -12,6 +12,7 @@ import { internalRoutes } from './routes/internal.js';
 import { mediaRoutes } from './routes/media.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { sandboxRoutes } from './routes/sandbox.js';
+import { secretRoutes } from './routes/secrets.js';
 import { providerRoutes } from './routes/providers.js';
 
 if (config.runMigrations) await runMigrations();
@@ -56,5 +57,6 @@ await app.register(internalRoutes);
 await app.register(mediaRoutes);
 await app.register(notificationRoutes);
 await app.register(sandboxRoutes);
+await app.register(secretRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

@@ -1,0 +1,57 @@
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { db, schema } from '../db/index.js';
+import { newId } from '../lib/id.js';
+import { openSecret, publicSecret, sealSecret, SECRET_NAME } from '../lib/vault.js';
+
+const body = z.object({
+  name: z.string().trim().toUpperCase().regex(SECRET_NAME, '名称只能用大写字母、数字和下划线，以字母开头，例如 GITHUB_TOKEN'),
+  kind: z.enum(['login', 'token', 'note']),
+  description: z.string().max(500).default(''),
+  domain: z.string().trim().max(200).nullish(),
+  username: z.string().max(500).optional(),
+  password: z.string().max(5000).optional(),
+  value: z.string().max(20000).optional(),
+});
+
+export async function secretRoutes(app: FastifyInstance) {
+  app.get('/api/secrets', async () => (await db.select().from(schema.secrets).orderBy(schema.secrets.name)).map(publicSecret));
+
+  app.post('/api/secrets', async (req, reply) => {
+    const b = body.parse(req.body);
+    const [dup] = await db.select().from(schema.secrets).where(eq(schema.secrets.name, b.name));
+    if (dup) return reply.code(409).send({ error: `已经有名为 ${b.name} 的凭据` });
+    if (b.kind === 'login' && !b.password) return reply.code(400).send({ error: '登录凭据需要填写密码' });
+    if (b.kind !== 'login' && !b.value) return reply.code(400).send({ error: '请填写内容' });
+    const [row] = await db
+      .insert(schema.secrets)
+      .values({ id: newId('sec'), name: b.name, kind: b.kind, description: b.description, domain: b.domain ?? null, valueEnc: sealSecret({ username: b.username, password: b.password, value: b.value }) })
+      .returning();
+    return publicSecret(row);
+  });
+
+  /** 修改：值只在填写时替换，不填表示保持不变 */
+  app.patch<{ Params: { id: string } }>('/api/secrets/:id', async (req, reply) => {
+    const b = body.partial().parse(req.body);
+    const [row] = await db.select().from(schema.secrets).where(eq(schema.secrets.id, req.params.id));
+    if (!row) return reply.code(404).send({ error: '凭据不存在' });
+    const v = openSecret(row);
+    const next = {
+      username: b.username !== undefined ? b.username : v.username,
+      password: b.password ? b.password : v.password,
+      value: b.value ? b.value : v.value,
+    };
+    const [u] = await db
+      .update(schema.secrets)
+      .set({ description: b.description ?? row.description, domain: b.domain !== undefined ? b.domain : row.domain, valueEnc: sealSecret(next), updatedAt: new Date() })
+      .where(eq(schema.secrets.id, row.id))
+      .returning();
+    return publicSecret(u);
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/secrets/:id', async (req) => {
+    await db.delete(schema.secrets).where(eq(schema.secrets.id, req.params.id));
+    return { ok: true };
+  });
+}

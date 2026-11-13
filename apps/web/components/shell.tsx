@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type BotOverview, type SessionUser } from '@/lib/api';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
-import { ChipIcon, FolderIcon, PlusIcon, SearchIcon, XIcon } from './icons';
+import { ChipIcon, FolderIcon, KeyIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
@@ -125,6 +125,7 @@ function SignedInShell({ children, me }: { children: React.ReactNode; me: Sessio
             <span className="truncate text-sm">{me?.email ?? '我的团队'}</span>
           </Link>
           <Link href="/models" className={`icon-btn ${path.startsWith('/models') ? 'bg-active' : ''}`} title="模型服务商"><ChipIcon /></Link>
+          <Link href="/vault" className={`icon-btn ${path.startsWith('/vault') ? 'bg-active' : ''}`} title="凭据保险箱"><KeyIcon /></Link>
           <Link href="/files" className={`icon-btn ${path.startsWith('/files') ? 'bg-active' : ''}`} title="云电脑文件"><FolderIcon /></Link>
         </div>
       </aside>

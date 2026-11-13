@@ -8,7 +8,8 @@ import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { needsApproval, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
-import { memoryTools, sandboxTools, skillTools, teamTools } from './tools/builtin.js';
+import { memoryTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
+import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
@@ -23,8 +24,8 @@ function slim(value: unknown): unknown {
   );
 }
 
-/** 给工具加上审批和取消检查 */
-function guardTools(ctx: RunContext, tools: ToolSet): ToolSet {
+/** 给工具加上审批、取消检查，并把输出里的凭据明文抹掉 */
+function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet {
   const out: ToolSet = {};
   for (const [name, t] of Object.entries(tools)) {
     const orig = (t as any).execute;
@@ -48,7 +49,7 @@ function guardTools(ctx: RunContext, tools: ToolSet): ToolSet {
             return { denied: true, message: status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作，未执行。请换个方案或询问用户。' };
           }
         }
-        return orig(input, opts);
+        return scrub(await orig(input, opts), needles);
       },
     } as any;
   }
@@ -129,6 +130,7 @@ export async function executeRun(runId: string, userId = 'default') {
 
     let tools: ToolSet = {
       ...sandboxTools(ctx),
+      ...vaultTools(ctx),
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
       ...teamTools(ctx, run.delegationDepth, (botId, task, fromBot) =>
@@ -153,7 +155,7 @@ export async function executeRun(runId: string, userId = 'default') {
         buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }) +
         (fitted.summary ? `\n\n## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : ''),
       messages: modelMessages,
-      tools: guardTools(ctx, tools),
+      tools: guardTools(ctx, tools, await sensitiveStrings()),
       stopWhen: stepCountIs(bot.maxSteps),
       temperature: bot.temperature ?? undefined,
       abortSignal: abort.signal,

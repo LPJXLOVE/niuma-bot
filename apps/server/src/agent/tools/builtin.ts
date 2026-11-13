@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, schema } from '../../db/index.js';
 import { newId } from '../../lib/id.js';
 import { sandboxCall } from '../../sandbox/index.js';
+import { getSecret, secretEnv } from '../../lib/vault.js';
 import type { RunContext } from '../approval.js';
 
 export function sandboxTools(ctx: RunContext): ToolSet {
@@ -18,8 +19,20 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         command: z.string().describe('要执行的命令'),
         cwd: z.string().optional().describe('工作目录，默认 /workspace'),
         timeoutSec: z.number().int().min(1).max(1800).optional().describe('超时秒数，默认 120'),
+        secrets: z
+          .array(z.string())
+          .optional()
+          .describe('要注入为环境变量的保险箱凭据名。令牌类注入为 $名称；登录类注入为 $名称_USERNAME 和 $名称_PASSWORD。命令里用变量引用，不要把值打印出来'),
       }),
-      execute: ({ command, cwd, timeoutSec = 120 }) => call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000 }, timeoutSec * 1000 + 10_000),
+      execute: async ({ command, cwd, timeoutSec = 120, secrets }) => {
+        let env: Record<string, string> = {};
+        for (const name of secrets ?? []) {
+          const s = await getSecret(name);
+          if (!s) return { error: `保险箱里没有名为 ${name} 的凭据，请先调用 list_secrets` };
+          env = { ...env, ...secretEnv(name, s.value) };
+        }
+        return call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env }, timeoutSec * 1000 + 10_000);
+      },
     }),
     read_file: tool({
       description: '读取云电脑上的文本文件（按行分页）',
@@ -92,6 +105,37 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         ],
       }),
     } as any),
+  };
+}
+
+/** 保险箱：只暴露名称，填写时由服务端取值，模型看不到明文 */
+export function vaultTools(ctx: RunContext): ToolSet {
+  return {
+    list_secrets: tool({
+      description: '列出保险箱里可用的凭据（只有名称、类型、说明和适用网站，没有明文）。需要登录网站或调用需要密钥的接口时先看这里。',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const rows = await db.select().from(schema.secrets).orderBy(schema.secrets.name);
+        return rows.map((r) => ({ name: r.name, kind: r.kind, description: r.description, domain: r.domain }));
+      },
+    }),
+    browser_fill_secret: tool({
+      description:
+        '把保险箱里的凭据填进网页输入框（ref 来自页面快照）。field：username / password（登录类）或 value（令牌、备注类）。你不会看到填入的值。填完密码后通常需要点击登录按钮或 submit=true。',
+      inputSchema: z.object({
+        name: z.string(),
+        field: z.enum(['username', 'password', 'value']),
+        ref: z.string(),
+        submit: z.boolean().optional(),
+      }),
+      execute: async ({ name, field, ref, submit }) => {
+        const s = await getSecret(name);
+        if (!s) return { error: `保险箱里没有名为 ${name} 的凭据` };
+        const text = s.value[field];
+        if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
+        return sandboxCall(ctx.userId, '/browser', { action: 'type', ref, text, submit }, 90_000);
+      },
+    }),
   };
 }
 
