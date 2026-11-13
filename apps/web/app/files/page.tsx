@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { PageHeader } from '@/components/shell';
 import { api } from '@/lib/api';
 
 interface Item { name: string; type: 'dir' | 'file'; size: number; modified?: string }
@@ -47,7 +48,9 @@ export default function FilesPage() {
   const parent = path.split('/').slice(0, -1).join('/') || '/';
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="云电脑文件" />
+    <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
         <div>
           <h1 className="text-xl font-semibold">云电脑文件</h1>
@@ -81,6 +84,7 @@ export default function FilesPage() {
           </div>
         )}
       </div>
+    </div>
     </div>
   );
 }

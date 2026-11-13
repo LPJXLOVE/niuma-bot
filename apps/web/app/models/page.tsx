@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { PageHeader } from '@/components/shell';
 import { api, type Provider, type ProviderKind } from '@/lib/api';
 
 interface Preset { name: string; kind: ProviderKind; baseUrl: string; models: string[] }
@@ -64,7 +65,9 @@ export default function ModelsPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="模型服务商" />
+    <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
         <div className="flex items-center justify-between">
           <div>
@@ -118,6 +121,7 @@ export default function ModelsPage() {
           <ProviderCard key={p.id} p={p} msg={msg[p.id]} onEdit={() => setDraft({ id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl ?? '', apiKey: '', models: p.models.join('\n') })} onFetch={() => fetchModels(p)} onTest={(m) => test(p, m)} onRemove={() => remove(p)} />
         ))}
       </div>
+    </div>
     </div>
   );
 }

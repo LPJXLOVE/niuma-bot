@@ -38,7 +38,7 @@ export interface Bot {
   alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string }
-export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number }
+export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string }
 export interface ConversationDetail extends Conversation {
   messages: StoredMessage[];
@@ -56,3 +56,21 @@ export const TOOL_LABELS: Record<string, string> = {
   remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
 };
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
+
+export interface BotOverview {
+  id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; busy: boolean;
+  lastConversationId: string | null; lastActivityAt: string; preview: string;
+}
+
+/** 通知侧栏刷新（发送消息、任务结束、修改 Bot 后调用） */
+export const refreshSidebar = () => window.dispatchEvent(new Event('openbot:refresh'));
+
+export function relTime(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
+  if (days === 0) return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (days === 1) return '昨天';
+  if (days < 7) return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}

@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -47,6 +47,47 @@ async function clearOtherPrimary(id: string) {
 export async function botRoutes(app: FastifyInstance) {
   // ---------- Bots ----------
   app.get('/api/bots', async () => db.select().from(schema.bots).orderBy(desc(schema.bots.isPrimary), schema.bots.createdAt));
+
+  /** 侧栏用：每个 Bot + 最近对话 + 最后一条消息预览 */
+  app.get('/api/bots/overview', async () => {
+    const rows = await db.execute(sql`
+      select b.*, c.id as conv_id, c.updated_at as conv_updated_at, m.content as last_content, m.role as last_role,
+        exists(select 1 from runs r where r.bot_id = b.id and r.status in ('queued','running','waiting_approval')) as busy
+      from bots b
+      left join lateral (select id, updated_at from conversations where bot_id = b.id order by updated_at desc limit 1) c on true
+      left join lateral (select content, role from messages where conversation_id = c.id and role <> 'tool' order by seq desc limit 1) m on true
+      order by coalesce(c.updated_at, b.created_at) desc`);
+    // 预览里去掉 markdown 符号和代码块
+    const stripMd = (t: string) =>
+      t
+        .replace(/```[\s\S]*?(```|$)/g, ' ')
+        .replace(/`([^`]*)`/g, '$1')
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/^[#>\-*\d.\s]+/gm, '')
+        .replace(/[*_~]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const preview = (content: any): string => {
+      const c = content?.content;
+      if (typeof c === 'string') return c;
+      if (!Array.isArray(c)) return '';
+      const text = c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join(' ');
+      if (text) return text;
+      const tool = c.find((p: any) => p.type === 'tool-call');
+      return tool ? `正在使用工具：${tool.toolName}` : '';
+    };
+    return rows.rows.map((r: any) => ({
+      id: r.id,
+      name: r.name,
+      avatar: r.avatar,
+      isPrimary: r.is_primary,
+      modelId: r.model_id,
+      busy: r.busy,
+      lastConversationId: r.conv_id,
+      lastActivityAt: r.conv_updated_at ?? r.created_at,
+      preview: stripMd(preview(r.last_content)).slice(0, 80),
+    }));
+  });
 
   app.get<{ Params: { id: string } }>('/api/bots/:id', async (req, reply) => {
     const [b] = await db.select().from(schema.bots).where(eq(schema.bots.id, req.params.id));

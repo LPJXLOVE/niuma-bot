@@ -2,7 +2,9 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { api, toolLabel, type Bot, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
+import { Avatar, AvatarPicker } from '@/components/avatar';
+import { PageHeader } from '@/components/shell';
+import { api, refreshSidebar, toolLabel, type Bot, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
 const TABS = ['基本设置', '记忆', '技能', '定时任务', 'MCP 工具'] as const;
 type Tab = (typeof TABS)[number];
@@ -22,6 +24,7 @@ export default function BotDetailPage() {
     setError(null);
     try {
       setBot(await api<Bot>(`/api/bots/${id}`, { method: 'PATCH', body }));
+      refreshSidebar();
       return true;
     } catch (e: any) {
       setError(e.message);
@@ -32,23 +35,29 @@ export default function BotDetailPage() {
   async function remove() {
     if (!confirm(`删除「${bot?.name}」？它的对话、记忆、技能和定时任务都会删除。`)) return;
     await api(`/api/bots/${id}`, { method: 'DELETE' });
-    router.push('/bots');
+    refreshSidebar();
+    router.push('/');
   }
 
   if (!bot) return <div className="p-6 text-muted">{error ?? '加载中…'}</div>;
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
-        <div className="flex items-center gap-3">
-          <Link href="/bots" className="text-muted hover:text-fg">←</Link>
-          <span className="text-3xl">{bot.avatar}</span>
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader
+        back={`/b/${bot.id}`}
+        title="Bot 设置"
+        right={<Link href={`/b/${bot.id}`} className="btn">返回对话</Link>}
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-2xl space-y-5 px-4 py-6">
+        <div className="flex flex-col items-center gap-2 pb-2 text-center">
+          <Avatar id={bot.id} emoji={bot.avatar} size={72} />
           <h1 className="text-xl font-semibold">{bot.name}</h1>
-          <Link href="/" className="btn ml-auto" onClick={() => { try { localStorage.setItem('openbot_bot', bot.id); } catch {} }}>去对话</Link>
+          <div className="font-mono text-xs text-muted">{bot.modelId ?? '未配置模型'}</div>
         </div>
-        <div className="flex gap-1 overflow-x-auto border-b border-line">
+        <div className="mx-auto flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-hover p-1">
           {TABS.map((t) => (
-            <button key={t} onClick={() => setTab(t)} className={`shrink-0 border-b-2 px-3 py-2 ${tab === t ? 'border-accent text-accent' : 'border-transparent text-muted'}`}>{t}</button>
+            <button key={t} onClick={() => setTab(t)} className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm transition ${tab === t ? 'bg-panel font-medium shadow-soft' : 'text-muted hover:text-fg'}`}>{t}</button>
           ))}
         </div>
         {error && <div className="text-err">{error}</div>}
@@ -57,6 +66,7 @@ export default function BotDetailPage() {
         {tab === '技能' && <SkillsTab botId={bot.id} />}
         {tab === '定时任务' && <RoutinesTab botId={bot.id} />}
         {tab === 'MCP 工具' && <McpTab bot={bot} patch={patch} />}
+      </div>
       </div>
     </div>
   );
@@ -80,10 +90,8 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
 
   return (
     <div className="card space-y-4 p-4">
-      <div className="grid gap-3 sm:grid-cols-[80px_1fr]">
-        <label><span className="label">头像</span><input className="input text-center text-lg" value={f.avatar} onChange={(e) => setF({ ...f, avatar: e.target.value })} /></label>
-        <label><span className="label">名称</span><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-      </div>
+      <label className="block"><span className="label">名称</span><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+      <div><span className="label">头像</span><AvatarPicker value={f.avatar} onChange={(avatar) => setF({ ...f, avatar })} /></div>
       <label className="block">
         <span className="label">角色说明（写清楚它负责什么、怎么做、有什么边界，会进入系统提示词）</span>
         <textarea className="input" rows={6} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} />
