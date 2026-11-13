@@ -71,7 +71,7 @@ export const TOOL_LABELS: Record<string, string> = {
   Bash: '执行命令', Read: '读取文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件', NotebookEdit: '编辑笔记本',
   Glob: '查找文件', Grep: '搜索内容', LS: '列出文件', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
   TodoWrite: '更新待办', todo_list: '更新待办', Task: '子任务', Agent: '子任务', edit_files: '修改文件', Skill: '使用技能',
-  request_human_takeover: '请你接管', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
+  request_human_takeover: '请你接管', publish_page: '发布网页', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
 };
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
 
@@ -153,3 +153,13 @@ export interface AppNotification {
 }
 export const globalEventsUrl = () => withToken(`${API_URL}/api/events`);
 export const notificationLink = (n: Pick<AppNotification, 'botId' | 'conversationId'>) => `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
+
+// ---------- 成果 ----------
+export interface Artifact {
+  id: string; teamId: string; botId: string | null; conversationId: string | null; kind: 'page' | 'file';
+  title: string; description: string; path: string | null; mediaType: string | null; size: number | null;
+  version: number; shared: boolean; shareUrl: string | null; createdAt: string; updatedAt: string;
+  bot?: { id: string; name: string; avatar: string } | null;
+}
+export const pageViewUrl = (id: string) => `${API_URL}/api/artifacts/${id}/view`;
+export const absoluteShareUrl = (shareUrl: string) => `${API_URL || window.location.origin}${shareUrl}`;

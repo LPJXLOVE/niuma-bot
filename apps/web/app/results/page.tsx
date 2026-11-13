@@ -1,0 +1,96 @@
+'use client';
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Avatar } from '@/components/avatar';
+import { FileChip, fmtSize, MediaPreview } from '@/components/media';
+import { PageCard } from '@/components/page-card';
+import { PageHeader } from '@/components/shell';
+import { api, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
+
+const TABS = [
+  { id: 'all', label: '全部' },
+  { id: 'page', label: '网页报告' },
+  { id: 'image', label: '图片与视频' },
+  { id: 'file', label: '其他文件' },
+] as const;
+
+/** 成果：团队里 Bot 发布的网页和产出的文件 */
+export default function ResultsPage() {
+  const [items, setItems] = useState<Artifact[]>([]);
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>('all');
+  const [bot, setBot] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = useCallback(() => api<Artifact[]>('/api/artifacts').then(setItems), []);
+  useEffect(() => { load(); }, [load]);
+
+  const bots = useMemo(() => [...new Map(items.filter((i) => i.bot).map((i) => [i.bot!.id, i.bot!])).values()], [items]);
+  const shown = items.filter((i) => {
+    if (bot && i.botId !== bot) return false;
+    const media = i.kind === 'file' && ['image', 'video'].includes(kindOf(i.mediaType || i.path || ''));
+    return tab === 'all' || (tab === 'page' && i.kind === 'page') || (tab === 'image' && media) || (tab === 'file' && i.kind === 'file' && !media);
+  });
+
+  async function publish(f: Artifact) {
+    try {
+      const p = await api<Artifact>('/api/artifacts/from-file', { method: 'POST', body: { fileId: f.id } });
+      setMsg(`✅ 已发布为网页「${p.title}」`);
+      load();
+    } catch (e: any) { setMsg(`❌ ${e.message}`); }
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="成果" />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-5xl space-y-4 px-4 py-6">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {TABS.map((t) => (
+              <button key={t.id} onClick={() => setTab(t.id)} className={`rounded-full border px-3 py-1 text-sm ${tab === t.id ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{t.label}</button>
+            ))}
+            {bots.length > 1 && (
+              <select className="input ml-auto w-auto py-1 text-sm" value={bot} onChange={(e) => setBot(e.target.value)}>
+                <option value="">所有 Bot</option>
+                {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            )}
+          </div>
+          {msg && <div className="text-sm">{msg}</div>}
+          {shown.length === 0 && (
+            <div className="card p-10 text-center text-muted">
+              还没有成果。让 Bot 「把结果做成网页报告」，或者让它生成文件、截图，都会出现在这里。
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {shown.map((a) => (
+              <div key={a.id} className="space-y-1.5">
+                {a.kind === 'page' ? (
+                  <PageCard id={a.id} title={a.title} version={a.version} />
+                ) : a.botId && a.path && ['image', 'video'].includes(kindOf(a.mediaType || a.path)) ? (
+                  <div className="overflow-hidden rounded-2xl border border-line bg-panel">
+                    <div className="flex h-44 items-center justify-center bg-hover [&_button]:border-0 [&_img]:max-h-44 [&_video]:max-h-44">
+                      <MediaPreview src={mediaUrl(a.botId, a.path)} name={a.title} compact />
+                    </div>
+                    <div className="truncate px-3 py-2.5 text-sm font-medium">{a.title}</div>
+                  </div>
+                ) : (
+                  <div className="flex h-full flex-col justify-between gap-2 rounded-2xl border border-line bg-panel p-3">
+                    <FileChip name={a.title} href={a.botId && a.path ? mediaUrl(a.botId, a.path, true) : undefined} note={a.size ? fmtSize(a.size) : undefined} />
+                    <div className="truncate font-mono text-[11px] text-muted" title={a.path ?? ''}>{a.path}</div>
+                    {/\.html?$/i.test(a.path ?? '') && <button className="btn self-start text-xs" onClick={() => publish(a)}>发布为网页</button>}
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5 px-1 text-xs text-muted">
+                  {a.bot && <Avatar id={a.bot.id} emoji={a.bot.avatar} size={16} />}
+                  <span className="truncate">{a.bot?.name ?? '已删除的 Bot'}</span>
+                  <span>· {relTime(a.updatedAt)}</span>
+                  {a.shared && <span className="rounded-full bg-accent-soft px-1.5 text-[10px] text-accent">已分享</span>}
+                  {a.conversationId && a.botId && <Link className="ml-auto hover:text-accent" href={`/b/${a.botId}?c=${a.conversationId}`}>来源 →</Link>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,110 @@
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { z } from 'zod';
+import { db, schema } from '../db/index.js';
+import { newShareToken, PAGE_HEADERS, publishPage } from '../lib/artifacts.js';
+import { auditReq } from '../lib/audit.js';
+import { botOf, tenant } from '../lib/tenant.js';
+import { sandboxCall } from '../sandbox/index.js';
+
+const present = (a: typeof schema.artifacts.$inferSelect) => {
+  const { html, shareToken, ...rest } = a;
+  return { ...rest, shared: !!shareToken, shareUrl: shareToken ? `/api/share/${shareToken}` : null };
+};
+
+async function artifactOf(teamId: string, id: string) {
+  const [a] = await db.select().from(schema.artifacts).where(and(eq(schema.artifacts.id, id), eq(schema.artifacts.teamId, teamId)));
+  if (!a) throw Object.assign(new Error('成果不存在'), { statusCode: 404 });
+  return a;
+}
+
+const sendPage = (reply: FastifyReply, html: string) => {
+  for (const [k, v] of Object.entries(PAGE_HEADERS)) reply.header(k, v);
+  return reply.send(html);
+};
+
+export async function artifactRoutes(app: FastifyInstance) {
+  app.get<{ Querystring: { kind?: string; botId?: string; conversationId?: string; limit?: string } }>('/api/artifacts', async (req) => {
+    const { teamId } = tenant(req);
+    const q = req.query;
+    const rows = await db
+      .select()
+      .from(schema.artifacts)
+      .where(
+        and(
+          eq(schema.artifacts.teamId, teamId),
+          q.kind === 'page' || q.kind === 'file' ? eq(schema.artifacts.kind, q.kind) : undefined,
+          q.botId ? eq(schema.artifacts.botId, q.botId) : undefined,
+          q.conversationId ? eq(schema.artifacts.conversationId, q.conversationId) : undefined,
+        ),
+      )
+      .orderBy(desc(schema.artifacts.updatedAt))
+      .limit(Math.min(Number(q.limit) || 200, 500));
+    // 附上 Bot 名称和头像
+    const botIds = [...new Set(rows.map((r) => r.botId).filter(Boolean))] as string[];
+    const bots = botIds.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, botIds)) : [];
+    const byId = new Map(bots.map((b) => [b.id, b]));
+    return rows.map((r) => ({ ...present(r), bot: r.botId ? (byId.get(r.botId) ?? null) : null }));
+  });
+
+  app.get<{ Params: { id: string } }>('/api/artifacts/:id', async (req) => present(await artifactOf(tenant(req).teamId, req.params.id)));
+
+  /** 在沙箱里查看网页（需要登录） */
+  app.get<{ Params: { id: string } }>('/api/artifacts/:id/view', async (req, reply) => {
+    const a = await artifactOf(tenant(req).teamId, req.params.id);
+    if (a.kind !== 'page' || !a.html) return reply.code(400).send({ error: '只有网页可以这样查看' });
+    return sendPage(reply, a.html);
+  });
+
+  /** 改标题 / 开关公开分享 */
+  app.patch<{ Params: { id: string } }>('/api/artifacts/:id', async (req) => {
+    const { teamId } = tenant(req);
+    const a = await artifactOf(teamId, req.params.id);
+    const b = z.object({ title: z.string().trim().min(1).max(120).optional(), shared: z.boolean().optional() }).parse(req.body);
+    const patch: Partial<typeof schema.artifacts.$inferInsert> = {};
+    if (b.title) patch.title = b.title;
+    if (b.shared !== undefined) {
+      if (a.kind !== 'page') throw Object.assign(new Error('目前只能分享网页'), { statusCode: 400 });
+      patch.shareToken = b.shared ? (a.shareToken ?? newShareToken()) : null;
+      await auditReq(req, { action: b.shared ? 'artifact.share' : 'artifact.unshare', target: { type: 'artifact', id: a.id }, summary: `${b.shared ? '公开分享' : '取消分享'}页面「${a.title}」` });
+    }
+    const [u] = await db.update(schema.artifacts).set(patch).where(eq(schema.artifacts.id, a.id)).returning();
+    return present(u);
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/artifacts/:id', async (req) => {
+    const a = await artifactOf(tenant(req).teamId, req.params.id);
+    await db.delete(schema.artifacts).where(eq(schema.artifacts.id, a.id));
+    await auditReq(req, { action: 'artifact.delete', target: { type: 'artifact', id: a.id }, summary: `删除成果「${a.title}」` });
+    return { ok: true };
+  });
+
+  /** 把 Bot 产出的 .html 文件发布成网页（本机 Agent 没有 publish_page 工具时用） */
+  app.post('/api/artifacts/from-file', async (req) => {
+    const b = z.object({ fileId: z.string(), title: z.string().trim().max(120).optional() }).parse(req.body);
+    const f = await artifactOf(tenant(req).teamId, b.fileId);
+    if (f.kind !== 'file' || !f.path || !/\.html?$/i.test(f.path) || !f.botId) throw Object.assign(new Error('只能发布 .html 文件'), { statusCode: 400 });
+    const bot = await botOf(req, f.botId);
+    let html: string;
+    if (bot.engine === 'model') {
+      html = (await sandboxCall(bot.teamId, '/fs/read', { path: f.path, limit: 1_000_000 })).content;
+    } else {
+      const { readFile, realpath } = await import('node:fs/promises');
+      const path = await import('node:path');
+      const { defaultAgentCwd } = await import('../lib/paths.js');
+      const root = await realpath(bot.agentConfig?.cwd || defaultAgentCwd(bot.id));
+      const abs = await realpath(path.resolve(root, f.path));
+      if (!abs.startsWith(root + path.sep)) throw Object.assign(new Error('文件不在 Bot 的工作目录里'), { statusCode: 403 });
+      html = await readFile(abs, 'utf8');
+    }
+    const page = await publishPage({ bot, conversationId: f.conversationId, title: b.title || f.title.replace(/\.html?$/i, ''), html });
+    return present(page);
+  });
+
+  /** 公开分享链接：不需要登录，同样在沙箱里展示 */
+  app.get<{ Params: { token: string } }>('/api/share/:token', async (req, reply) => {
+    const [a] = await db.select().from(schema.artifacts).where(eq(schema.artifacts.shareToken, req.params.token));
+    if (!a?.html) return reply.code(404).type('text/plain; charset=utf-8').send('链接不存在或已取消分享');
+    return sendPage(reply, a.html);
+  });
+}

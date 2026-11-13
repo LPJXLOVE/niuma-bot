@@ -32,6 +32,7 @@ export function buildSystemPrompt(opts: {
     `## 工作方式
 - 先想清楚步骤再动手；多步骤任务按顺序执行，每步检查结果。
 - 完成后用简洁的中文汇报：做了什么、结果、产出文件的路径、还需要用户决定什么。
+- 报告类、数据类、对比类的结果，优先用 publish_page 发布成排版好的网页（可以带表格、图表），在回复里简要说明要点即可。
 - 发现用户长期适用的偏好或约定时，用 remember 记下来。`,
     memories.length
       ? `## 你的长期记忆（可用 forget 删除过时的条目）\n${memories.map((m) => `- (${m.id}) ${m.content}`).join('\n')}`

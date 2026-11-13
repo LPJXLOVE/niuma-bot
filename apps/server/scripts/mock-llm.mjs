@@ -21,6 +21,11 @@ function decide(messages, tools) {
   if (/打开登录页/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'data:text/html,<form><input name=u placeholder=账号><input type=password name=p placeholder=密码><button>登录</button></form>' } };
   const fill = text.match(/填(账号|密码) (\d+)/);
   if (fill && has('browser_fill_secret')) return { tool: 'browser_fill_secret', args: { name: 'DEMO_LOGIN', field: fill[1] === '账号' ? 'username' : 'password', ref: fill[2] } };
+  const pg = text.match(/发布页面(?:\s+(art_[a-z0-9]+))?/);
+  if (pg && has('publish_page')) {
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body><h1>本周进展</h1><table><tr><th>项目</th><th>进度</th></tr><tr><td>OpenBot</td><td>90%</td></tr></table><script>document.body.dataset.cookie = String(document.cookie); fetch("/api/bots").then(r => document.title = "LEAK " + r.status).catch(() => document.title = "BLOCKED")</script></body></html>';
+    return { tool: 'publish_page', args: { title: pg[1] ? '本周进展（修订）' : '本周进展', html, ...(pg[1] ? { pageId: pg[1] } : {}) } };
+  }
   const dg = text.match(/委派给 (bot_[a-z0-9]+)[:：]?\s*([\s\S]*)/);
   if (dg && has('delegate_task')) return { tool: 'delegate_task', args: { botId: dg[1], task: dg[2] || '帮我查一下' } };
   if (/^【委派结果：/.test(text)) return { text: `汇总：${text.split('\n')[1] ?? ''}` };

@@ -6,7 +6,7 @@ import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotificati
 import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
-import { ChipIcon, FolderIcon, KeyIcon, PlusIcon, SearchIcon, XIcon } from './icons';
+import { ChipIcon, FolderIcon, GridIcon, KeyIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
@@ -121,6 +121,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
             <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-active text-xs uppercase">{me?.email[0] ?? '我'}</div>
             <span className="truncate text-sm">{me?.email ?? '我的团队'}</span>
           </Link>
+          <Link href="/results" className={`icon-btn ${path.startsWith('/results') || path.startsWith('/pages') ? 'bg-active' : ''}`} title="成果"><GridIcon /></Link>
           <Link href="/models" className={`icon-btn ${path.startsWith('/models') ? 'bg-active' : ''}`} title="模型服务商"><ChipIcon /></Link>
           <Link href="/vault" className={`icon-btn ${path.startsWith('/vault') ? 'bg-active' : ''}`} title="凭据保险箱"><KeyIcon /></Link>
           <Link href="/files" className={`icon-btn ${path.startsWith('/files') ? 'bg-active' : ''}`} title="云电脑文件"><FolderIcon /></Link>

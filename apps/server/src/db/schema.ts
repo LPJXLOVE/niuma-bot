@@ -300,3 +300,32 @@ export const telegramConversations = pgTable('telegram_conversations', {
   teamId: teamId(),
   chatId: text('chat_id').notNull(),
 });
+
+/**
+ * 成果：Bot 发布的网页报告（page）和产出的文件（file）。
+ * 网页内容存在库里（每次发布一个新版本）；文件只记录位置，内容仍在云电脑 / Agent 工作目录。
+ */
+export const artifacts = pgTable(
+  'artifacts',
+  {
+    id: id(),
+    teamId: teamId(),
+    botId: text('bot_id').references(() => bots.id, { onDelete: 'set null' }),
+    conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    kind: text('kind', { enum: ['page', 'file'] }).notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    /** 文件：Bot 视角下的路径 */
+    path: text('path'),
+    mediaType: text('media_type'),
+    size: integer('size'),
+    /** 网页：HTML 内容 */
+    html: text('html'),
+    version: integer('version').notNull().default(1),
+    /** 公开分享的令牌（为空表示未分享） */
+    shareToken: text('share_token').unique(),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('artifacts_team_time_idx').on(t.teamId, t.updatedAt), uniqueIndex('artifacts_file_idx').on(t.teamId, t.botId, t.path)],
+);

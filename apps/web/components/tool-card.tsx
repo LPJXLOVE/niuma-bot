@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { findMediaPaths, kindOf, toolLabel } from '@/lib/api';
 import { MediaGallery } from './media';
+import { PageCard } from './page-card';
 import { CheckIcon, ChevronIcon, XIcon } from './icons';
 
 function summarize(name: string, input: any): string {
@@ -18,6 +19,7 @@ function summarize(name: string, input: any): string {
   if (input.description) return input.description;
   if (name === 'remember') return input.content;
   if (name === 'use_skill') return input.name;
+  if (name === 'publish_page') return input.title;
   if (name === 'delegate_task') return input.task;
   return '';
 }
@@ -56,6 +58,11 @@ export function ToolCard({ name, input, output, isError, pending }: { name: stri
         {summary && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}
         <ChevronIcon className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} />
       </button>
+      {name === 'publish_page' && (output as any)?.pageId && (
+        <div className="mt-1 mb-1 ml-6">
+          <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
+        </div>
+      )}
       {name === 'delegate_task' && (output as any)?.conversationId && (
         <a href={`/b/${(output as any).botId}?c=${(output as any).conversationId}`} className="mt-0.5 ml-7 inline-block text-xs text-accent hover:underline">
           查看 {(output as any).delegatedTo} 的进展 →

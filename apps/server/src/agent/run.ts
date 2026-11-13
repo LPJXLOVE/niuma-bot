@@ -8,7 +8,8 @@ import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { needsApproval, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
-import { memoryTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
+import { memoryTools, pageTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
+import { registerFile } from '../lib/artifacts.js';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { audit } from '../lib/audit.js';
 import { normalizeUsage } from '../lib/usage.js';
@@ -66,6 +67,13 @@ function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet
         try {
           const result = scrub(await orig(input, opts), needles);
           await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input);
+          // 产出的文件登记到「成果」
+          const r = result as any;
+          if (r && !r.error && !r.denied) {
+            if (name === 'write_file' && r.path) await registerFile(ctx.bot, ctx.conversationId, r.path, r.bytes).catch(() => {});
+            if (name === 'browser_screenshot' && r.path) await registerFile(ctx.bot, ctx.conversationId, r.path).catch(() => {});
+            if (name === 'browser_download' && r.path) await registerFile(ctx.bot, ctx.conversationId, r.path, r.size).catch(() => {});
+          }
           return result;
         } catch (e: any) {
           await record('error', input, scrub(String(e?.message ?? e), needles));
@@ -140,6 +148,13 @@ export async function executeRun(runId: string) {
       const results = new Map<string, boolean>();
       for (const m of r.messages) for (const p of m.content) if (p.type === 'tool-result') results.set(p.toolCallId, p.output?.type === 'error-text');
       for (const m of r.messages)
+        for (const p of m.content) {
+          if (p.type !== 'tool-call' || results.get(p.toolCallId)) continue;
+          const inp = p.input as any;
+          const paths: string[] = p.toolName === 'edit_files' ? (inp?.changes ?? []).filter((c: any) => c.kind !== 'delete').map((c: any) => c.path) : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(p.toolName) && inp?.file_path ? [inp.file_path] : [];
+          for (const fp of paths) await registerFile(bot, conversationId, fp).catch(() => {});
+        }
+      for (const m of r.messages)
         for (const p of m.content)
           if (p.type === 'tool-call')
             await audit({
@@ -168,6 +183,7 @@ export async function executeRun(runId: string) {
     let tools: ToolSet = {
       ...sandboxTools(ctx),
       ...vaultTools(ctx),
+      ...pageTools(ctx),
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
       ...teamTools(ctx, run.delegationDepth, (botId, task, fromBot) =>

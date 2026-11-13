@@ -142,6 +142,31 @@ export function vaultTools(ctx: RunContext): ToolSet {
   };
 }
 
+/** 成果：发布网页报告 */
+export function pageTools(ctx: RunContext): ToolSet {
+  return {
+    publish_page: tool({
+      description:
+        '把结果发布成一个网页报告（HTML，可以带 CSS、图表脚本、表格），用户在聊天和「成果」页里都能打开，也可以分享给别人。适合调研报告、数据看板、对比表、周报。可以直接传 html，或者传 /workspace 里一个 .html 文件的路径。要修改之前发布的页面时传 pageId，会生成新版本。页面在沙箱里展示，不能访问 OpenBot 的接口，图片请内嵌（data URL）或用公开链接。',
+      inputSchema: z.object({
+        title: z.string().min(1).max(120),
+        html: z.string().optional().describe('完整的 HTML 文档'),
+        path: z.string().optional().describe('/workspace 里的 .html 文件'),
+        description: z.string().max(500).optional(),
+        pageId: z.string().optional().describe('要更新的页面 ID'),
+      }),
+      execute: async ({ title, html, path, description, pageId }) => {
+        let content = html;
+        if (!content && path) content = (await sandboxCall(ctx.userId, '/fs/read', { path, limit: 1_000_000 })).content;
+        if (!content) return { error: '请提供 html 或 path' };
+        const { publishPage } = await import('../../lib/artifacts.js');
+        const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, title, html: content, description, pageId });
+        return { ok: true, pageId: page.id, version: page.version, title: page.title, url: `/pages/${page.id}` };
+      },
+    }),
+  };
+}
+
 export function memoryTools(ctx: RunContext): ToolSet {
   return {
     remember: tool({
