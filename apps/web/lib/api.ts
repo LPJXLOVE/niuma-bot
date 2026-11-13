@@ -31,7 +31,11 @@ export function eventsUrl(conversationId: string) {
   return `${API_URL}/api/conversations/${conversationId}/events`;
 }
 
-export interface SessionUser { id: string; email: string; role: 'owner' | 'member' }
+export type TeamRole = 'owner' | 'admin' | 'member';
+export interface SessionUser { id: string; email: string; role: 'owner' | 'member'; teamRole: TeamRole }
+export interface TeamInfo { id: string; name: string; role: TeamRole }
+export interface AuthState { needsSetup: boolean; user: SessionUser | null; team?: TeamInfo | null; teams?: TeamInfo[] }
+export const TEAM_ROLE_LABEL: Record<TeamRole, string> = { owner: '所有者', admin: '管理员', member: '成员' };
 
 // ---------- 类型 ----------
 export type ProviderKind = 'openai-compatible' | 'anthropic' | 'openai';

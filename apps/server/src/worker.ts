@@ -10,7 +10,7 @@ import { db, schema } from './db/index.js';
 import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
 import { mailQueue, startRun, type Delivery } from './queue/index.js';
-import { pollMailbox } from './lib/mailbox.js';
+import { pollAllMailboxes } from './lib/mailbox.js';
 
 initSlots(config.workerConcurrency);
 
@@ -61,7 +61,7 @@ const deliveryWorker = new Worker<Delivery>(
 );
 
 // 邮件触发：每分钟检查一次邮箱（单并发，避免重复处理）
-const mailWorker = new Worker('mail', async () => pollMailbox(), { connection: createRedis(), concurrency: 1 });
+const mailWorker = new Worker('mail', async () => pollAllMailboxes(), { connection: createRedis(), concurrency: 1 });
 await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
 
 for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker]) {

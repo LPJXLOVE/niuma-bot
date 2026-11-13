@@ -15,7 +15,7 @@ import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext } from './context.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
-import { fullReply, notify, publishGlobal, summarizeReply } from '../lib/notify.js';
+import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
 
 /** 给前端展示用：去掉截图 base64 等大字段 */
 function slim(value: unknown): unknown {
@@ -56,13 +56,15 @@ function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet
   return out;
 }
 
-export async function executeRun(runId: string, userId = 'default') {
+export async function executeRun(runId: string) {
   const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
   if (!run || run.status === 'cancelled') return;
   const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
   const conversationId = run.conversationId;
 
   const abort = new AbortController();
+  // 云电脑按团队隔离：sandbox 的 key 就是团队 ID
+  const userId = bot?.teamId ?? 'default';
   const ctx: RunContext = { runId, conversationId, bot, userId, abortSignal: abort.signal, abort: () => abort.abort() };
   // 运行名额：等待审批时让出，结束等待后拿回
   const slots = getSlots();
@@ -86,7 +88,7 @@ export async function executeRun(runId: string, userId = 'default') {
 
   await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, runId));
   await publish(conversationId, { type: 'run-start', runId });
-  await publishGlobal({ type: 'bots-changed' });
+  if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
   const mcp = await connectMcpServers(bot && bot.engine === 'model' ? bot.mcpServers : []);
@@ -155,7 +157,7 @@ export async function executeRun(runId: string, userId = 'default') {
         buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }) +
         (fitted.summary ? `\n\n## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : ''),
       messages: modelMessages,
-      tools: guardTools(ctx, tools, await sensitiveStrings()),
+      tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId)),
       stopWhen: stepCountIs(bot.maxSteps),
       temperature: bot.temperature ?? undefined,
       abortSignal: abort.signal,
@@ -222,7 +224,7 @@ export async function executeRun(runId: string, userId = 'default') {
     await mcp.close();
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
-    await publishGlobal({ type: 'bots-changed' });
+    if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
     if (bot && status !== 'cancelled') {
       const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
       // 委派任务：把结果送回委派方

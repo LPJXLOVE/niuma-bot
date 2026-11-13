@@ -3,20 +3,21 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { getVncTarget, sandboxCall } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
+import { tenant } from '../lib/tenant.js';
 
 const WS_PATH = '/api/sandbox/vnc/ws';
 
 /** 云电脑的远程画面：返回连接信息，并把浏览器的 WebSocket 转发到容器里的 websockify */
 export async function sandboxRoutes(app: FastifyInstance) {
-  app.get('/api/sandbox/vnc', async (_req, reply) => {
-    const t = await getVncTarget('default');
+  app.get('/api/sandbox/vnc', async (req, reply) => {
+    const t = await getVncTarget(tenant(req).teamId);
     if (!t) return reply.code(404).send({ error: '远程画面只在 Docker 云电脑模式下可用' });
     // 屏幕尺寸和镜像里的 SCREEN_SIZE 一致，前端按这个比例显示，避免黑边
     return { wsPath: WS_PATH, password: t.password, width: 1280, height: 860 };
   });
 
   /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的） */
-  app.post('/api/sandbox/wake', async () => sandboxCall('default', '/browser', { action: 'wake' }, 60_000));
+  app.post('/api/sandbox/wake', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'wake' }, 60_000));
 
   // WebSocket 升级请求不走 Fastify 路由，在 HTTP server 上直接处理（TCP 透传）
   app.server.on('upgrade', async (req, socket, head) => {
@@ -37,7 +38,9 @@ export async function sandboxRoutes(app: FastifyInstance) {
       sameHost = !!origin && new URL(origin).host === fwdHost;
     } catch {}
     if (origin && origin !== config.webOrigin && !sameHost) return fail(403, 'Forbidden');
-    const t = await getVncTarget('default').catch(() => null);
+    // 连接的是“当前团队”的云电脑
+    const teamId = user?.teamId ?? ((req.headers['x-openbot-team'] as string) || 'default');
+    const t = await getVncTarget(teamId).catch(() => null);
     if (!t) return fail(503, 'Sandbox Unavailable');
 
     const upstream = net.connect(t.port, t.host, () => {

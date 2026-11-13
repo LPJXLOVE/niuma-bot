@@ -32,7 +32,9 @@ openssl rand -hex 16   # POSTGRES_PASSWORD
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
-首次构建需要 5～10 分钟（云电脑镜像约 1GB）。完成后打开 `https://你的域名`，第一次访问会让你**创建管理员账号**。之后可以在左下角「账号」里添加成员、修改密码。
+首次构建需要 5～10 分钟（云电脑镜像约 1GB）。完成后打开 `https://你的域名`，第一次访问会让你**创建管理员账号和第一个团队**。之后在侧栏顶部的团队菜单里可以新建 / 切换团队，在「团队设置」里添加成员、分配角色。
+
+从旧版本升级时，数据库迁移会自动建立「我的团队」，把已有的 Bot、对话、账号都放进去，原来的云电脑也归这个团队。
 
 ## 日常运维
 
@@ -51,6 +53,8 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec postgres
 ```
 
 停止服务：`docker compose ... down`。注意云电脑容器（`openbot-prod-sandbox-*`）是 worker 动态创建的，不归 compose 管理，需要时手动删除：`docker rm -f openbot-prod-sandbox-default`。
+
+每个团队有自己的云电脑容器 `openbot-prod-sandbox-<团队ID>` 和数据卷；在网页里删除团队时会一起清理。
 
 数据保存在 Docker 数据卷里：`pgdata`（数据库）、`redisdata`、`appdata`（附件、Agent 工作目录）、`openbot-prod-sandbox-ws-default`（云电脑的 /workspace 和浏览器登录状态）。
 

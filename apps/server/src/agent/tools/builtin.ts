@@ -27,7 +27,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       execute: async ({ command, cwd, timeoutSec = 120, secrets }) => {
         let env: Record<string, string> = {};
         for (const name of secrets ?? []) {
-          const s = await getSecret(name);
+          const s = await getSecret(ctx.bot.teamId, name);
           if (!s) return { error: `保险箱里没有名为 ${name} 的凭据，请先调用 list_secrets` };
           env = { ...env, ...secretEnv(name, s.value) };
         }
@@ -115,7 +115,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
       description: '列出保险箱里可用的凭据（只有名称、类型、说明和适用网站，没有明文）。需要登录网站或调用需要密钥的接口时先看这里。',
       inputSchema: z.object({}),
       execute: async () => {
-        const rows = await db.select().from(schema.secrets).orderBy(schema.secrets.name);
+        const rows = await db.select().from(schema.secrets).where(eq(schema.secrets.teamId, ctx.bot.teamId)).orderBy(schema.secrets.name);
         return rows.map((r) => ({ name: r.name, kind: r.kind, description: r.description, domain: r.domain }));
       },
     }),
@@ -129,7 +129,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
         submit: z.boolean().optional(),
       }),
       execute: async ({ name, field, ref, submit }) => {
-        const s = await getSecret(name);
+        const s = await getSecret(ctx.bot.teamId, name);
         if (!s) return { error: `保险箱里没有名为 ${name} 的凭据` };
         const text = s.value[field];
         if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
@@ -186,7 +186,7 @@ export function teamTools(ctx: RunContext, depth: number, enqueueDelegation: (bo
         const rows = await db
           .select({ id: schema.bots.id, name: schema.bots.name, role: schema.bots.role })
           .from(schema.bots)
-          .where(ne(schema.bots.id, ctx.bot.id));
+          .where(and(ne(schema.bots.id, ctx.bot.id), eq(schema.bots.teamId, ctx.bot.teamId)));
         return rows.map((r) => ({ ...r, role: r.role.slice(0, 300) }));
       },
     }),
@@ -195,7 +195,8 @@ export function teamTools(ctx: RunContext, depth: number, enqueueDelegation: (bo
         '把任务交给另一个更专业的 Bot 异步处理。对方在自己的对话里执行，完成后结果会自动发回这个对话（以「【委派结果：…】」开头的消息），届时你再继续汇总给用户。委派后不要空等，告诉用户已经安排即可。',
       inputSchema: z.object({ botId: z.string(), task: z.string().describe('清楚完整的任务说明，包括背景和期望产出') }),
       execute: async ({ botId, task }) => {
-        const [target] = await db.select().from(schema.bots).where(eq(schema.bots.id, botId));
+        // 只能委派给同一个团队的 Bot
+        const [target] = await db.select().from(schema.bots).where(and(eq(schema.bots.id, botId), eq(schema.bots.teamId, ctx.bot.teamId)));
         if (!target) return { error: 'Bot 不存在，请先调用 list_bots' };
         if (botId === ctx.bot.id) return { error: '不能委派给自己' };
         if (depth >= MAX_DELEGATION_DEPTH) return { error: `委派层级已达上限（${MAX_DELEGATION_DEPTH} 层），请自己完成或请用户处理` };

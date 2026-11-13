@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt as _scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 
 const scrypt = promisify(_scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -24,21 +24,36 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
-export async function createSession(userId: string): Promise<string> {
+export async function createSession(userId: string, teamId?: string): Promise<string> {
   const token = randomBytes(32).toString('base64url');
-  await db.insert(schema.sessions).values({ id: hashToken(token), userId, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) });
+  await db.insert(schema.sessions).values({ id: hashToken(token), userId, teamId: teamId ?? null, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) });
   return token;
 }
 
-export async function userFromSession(token: string | undefined) {
+export type TeamRole = 'owner' | 'admin' | 'member';
+export interface SessionUser { id: string; email: string; role: 'owner' | 'member'; teamId: string; teamRole: TeamRole; sessionId: string }
+
+/** 会话 → 用户 + 当前团队。当前团队无效时自动切到用户加入的第一个团队 */
+export async function userFromSession(token: string | undefined): Promise<SessionUser | null> {
   if (!token) return null;
+  const sid = hashToken(token);
   const [row] = await db
-    .select({ id: schema.users.id, email: schema.users.email, role: schema.users.role })
+    .select({ id: schema.users.id, email: schema.users.email, role: schema.users.role, teamId: schema.sessions.teamId })
     .from(schema.sessions)
     .innerJoin(schema.users, eq(schema.users.id, schema.sessions.userId))
-    .where(and(eq(schema.sessions.id, hashToken(token)), gt(schema.sessions.expiresAt, new Date())));
-  return row ?? null;
+    .where(and(eq(schema.sessions.id, sid), gt(schema.sessions.expiresAt, new Date())));
+  if (!row) return null;
+  const mems = await db.select().from(schema.memberships).where(eq(schema.memberships.userId, row.id)).orderBy(asc(schema.memberships.createdAt));
+  if (!mems.length) return null;
+  let m = mems.find((x) => x.teamId === row.teamId);
+  if (!m) {
+    m = mems[0];
+    await db.update(schema.sessions).set({ teamId: m.teamId }).where(eq(schema.sessions.id, sid));
+  }
+  return { id: row.id, email: row.email, role: row.role, teamId: m.teamId, teamRole: m.role, sessionId: sid };
 }
+
+export const switchSessionTeam = (sessionId: string, teamId: string) => db.update(schema.sessions).set({ teamId }).where(eq(schema.sessions.id, sessionId));
 
 export const deleteSession = (token: string) => db.delete(schema.sessions).where(eq(schema.sessions.id, hashToken(token)));
 

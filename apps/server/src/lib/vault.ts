@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { decrypt, encrypt } from './crypto.js';
 
@@ -28,8 +28,8 @@ export function publicSecret(row: Row) {
   };
 }
 
-export async function getSecret(name: string): Promise<{ row: Row; value: SecretValue } | null> {
-  const [row] = await db.select().from(schema.secrets).where(eq(schema.secrets.name, name));
+export async function getSecret(teamId: string, name: string): Promise<{ row: Row; value: SecretValue } | null> {
+  const [row] = await db.select().from(schema.secrets).where(and(eq(schema.secrets.teamId, teamId), eq(schema.secrets.name, name)));
   return row ? { row, value: openSecret(row) } : null;
 }
 
@@ -43,8 +43,8 @@ export function secretEnv(name: string, v: SecretValue): Record<string, string> 
 }
 
 /** 所有需要从输出里抹掉的敏感值（密码、令牌；用户名不算） */
-export async function sensitiveStrings(): Promise<string[]> {
-  const rows = await db.select().from(schema.secrets);
+export async function sensitiveStrings(teamId: string): Promise<string[]> {
+  const rows = await db.select().from(schema.secrets).where(eq(schema.secrets.teamId, teamId));
   return rows
     .flatMap((r) => {
       const v = openSecret(r);

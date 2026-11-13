@@ -31,3 +31,5 @@ export const ShrinkIcon = base(<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"
 export const RefreshIcon = base(<><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></>);
 export const KeyIcon = base(<><circle cx="7.5" cy="15.5" r="4.5" /><path d="m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2" /></>);
 export const MailIcon = base(<><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 6L2 7" /></>);
+export const ChevronDownIcon = base(<path d="m6 9 6 6 6-6" />);
+export const UsersIcon = base(<><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>);

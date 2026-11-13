@@ -17,6 +17,7 @@ function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [teamName, setTeamName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -38,7 +39,7 @@ function Login() {
     if (state?.needsSetup && password !== confirm) return setError('两次输入的密码不一致');
     setBusy(true);
     try {
-      await api(state?.needsSetup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body: { email, password } });
+      await api(state?.needsSetup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body: state?.needsSetup ? { email, password, teamName: teamName || undefined } : { email, password } });
       go();
     } catch (err: any) {
       setError(err.message);
@@ -63,6 +64,12 @@ function Login() {
             <span className="label">密码{state?.needsSetup && '（至少 8 位）'}</span>
             <input className="input" type="password" autoComplete={state?.needsSetup ? 'new-password' : 'current-password'} required minLength={state?.needsSetup ? 8 : 1} value={password} onChange={(e) => setPassword(e.target.value)} />
           </label>
+          {state?.needsSetup && (
+            <label className="block">
+              <span className="label">团队名称（可选）</span>
+              <input className="input" placeholder="我的团队" value={teamName} onChange={(e) => setTeamName(e.target.value)} />
+            </label>
+          )}
           {state?.needsSetup && (
             <label className="block">
               <span className="label">再输一次密码</span>

@@ -4,23 +4,24 @@ import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
 import { redis } from './redis.js';
 
-export const GLOBAL_CHANNEL = 'events:global';
+/** 每个团队一个实时频道 */
+export const teamChannel = (teamId: string) => `events:team:${teamId}`;
 
 export type GlobalEvent =
   | { type: 'notification'; notification: typeof schema.notifications.$inferSelect & { botName: string; botAvatar: string } }
   | { type: 'bots-changed' };
 
-export const publishGlobal = (e: GlobalEvent) => redis.publish(GLOBAL_CHANNEL, JSON.stringify(e));
+export const publishTeam = (teamId: string, e: GlobalEvent) => redis.publish(teamChannel(teamId), JSON.stringify(e));
 
 /** 生成一条通知：写入收件箱、实时推给页面、转发到外部渠道 */
 export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover'; title: string; body?: string }) {
-  const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(eq(schema.bots.id, n.botId));
+  const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar, teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, n.botId));
   if (!bot) return;
   const [row] = await db
     .insert(schema.notifications)
-    .values({ id: newId('ntf'), botId: n.botId, conversationId: n.conversationId ?? null, runId: n.runId ?? null, kind: n.kind, title: n.title, body: (n.body ?? '').slice(0, 500) })
+    .values({ id: newId('ntf'), teamId: bot.teamId, botId: n.botId, conversationId: n.conversationId ?? null, runId: n.runId ?? null, kind: n.kind, title: n.title, body: (n.body ?? '').slice(0, 500) })
     .returning();
-  await publishGlobal({ type: 'notification', notification: { ...row, botName: bot.name, botAvatar: bot.avatar } });
+  await publishTeam(bot.teamId, { type: 'notification', notification: { ...row, botName: bot.name, botAvatar: bot.avatar } });
 
   const link = `${config.webUrl}/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
   const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️' }[n.kind];

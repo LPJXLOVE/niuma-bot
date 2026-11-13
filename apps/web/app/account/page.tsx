@@ -1,8 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { MailboxSettings } from '@/components/mailbox-settings';
 import { PageHeader } from '@/components/shell';
-import { api, type SessionUser } from '@/lib/api';
+import { api, TEAM_ROLE_LABEL, type SessionUser } from '@/lib/api';
 
 export default function AccountPage() {
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -18,11 +17,13 @@ export default function AccountPage() {
           <div className="card p-4">
             <div className="label">当前登录</div>
             <div className="font-medium">{user?.email}</div>
-            <div className="text-xs text-muted">{user?.role === 'owner' ? '管理员' : '成员'}</div>
+            <div className="text-xs text-muted">在当前团队中是 {user ? TEAM_ROLE_LABEL[user.teamRole] : ''}</div>
           </div>
           <PasswordForm />
-          {user?.role === 'owner' && <AddMember />}
-          {user?.role === 'owner' && <MailboxSettings />}
+          <a href="/team" className="card block p-4 transition hover:bg-hover">
+            <div className="font-medium">团队成员与设置 →</div>
+            <div className="text-xs text-muted">添加成员、调整角色、邮件触发等团队级设置已移到「团队设置」。</div>
+          </a>
           <button className="btn-danger w-full" onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); window.location.href = '/login'; }}>退出登录</button>
         </div>
       </div>
@@ -53,26 +54,3 @@ function PasswordForm() {
   );
 }
 
-function AddMember() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
-  return (
-    <form className="card space-y-3 p-4" onSubmit={async (e) => {
-      e.preventDefault();
-      setMsg(null);
-      try {
-        await api('/api/users', { method: 'POST', body: { email, password } });
-        setMsg(`✅ 已添加 ${email}，请把初始密码告诉对方`);
-        setEmail(''); setPassword('');
-      } catch (err: any) { setMsg(`❌ ${err.message}`); }
-    }}>
-      <div className="font-medium">添加成员</div>
-      <p className="text-xs text-muted">成员和你共享同一个团队：所有 Bot、对话和云电脑。</p>
-      <input className="input" type="email" placeholder="邮箱" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      <input className="input" type="password" placeholder="初始密码（至少 8 位）" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required />
-      {msg && <div className="text-sm">{msg}</div>}
-      <button className="btn">添加</button>
-    </form>
-  );
-}

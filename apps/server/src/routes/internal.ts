@@ -21,7 +21,7 @@ export async function internalRoutes(app: FastifyInstance) {
     if (bot.approvalMode === 'auto' || bot.alwaysAllow.includes(b.toolName)) return { status: 'approved' };
 
     req.raw.setTimeout?.(0);
-    const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: 'default' }, b.toolName, b.input);
+    const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: bot.teamId }, b.toolName, b.input);
     return { status };
   });
 }

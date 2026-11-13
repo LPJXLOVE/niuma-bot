@@ -176,3 +176,14 @@ export async function sandboxCall<T = any>(userId: string, route: Parameters<San
     return (await getSandbox(userId)).call<T>(route, body, timeoutMs);
   }
 }
+
+/** 删除团队时：移除它的云电脑容器和数据卷（文件、浏览器登录状态） */
+export async function destroySandbox(teamId: string) {
+  cache.delete(teamId);
+  vncTargets.delete(teamId);
+  if (config.sandboxDriver !== 'docker') return;
+  const name = `${config.sandboxPrefix}-${teamId}`;
+  const volume = config.sandboxPrefix === 'openbot-sandbox' ? `openbot-ws-${teamId}` : `${config.sandboxPrefix}-ws-${teamId}`;
+  await docker.getContainer(name).remove({ force: true }).catch(() => {});
+  await docker.getVolume(volume).remove().catch(() => {});
+}

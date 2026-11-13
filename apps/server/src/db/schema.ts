@@ -1,11 +1,21 @@
-import { boolean, index, integer, jsonb, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
 const id = () => text('id').primaryKey();
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
+/** 团队：数据和云电脑的隔离单位 */
+export const teams = pgTable('teams', {
+  id: id(),
+  name: text('name').notNull(),
+  createdAt: createdAt(),
+});
+
+const teamId = () => text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' });
+
 /** 模型服务商：任意 OpenAI 兼容接口 / Anthropic / OpenAI */
 export const providers = pgTable('providers', {
   id: id(),
+  teamId: teamId(),
   name: text('name').notNull(),
   kind: text('kind', { enum: ['openai-compatible', 'anthropic', 'openai'] }).notNull(),
   baseUrl: text('base_url'),
@@ -32,6 +42,7 @@ export interface AgentConfig {
 
 export const bots = pgTable('bots', {
   id: id(),
+  teamId: teamId(),
   name: text('name').notNull(),
   avatar: text('avatar').notNull().default('🤖'),
   /** 角色说明，会进入系统提示词 */
@@ -158,6 +169,7 @@ export const notifications = pgTable(
   'notifications',
   {
     id: id(),
+    teamId: teamId(),
     botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
     conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
     runId: text('run_id'),
@@ -167,10 +179,10 @@ export const notifications = pgTable(
     read: boolean('read').notNull().default(false),
     createdAt: createdAt(),
   },
-  (t) => [index('notif_read_idx').on(t.read, t.createdAt)],
+  (t) => [index('notif_team_read_idx').on(t.teamId, t.read, t.createdAt)],
 );
 
-/** 登录账号（目前所有账号共享同一个团队） */
+/** 登录账号。role=owner 表示系统管理员（第一个注册的人）；团队内的权限看 memberships.role */
 export const users = pgTable('users', {
   id: id(),
   email: text('email').notNull().unique(),
@@ -179,19 +191,46 @@ export const users = pgTable('users', {
   createdAt: createdAt(),
 });
 
+/** 团队成员：owner 可管理一切；admin 可管理成员和设置；member 正常使用 */
+export const memberships = pgTable(
+  'memberships',
+  {
+    teamId: teamId(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull().default('member'),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.userId] })],
+);
+
+/** 上传的附件：记录归属团队，下载时校验 */
+export const uploads = pgTable('uploads', {
+  id: id(),
+  teamId: teamId(),
+  name: text('name').notNull(),
+  mediaType: text('media_type').notNull(),
+  size: integer('size').notNull(),
+  createdAt: createdAt(),
+});
+
 /** 登录会话：只存 token 的哈希 */
 export const sessions = pgTable('sessions', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  /** 当前所在团队 */
+  teamId: text('team_id').references(() => teams.id, { onDelete: 'set null' }),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: createdAt(),
 });
 
 /** 凭据保险箱：值加密存储，模型和网页都拿不到明文 */
-export const secrets = pgTable('secrets', {
+export const secrets = pgTable(
+  'secrets',
+  {
   id: id(),
-  /** 引用名，例如 GITHUB_TOKEN、XHS_LOGIN */
-  name: text('name').notNull().unique(),
+  teamId: teamId(),
+  /** 引用名（团队内唯一），例如 GITHUB_TOKEN、XHS_LOGIN */
+  name: text('name').notNull(),
   kind: text('kind', { enum: ['login', 'token', 'note'] }).notNull(),
   description: text('description').notNull().default(''),
   /** 登录类凭据适用的网站，例如 xiaohongshu.com */
@@ -200,9 +239,11 @@ export const secrets = pgTable('secrets', {
   valueEnc: text('value_enc').notNull(),
   createdAt: createdAt(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+  },
+  (t) => [uniqueIndex('secrets_team_name_idx').on(t.teamId, t.name)],
+);
 
-/** 系统设置（键值；敏感内容加密） */
+/** 系统设置（键值；敏感内容加密）。团队级设置的 key 形如 mailbox:<teamId> */
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),
   value: jsonb('value').notNull(),

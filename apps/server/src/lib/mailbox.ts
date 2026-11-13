@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, like } from 'drizzle-orm';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import { db, schema } from '../db/index.js';
@@ -14,8 +14,9 @@ import { getSetting, setSetting } from './settings.js';
 export interface MailboxConfig { host: string; port: number; secure: boolean; user: string; passwordEnc: string; folder: string }
 export interface MailboxState { uidValidity?: string; lastUid?: number; lastCheckedAt?: string; lastError?: string | null; processed?: number }
 
-export const MAILBOX_KEY = 'mailbox';
-export const MAILBOX_STATE_KEY = 'mailbox_state';
+/** 每个团队一个邮箱 */
+export const MAILBOX_KEY = (teamId: string) => `mailbox:${teamId}`;
+export const MAILBOX_STATE_KEY = (teamId: string) => `mailbox_state:${teamId}`;
 
 export const sealPassword = (pw: string) => encrypt(pw);
 
@@ -46,7 +47,7 @@ export async function testMailbox(cfg: MailboxConfig) {
 const includes = (hay: string, needle?: string) => !needle?.trim() || hay.toLowerCase().includes(needle.trim().toLowerCase());
 
 /** 保存邮件附件到上传目录，作为任务附件 */
-async function saveAttachments(mail: ParsedMail): Promise<Attachment[]> {
+async function saveAttachments(mail: ParsedMail, teamId: string): Promise<Attachment[]> {
   const out: Attachment[] = [];
   for (const a of (mail.attachments ?? []).slice(0, 10)) {
     if (a.size > 50 * 1024 * 1024) continue;
@@ -54,20 +55,34 @@ async function saveAttachments(mail: ParsedMail): Promise<Attachment[]> {
     const name = (a.filename || 'attachment').replace(/[\\/\0]/g, '_').slice(0, 200);
     await mkdir(path.join(uploadsDir, id), { recursive: true });
     await writeFile(path.join(uploadsDir, id, name), a.content);
-    out.push({ id, name, mediaType: a.contentType || 'application/octet-stream', size: a.size });
+    const item = { id, name, mediaType: a.contentType || 'application/octet-stream', size: a.size };
+    await db.insert(schema.uploads).values({ ...item, teamId });
+    out.push(item);
   }
   return out;
 }
 
-/** 检查新邮件，匹配“邮件触发”的定时任务并启动 */
-export async function pollMailbox(): Promise<{ checked: number; triggered: number } | null> {
-  const cfg = await getSetting<MailboxConfig>(MAILBOX_KEY);
+/** 检查所有团队的邮箱 */
+export async function pollAllMailboxes() {
+  const rows = await db.select({ key: schema.settings.key }).from(schema.settings).where(like(schema.settings.key, 'mailbox:%'));
+  for (const r of rows) {
+    const teamId = r.key.slice('mailbox:'.length);
+    await pollMailbox(teamId).catch((e) => console.error(`[mail] team ${teamId}:`, e?.message ?? e));
+  }
+}
+
+/** 检查一个团队的新邮件，匹配该团队“邮件触发”的定时任务并启动 */
+export async function pollMailbox(teamId: string): Promise<{ checked: number; triggered: number } | null> {
+  const cfg = await getSetting<MailboxConfig>(MAILBOX_KEY(teamId));
   if (!cfg) return null;
-  const state = (await getSetting<MailboxState>(MAILBOX_STATE_KEY)) ?? {};
-  const routines = await db
-    .select()
-    .from(schema.routines)
-    .where(and(eq(schema.routines.triggerType, 'email'), eq(schema.routines.enabled, true)));
+  const state = (await getSetting<MailboxState>(MAILBOX_STATE_KEY(teamId))) ?? {};
+  const routines = (
+    await db
+      .select({ r: schema.routines })
+      .from(schema.routines)
+      .innerJoin(schema.bots, eq(schema.bots.id, schema.routines.botId))
+      .where(and(eq(schema.routines.triggerType, 'email'), eq(schema.routines.enabled, true), eq(schema.bots.teamId, teamId)))
+  ).map((x) => x.r);
 
   const c = client(cfg);
   let checked = 0;
@@ -80,7 +95,7 @@ export async function pollMailbox(): Promise<{ checked: number; triggered: numbe
       const validity = String(mb.uidValidity);
       // 首次配置或邮箱重建：从当前最新位置开始，不处理历史邮件
       if (state.uidValidity !== validity || state.lastUid === undefined) {
-        await setSetting(MAILBOX_STATE_KEY, { ...state, uidValidity: validity, lastUid: mb.uidNext - 1, lastCheckedAt: new Date().toISOString(), lastError: null });
+        await setSetting(MAILBOX_STATE_KEY(teamId), { ...state, uidValidity: validity, lastUid: mb.uidNext - 1, lastCheckedAt: new Date().toISOString(), lastError: null });
         return { checked: 0, triggered: 0 };
       }
       let lastUid = state.lastUid;
@@ -94,7 +109,7 @@ export async function pollMailbox(): Promise<{ checked: number; triggered: numbe
           const matched = routines.filter((r) => includes(from, r.emailFilter?.from) && includes(subject, r.emailFilter?.subject));
           if (matched.length) {
             const body = (mail.text || (typeof mail.html === 'string' ? mail.html.replace(/<[^>]+>/g, ' ') : '') || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
-            const attachments = await saveAttachments(mail);
+            const attachments = await saveAttachments(mail, teamId);
             for (const r of matched) {
               await startRun({
                 botId: r.botId,
@@ -113,7 +128,7 @@ export async function pollMailbox(): Promise<{ checked: number; triggered: numbe
       } else {
         lastUid = Math.max(lastUid, mb.uidNext - 1);
       }
-      await setSetting(MAILBOX_STATE_KEY, {
+      await setSetting(MAILBOX_STATE_KEY(teamId), {
         ...state,
         uidValidity: validity,
         lastUid,
@@ -125,7 +140,7 @@ export async function pollMailbox(): Promise<{ checked: number; triggered: numbe
       lock.release();
     }
   } catch (e: any) {
-    await setSetting(MAILBOX_STATE_KEY, { ...state, lastCheckedAt: new Date().toISOString(), lastError: e?.message ?? String(e) });
+    await setSetting(MAILBOX_STATE_KEY(teamId), { ...state, lastCheckedAt: new Date().toISOString(), lastError: e?.message ?? String(e) });
     throw e;
   } finally {
     await c.logout().catch(() => {});

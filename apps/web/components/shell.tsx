@@ -2,7 +2,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type BotOverview, type SessionUser } from '@/lib/api';
+import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type SessionUser } from '@/lib/api';
+import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
 import { ChipIcon, FolderIcon, KeyIcon, PlusIcon, SearchIcon, XIcon } from './icons';
@@ -16,22 +17,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
 /** 先确认登录，再渲染应用（避免未登录时发出一堆请求、页面闪一下） */
 function AppShell({ children }: { children: React.ReactNode }) {
-  const [me, setMe] = useState<SessionUser | null>(null);
+  const [auth, setAuth] = useState<AuthState | null>(null);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
-    api<{ user: SessionUser | null; needsSetup: boolean }>('/api/auth/state')
+    api<AuthState>('/api/auth/state')
       .then((s) => {
         if (!s.user) window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
-        else setMe(s.user);
+        else setAuth(s);
       })
       .catch(() => setOffline(true));
   }, []);
   if (offline) return <div className="flex h-dvh items-center justify-center p-6 text-center text-muted">无法连接 OpenBot 服务，请确认后端已启动后刷新页面。</div>;
-  if (!me) return <div className="flex h-dvh items-center justify-center"><span className="size-6 animate-spin rounded-full border-2 border-line border-t-accent" /></div>;
-  return <SignedInShell me={me}>{children}</SignedInShell>;
+  if (!auth?.user) return <div className="flex h-dvh items-center justify-center"><span className="size-6 animate-spin rounded-full border-2 border-line border-t-accent" /></div>;
+  return <SignedInShell me={auth.user} auth={auth}>{children}</SignedInShell>;
 }
 
-function SignedInShell({ children, me }: { children: React.ReactNode; me: SessionUser }) {
+function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: SessionUser; auth: AuthState }) {
   const path = usePathname();
   const [bots, setBots] = useState<BotOverview[] | null>(null);
   const [query, setQuery] = useState<string | null>(null);
@@ -69,11 +70,7 @@ function SignedInShell({ children, me }: { children: React.ReactNode; me: Sessio
         <div className="flex h-14 items-center gap-1 px-3">
           {query === null ? (
             <>
-              <Link href="/" className="flex items-center gap-2 px-1.5 font-semibold tracking-tight">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/logo.png" alt="" className="size-7 rounded-lg" />
-                OpenBot
-              </Link>
+              <TeamSwitcher auth={auth} />
               <div className="ml-auto flex gap-0.5">
                 <Suspense><Inbox incoming={incoming} /></Suspense>
                 <button className="icon-btn" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>

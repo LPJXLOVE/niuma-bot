@@ -8,6 +8,7 @@ import { db, schema } from '../db/index.js';
 import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
 import { buildModel, fetchRemoteModels, providerPresets } from '../models/registry.js';
+import { providerOf, tenant } from '../lib/tenant.js';
 
 const providerBody = z.object({
   name: z.string().min(1),
@@ -22,11 +23,7 @@ const present = (p: typeof schema.providers.$inferSelect) => {
   return { ...rest, apiKeyMasked: apiKeyEnc ? maskKey(decrypt(apiKeyEnc)) : null };
 };
 
-async function load(id: string) {
-  const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, id));
-  if (!p) throw Object.assign(new Error('服务商不存在'), { statusCode: 404 });
-  return p;
-}
+
 
 const run = promisify(execFile);
 
@@ -52,18 +49,21 @@ export async function providerRoutes(app: FastifyInstance) {
 
   app.get('/api/provider-presets', async () => providerPresets);
 
-  app.get('/api/providers', async () => (await db.select().from(schema.providers).orderBy(schema.providers.createdAt)).map(present));
+  app.get('/api/providers', async (req) =>
+    (await db.select().from(schema.providers).where(eq(schema.providers.teamId, tenant(req).teamId)).orderBy(schema.providers.createdAt)).map(present),
+  );
 
   app.post('/api/providers', async (req) => {
     const b = providerBody.parse(req.body);
     const [p] = await db
       .insert(schema.providers)
-      .values({ id: newId('prov'), name: b.name, kind: b.kind, baseUrl: b.baseUrl ?? null, apiKeyEnc: b.apiKey ? encrypt(b.apiKey) : null, models: b.models ?? [] })
+      .values({ id: newId('prov'), teamId: tenant(req).teamId, name: b.name, kind: b.kind, baseUrl: b.baseUrl ?? null, apiKeyEnc: b.apiKey ? encrypt(b.apiKey) : null, models: b.models ?? [] })
       .returning();
     return present(p);
   });
 
   app.patch<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
+    await providerOf(req, req.params.id);
     const b = providerBody.partial().parse(req.body);
     const patch: Partial<typeof schema.providers.$inferInsert> = {};
     if (b.name !== undefined) patch.name = b.name;
@@ -77,12 +77,13 @@ export async function providerRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
+    await providerOf(req, req.params.id);
     await db.delete(schema.providers).where(eq(schema.providers.id, req.params.id));
     return { ok: true };
   });
 
   app.post<{ Params: { id: string } }>('/api/providers/:id/fetch-models', async (req) => {
-    const p = await load(req.params.id);
+    const p = await providerOf(req, req.params.id);
     const models = await fetchRemoteModels(p);
     const [u] = await db.update(schema.providers).set({ models }).where(eq(schema.providers.id, p.id)).returning();
     return present(u);
@@ -90,7 +91,7 @@ export async function providerRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>('/api/providers/:id/test', async (req) => {
     const { modelId } = z.object({ modelId: z.string() }).parse(req.body);
-    const p = await load(req.params.id);
+    const p = await providerOf(req, req.params.id);
     const started = Date.now();
     try {
       const r = await generateText({ model: buildModel(p, modelId), prompt: '请只回复：OK', maxOutputTokens: 20 });
