@@ -3,6 +3,9 @@ import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { ZodError } from 'zod';
 import { config } from './config.js';
+
+// 兜底：单个请求/任务里漏掉的异步错误只记录，不让整个进程退出
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
 import { runMigrations } from './db/migrate.js';
 import { SESSION_COOKIE, userFromSession } from './lib/auth.js';
 import { authRoutes } from './routes/auth.js';
@@ -13,6 +16,7 @@ import { mediaRoutes } from './routes/media.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { sandboxRoutes } from './routes/sandbox.js';
 import { secretRoutes } from './routes/secrets.js';
+import { settingsRoutes } from './routes/settings.js';
 import { providerRoutes } from './routes/providers.js';
 
 if (config.runMigrations) await runMigrations();
@@ -58,5 +62,6 @@ await app.register(mediaRoutes);
 await app.register(notificationRoutes);
 await app.register(sandboxRoutes);
 await app.register(secretRoutes);
+await app.register(settingsRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

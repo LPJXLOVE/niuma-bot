@@ -21,9 +21,11 @@ export function publish(conversationId: string, event: RunEvent) {
 /** 订阅一个对话的事件，返回取消订阅函数 */
 export function subscribe(conversationId: string, onEvent: (e: RunEvent) => void): () => void {
   const sub = createRedis();
-  sub.subscribe(chan(conversationId));
+  // 客户端可能在订阅完成前就断开：吞掉这类错误，避免拖垮进程
+  sub.on('error', () => {});
+  sub.subscribe(chan(conversationId)).catch(() => {});
   sub.on('message', (_c, msg) => onEvent(JSON.parse(msg)));
-  return () => void sub.quit();
+  return () => sub.disconnect();
 }
 
 /** 审批结果通道：API 写入，worker 等待 */

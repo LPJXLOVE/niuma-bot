@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
+import { startSse } from '../lib/sse.js';
 import { hostUploadPath } from '../agent/attachments.js';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -89,16 +90,7 @@ export async function chatRoutes(app: FastifyInstance) {
 
   /** SSE：实时推送某个对话的运行事件 */
   app.get<{ Params: { id: string } }>('/api/conversations/:id/events', (req, reply) => {
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-      'access-control-allow-origin': req.headers.origin ?? '*',
-    });
-    res.write(': connected\n\n');
+    const res = startSse(req, reply);
     const unsub = subscribe(req.params.id, (e) => res.write(`data: ${JSON.stringify(e)}\n\n`));
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     req.raw.on('close', () => {

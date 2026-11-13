@@ -90,9 +90,18 @@ export function MessageList({ messages }: { messages: StoredMessage[] }) {
               <div key={m.id}>
                 {divider}
                 <SystemLine icon={routine ? <ClockIcon className="size-3.5" /> : <BoltIcon className="size-3.5" />}>
-                  {routine ? `定时任务 · ${routine[1]}` : `${delegated![1]} 委派了一个任务`}
+                  {routine ? `${routine[2].startsWith('（收到邮件）') ? '📧 邮件触发' : '定时任务'} · ${routine[1]}` : `${delegated![1]} 委派了一个任务`}
                 </SystemLine>
-                <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-center text-[13px] text-muted">{(routine ?? delegated)![2]}</div>
+                <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{(routine ?? delegated)![2].trim()}</div>
+                {userAttachments(m.content.content).length > 0 && (
+                  <div className="mt-2 flex flex-wrap justify-center gap-2">
+                    {userAttachments(m.content.content).map((a) => {
+                      const src = uploadUrl(a.id, a.name);
+                      const k = kindOf(a.mediaType || a.name);
+                      return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} compact />;
+                    })}
+                  </div>
+                )}
               </div>
             );
           }

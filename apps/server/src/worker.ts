@@ -3,10 +3,14 @@ import { eq } from 'drizzle-orm';
 import { killAllAgents } from './agent/external.js';
 import { executeRun } from './agent/run.js';
 import { config } from './config.js';
+
+// 兜底：单个请求/任务里漏掉的异步错误只记录，不让整个进程退出
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
 import { db, schema } from './db/index.js';
 import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
-import { startRun, type Delivery } from './queue/index.js';
+import { mailQueue, startRun, type Delivery } from './queue/index.js';
+import { pollMailbox } from './lib/mailbox.js';
 
 initSlots(config.workerConcurrency);
 
@@ -56,7 +60,11 @@ const deliveryWorker = new Worker<Delivery>(
   { connection: createRedis(), concurrency: 4 },
 );
 
-for (const w of [runWorker, routineWorker, deliveryWorker]) {
+// 邮件触发：每分钟检查一次邮箱（单并发，避免重复处理）
+const mailWorker = new Worker('mail', async () => pollMailbox(), { connection: createRedis(), concurrency: 1 });
+await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
+
+for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker]) {
   w.on('failed', (job, err) => console.error(`[${w.name}] job ${job?.id} failed:`, err));
 }
 
@@ -67,7 +75,7 @@ console.log(`[worker] started, concurrency=${config.workerConcurrency}, sandbox=
 
 const shutdown = async () => {
   killAllAgents();
-  await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close()]);
+  await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close(), mailWorker.close()]);
   process.exit(0);
 };
 process.on('SIGINT', shutdown);

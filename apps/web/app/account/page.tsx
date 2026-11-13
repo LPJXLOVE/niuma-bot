@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { MailboxSettings } from '@/components/mailbox-settings';
 import { PageHeader } from '@/components/shell';
 import { api, type SessionUser } from '@/lib/api';
 
@@ -21,6 +22,7 @@ export default function AccountPage() {
           </div>
           <PasswordForm />
           {user?.role === 'owner' && <AddMember />}
+          {user?.role === 'owner' && <MailboxSettings />}
           <button className="btn-danger w-full" onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); window.location.href = '/login'; }}>退出登录</button>
         </div>
       </div>

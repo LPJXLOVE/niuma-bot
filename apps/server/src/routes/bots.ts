@@ -41,7 +41,9 @@ const skillBody = z.object({
 
 const routineBody = z.object({
   name: z.string().min(1),
-  cron: z.string().min(1),
+  triggerType: z.enum(['cron', 'email']).default('cron'),
+  cron: z.string().default(''),
+  emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
   timezone: z.string().default('Asia/Shanghai'),
   prompt: z.string().min(1),
   enabled: z.boolean().default(true),
@@ -172,6 +174,7 @@ export async function botRoutes(app: FastifyInstance) {
   );
   app.post<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     const b = routineBody.parse(req.body);
+    if (b.triggerType === 'cron' && !b.cron.trim()) throw Object.assign(new Error('请填写执行时间（cron 表达式）'), { statusCode: 400 });
     const [r] = await db.insert(schema.routines).values({ id: newId('rtn'), botId: req.params.id, ...b }).returning();
     try {
       await syncRoutine(r);

@@ -1,0 +1,64 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { MAILBOX_KEY, MAILBOX_STATE_KEY, sealPassword, testMailbox, type MailboxConfig, type MailboxState } from '../lib/mailbox.js';
+import { deleteSetting, getSetting, setSetting } from '../lib/settings.js';
+import { mailQueue } from '../queue/index.js';
+
+const ownerOnly = (req: any, reply: any) => {
+  if (req.user && req.user.role !== 'owner') {
+    reply.code(403).send({ error: '只有管理员可以修改' });
+    return false;
+  }
+  return true;
+};
+
+const mailboxBody = z.object({
+  host: z.string().trim().min(1),
+  port: z.number().int().min(1).max(65535).default(993),
+  secure: z.boolean().default(true),
+  user: z.string().trim().min(1),
+  password: z.string().optional(),
+  folder: z.string().trim().min(1).default('INBOX'),
+});
+
+export async function settingsRoutes(app: FastifyInstance) {
+  app.get('/api/settings/mailbox', async () => {
+    const cfg = await getSetting<MailboxConfig>(MAILBOX_KEY);
+    const state = await getSetting<MailboxState>(MAILBOX_STATE_KEY);
+    if (!cfg) return { configured: false };
+    const { passwordEnc, ...rest } = cfg;
+    return { configured: true, ...rest, lastCheckedAt: state?.lastCheckedAt ?? null, lastError: state?.lastError ?? null, processed: state?.processed ?? 0 };
+  });
+
+  /** 保存前先测试连接，保证配置可用 */
+  app.put('/api/settings/mailbox', async (req, reply) => {
+    if (!ownerOnly(req, reply)) return;
+    const b = mailboxBody.parse(req.body);
+    const old = await getSetting<MailboxConfig>(MAILBOX_KEY);
+    if (!b.password && !old) return reply.code(400).send({ error: '请填写邮箱密码（建议使用授权码 / 应用专用密码）' });
+    const cfg: MailboxConfig = { host: b.host, port: b.port, secure: b.secure, user: b.user, folder: b.folder, passwordEnc: b.password ? sealPassword(b.password) : old!.passwordEnc };
+    try {
+      const t = await testMailbox(cfg);
+      await setSetting(MAILBOX_KEY, cfg);
+      // 换了邮箱：重新从最新位置开始
+      if (!old || old.host !== cfg.host || old.user !== cfg.user || old.folder !== cfg.folder) await deleteSetting(MAILBOX_STATE_KEY);
+      await mailQueue.add('poll', {}, { removeOnComplete: true, removeOnFail: true });
+      return { ok: true, messages: t.messages };
+    } catch (e: any) {
+      return reply.code(400).send({ error: `连接邮箱失败：${e?.responseText ?? e?.message ?? e}` });
+    }
+  });
+
+  app.delete('/api/settings/mailbox', async (req, reply) => {
+    if (!ownerOnly(req, reply)) return;
+    await deleteSetting(MAILBOX_KEY);
+    await deleteSetting(MAILBOX_STATE_KEY);
+    return { ok: true };
+  });
+
+  /** 立即检查一次新邮件 */
+  app.post('/api/settings/mailbox/check', async () => {
+    await mailQueue.add('poll', {}, { removeOnComplete: true, removeOnFail: true });
+    return { ok: true };
+  });
+}

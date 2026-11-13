@@ -303,14 +303,25 @@ function RoutinesTab({ botId }: { botId: string }) {
   const [edit, setEdit] = useState<Partial<Routine> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [mailboxReady, setMailboxReady] = useState<boolean | null>(null);
   const load = useCallback(() => api<Routine[]>(`/api/bots/${botId}/routines`).then(setList), [botId]);
+  useEffect(() => { api<{ configured: boolean }>('/api/settings/mailbox').then((m) => setMailboxReady(m.configured)).catch(() => {}); }, []);
   useEffect(() => { load(); }, [load]);
 
   async function save() {
     if (!edit) return;
     setError(null);
     try {
-      const body = { name: edit.name, cron: edit.cron, prompt: edit.prompt, timezone: edit.timezone ?? 'Asia/Shanghai', enabled: edit.enabled ?? true };
+      const email = edit.triggerType === 'email';
+      const body = {
+        name: edit.name,
+        triggerType: email ? 'email' : 'cron',
+        cron: email ? '' : edit.cron,
+        emailFilter: email ? { from: edit.emailFilter?.from ?? '', subject: edit.emailFilter?.subject ?? '' } : null,
+        prompt: edit.prompt,
+        timezone: edit.timezone ?? 'Asia/Shanghai',
+        enabled: edit.enabled ?? true,
+      };
       await api(edit.id ? `/api/routines/${edit.id}` : `/api/bots/${botId}/routines`, { method: edit.id ? 'PATCH' : 'POST', body });
       setEdit(null);
       load();
@@ -320,20 +331,40 @@ function RoutinesTab({ botId }: { botId: string }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-muted">按计划自动执行的任务。即使你关掉浏览器也会运行，结果保存在对应的对话里。无人值守时建议把审批模式设为「全部自动执行」或预先「始终允许」所需工具。</p>
+        <p className="text-muted">按时间或收到邮件时自动执行的任务。即使你关掉浏览器也会运行，结果保存在对应的对话里。无人值守时建议把审批模式设为「全部自动执行」或预先「始终允许」所需工具。</p>
         <button className="btn-primary shrink-0" onClick={() => setEdit({ cron: '0 9 * * *', enabled: true })}>＋ 新任务</button>
       </div>
       {notice && <div className="text-ok">{notice}</div>}
       {edit && (
         <div className="card space-y-3 p-4">
           <label className="block"><span className="label">名称</span><input className="input" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
-          <div>
-            <span className="label">执行时间（cron 表达式：分 时 日 月 周，时区 Asia/Shanghai）</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <input className="input w-44 font-mono" value={edit.cron ?? ''} onChange={(e) => setEdit({ ...edit, cron: e.target.value })} />
-              {CRON_PRESETS.map((p) => <button key={p.cron} className="btn text-xs" onClick={() => setEdit({ ...edit, cron: p.cron })}>{p.label}</button>)}
-            </div>
+          <div className="flex gap-1.5">
+            {(['cron', 'email'] as const).map((t) => (
+              <button key={t} className={`rounded-full border px-3 py-1 text-sm ${(edit.triggerType ?? 'cron') === t ? 'border-accent bg-accent-soft text-accent' : 'border-line'}`} onClick={() => setEdit({ ...edit, triggerType: t })}>
+                {t === 'cron' ? '⏰ 按时间' : '📧 收到邮件时'}
+              </button>
+            ))}
           </div>
+          {(edit.triggerType ?? 'cron') === 'cron' ? (
+            <div>
+              <span className="label">执行时间（cron 表达式：分 时 日 月 周，时区 Asia/Shanghai）</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <input className="input w-44 font-mono" value={edit.cron ?? ''} onChange={(e) => setEdit({ ...edit, cron: e.target.value })} />
+                {CRON_PRESETS.map((p) => <button key={p.cron} className="btn text-xs" onClick={() => setEdit({ ...edit, cron: p.cron })}>{p.label}</button>)}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {mailboxReady === false && (
+                <p className="rounded-xl bg-warn-soft px-3 py-2 text-xs text-warn">还没有连接邮箱，请先到 <Link className="underline" href="/account">账号</Link> 页面设置。</p>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label><span className="label">发件人包含（可选）</span><input className="input" placeholder="boss@company.com" value={edit.emailFilter?.from ?? ''} onChange={(e) => setEdit({ ...edit, emailFilter: { ...edit.emailFilter, from: e.target.value } })} /></label>
+                <label><span className="label">主题包含（可选）</span><input className="input" placeholder="发票" value={edit.emailFilter?.subject ?? ''} onChange={(e) => setEdit({ ...edit, emailFilter: { ...edit.emailFilter, subject: e.target.value } })} /></label>
+              </div>
+              <p className="text-xs text-muted">都不填表示任意新邮件都会触发。邮件正文和附件会一起交给 Bot。</p>
+            </div>
+          )}
           <label className="block"><span className="label">要做什么</span><textarea className="input" rows={4} placeholder="例如：查看 Hacker News 和 36氪 今天的科技新闻，挑 5 条最重要的写成摘要，保存到 /workspace/daily/日期.md" value={edit.prompt ?? ''} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })} /></label>
           {error && <div className="text-err">{error}</div>}
           <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || !edit.cron || !edit.prompt}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
@@ -342,8 +373,14 @@ function RoutinesTab({ botId }: { botId: string }) {
       {list.map((r) => (
         <div key={r.id} className="card space-y-1 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">⏰ {r.name}</span>
-            <code className="rounded bg-code px-1.5 text-xs">{r.cron}</code>
+            <span className="font-medium">{r.triggerType === 'email' ? '📧' : '⏰'} {r.name}</span>
+            {r.triggerType === 'email' ? (
+              <span className="rounded bg-code px-1.5 text-xs">
+                收到{r.emailFilter?.from ? `来自 ${r.emailFilter.from} ` : ''}{r.emailFilter?.subject ? `主题含「${r.emailFilter.subject}」` : ''}的邮件{!r.emailFilter?.from && !r.emailFilter?.subject ? '（任意）' : ''}
+              </span>
+            ) : (
+              <code className="rounded bg-code px-1.5 text-xs">{r.cron}</code>
+            )}
             {!r.enabled && <span className="text-xs text-warn">已暂停</span>}
             <div className="ml-auto flex gap-1.5">
               <button className="btn text-xs" onClick={async () => { await api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => setNotice(`已触发「${r.name}」，可在对话页查看`)).catch((e) => setError(e.message)); load(); }}>立即运行</button>

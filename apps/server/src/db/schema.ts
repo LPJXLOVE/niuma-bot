@@ -138,8 +138,12 @@ export const routines = pgTable('routines', {
   id: id(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-  /** 标准 cron 表达式，例如 "0 9 * * 1-5" */
-  cron: text('cron').notNull(),
+  /** cron：按时间；email：收到符合条件的邮件时 */
+  triggerType: text('trigger_type', { enum: ['cron', 'email'] }).notNull().default('cron'),
+  /** 标准 cron 表达式，例如 "0 9 * * 1-5"（邮件触发时为空） */
+  cron: text('cron').notNull().default(''),
+  /** 邮件触发条件：发件人 / 主题包含（都不填表示任意邮件） */
+  emailFilter: jsonb('email_filter').$type<{ from?: string; subject?: string }>(),
   timezone: text('timezone').notNull().default('Asia/Shanghai'),
   prompt: text('prompt').notNull(),
   enabled: boolean('enabled').notNull().default(true),
@@ -195,5 +199,12 @@ export const secrets = pgTable('secrets', {
   /** 加密后的 JSON：{ username?, password?, value? } */
   valueEnc: text('value_enc').notNull(),
   createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 系统设置（键值；敏感内容加密） */
+export const settings = pgTable('settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -12,6 +12,8 @@ export const routineQueue = new Queue<{ routineId: string }>('routines', { conne
 /** 委派结果回流：把子任务的结果送回委派方的对话 */
 export interface Delivery { parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number }
 export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
+/** 邮件触发：定期检查邮箱 */
+export const mailQueue = new Queue('mail', { connection });
 
 export async function nextSeq(conversationId: string): Promise<number> {
   const [r] = await db.select({ m: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, conversationId));
@@ -97,7 +99,7 @@ export async function startRun(opts: {
 
 /** 把定时任务同步到 BullMQ 的 job scheduler */
 export async function syncRoutine(routine: typeof schema.routines.$inferSelect) {
-  if (routine.enabled) {
+  if (routine.enabled && routine.triggerType === 'cron') {
     await routineQueue.upsertJobScheduler(
       routine.id,
       { pattern: routine.cron, tz: routine.timezone },
