@@ -77,6 +77,12 @@ http
     let raw = '';
     for await (const c of req) raw += c;
     const body = JSON.parse(raw || '{}');
+    // 调试：把收到的请求存下来（分析提示词和工具定义占多少 token）
+    if (process.env.MOCK_DUMP_DIR && body.messages) {
+      const { writeFileSync, mkdirSync } = await import('node:fs');
+      mkdirSync(process.env.MOCK_DUMP_DIR, { recursive: true });
+      writeFileSync(`${process.env.MOCK_DUMP_DIR}/req-${Date.now()}.json`, raw);
+    }
     const d = decide(body.messages ?? [], body.tools ?? []);
     const base = { id: 'mock-' + Date.now(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: body.model };
     const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
