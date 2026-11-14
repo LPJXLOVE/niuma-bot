@@ -58,8 +58,10 @@ export const bots = pgTable('bots', {
   temperature: real('temperature'),
   maxSteps: integer('max_steps').notNull().default(30),
   isPrimary: boolean('is_primary').notNull().default(false),
-  /** ask: 敏感工具都要审批；auto: 全部自动执行 */
-  approvalMode: text('approval_mode', { enum: ['ask', 'auto'] }).notNull().default('ask'),
+  /** ask: 敏感工具都要审批；smart: 按风险判断；auto: 全部自动执行 */
+  approvalMode: text('approval_mode', { enum: ['ask', 'smart', 'auto'] }).notNull().default('ask'),
+  /** 审批规则：允许 / 询问，可以细到命令或网址（询问优先） */
+  approvalRules: jsonb('approval_rules').$type<{ effect: 'allow' | 'ask'; tool: string; pattern?: string }[]>().notNull().default([]),
   /** 用户点过“始终允许”的工具 */
   alwaysAllow: jsonb('always_allow').$type<string[]>().notNull().default([]),
   mcpServers: jsonb('mcp_servers').$type<McpServerConfig[]>().notNull().default([]),
@@ -145,6 +147,8 @@ export const approvals = pgTable('approvals', {
   botId: text('bot_id').notNull(),
   toolName: text('tool_name').notNull(),
   input: jsonb('input'),
+  /** 为什么需要确认 */
+  reason: text('reason'),
   status: text('status', { enum: ['pending', 'approved', 'denied', 'expired'] }).notNull().default('pending'),
   createdAt: createdAt(),
   decidedAt: timestamp('decided_at', { withTimezone: true }),

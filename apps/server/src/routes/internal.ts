@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requestApproval } from '../agent/approval.js';
+import { decide, requestApproval } from '../agent/approval.js';
 import { approvalToken } from '../agent/external.js';
 import { resetLoginFailures } from '../lib/auth.js';
 import { db, schema } from '../db/index.js';
@@ -27,10 +27,11 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return { status: 'denied' };
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (!bot) return { status: 'denied' };
-    if (bot.approvalMode === 'auto' || bot.alwaysAllow.includes(b.toolName)) return { status: 'approved' };
+    const decision = decide(bot, b.toolName, b.input);
+    if (decision.action === 'allow') return { status: 'approved' };
 
     req.raw.setTimeout?.(0);
-    const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: bot.teamId }, b.toolName, b.input);
+    const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: bot.teamId }, b.toolName, b.input, decision.reason);
     return { status };
   });
 }

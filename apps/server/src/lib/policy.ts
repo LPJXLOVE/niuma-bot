@@ -1,0 +1,155 @@
+/**
+ * 审批策略：决定一次工具调用是直接执行，还是先问用户。
+ *
+ * 判断顺序：
+ *   1. 必须由人参与的（接管云电脑）→ 询问
+ *   2. 只读的内置工具 → 放行
+ *   3. 用户写的规则：命中「询问」规则 → 询问（询问优先）；命中「允许」规则 → 放行
+ *   4. 模式：auto 全部放行；ask 全部询问；smart 按风险判断
+ */
+
+export type Effect = 'allow' | 'ask';
+export interface ApprovalRule { effect: Effect; tool: string; pattern?: string }
+export interface Decision { action: Effect; reason: string; rule?: ApprovalRule }
+
+export const MAX_RULES_PER_EFFECT = 20;
+
+/** 不需要审批的只读工具 */
+export const SAFE_TOOLS = new Set([
+  'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
+  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'remember', 'forget', 'use_skill',
+  'list_bots', 'get_current_time', 'delegate_task', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review',
+]);
+
+/** 规则匹配的“主参数”：命令、网址、路径、元素名称 */
+export function primaryArg(tool: string, input: any, labels?: Map<string, string>): string {
+  if (!input || typeof input !== 'object') return '';
+  if (tool === 'bash' || tool === 'Bash') return String(input.command ?? '');
+  if (input.url) return String(input.url);
+  if (input.path || input.file_path) return String(input.path ?? input.file_path);
+  if (input.ref !== undefined && labels) return labels.get(String(input.ref)) ?? String(input.ref);
+  if (input.name) return String(input.name);
+  return JSON.stringify(input);
+}
+
+/** 简单通配：* 匹配任意字符 */
+export function globMatch(pattern: string, text: string) {
+  const re = new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*')}$`, 'i');
+  return re.test(text.trim());
+}
+
+const ruleHits = (r: ApprovalRule, tool: string, arg: string) => (r.tool === '*' || r.tool === tool) && (!r.pattern || globMatch(r.pattern, arg));
+
+// ---------------- 风险判断（smart 模式） ----------------
+
+const READONLY_CMDS = new Set([
+  'ls', 'cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'rg', 'wc', 'echo', 'printf', 'pwd', 'date', 'whoami', 'uname', 'id', 'hostname',
+  'which', 'type', 'file', 'stat', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'tr', 'jq', 'diff', 'cmp', 'md5sum', 'sha256sum', 'basename',
+  'dirname', 'realpath', 'readlink', 'true', 'false', 'test', 'sleep', 'seq', 'nl', 'column', 'awk', 'sed', 'xxd', 'od', 'strings', 'free', 'uptime', 'ps',
+]);
+const SAFE_GIT = new Set(['status', 'log', 'diff', 'show', 'branch', 'remote', 'blame', 'ls-files', 'rev-parse', 'describe', 'tag']);
+const DANGER: [RegExp, string][] = [
+  [/\brm\b|\bshred\b|\bunlink\b|\brmdir\b/, '删除文件'],
+  [/\bsudo\b|\bsu\b/, '提升权限'],
+  [/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|python)/, '下载并执行脚本'],
+  [/\bgit\s+(push|reset\s+--hard|clean|rebase|commit\s+--amend)/, '改写或推送代码'],
+  [/\b(npm|pnpm|yarn)\s+publish\b|\bdocker\s+push\b|\btwine\s+upload\b/, '发布包'],
+  [/\b(ssh|scp|rsync|sftp)\b/, '连接远程主机'],
+  [/\b(kill|pkill|killall|shutdown|reboot)\b/, '结束进程或关机'],
+  [/\bchmod\b|\bchown\b|\bmkfs\b|\bdd\b/, '修改权限或磁盘'],
+  [/\bcurl\b[^\n]*\s-(X|-request)\s*(POST|PUT|DELETE|PATCH)|\bcurl\b[^\n]*\s(-d|--data)/i, '向外部发送数据'],
+];
+
+/** bash 命令的风险：只读的放行，危险的询问，其余询问 */
+function assessCommand(cmd: string): Decision {
+  for (const [re, why] of DANGER) if (re.test(cmd)) return { action: 'ask', reason: `命令可能${why}` };
+  // 只要有重定向写文件或命令替换，就不算只读
+  if (/[^2&]>|>>|`|\$\(/.test(cmd.replace(/2>&1|2>\/dev\/null|>\s*\/dev\/null/g, ''))) return { action: 'ask', reason: '命令会写文件或执行子命令' };
+  const segments = cmd.split(/&&|\|\||;|\|/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    const words = seg.replace(/^(\w+=\S+\s+)+/, '').split(/\s+/);
+    const c = words[0]?.replace(/^.*\//, '');
+    if (c === 'git' && SAFE_GIT.has(words[1])) continue;
+    if (c === 'find' && !/-delete|-exec|-ok/.test(seg)) continue;
+    if (c === 'sed' && /\s-i\b/.test(seg)) return { action: 'ask', reason: 'sed -i 会修改文件' };
+    if ((c === 'python3' || c === 'python' || c === 'node') && /^(--version|-V|-v)$/.test(words[1] ?? '')) continue;
+    if (!READONLY_CMDS.has(c)) return { action: 'ask', reason: `「${c}」不在只读命令列表里` };
+  }
+  return { action: 'allow', reason: '只读命令' };
+}
+
+const RISKY_LABEL = /(支付|付款|购买|下单|结算|提交订单|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|pay|buy|purchase|checkout|order|delete|remove|send|publish|submit|confirm|authorize|transfer|subscribe)/i;
+
+function assessSmart(tool: string, input: any, arg: string): Decision {
+  switch (tool) {
+    case 'bash':
+    case 'Bash':
+      return assessCommand(String(input?.command ?? ''));
+    case 'write_file':
+      return String(input?.path ?? '').startsWith('/workspace/') || !String(input?.path ?? '').startsWith('/') ? { action: 'allow', reason: '只写云电脑工作目录' } : { action: 'ask', reason: '写工作目录以外的位置' };
+    case 'browser_click':
+    case 'browser_click_xy':
+    case 'browser_press':
+    case 'browser_select':
+    case 'browser_drag':
+      if (tool === 'browser_click_xy') return { action: 'ask', reason: '按坐标点击，无法判断点的是什么' };
+      if (tool === 'browser_press' && !/^(Enter|Return)$/i.test(String(input?.key ?? ''))) return { action: 'allow', reason: '普通按键' };
+      return RISKY_LABEL.test(arg) ? { action: 'ask', reason: `「${arg.slice(0, 30)}」可能提交表单、付款或删除内容` } : { action: 'allow', reason: '普通的页面操作' };
+    case 'browser_type':
+      return input?.submit && RISKY_LABEL.test(arg) ? { action: 'ask', reason: '输入后会提交' } : { action: 'allow', reason: '只是输入文字' };
+    case 'browser_download':
+      return { action: 'allow', reason: '下载到云电脑' };
+    case 'browser_upload':
+      return { action: 'ask', reason: '会把文件上传到网站' };
+    case 'browser_fill_secret':
+      return { action: 'ask', reason: `要把凭据 ${input?.name ?? ''} 填进网页` };
+    case 'Read':
+    case 'Glob':
+    case 'Grep':
+    case 'WebSearch':
+    case 'WebFetch':
+    case 'LS':
+      return { action: 'allow', reason: '只读操作' };
+    case 'Write':
+    case 'Edit':
+    case 'MultiEdit':
+      return { action: 'allow', reason: '修改工作目录里的文件' };
+    default:
+      if (tool.startsWith('mcp__')) {
+        const op = tool.split('__').pop() ?? '';
+        return /^(get|list|read|search|find|query|fetch|describe|show)/i.test(op) ? { action: 'allow', reason: '外部工具的只读操作' } : { action: 'ask', reason: '外部工具可能修改数据' };
+      }
+      return { action: 'ask', reason: '未知操作' };
+  }
+}
+
+export function decide(
+  bot: { approvalMode: string; alwaysAllow: string[]; approvalRules?: ApprovalRule[] | null },
+  tool: string,
+  input: unknown,
+  labels?: Map<string, string>,
+): Decision {
+  if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作' };
+  if (SAFE_TOOLS.has(tool)) return { action: 'allow', reason: '只读工具' };
+  const arg = primaryArg(tool, input, labels);
+  const rules = bot.approvalRules ?? [];
+  const ask = rules.find((r) => r.effect === 'ask' && ruleHits(r, tool, arg));
+  if (ask) return { action: 'ask', reason: `命中询问规则「${ask.tool}${ask.pattern ? ` ${ask.pattern}` : ''}」`, rule: ask };
+  const allow = rules.find((r) => r.effect === 'allow' && ruleHits(r, tool, arg));
+  if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow };
+  if (bot.alwaysAllow.includes(tool)) return { action: 'allow', reason: '已设为始终允许' };
+  if (bot.approvalMode === 'auto') return { action: 'allow', reason: '全部自动执行' };
+  if (bot.approvalMode === 'ask') return { action: 'ask', reason: '每次都需要确认' };
+  return assessSmart(tool, input, arg);
+}
+
+/** 「以后这类都允许」：命令按第一个词（git 带子命令）生成规则，其他按工具 */
+export function ruleFromExample(tool: string, input: any): ApprovalRule | null {
+  if (tool === 'bash' || tool === 'Bash') {
+    const words = String(input?.command ?? '').trim().split(/\s+/);
+    if (!words[0]) return null;
+    const head = ['git', 'npm', 'pnpm', 'yarn', 'docker', 'kubectl', 'gh'].includes(words[0]) && words[1] ? `${words[0]} ${words[1]}` : words[0];
+    return { effect: 'allow', tool, pattern: `${head} *` };
+  }
+  return null;
+}

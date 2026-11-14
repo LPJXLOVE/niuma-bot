@@ -32,7 +32,7 @@ export default function NewBotPage() {
     try {
       const bot = await api<Bot>('/api/bots', {
         method: 'POST',
-        body: { name: t?.name ?? '新 Bot', avatar: t?.avatar ?? 'img:bot-gray', role: t?.role ?? '', engine: t?.engine ?? 'model', providerId: p?.id ?? null, modelId: p?.models[0] ?? null },
+        body: { name: t?.name ?? '新 Bot', avatar: t?.avatar ?? 'img:bot-gray', role: t?.role ?? '', engine: t?.engine ?? 'model', approvalMode: 'smart', providerId: p?.id ?? null, modelId: p?.models[0] ?? null },
       });
       refreshSidebar();
       router.push(`/b/${bot.id}/settings`);

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar, AvatarPicker } from '@/components/avatar';
+import { ApprovalRules } from '@/components/approval-rules';
 import { PageHeader } from '@/components/shell';
 import { api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
@@ -185,14 +186,17 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
           <p className="text-sm text-muted">Codex 以非交互模式运行，权限由上面的「沙箱级别」控制，不会弹出审批卡片。</p>
         ) : (
           <>
-            <label className="flex items-center gap-2">
-              <input type="radio" checked={f.approvalMode === 'ask'} onChange={() => setF({ ...f, approvalMode: 'ask' })} />
-              {f.engine === 'claude-code' ? '需要权限的操作（联网、修改系统等）先弹审批卡片征求我同意（推荐）' : '执行命令、点击、写文件、MCP 工具等操作前先征求我同意（推荐）'}
-            </label>
-            <label className="mt-1 flex items-center gap-2">
-              <input type="radio" checked={f.approvalMode === 'auto'} onChange={() => setF({ ...f, approvalMode: 'auto' })} />
-              {f.engine === 'claude-code' ? '全部自动执行（等同于 --permission-mode bypassPermissions，谨慎）' : '全部自动执行（定时任务无人值守时可用）'}
-            </label>
+            {([
+              ['smart', '智能（推荐）', f.engine === 'claude-code' ? '只读和普通操作直接执行；联网发数据、删除、推送等先问我' : '只读命令、写工作区、普通点击直接执行；删除、推送、付款/提交类按钮、上传、填凭据先问我'],
+              ['ask', '每次都问', '执行命令、点击、写文件、外部工具前都先征求我同意'],
+              ['auto', '全部自动', f.engine === 'claude-code' ? '等同于 --permission-mode bypassPermissions，谨慎' : '无人值守的定时任务可用；规则里的「询问」仍然生效'],
+            ] as const).map(([mode, title, desc]) => (
+              <label key={mode} className="mt-1 flex items-start gap-2">
+                <input type="radio" className="mt-1" checked={f.approvalMode === mode} onChange={() => setF({ ...f, approvalMode: mode })} />
+                <span><span className="font-medium">{title}</span><span className="block text-xs text-muted">{desc}</span></span>
+              </label>
+            ))}
+            <ApprovalRules botId={bot.id} rules={bot.approvalRules ?? []} onChange={(approvalRules) => patch({ approvalRules })} />
           </>
         )}
         {bot.alwaysAllow.length > 0 && (

@@ -7,7 +7,7 @@ export type RunEvent =
   | { type: 'reasoning-delta'; runId: string; text: string }
   | { type: 'tool-call'; runId: string; toolCallId: string; toolName: string; input: unknown }
   | { type: 'tool-result'; runId: string; toolCallId: string; toolName: string; output: unknown; isError?: boolean }
-  | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown }
+  | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string }
   | { type: 'approval-resolved'; runId: string; approvalId: string; status: string }
   | { type: 'run-end'; runId: string; status: string; error?: string }
   | { type: 'conversation-updated'; conversationId: string };

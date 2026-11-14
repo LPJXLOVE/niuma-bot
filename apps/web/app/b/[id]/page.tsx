@@ -126,7 +126,7 @@ function BotChatPage() {
           break;
         case 'approval-request':
           if (e.toolName === 'request_human_takeover') setScreen({ open: true, control: true });
-          setApprovals((a) => (a.some((x) => x.id === e.approvalId) ? a : [...a, { id: e.approvalId, runId: e.runId, toolName: e.toolName, input: e.input, status: 'pending' }]));
+          setApprovals((a) => (a.some((x) => x.id === e.approvalId) ? a : [...a, { id: e.approvalId, runId: e.runId, toolName: e.toolName, input: e.input, status: 'pending', reason: e.reason }]));
           break;
         case 'approval-resolved':
           setApprovals((a) => a.filter((x) => x.id !== e.approvalId));
@@ -286,6 +286,7 @@ function BotChatPage() {
             ) : (
             <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-warn/30 bg-warn-soft p-3.5">
               <div className="font-medium">{bot?.name} 想要{toolLabel(a.toolName)}</div>
+              {a.reason && <div className="mt-1 text-xs text-warn">为什么需要确认：{a.reason}</div>}
               <pre className="mt-2 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button className="btn-primary" onClick={() => decide(a, 'approve')}>允许</button>

@@ -44,11 +44,13 @@ describe('对话、审批与运行', () => {
     await c.ok('POST', `/api/approvals/${id}`, { decision: 'always' });
     assert.equal((await c.post(`/api/approvals/${id}`, { decision: 'approve' })).status, 409);
     await waitRun(c, r.conversationId);
-    assert.ok((await c.ok('GET', `/api/bots/${bot}`)).alwaysAllow.includes('bash'));
+    // 命令的“始终允许”只放行同一类命令（按第一个词），不是所有命令
+    const rules = (await c.ok('GET', `/api/bots/${bot}`)).approvalRules;
+    assert.deepEqual(rules, [{ effect: 'allow', tool: 'bash', pattern: 'echo *' }]);
     const r2 = await chat(c, bot, '运行命令', r.conversationId);
     const d2 = await waitRun(c, r2.conversationId);
     assert.match(lastToolOutput(d2).stdout, /hello from sandbox/);
-    await c.ok('PATCH', `/api/bots/${bot}`, { alwaysAllow: [] });
+    await c.ok('PATCH', `/api/bots/${bot}`, { approvalRules: [] });
   });
 
   it('等待审批时停止：任务标记为已停止', async () => {

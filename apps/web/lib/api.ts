@@ -46,14 +46,16 @@ export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-onl
 export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null }
 export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code' };
 
+export interface ApprovalRule { effect: 'allow' | 'ask'; tool: string; pattern?: string }
+
 export interface Bot {
   id: string; name: string; avatar: string; role: string; engine: Engine; agentConfig: AgentConfig; providerId: string | null; modelId: string | null;
-  temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: 'ask' | 'auto';
+  temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: 'ask' | 'smart' | 'auto'; approvalRules: ApprovalRule[];
   alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null }
-export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string }
+export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null }
 export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
 
 export interface ConversationDetail extends Conversation {

@@ -6,7 +6,7 @@ import { newId } from '../lib/id.js';
 import { redis } from '../lib/redis.js';
 import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
-import { needsApproval, requestApproval, type RunContext } from './approval.js';
+import { decide, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
 import { memoryTools, pageTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
@@ -34,28 +34,40 @@ function slim(value: unknown): unknown {
 /** 给工具加上审批、取消检查，并把输出里的凭据明文抹掉 */
 function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet {
   const out: ToolSet = {};
+  // 最近一次页面快照里元素编号 → 文字，用于判断点的是不是“付款 / 删除”这类按钮
+  const labels = new Map<string, string>();
+  const learn = (r: any) => {
+    const list = r?.interactiveElements;
+    if (typeof list !== 'string') return;
+    labels.clear();
+    for (const line of list.split('\n')) {
+      const m = line.match(/^\[([\d.]+)\] \S+ "(.*?)"/);
+      if (m) labels.set(m[1], m[2]);
+    }
+  };
   for (const [name, t] of Object.entries(tools)) {
     const orig = (t as any).execute;
     if (!orig) {
       out[name] = t;
       continue;
     }
-    const record = (status: 'ok' | 'error' | 'denied', input: unknown, extra?: unknown) =>
+    const record = (status: 'ok' | 'error' | 'denied', input: unknown, extra?: unknown, decision?: { action: string; reason: string }) =>
       audit({
         teamId: ctx.bot.teamId,
         actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
         action: 'tool.call',
         target: { type: 'conversation', id: ctx.conversationId },
         summary: `${toolTitle(name)}${status === 'denied' ? '（未获批准）' : status === 'error' ? '（失败）' : ''}`,
-        detail: { tool: name, runId: ctx.runId, input: scrub(input, needles), ...(extra ? { error: extra } : {}) },
+        detail: { tool: name, runId: ctx.runId, input: scrub(input, needles), ...(extra ? { error: extra } : {}), ...(decision ? { approval: decision.action === 'allow' ? `自动放行：${decision.reason}` : `经用户批准（${decision.reason}）` } : {}) },
         status,
       });
     out[name] = {
       ...t,
       execute: async (input: unknown, opts: any) => {
         if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
-        if (needsApproval(ctx, name)) {
-          const status = await requestApproval(ctx, name, input);
+        const decision = decide(ctx.bot, name, input, labels);
+        if (decision.action === 'ask') {
+          const status = await requestApproval(ctx, name, input, decision.reason);
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {
             ctx.abort?.();
@@ -69,7 +81,8 @@ function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet
         }
         try {
           const result = scrub(await orig(input, opts), needles);
-          await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input);
+          learn(result);
+          await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input, undefined, decision);
           // 产出的文件登记到「成果」
           const r = result as any;
           if (r && !r.error && !r.denied) {

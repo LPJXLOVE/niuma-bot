@@ -50,6 +50,13 @@
       "when": 1794629973616,
       "tag": "0006_group_collab",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1794631349235,
+      "tag": "0007_smart_approval",
+      "breakpoints": true
     }
   ]
 }

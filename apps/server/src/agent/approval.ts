@@ -18,26 +18,13 @@ export interface RunContext {
   abort?: () => void;
 }
 
-/** 不需要审批的只读工具 */
-const SAFE_TOOLS = new Set([
-  'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
-  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page',
-  'remember', 'forget', 'use_skill', 'list_bots', 'get_current_time', 'delegate_task', 'list_secrets', 'handoff', 'ask_members', 'board_update',
-]);
-
-export function needsApproval(ctx: RunContext, toolName: string): boolean {
-  // 接管一定要用户本人参与
-  if (toolName === 'request_human_takeover') return true;
-  if (ctx.bot.approvalMode === 'auto') return false;
-  if (SAFE_TOOLS.has(toolName)) return false;
-  return !ctx.bot.alwaysAllow.includes(toolName);
-}
+export { decide } from '../lib/policy.js';
 
 /**
  * 发起审批并阻塞等待结果。
  * 结果由 API 写入 Redis（approval:<id> 列表），worker 用 BLPOP 等待，超时视为过期。
  */
-export async function requestApproval(ctx: RunContext, toolName: string, input: unknown): Promise<'approved' | 'denied' | 'expired'> {
+export async function requestApproval(ctx: RunContext, toolName: string, input: unknown, reason?: string): Promise<'approved' | 'denied' | 'expired'> {
   const approvalId = newId('apr');
   await db.insert(schema.approvals).values({
     id: approvalId,
@@ -46,16 +33,17 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
     botId: ctx.bot.id,
     toolName,
     input: input as any,
+    reason: reason ?? null,
   });
   await db.update(schema.runs).set({ status: 'waiting_approval' }).where(eq(schema.runs.id, ctx.runId));
-  await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input });
+  await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input, reason });
   await notify({
     botId: ctx.bot.id,
     conversationId: ctx.conversationId,
     runId: ctx.runId,
     kind: toolName === 'request_human_takeover' ? 'takeover' : 'approval',
     title: toolName === 'request_human_takeover' ? '需要你接管云电脑' : `等待你批准：${toolTitle(toolName)}`,
-    body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : JSON.stringify(input).slice(0, 300),
+    body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : `${reason ? `${reason}\n` : ''}${JSON.stringify(input).slice(0, 300)}`,
     approvalId,
   }).catch((e) => console.error('[notify]', e));
 

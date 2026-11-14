@@ -29,7 +29,11 @@ const botBody = z.object({
   temperature: z.number().min(0).max(2).nullish(),
   maxSteps: z.number().int().min(1).max(200).optional(),
   isPrimary: z.boolean().optional(),
-  approvalMode: z.enum(['ask', 'auto']).optional(),
+  approvalMode: z.enum(['ask', 'smart', 'auto']).optional(),
+  approvalRules: z
+    .array(z.object({ effect: z.enum(['allow', 'ask']), tool: z.string().min(1).max(100), pattern: z.string().max(300).optional() }))
+    .refine((rs) => rs.filter((r) => r.effect === 'allow').length <= 20 && rs.filter((r) => r.effect === 'ask').length <= 20, '允许和询问规则各最多 20 条')
+    .optional(),
   alwaysAllow: z.array(z.string()).optional(),
   mcpServers: z.array(mcpServer).optional(),
   enabledTools: z.array(z.string()).nullish(),
@@ -143,6 +147,14 @@ export async function botRoutes(app: FastifyInstance) {
     await Promise.all(rs.map((r) => removeRoutineSchedule(r.id)));
     await db.delete(schema.bots).where(eq(schema.bots.id, req.params.id));
     return { ok: true };
+  });
+
+  /** 预览审批判断：某个工具调用会被直接执行还是需要确认 */
+  app.post<{ Params: { id: string } }>('/api/bots/:id/approval-check', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const b = z.object({ tool: z.string(), input: z.unknown(), labels: z.record(z.string(), z.string()).optional() }).parse(req.body);
+    const { decide } = await import('../lib/policy.js');
+    return decide(bot, b.tool, b.input, b.labels ? new Map(Object.entries(b.labels)) : undefined);
   });
 
   // ---------- 记忆 ----------
