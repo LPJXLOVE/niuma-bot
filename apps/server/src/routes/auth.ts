@@ -1,4 +1,5 @@
 import { and, asc, count, eq } from 'drizzle-orm';
+import { removeDigest } from '../lib/digest.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -157,6 +158,8 @@ export async function authRoutes(app: FastifyInstance) {
     await db.delete(schema.settings).where(eq(schema.settings.key, `telegram:${teamId}`));
     await db.delete(schema.settings).where(eq(schema.settings.key, `telegram_state:${teamId}`));
     await db.delete(schema.settings).where(eq(schema.settings.key, `limits:${teamId}`));
+    await db.delete(schema.settings).where(eq(schema.settings.key, `digest:${teamId}`));
+    await removeDigest(teamId).catch(() => {});
     await db.delete(schema.teams).where(eq(schema.teams.id, teamId));
     await destroySandbox(teamId).catch((e) => console.error('[team] sandbox cleanup failed', e));
     return { ok: true };

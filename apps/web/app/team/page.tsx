@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { MailboxSettings } from '@/components/mailbox-settings';
 import { TelegramSettings } from '@/components/telegram-settings';
+import { DigestSettings } from '@/components/digest-settings';
 import { PageHeader } from '@/components/shell';
 import { api, TEAM_ROLE_LABEL, type AuthState, type TeamRole } from '@/lib/api';
 
@@ -72,6 +73,7 @@ export default function TeamPage() {
           </div>
 
           {isAdmin && <AddMember isOwner={isOwner} onDone={(t) => { setMsg(`✅ ${t}`); load(); }} />}
+          <DigestSettings isAdmin={isAdmin} />
           <TelegramSettings isAdmin={isAdmin} />
           {isAdmin && <MailboxSettings />}
 

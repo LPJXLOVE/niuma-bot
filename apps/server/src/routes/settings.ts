@@ -5,6 +5,7 @@ import { MAILBOX_KEY, MAILBOX_STATE_KEY, sealPassword, testMailbox, type Mailbox
 import { deleteSetting, getSetting, setSetting } from '../lib/settings.js';
 import { mailQueue } from '../queue/index.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
+import { DIGEST_KEY, digestConfig, getDigestConfig, sendDigest, syncDigest } from '../lib/digest.js';
 
 
 const mailboxBody = z.object({
@@ -17,6 +18,32 @@ const mailboxBody = z.object({
 });
 
 export async function settingsRoutes(app: FastifyInstance) {
+  // ---------- 每日简报 ----------
+  app.get('/api/settings/digest', async (req) => {
+    const { conversationId, lastSentAt, ...c } = await getDigestConfig(tenant(req).teamId);
+    return { ...c, conversationId: conversationId ?? null, lastSentAt: lastSentAt ?? null };
+  });
+  app.put('/api/settings/digest', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const b = digestConfig.parse(req.body);
+    try {
+      Intl.DateTimeFormat('en', { timeZone: b.timezone });
+    } catch {
+      throw Object.assign(new Error('时区无效'), { statusCode: 400 });
+    }
+    const old = await getDigestConfig(teamId);
+    await setSetting(DIGEST_KEY(teamId), { ...old, ...b });
+    await syncDigest(teamId);
+    await auditReq(req, { action: 'settings.digest', summary: b.enabled ? `开启每日简报（${b.weekdaysOnly ? '工作日' : '每天'} ${b.time}）` : '关闭每日简报' });
+    return { ok: true };
+  });
+  /** 立即发一份（预览效果） */
+  app.post('/api/settings/digest/send', async (req, reply) => {
+    const r = await sendDigest(tenant(req).teamId);
+    if (!r) return reply.code(400).send({ error: '团队里还没有 Bot' });
+    return r;
+  });
+
   app.get('/api/settings/mailbox', async (req) => {
     const { teamId } = tenant(req);
     const cfg = await getSetting<MailboxConfig>(MAILBOX_KEY(teamId));

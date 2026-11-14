@@ -1,4 +1,5 @@
 import { Worker } from 'bullmq';
+import { sendDigest } from './lib/digest.js';
 import { eq } from 'drizzle-orm';
 import { killAllAgents } from './agent/external.js';
 import { executeRun } from './agent/run.js';
@@ -65,7 +66,10 @@ const deliveryWorker = new Worker<Delivery>(
 const mailWorker = new Worker('mail', async () => pollAllMailboxes(), { connection: createRedis(), concurrency: 1 });
 await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
 
-for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker]) {
+// 每日简报
+const digestWorker = new Worker<{ teamId: string }>('digests', async (job) => { await sendDigest(job.data.teamId); }, { connection: createRedis(), concurrency: 2 });
+
+for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWorker]) {
   w.on('failed', (job, err) => console.error(`[${w.name}] job ${job?.id} failed:`, err));
 }
 

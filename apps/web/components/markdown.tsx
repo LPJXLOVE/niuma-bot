@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { isLocalRef, kindOf, mediaUrl } from '@/lib/api';
@@ -21,6 +22,8 @@ export function Markdown({ text }: { text: string }) {
           },
           a: ({ href, children }) => {
             const h = href ?? '';
+            // 站内页面（简报里的「去处理」「查看」）
+            if (/^\/(b|g|pages|results|audit|usage)(\/|\?|$)/.test(h)) return <Link href={h}>{children}</Link>;
             if (h && isLocalRef(h) && botId) {
               const k = kindOf(h);
               if (k !== 'file')
