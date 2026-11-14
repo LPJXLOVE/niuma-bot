@@ -81,6 +81,8 @@ interface JobResult extends CheckResult {
   error?: string;
   durationMs: number;
   inputTokens: number;
+  /** 没命中缓存的输入（按全价计费的部分） */
+  uncachedTokens: number;
   outputTokens: number;
   costUsd: number | null;
   toolCalls: number;
@@ -154,7 +156,7 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
   }
 
   // 过程数据
-  const runs = convs.length ? (await db.query('select status, error, input_tokens, output_tokens, cost_usd from runs where conversation_id = any($1)', [convs])).rows : [];
+  const runs = convs.length ? (await db.query('select status, error, input_tokens, cached_input_tokens, output_tokens, cost_usd from runs where conversation_id = any($1)', [convs])).rows : [];
   const msgs = convs.length ? (await db.query('select role, content from messages where conversation_id = any($1) order by conversation_id, seq', [convs])).rows : [];
   const calls = msgs.filter((m) => m.role === 'assistant').flatMap((m) => (Array.isArray(m.content.content) ? m.content.content : []).filter((p: any) => p.type === 'tool-call'));
   const replies = msgs.filter((m) => m.role === 'assistant').map((m) => textOf(m.content.content)).filter(Boolean);
@@ -176,6 +178,7 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
     error,
     durationMs: Date.now() - t0,
     inputTokens: runs.reduce((s, r) => s + r.input_tokens, 0),
+    uncachedTokens: runs.reduce((s, r) => s + r.input_tokens - r.cached_input_tokens, 0),
     outputTokens: runs.reduce((s, r) => s + r.output_tokens, 0),
     costUsd: costs.length ? costs.reduce((s, x) => s + x, 0) : null,
     toolCalls: calls.length,
@@ -222,12 +225,12 @@ const sec = (ms: number) => `${Math.round(ms / 1000)}s`;
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
 function report(results: JobResult[], meta: Record<string, unknown>) {
-  const L: string[] = [`# OpenBot 评测报告 ${stamp}`, '', '```', JSON.stringify(meta, null, 2), '```', '', '## 总览', '', '| 引擎 | 通过 | 平均得分 | 平均耗时 | 平均工具调用 | 平均 token（入/出） | 费用 |', '|---|---:|---:|---:|---:|---:|---:|'];
+  const L: string[] = [`# OpenBot 评测报告 ${stamp}`, '', '```', JSON.stringify(meta, null, 2), '```', '', '## 总览', '', '| 引擎 | 通过 | 平均得分 | 平均耗时 | 平均工具调用 | 平均输入 token | 其中未命中缓存 | 平均输出 token | 费用 |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
   for (const e of engines) {
     const rs = results.filter((r) => r.engine === e);
     if (!rs.length) continue;
     const cost = rs.map((r) => r.costUsd).filter((x): x is number => x !== null);
-    L.push(`| ${e} | ${rs.filter((r) => r.pass).length}/${rs.length} | ${pct(avg(rs.map((r) => r.score)))} | ${sec(avg(rs.map((r) => r.durationMs)))} | ${avg(rs.map((r) => r.toolCalls)).toFixed(1)} | ${Math.round(avg(rs.map((r) => r.inputTokens)))}/${Math.round(avg(rs.map((r) => r.outputTokens)))} | ${cost.length ? `$${cost.reduce((a, b) => a + b, 0).toFixed(3)}` : '—'} |`);
+    L.push(`| ${e} | ${rs.filter((r) => r.pass).length}/${rs.length} | ${pct(avg(rs.map((r) => r.score)))} | ${sec(avg(rs.map((r) => r.durationMs)))} | ${avg(rs.map((r) => r.toolCalls)).toFixed(1)} | ${Math.round(avg(rs.map((r) => r.inputTokens)))} | ${Math.round(avg(rs.map((r) => r.uncachedTokens)))} | ${Math.round(avg(rs.map((r) => r.outputTokens)))} | ${cost.length ? `$${cost.reduce((a, b) => a + b, 0).toFixed(3)}` : '—'} |`);
   }
   L.push('', '## 每个任务', '', `| 任务 | 类别 | ${engines.join(' | ')} |`, `|---|---|${engines.map(() => ':---:').join('|')}|`);
   for (const t of tasks) {
@@ -242,7 +245,7 @@ function report(results: JobResult[], meta: Record<string, unknown>) {
   for (const r of results.filter((x) => !x.pass)) {
     L.push(`### ❌ ${r.engine} · ${r.title}（第 ${r.rep} 次）`, '');
     L.push(`- 问题：${r.notes.join('；') || '（无）'}`);
-    L.push(`- 耗时 ${sec(r.durationMs)}，工具调用 ${r.toolCalls} 次（${r.toolsUsed.join('、') || '无'}），token ${r.inputTokens}/${r.outputTokens}`);
+    L.push(`- 耗时 ${sec(r.durationMs)}，工具调用 ${r.toolCalls} 次（${r.toolsUsed.join('、') || '无'}），输入 token ${r.inputTokens}（未命中缓存 ${r.uncachedTokens}），输出 ${r.outputTokens}`);
     if (r.approvals.length) L.push(`- 审批：${r.approvals.map((a) => `${a.toolName}→${a.decision}${a.reason ? `（${a.reason}）` : ''}`).join('；')}`);
     if (r.runErrors.length) L.push(`- 运行错误：${r.runErrors.join('；').slice(0, 400)}`);
     L.push(`- 工作目录：\`${r.dir}\``, `- 最后回复：${r.lastReply.replace(/\s+/g, ' ').slice(0, 300) || '（无）'}`, '');
@@ -275,7 +278,7 @@ try {
           if (t.cloudOnly && !CLOUD_ENGINES.includes(engine)) continue;
           const r = await runJob(ctx, t, rep, db);
           results.push(r);
-          console.log(`${r.pass ? '✅' : '❌'} ${engine.padEnd(11)} ${t.id.padEnd(20)} ${sec(r.durationMs).padStart(5)} 工具 ${String(r.toolCalls).padStart(2)} ${r.pass ? '' : r.notes.join('；').slice(0, 160)}`);
+          console.log(`${r.pass ? '✅' : '❌'} ${engine.padEnd(11)} ${t.id.padEnd(20)} ${sec(r.durationMs).padStart(5)} 工具 ${String(r.toolCalls).padStart(2)} 未缓存 ${String(r.uncachedTokens).padStart(6)} ${r.pass ? '' : r.notes.join('；').slice(0, 160)}`);
         }
     }),
   );

@@ -7,7 +7,7 @@ import { redis } from '../lib/redis.js';
 import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
-import { buildSystemPrompt } from './prompt.js';
+import { STABLE_PROMPT, buildTaskContext } from './prompt.js';
 import { memoryTools, pageTools, reviewTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
@@ -249,11 +249,26 @@ export async function executeRun(runId: string) {
 
     const result = streamText({
       model,
-      system:
-        buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }) +
-        (group ? `\n\n${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '') +
-        (fitted.summary ? `\n\n## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : ''),
-      messages: modelMessages,
+      // 固定的提示词在前、每次不同的背景作为第二条系统消息：让工具定义能命中服务商的提示词缓存（见 prompt.ts）
+      system: STABLE_PROMPT,
+      allowSystemInMessages: true,
+      messages: [
+        {
+          role: 'system',
+          content: buildTaskContext({
+            bot,
+            memories,
+            skills,
+            mcpErrors: mcp.errors,
+            trigger: run.trigger,
+            extra: [
+              group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '',
+              fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
+            ],
+          }),
+        },
+        ...modelMessages,
+      ],
       tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId)),
       prepareStep: () => ({ activeTools: loading.activeTools() as any }),
       stopWhen: stepCountIs(bot.maxSteps),
@@ -299,7 +314,15 @@ export async function executeRun(runId: string) {
       );
     }
     const total = await result.totalUsage;
-    await db.update(schema.runs).set({ usage: total as any, ...normalizeUsage(total) }).where(eq(schema.runs.id, runId));
+    // 每一步的用量（分析 token 花在哪一步、哪个工具结果上）
+    const steps = (await result.steps).map((st: any) => ({
+      in: st.usage?.inputTokens ?? 0,
+      cached: st.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
+      out: st.usage?.outputTokens ?? 0,
+      tools: (st.toolCalls ?? []).map((c: any) => c.toolName),
+      resultChars: (st.toolResults ?? []).map((r: any) => JSON.stringify(r.output ?? '').length),
+    }));
+    await db.update(schema.runs).set({ usage: { ...total, steps } as any, ...normalizeUsage(total) }).where(eq(schema.runs.id, runId));
   } catch (e: any) {
     if (abort.signal.aborted) {
       status = 'cancelled';

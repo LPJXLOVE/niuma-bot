@@ -2,15 +2,20 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { getSetting } from './settings.js';
 
-/** 把不同引擎的用量格式统一成 输入 / 输出 token + 费用 */
-export function normalizeUsage(u: any): { inputTokens: number; outputTokens: number; costUsd: number | null } {
-  if (!u || typeof u !== 'object') return { inputTokens: 0, outputTokens: 0, costUsd: null };
+/** 把不同引擎的用量格式统一成 输入（含缓存命中）/ 其中缓存命中 / 输出 token + 费用 */
+export function normalizeUsage(u: any): { inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd: number | null } {
+  if (!u || typeof u !== 'object') return { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: null };
   const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
-  // AI SDK：inputTokens / outputTokens
-  if ('inputTokens' in u || 'outputTokens' in u) return { inputTokens: n(u.inputTokens), outputTokens: n(u.outputTokens), costUsd: null };
-  // Claude Code：input_tokens + 缓存读写，另有 costUsd；Codex：input_tokens（已含缓存命中）
-  const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
-  return { inputTokens: input, outputTokens: n(u.output_tokens), costUsd: typeof u.costUsd === 'number' ? u.costUsd : null };
+  // AI SDK：inputTokens（含缓存）+ inputTokenDetails.cacheReadTokens
+  if ('inputTokens' in u || 'outputTokens' in u)
+    return { inputTokens: n(u.inputTokens), cachedInputTokens: n(u.inputTokenDetails?.cacheReadTokens ?? u.cachedInputTokens), outputTokens: n(u.outputTokens), costUsd: null };
+  // Claude Code：input_tokens 不含缓存，缓存读写另算，另有 costUsd
+  if ('cache_read_input_tokens' in u || 'cache_creation_input_tokens' in u) {
+    const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
+    return { inputTokens: input, cachedInputTokens: n(u.cache_read_input_tokens), outputTokens: n(u.output_tokens), costUsd: typeof u.costUsd === 'number' ? u.costUsd : null };
+  }
+  // Codex：input_tokens 已含缓存命中，cached_input_tokens 是其中命中的部分
+  return { inputTokens: n(u.input_tokens), cachedInputTokens: n(u.cached_input_tokens), outputTokens: n(u.output_tokens), costUsd: typeof u.costUsd === 'number' ? u.costUsd : null };
 }
 
 export interface Limits { monthlyTokens: number | null }

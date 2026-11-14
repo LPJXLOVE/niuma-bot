@@ -136,6 +136,8 @@ export const runs = pgTable('runs', {
   usage: jsonb('usage'),
   /** 归一化后的用量（不同引擎的原始格式不同） */
   inputTokens: integer('input_tokens').notNull().default(0),
+  /** 输入里命中缓存的部分（多数服务商按很低的价格计费） */
+  cachedInputTokens: integer('cached_input_tokens').notNull().default(0),
   outputTokens: integer('output_tokens').notNull().default(0),
   costUsd: real('cost_usd'),
   createdAt: createdAt(),
