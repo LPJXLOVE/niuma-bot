@@ -62,15 +62,17 @@ describe('群聊协作', () => {
     const last = d.messages.filter((m: any) => m.authorBotId === e).at(-1).content.content;
     const text = typeof last === 'string' ? last : last.map((p: any) => p.text).join('');
     assert.match(text, /\[研究员\]：收到/, '工程师应该看到研究员的发言');
-    assert.match(text, /\[用户\]：@研究员 @工程师/);
+    assert.match(text, /@研究员 @工程师 复述你看到的/);
   });
 
-  it('handoff：小助理把话头交给研究员，研究员接手', async () => {
+  it('handoff：协调者交给研究员，研究员做完自动交回协调者汇总', async () => {
     const before = (await c.ok('GET', `/api/conversations/${group}`)).messages.length;
     await c.ok('POST', '/api/chat', { conversationId: group, text: '@小助理 交给 研究员：查一下竞品资料' });
     const d = await settle(c, group);
-    assert.deepEqual(speakers(d, before), [a, b]);
+    assert.deepEqual(speakers(d, before), [a, b, a]);
     assert.match(texts(d), /【交接：小助理 → 研究员】查一下竞品资料/);
+    assert.match(texts(d), /【交回：研究员 → 小助理】/);
+    assert.match(texts(d), /最终结论/);
   });
 
   it('Bot 之间连续接力有上限，超过后停下来等用户', async () => {

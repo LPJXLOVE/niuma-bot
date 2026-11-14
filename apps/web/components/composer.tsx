@@ -9,9 +9,11 @@ export interface Mentionable { id: string; name: string; avatar: string }
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, mentions = [] }: {
+export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, mentions = [], queueWhileRunning = false }: {
   name: string; disabled: boolean; running: boolean; mentions?: Mentionable[];
-  onSend: (t: string, atts: Attachment[], previews: Record<string, string>) => void;
+  /** 群聊：Bot 发言期间也能发消息（排队或打断） */
+  queueWhileRunning?: boolean;
+  onSend: (t: string, atts: Attachment[], previews: Record<string, string>, opts?: { interrupt?: boolean }) => void;
   onStop: () => void; skills: Skill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
 }) {
   const [text, setText] = useState('');
@@ -54,12 +56,12 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
 
   const uploading = files.some((f) => f.status === 'uploading');
   const ready = files.filter((f) => f.status === 'done' && f.att);
-  const canSend = !disabled && !running && !uploading && (!!text.trim() || ready.length > 0);
+  const canSend = !disabled && (!running || queueWhileRunning) && !uploading && (!!text.trim() || ready.length > 0);
 
-  const submit = () => {
+  const submit = (interrupt = false) => {
     if (!canSend) return;
     const previews = Object.fromEntries(ready.filter((f) => f.preview).map((f) => [f.att!.id, f.preview!]));
-    onSend(text.trim(), ready.map((f) => f.att!), previews);
+    onSend(text.trim(), ready.map((f) => f.att!), previews, { interrupt });
     setText('');
     setFiles([]);
   };
@@ -96,6 +98,9 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
           </>
         )}
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) addFiles([...e.target.files]); e.target.value = ''; }} />
+        {running && queueWhileRunning && (
+          <div className="mb-1.5 px-3 text-xs text-muted">Bot 正在发言。现在发的消息会排队，在它说完后优先处理；点「打断」会立即停下当前发言。</div>
+        )}
         <div className="rounded-[26px] border border-line bg-panel p-1.5 shadow-soft transition focus-within:border-accent/50">
           {files.length > 0 && (
             <div className="flex gap-2 overflow-x-auto px-1.5 pt-1.5 pb-1">
@@ -138,14 +143,19 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                 }
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  submit();
+                  submit(false);
                 }
               }}
             />
-            {running ? (
+            {running && queueWhileRunning && text.trim() ? (
+              <>
+                <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover" onClick={() => submit(true)} title="停止当前发言，马上处理这条消息">打断</button>
+                <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95" onClick={() => submit(false)} title="等当前发言结束后处理">排队 <SendIcon className="size-4" /></button>
+              </>
+            ) : running ? (
               <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80" onClick={onStop} title="停止"><StopIcon /></button>
             ) : (
-              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" onClick={submit} disabled={!canSend} title={uploading ? '附件上传中…' : '发送'}><SendIcon /></button>
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" onClick={() => submit()} disabled={!canSend} title={uploading ? '附件上传中…' : '发送'}><SendIcon /></button>
             )}
           </div>
         </div>

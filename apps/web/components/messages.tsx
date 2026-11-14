@@ -69,7 +69,44 @@ export function MessageList({ messages, speakers }: { messages: StoredMessage[];
 
         if (m.role === 'user') {
           const text = userText(m.content.content);
-          // 群聊：交接和提示
+          // 群聊：并行任务的汇总结果
+          const fan = text.match(/^【成员回复：(.+?) 的并行任务】\n*([\s\S]*)$/);
+          if (fan) {
+            lastSpeaker = null;
+            const parts = fan[2].split(/\n(?=### )/).filter((x) => x.trim());
+            return (
+              <div key={m.id}>
+                {divider}
+                <SystemLine icon={<BoltIcon className="size-3.5" />}>{parts.length} 个成员完成了 {fan[1]} 分派的并行任务</SystemLine>
+                <div className="mx-auto mt-1 max-w-[85%] space-y-1">
+                  {parts.map((p, i) => {
+                    const head = p.match(/^### (.+)\n/)?.[1] ?? '成员';
+                    const link = p.match(/<!-- thread:([^:]+):(\S+) -->/);
+                    return (
+                      <details key={i} className="rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
+                        <summary className="cursor-pointer select-none">
+                          <span className="font-medium text-fg">{head}</span>
+                          {link && <a className="ml-2 text-accent hover:underline" href={`/b/${link[1]}?c=${link[2]}`} onClick={(e) => e.stopPropagation()}>子线程 →</a>}
+                        </summary>
+                        <div className="mt-1 whitespace-pre-wrap">{p.replace(/^### .+\n/, '').replace(/<!--[\s\S]*?-->/g, '').trim()}</div>
+                      </details>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          }
+          // 群聊：交接、交回和提示
+          const back = text.match(/^【交回：(.+?) → (.+?)】/);
+          if (back) {
+            lastSpeaker = null;
+            return (
+              <div key={m.id}>
+                {divider}
+                <SystemLine icon={<BoltIcon className="size-3.5" />}>{back[1]} 做完了，交回给 {back[2]} 汇总</SystemLine>
+              </div>
+            );
+          }
           const handoff = text.match(/^【交接：(.+?) → (.+?)】([\s\S]*)$/);
           if (handoff || text.startsWith('【群聊提示】')) {
             lastSpeaker = null;

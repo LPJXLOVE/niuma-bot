@@ -40,6 +40,9 @@ export interface AgentConfig {
   sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
 }
 
+export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
+export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string }
+
 export const bots = pgTable('bots', {
   id: id(),
   teamId: teamId(),
@@ -70,8 +73,12 @@ export const conversations = pgTable(
     id: id(),
     botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
     title: text('title').notNull().default('新对话'),
-    /** direct：和一个 Bot 的对话；group：群聊（botId 为协调者） */
-    kind: text('kind', { enum: ['direct', 'group'] }).notNull().default('direct'),
+    /** direct：和一个 Bot 的对话；group：群聊（botId 为协调者）；thread：群聊里并行子任务的子线程 */
+    kind: text('kind', { enum: ['direct', 'group', 'thread'] }).notNull().default('direct'),
+    /** 子线程所属的群聊 */
+    parentConversationId: text('parent_conversation_id'),
+    /** 群聊看板：目标、任务、备注 */
+    board: jsonb('board').$type<GroupBoard>(),
     /** 群聊成员（Bot ID，按顺序，第一个是协调者） */
     members: jsonb('members').$type<string[]>(),
     /** 群聊里本机 Agent 成员各自的会话 ID */
@@ -110,6 +117,8 @@ export const runs = pgTable('runs', {
   botId: text('bot_id').notNull(),
   /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
   trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group'] }).notNull(),
+  /** 属于哪次并行分派 */
+  fanoutId: text('fanout_id'),
   /** 委派链：这个任务是谁委派的、委派深度 */
   parentRunId: text('parent_run_id'),
   parentConversationId: text('parent_conversation_id'),
@@ -337,3 +346,17 @@ export const artifacts = pgTable(
   },
   (t) => [index('artifacts_team_time_idx').on(t.teamId, t.updatedAt), uniqueIndex('artifacts_file_idx').on(t.teamId, t.botId, t.path)],
 );
+
+/** 群聊里的一次并行分派：多个成员同时处理子任务，全部完成后结果一起交回 */
+export const fanouts = pgTable('fanouts', {
+  id: id(),
+  conversationId: text('conversation_id')
+    .notNull()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  askerBotId: text('asker_bot_id').notNull(),
+  tasks: jsonb('tasks')
+    .$type<{ botId: string; task: string; threadId: string; runId: string; boardTaskId: string; status: 'running' | 'done' | 'failed'; result?: string }[]>()
+    .notNull(),
+  createdAt: createdAt(),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+});

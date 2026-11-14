@@ -40,6 +40,8 @@ export async function startRun(opts: {
   noMessage?: boolean;
   routineId?: string;
   parent?: { runId: string; conversationId: string; botId: string; depth: number };
+  /** 群聊并行分派的子任务 */
+  fanoutId?: string;
   title?: string;
   attachments?: Attachment[];
 }): Promise<{ conversationId: string; runId: string }> {
@@ -89,6 +91,7 @@ export async function startRun(opts: {
     parentConversationId: opts.parent?.conversationId,
     parentBotId: opts.parent?.botId,
     delegationDepth: opts.parent ? opts.parent.depth + 1 : 0,
+    fanoutId: opts.fanoutId ?? null,
   });
   if (!opts.noMessage) {
     await db.insert(schema.messages).values({

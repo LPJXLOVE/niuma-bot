@@ -7,9 +7,10 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { actorOf } from '../lib/audit.js';
 import { decideApproval } from '../lib/approvals.js';
-import { approvalChannel, subscribe } from '../lib/events.js';
+import { approvalChannel, publish, subscribe } from '../lib/events.js';
 import { redis } from '../lib/redis.js';
-import { cancelKey, startRun } from '../queue/index.js';
+import { cancelKey, nextSeq, startRun } from '../queue/index.js';
+import { newId } from '../lib/id.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.js';
 
@@ -63,6 +64,8 @@ export async function chatRoutes(app: FastifyInstance) {
         botId: z.string().optional(),
         conversationId: z.string().nullish(),
         text: z.string().default(''),
+        /** 群聊里 Bot 正在发言时：true = 打断当前发言，false = 排队 */
+        interrupt: z.boolean().default(false),
         attachments: z.array(z.object({ id: z.string().regex(/^up_[a-z0-9]+$/), name: z.string(), mediaType: z.string(), size: z.number() })).max(10).default([]),
       })
       .parse(req.body);
@@ -72,9 +75,29 @@ export async function chatRoutes(app: FastifyInstance) {
     if (b.conversationId) {
       const conv = await conversationOf(req, b.conversationId);
       if (conv.kind === 'group') {
+        const groups = await import('../lib/groups.js');
+        const busy = (await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE])))).map((r) => r.id);
+        if (busy.length) {
+          // Bot 正在发言：消息先显示出来并排队；可选打断当前发言
+          if (b.attachments.length) throw Object.assign(new Error('Bot 发言期间暂不支持发附件，请稍后再发或先打断'), { statusCode: 409 });
+          const messageId = newId('msg');
+          await db.insert(schema.messages).values({ id: messageId, conversationId: conv.id, role: 'user', content: { role: 'user', content: b.text } as any, seq: await nextSeq(conv.id) });
+          if (b.interrupt) {
+            for (const id of busy) {
+              await redis.set(cancelKey(id), '1', 'EX', 3600);
+              const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, id), eq(schema.approvals.status, 'pending')));
+              for (const a of pend) {
+                await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+                await redis.rpush(approvalChannel(a.id), 'denied');
+              }
+            }
+          }
+          await groups.enqueueInbox(conv, { kind: 'user', text: b.text, messageId }, startRun);
+          await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
+          return { conversationId: conv.id, queued: true, interrupted: b.interrupt };
+        }
         // 群聊：按 @ 决定谁回答，其余排队
-        const { planSpeakers } = await import('../lib/groups.js');
-        botId = await planSpeakers(conv, b.text);
+        botId = await groups.planSpeakers(conv, b.text);
       } else if (botId && conv.botId !== botId) {
         throw Object.assign(new Error('对话不属于这个 Bot'), { statusCode: 400 });
       } else botId = conv.botId;

@@ -70,3 +70,39 @@ export async function groupRoutes(app: FastifyInstance) {
     return u;
   });
 }
+
+const boardBody = z.object({
+  goal: z.string().max(500).optional(),
+  notes: z.string().max(5000).optional(),
+  tasks: z
+    .array(z.object({ id: z.string(), title: z.string().min(1).max(200), owner: z.string().nullish(), status: z.enum(['todo', 'doing', 'done', 'blocked']), result: z.string().max(2000).optional(), updatedAt: z.string().optional() }))
+    .max(100)
+    .optional(),
+});
+
+export async function groupBoardRoutes(app: FastifyInstance) {
+  /** 看板 + 并行任务状态 + 共享产出 */
+  app.get<{ Params: { id: string } }>('/api/groups/:id/board', async (req) => {
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const { groupOutputs, emptyBoard } = await import('../lib/groups.js');
+    const fanouts = await db.select().from(schema.fanouts).where(eq(schema.fanouts.conversationId, c.id)).orderBy(desc(schema.fanouts.createdAt)).limit(10);
+    const outputs = (await groupOutputs(c.id, 30)).map(({ html, shareToken, ...a }) => a);
+    return { board: c.board ?? emptyBoard(), fanouts, outputs };
+  });
+
+  /** 用户直接编辑看板 */
+  app.patch<{ Params: { id: string } }>('/api/groups/:id/board', async (req) => {
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const b = boardBody.parse(req.body);
+    const { updateBoard } = await import('../lib/groups.js');
+    const now = new Date().toISOString();
+    const board = await updateBoard(c.id, (old) => ({
+      goal: b.goal ?? old.goal,
+      notes: b.notes ?? old.notes,
+      tasks: b.tasks ? b.tasks.map((t) => ({ ...t, owner: t.owner ?? null, updatedAt: t.updatedAt ?? now })) : old.tasks,
+    }));
+    return board;
+  });
+}

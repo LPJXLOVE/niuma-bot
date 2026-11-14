@@ -14,18 +14,33 @@ function decide(messages, tools) {
     if (shot) return { text: `截好了，保存在 \`${shot[1]}\`` };
     return { text: `工具执行完毕，结果如下：\n\n\`\`\`\n${String(last.content).slice(0, 400)}\n\`\`\`` };
   }
-  const text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c) => c.text ?? '').join('');
+  let text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c) => c.text ?? '').join('');
+  // 群聊会把历史合并成一段：找出“最新的那一段”是什么
+  const fullText = text;
+  const kinds = ['【成员回复', '【交回', '【交接：', '[用户]：'];
+  const latestKind = kinds.reduce((best, k) => (fullText.lastIndexOf(k) > fullText.lastIndexOf(best) ? k : best), kinds[0]);
+  const hasMarker = kinds.some((k) => fullText.includes(k));
+  if (hasMarker && latestKind === '【成员回复') return { text: `汇总完成：收到 ${(fullText.slice(fullText.lastIndexOf('【成员回复')).match(/^### /gm) ?? []).length} 份结果` };
+  if (hasMarker && latestKind === '【交回') return { text: '最终结论：大家的结果已经汇总' };
+  // 下面的规则只看最新的请求：子线程只看任务本身；群聊只看最后一条用户消息或交接说明
+  if (text.startsWith('【群聊「')) text = text.split('## 群聊最近的讨论')[0];
+  else if (hasMarker && latestKind === '[用户]：') text = fullText.slice(fullText.lastIndexOf('[用户]：') + '[用户]：'.length);
+  else if (hasMarker && latestKind === '【交接：') text = fullText.slice(fullText.lastIndexOf('【交接：'));
+  const latest = text;
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
   if (/用密钥/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "token is $TEST_TOKEN"; echo "length ${#TEST_TOKEN}"', secrets: ['TEST_TOKEN'] } };
   if (/打开登录页/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'data:text/html,<form><input name=u placeholder=账号><input type=password name=p placeholder=密码><button>登录</button></form>' } };
   const fill = text.match(/填(账号|密码) (\d+)/);
   if (fill && has('browser_fill_secret')) return { tool: 'browser_fill_secret', args: { name: 'DEMO_LOGIN', field: fill[1] === '账号' ? 'username' : 'password', ref: fill[2] } };
-  // 群聊历史会合并成一段：只看最新的交接说明或用户消息
-  const latest = text.includes('【交接：') ? text.slice(text.lastIndexOf('【交接：')) : text.slice(Math.max(0, text.lastIndexOf('[用户]：')));
+  const par = text.match(/并行 ([\s\S]+)$/);
+  if (par && has('ask_members')) {
+    const tasks = par[1].split(/[；;]/).map((x) => x.trim()).filter(Boolean).map((x) => { const [member, ...rest] = x.split(/[:：]/); return { member: member.trim(), task: rest.join('：').trim() }; });
+    return { tool: 'ask_members', args: { tasks } };
+  }
   const ho = latest.match(/交给 ([^\s:：]+)[:：]\s*([\s\S]*)/);
   if (ho && has('handoff')) return { tool: 'handoff', args: { to: ho[1], message: ho[2] || '请接手' } };
-  const call = text.match(/^调用工具 (\w+)\s*([\s\S]*)$/);
+  const call = text.match(/^(?:@\S+\s+)*调用工具 (\w+)\s*([\s\S]*)$/);
   if (call && has(call[1])) return { tool: call[1], args: call[2].trim() ? JSON.parse(call[2]) : {} };
   const pg = text.match(/发布页面(?:\s+(art_[a-z0-9]+))?/);
   if (pg && has('publish_page')) {

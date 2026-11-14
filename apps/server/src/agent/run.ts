@@ -10,7 +10,7 @@ import { needsApproval, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
 import { memoryTools, pageTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
-import { afterGroupRun, groupHistoryFor, groupMembers, groupPromptForAgent, requestHandoff } from '../lib/groups.js';
+import { afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
@@ -124,6 +124,7 @@ export async function executeRun(runId: string) {
   const group = conv?.kind === 'group';
   const members = group ? await groupMembers(conv) : [];
   const names = new Map(members.map((m) => [m.id, m.name]));
+  const boardText = group ? await renderBoard(conv!, names).catch(() => '') : '';
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
@@ -146,7 +147,7 @@ export async function executeRun(runId: string) {
       const c = (lastUser?.content as any)?.content;
       // 群聊：把它上次发言之后群里的内容作为任务；每个成员有自己的会话
       const prompt = group
-        ? `${groupContext(conv!, members, bot.id)}\n\n## 群聊新消息\n${groupPromptForAgent(history, bot.id, names)}`
+        ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(history, bot.id, names)}`
         : typeof c === 'string'
           ? c
           : (c ?? []).map((p: any) => p.text ?? '').join('');
@@ -213,7 +214,7 @@ export async function executeRun(runId: string) {
         }),
       ),
       ...mcp.tools,
-      ...(group ? groupTools(ctx, members) : {}),
+      ...(group ? groupTools(ctx, conv!, members, run) : {}),
     };
     if (bot.enabledTools) {
       const allow = new Set(bot.enabledTools);
@@ -224,7 +225,7 @@ export async function executeRun(runId: string) {
       model,
       system:
         buildSystemPrompt({ bot, memories, skills, mcpErrors: mcp.errors, trigger: run.trigger }) +
-        (group ? `\n\n${groupContext(conv!, members, bot.id)}` : '') +
+        (group ? `\n\n${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '') +
         (fitted.summary ? `\n\n## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : ''),
       messages: modelMessages,
       tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId)),
@@ -297,10 +298,16 @@ export async function executeRun(runId: string) {
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
     if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
+    if (bot && status === 'cancelled' && run.fanoutId) {
+      await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));
+    }
     if (bot && status !== 'cancelled') {
       const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
       // 委派任务：把结果送回委派方
-      if (run.parentConversationId && run.parentBotId) {
+      if (run.fanoutId) {
+        const result = fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content));
+        await completeFanoutTask(run.fanoutId, runId, status === 'succeeded', status === 'succeeded' ? result : (error ?? '未知错误'), startRun).catch((e) => console.error('[fanout]', e));
+      } else if (run.parentConversationId && run.parentBotId) {
         const result = fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content));
         await deliveryQueue
           .add(
@@ -320,7 +327,8 @@ export async function executeRun(runId: string) {
           .catch((e) => console.error('[deliver]', e));
       }
       const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
-      await notify({
+      // 并行分派的子任务不单独通知（结果会汇总回群里）
+      if (!run.fanoutId) await notify({
         botId: bot.id,
         conversationId,
         runId,
@@ -348,27 +356,76 @@ function groupContext(conv: typeof schema.conversations.$inferSelect, members: (
     `你和以下成员在同一个群聊里协作（用户也在）：`,
     ...others.map((m) => `- ${m.name}${m.role ? `：${m.role.replace(/\s+/g, ' ').slice(0, 80)}` : ''}`),
     '规则：别人发言以「[名字]：」开头；用户用 @名字 点名谁回答。只回答自己负责的部分，不要重复别人说过的内容，保持简洁。',
-    others.length ? '如果某部分更适合别的成员处理，在你的回复结束前调用 handoff 把话头交给他，并写清楚需要他做什么；不需要时不要交接。' : '',
+    others.length
+      ? '分工方式：可以拆开同时做的，用 ask_members 并行分派（结果会自动汇总回来）；只需要某一个人接着做的，用 handoff 交给他。都不需要时自己回答，不要为了交接而交接。'
+      : '',
+    '用 board_update 维护群聊看板：多人协作开始时写目标和分工，完成后写回结果；看板和共享产出所有成员都能看到。',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-/** 群聊专用工具：把话头交给另一个成员 */
-function groupTools(ctx: RunContext, members: (typeof schema.bots.$inferSelect)[]): ToolSet {
+/** 群聊专用工具：交接、并行分派、看板 */
+function groupTools(ctx: RunContext, conv: typeof schema.conversations.$inferSelect, members: (typeof schema.bots.$inferSelect)[], run: typeof schema.runs.$inferSelect): ToolSet {
   const others = members.filter((m) => m.id !== ctx.bot.id);
-  if (!others.length) return {};
-  return {
-    handoff: tool({
-      description: `把话头交给群聊里的另一个成员，他会在你发言结束后接着处理。可选：${others.map((m) => m.name).join('、')}`,
-      inputSchema: z.object({ to: z.string().describe('成员名字'), message: z.string().describe('需要他做什么、已经有了哪些信息') }),
-      execute: async ({ to, message }) => {
-        if (to === ctx.bot.name || to === ctx.bot.id) return { error: '不能交接给自己。如果这部分该你做，直接做；否则交给其他成员。' };
-        const target = others.find((m) => m.name === to || m.id === to);
-        if (!target) return { error: `群里没有「${to}」，可选：${others.map((m) => m.name).join('、')}` };
-        await requestHandoff(ctx.runId, target.id, message);
-        return { ok: true, note: `你发言结束后，${target.name} 会接手。请简短收尾，不要再继续做他负责的部分。` };
+  const coordinator = members[0];
+  const find = (to: string) => others.find((m) => m.name === to || m.id === to);
+  const tools: ToolSet = {
+    board_update: tool({
+      description: '更新群聊看板（大家共享的工作区）：写目标、加任务、改任务状态和结果、写备注。开始一项多人协作时先写目标和分工，完成后把结果写回任务。',
+      inputSchema: z.object({
+        goal: z.string().max(500).optional(),
+        add: z.array(z.object({ title: z.string().max(200), owner: z.string().optional().describe('负责的成员名字') })).max(10).optional(),
+        update: z.array(z.object({ id: z.string(), status: z.enum(['todo', 'doing', 'done', 'blocked']).optional(), result: z.string().max(1000).optional(), owner: z.string().optional() })).max(20).optional(),
+        notes: z.string().max(3000).optional().describe('覆盖备注'),
+      }),
+      execute: async ({ goal, add, update, notes }) => {
+        const owner = (n?: string) => (n ? (members.find((m) => m.name === n || m.id === n)?.id ?? null) : null);
+        const now = new Date().toISOString();
+        const b = await updateBoard(conv.id, (b) => {
+          if (goal !== undefined) b.goal = goal;
+          if (notes !== undefined) b.notes = notes;
+          for (const a of add ?? []) b.tasks.push({ id: Math.random().toString(36).slice(2, 8), title: a.title, owner: owner(a.owner), status: 'todo', updatedAt: now });
+          for (const u of update ?? []) {
+            const t = b.tasks.find((x) => x.id === u.id);
+            if (!t) continue;
+            if (u.status) t.status = u.status;
+            if (u.result !== undefined) t.result = u.result;
+            if (u.owner !== undefined) t.owner = owner(u.owner);
+            t.updatedAt = now;
+          }
+          return b;
+        });
+        return { ok: true, board: b };
       },
     }),
   };
+  if (!others.length) return tools;
+  tools.handoff = tool({
+    description: `把话头交给群聊里的另一个成员，他会在你发言结束后接着处理（一次只能交给一个人；需要多人同时做时用 ask_members）。可选：${others.map((m) => m.name).join('、')}`,
+    inputSchema: z.object({ to: z.string().describe('成员名字'), message: z.string().describe('需要他做什么、已经有了哪些信息') }),
+    execute: async ({ to, message }) => {
+      if (to === ctx.bot.name || to === ctx.bot.id) return { error: '不能交接给自己。如果这部分该你做，直接做；否则交给其他成员。' };
+      const target = find(to);
+      if (!target) return { error: `群里没有「${to}」，可选：${others.map((m) => m.name).join('、')}` };
+      await requestHandoff(ctx.runId, target.id, message);
+      if (ctx.bot.id === coordinator?.id) await markOrigin(conv.id);
+      return { ok: true, note: `你发言结束后，${target.name} 会接手${ctx.bot.id === coordinator?.id ? '，他做完后会交回给你汇总' : ''}。请简短收尾，不要再继续做他负责的部分。` };
+    },
+  });
+  tools.ask_members = tool({
+    description: `同时给多个成员派子任务（并行执行，各自在子线程里做），全部完成后结果会自动发回群里，你会被唤醒来汇总。适合可以拆开同时做的工作，比如分别调研几家竞品。可选成员：${others.map((m) => m.name).join('、')}`,
+    inputSchema: z.object({ tasks: z.array(z.object({ member: z.string(), task: z.string().describe('清楚完整的子任务说明') })).min(1).max(5) }),
+    execute: async ({ tasks }) => {
+      const resolved = [];
+      for (const t of tasks) {
+        const m = find(t.member);
+        if (!m) return { error: `群里没有「${t.member}」，可选：${others.map((x) => x.name).join('、')}` };
+        resolved.push({ botId: m.id, task: t.task });
+      }
+      const r = await dispatchFanout(conv, ctx.bot, run, resolved, startRun);
+      return { ok: true, dispatched: r.threads, note: '它们已经同时开始处理，全部完成后结果会自动发回群里，届时你再汇总。现在先简短告诉用户你的安排，不要等待。' };
+    },
+  });
+  return tools;
 }

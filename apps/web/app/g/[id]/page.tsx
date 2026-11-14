@@ -9,6 +9,7 @@ import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble, type Speaker
 import { ToolCard } from '@/components/tool-card';
 import { api, eventsUrl, openEvents, refreshSidebar, toolLabel, type Approval, type Attachment, type Bot, type ConversationDetail } from '@/lib/api';
 import { BotContext } from '@/components/media';
+import { GroupBoard } from '@/components/group-board';
 
 type LiveSeg = { kind: 'text'; text: string } | { kind: 'reasoning'; text: string } | { kind: 'tool'; id: string; name: string; input: unknown; output?: unknown; isError?: boolean; done: boolean };
 
@@ -24,6 +25,8 @@ export default function GroupChatPage() {
   const [pending, setPending] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
+  const [boardOpen, setBoardOpen] = useState(true);
+  const [boardKey, setBoardKey] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
 
@@ -32,6 +35,8 @@ export default function GroupChatPage() {
     setD(x);
     setApprovals(x.pendingApprovals);
     setRunId(x.activeRun?.id ?? null);
+    // 打开页面时已经有人在发言：从任务信息里知道是谁
+    if ((x.activeRun as any)?.botId) setLiveBot((x.activeRun as any).botId);
   }, [id]);
 
   useEffect(() => {
@@ -40,6 +45,8 @@ export default function GroupChatPage() {
     const es = openEvents(eventsUrl(id));
     es.onmessage = (msg) => {
       const e = JSON.parse(msg.data);
+      if (e.type === 'run-start' || e.type === 'run-end' || e.type === 'tool-result') setBoardKey((k) => k + 1);
+      if (e.type === 'conversation-updated') load();
       if (e.type === 'run-start') {
         setRunId(e.runId);
         setLiveBot(e.botId ?? null);
@@ -74,11 +81,12 @@ export default function GroupChatPage() {
   const speakers = useMemo(() => new Map<string, Speaker>(members.map((m) => [m.id, m])), [members]);
   const lb = liveBot ? speakers.get(liveBot) : undefined;
 
-  async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}) {
+  async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}, opts: { interrupt?: boolean } = {}) {
     setError(null);
-    setPending({ text, attachments, previews });
+    // Bot 发言中：消息会排队，服务器会立即把它写进群里
+    if (!runId) setPending({ text, attachments, previews });
     try {
-      await api('/api/chat', { method: 'POST', body: { conversationId: id, text, attachments } });
+      await api('/api/chat', { method: 'POST', body: { conversationId: id, text, attachments, interrupt: !!opts.interrupt } });
       await load();
       setPending(null);
     } catch (e: any) {
@@ -94,7 +102,8 @@ export default function GroupChatPage() {
 
   if (error && !d) return <div className="p-6 text-err">{error}</div>;
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
         <Link href="/" className="icon-btn pointer-events-auto md:invisible" aria-label="返回"><BackIcon /></Link>
         {d && (
@@ -106,7 +115,10 @@ export default function GroupChatPage() {
             <span className="shrink-0 text-xs text-muted">{members.length}</span>
           </button>
         )}
-        <button className="icon-btn pointer-events-auto" title="群聊设置" onClick={() => setSettings(!settings)}><GearIcon /></button>
+        <div className="pointer-events-auto flex gap-0.5">
+          <button className={`icon-btn hidden md:inline-flex ${boardOpen ? 'bg-active' : ''}`} title="群聊看板" onClick={() => setBoardOpen(!boardOpen)}>📋</button>
+          <button className="icon-btn" title="群聊设置" onClick={() => setSettings(!settings)}><GearIcon /></button>
+        </div>
         {settings && d && <GroupSettings detail={d} onClose={() => setSettings(false)} onChanged={() => { load(); refreshSidebar(); }} onDeleted={() => { refreshSidebar(); router.push('/'); }} />}
       </header>
 
@@ -160,7 +172,14 @@ export default function GroupChatPage() {
         skills={[]}
         addFilesRef={addFilesRef}
         mentions={members}
+        queueWhileRunning
       />
+    </div>
+    {boardOpen && d && (
+      <div className="hidden w-[340px] shrink-0 border-l border-line md:block">
+        <GroupBoard groupId={id} members={members} refreshKey={boardKey} onClose={() => setBoardOpen(false)} />
+      </div>
+    )}
     </div>
   );
 }
