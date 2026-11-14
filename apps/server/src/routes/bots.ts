@@ -6,6 +6,7 @@ import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
 import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
+import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
 
 const mcpServer = z.union([
   z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional() }),
@@ -127,6 +128,40 @@ export async function botRoutes(app: FastifyInstance) {
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, id));
     await auditReq(req, { action: 'bot.create', target: { type: 'bot', id }, summary: `创建 Bot「${bot.name}」` });
     return bot;
+  });
+
+  // ---------- 模板：导出 / 导入 / 内置 ----------
+  app.get('/api/templates', async () => BUILTIN_TEMPLATES.map(({ id, name, avatar, summary, role, engine, skills, routines }) => ({ id, name, avatar, summary, role, engine, skills: skills.length, routines: routines.length })));
+
+  app.get<{ Params: { id: string }; Querystring: { memories?: string } }>('/api/bots/:id/export', async (req, reply) => {
+    const bot = await botOf(req, req.params.id);
+    const t = await exportBot(bot.id, { memories: req.query.memories === '1' });
+    await auditReq(req, { action: 'bot.export', target: { type: 'bot', id: bot.id }, summary: `导出 Bot「${bot.name}」为模板${req.query.memories === '1' ? '（含记忆）' : ''}` });
+    reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${bot.name}.openbot.json`)}`);
+    return t;
+  });
+
+  app.post('/api/bots/import', async (req) => {
+    const b = z
+      .object({ templateId: z.string().optional(), template: z.unknown().optional(), name: z.string().optional(), providerId: z.string().nullish(), modelId: z.string().nullish() })
+      .parse(req.body);
+    const { teamId } = tenant(req);
+    let t;
+    if (b.templateId) {
+      t = BUILTIN_TEMPLATES.find((x) => x.id === b.templateId);
+      if (!t) throw Object.assign(new Error('模板不存在'), { statusCode: 404 });
+    } else {
+      const parsed = templateSchema.safeParse(b.template);
+      if (!parsed.success) throw Object.assign(new Error(`不是有效的 OpenBot 模板：${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}`), { statusCode: 400 });
+      t = parsed.data;
+    }
+    if (b.providerId) await providerOf(req, b.providerId);
+    const count = await db.$count(schema.bots, eq(schema.bots.teamId, teamId));
+    const r = await importTemplate(teamId, t, b);
+    if (count === 0) await clearOtherPrimary(r.botId, teamId);
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, r.botId));
+    await auditReq(req, { action: 'bot.import', target: { type: 'bot', id: bot.id }, summary: `从模板「${t.name}」创建 Bot「${bot.name}」` });
+    return { bot, ...r };
   });
 
   app.patch<{ Params: { id: string } }>('/api/bots/:id', async (req) => {

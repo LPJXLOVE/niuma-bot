@@ -219,7 +219,16 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
       <div className="flex items-center gap-2">
         <button className="btn-primary" onClick={save}>保存</button>
         {saved && <span className="text-ok">已保存</span>}
-        <button className="btn-danger ml-auto" onClick={onRemove}>删除 Bot</button>
+        <button className="btn ml-auto" onClick={async () => {
+          const withMem = confirm('导出为模板文件，可以分享或导入到别的团队。\n密钥不会导出。\n\n要一起导出它的记忆吗？（确定 = 包含记忆，取消 = 不包含）');
+          const t = await api(`/api/bots/${f.id}/export${withMem ? '?memories=1' : ''}`);
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([JSON.stringify(t, null, 2)], { type: 'application/json' }));
+          a.download = `${f.name}.openbot.json`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }}>导出模板</button>
+        <button className="btn-danger" onClick={onRemove}>删除 Bot</button>
       </div>
     </div>
   );
