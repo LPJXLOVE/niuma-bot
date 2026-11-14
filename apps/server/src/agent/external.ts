@@ -70,10 +70,19 @@ function buildContext(bot: RunContext['bot'], memories: { content: string }[], s
     bot.role ? `## 你的角色\n${bot.role}` : '',
     memories.length ? `## 关于用户的长期记忆\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',
     skills.length ? `## 用户为你准备的技能（用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
-    '## 记忆\n如果发现了用户长期适用的偏好或约定，在回复末尾单独一行写 <remember>要记住的内容</remember>，OpenBot 会帮你存起来。',
+    '## 记忆\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 OpenBot 的 remember 工具（MCP 服务 openbot）存下来；工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。',
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+/** OpenBot 的 MCP 桥（审批、记忆），只对本次运行有效 */
+function openbotBridge(runId: string) {
+  return {
+    command: process.execPath,
+    args: [path.resolve(here, '../../agent-bridge/approval-mcp.mjs')],
+    env: { OPENBOT_API: `http://127.0.0.1:${config.apiPort}`, OPENBOT_RUN_ID: runId, OPENBOT_TOKEN: approvalToken(runId) },
+  };
 }
 
 interface AgentSpec {
@@ -112,9 +121,18 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const common = ['--json', '--skip-git-repo-check', ...(cfg.model ? ['-m', cfg.model] : []), ...imagePaths.flatMap((p) => ['-i', p])];
     const sandbox = cfg.sandbox ?? 'workspace-write';
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
+    // OpenBot 的工具（remember）通过 MCP 提供给 Codex
+    const bridge = openbotBridge(runId);
+    const mcpArgs = [
+      '-c', `mcp_servers.openbot.command=${JSON.stringify(bridge.command)}`,
+      '-c', `mcp_servers.openbot.args=${JSON.stringify(bridge.args)}`,
+      ...Object.entries(bridge.env).flatMap(([k, v]) => ['-c', `mcp_servers.openbot.env.${k}=${JSON.stringify(v)}`]),
+      // OpenBot 自己的工具不需要 Codex 再确认（exec 模式下没人能确认，会直接失败）
+      '-c', 'mcp_servers.openbot.default_tools_approval_mode="approve"',
+    ];
     spec = {
       command: 'codex',
-      args: sessionId ? ['exec', 'resume', ...common, ...sandboxArgs, sessionId, prompt] : ['exec', ...common, ...sandboxArgs, prompt],
+      args: sessionId ? ['exec', 'resume', ...common, ...sandboxArgs, ...mcpArgs, sessionId, prompt] : ['exec', ...common, ...sandboxArgs, ...mcpArgs, prompt],
       onEvent: async (e) => {
         if (e.type === 'thread.started') sessionId = e.thread_id;
         else if (e.type === 'turn.completed') usage = e.usage ?? null;
@@ -155,15 +173,12 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     for (const s of bot.mcpServers ?? []) {
       mcpServers[s.name] = s.type === 'stdio' ? { command: s.command, args: s.args ?? [], env: s.env ?? {} } : { type: 'http', url: s.url, headers: s.headers ?? {} };
     }
+    // OpenBot 的工具（remember，以及非全自动时的审批）
+    mcpServers.openbot = openbotBridge(runId);
     if (bot.approvalMode === 'auto') {
       args.push('--permission-mode', 'bypassPermissions');
     } else {
       // 需要权限的操作交给 OpenBot 审批卡片
-      mcpServers.openbot = {
-        command: process.execPath,
-        args: [path.resolve(here, '../../agent-bridge/approval-mcp.mjs')],
-        env: { OPENBOT_API: `http://127.0.0.1:${config.apiPort}`, OPENBOT_RUN_ID: runId, OPENBOT_TOKEN: approvalToken(runId) },
-      };
       args.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__openbot__approve');
     }
     if (Object.keys(mcpServers).length) args.push('--mcp-config', JSON.stringify({ mcpServers }));
@@ -265,7 +280,10 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   }
   const remembered = [...t.finalText().matchAll(/<remember>([\s\S]*?)<\/remember>/g)].map((m) => m[1].trim()).filter(Boolean);
   if (remembered.length) {
-    await db.insert(schema.memories).values(remembered.map((content) => ({ id: newId('mem'), botId: bot.id, content })));
+    // 已经用 remember 工具存过的不再重复存
+    const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, bot.id))).map((m) => m.content));
+    const fresh = [...new Set(remembered)].filter((c) => !have.has(c));
+    if (fresh.length) await db.insert(schema.memories).values(fresh.map((content) => ({ id: newId('mem'), botId: bot.id, content })));
   }
 
   if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');

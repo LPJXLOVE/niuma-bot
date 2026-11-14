@@ -1,4 +1,6 @@
-// Claude Code 的 --permission-prompt-tool：需要权限时调用这里，转到 OpenBot 的审批卡片，等待用户决定。
+// OpenBot 给本机 Agent（Claude Code / Codex）的工具：
+// - approve：Claude Code 的 --permission-prompt-tool，需要权限时转到 OpenBot 的审批卡片
+// - remember：把用户的长期偏好存进 OpenBot 的记忆
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -30,6 +32,28 @@ server.registerTool(
       decision = { behavior: 'deny', message: `审批请求失败：${e?.message ?? e}` };
     }
     return { content: [{ type: 'text', text: JSON.stringify(decision) }] };
+  },
+);
+
+server.registerTool(
+  'remember',
+  {
+    description: '把用户长期适用的偏好、约定或事实存进 OpenBot 的长期记忆（之后每次任务都会提供给你）。用户说“记住…”、“以后都…”时调用。不要存密码或一次性信息。',
+    inputSchema: { content: z.string().min(1).max(2000) },
+  },
+  async ({ content }) => {
+    try {
+      const res = await fetch(`${OPENBOT_API}/api/internal/memories`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ runId: OPENBOT_RUN_ID, token: OPENBOT_TOKEN, content }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const j = await res.json();
+      return { content: [{ type: 'text', text: res.ok ? `已记住：${content}` : `保存失败：${j.error ?? res.status}` }], isError: !res.ok };
+    } catch (e) {
+      return { content: [{ type: 'text', text: `保存失败：${e?.message ?? e}` }], isError: true };
+    }
   },
 );
 
