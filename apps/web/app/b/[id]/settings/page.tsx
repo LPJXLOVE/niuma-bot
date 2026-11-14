@@ -187,7 +187,7 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
         ) : (
           <>
             {([
-              ['smart', '智能（推荐）', f.engine === 'claude-code' ? '只读和普通操作直接执行；联网发数据、删除、推送等先问我' : '只读命令、写工作区、普通点击直接执行；删除、推送、付款/提交类按钮、上传、填凭据先问我'],
+              ['smart', '智能（推荐）', f.engine === 'claude-code' ? '只读和普通操作直接执行；联网发数据、删除、推送等先问我' : '云电脑里跑命令和脚本、写工作区、普通点击直接执行；删除、推送、向外发数据、付款/提交类按钮、上传、填凭据先问我'],
               ['ask', '每次都问', '执行命令、点击、写文件、外部工具前都先征求我同意'],
               ['auto', '全部自动', f.engine === 'claude-code' ? '等同于 --permission-mode bypassPermissions，谨慎' : '无人值守的定时任务可用；规则里的「询问」仍然生效'],
             ] as const).map(([mode, title, desc]) => (

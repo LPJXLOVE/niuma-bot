@@ -49,7 +49,7 @@ const READONLY_CMDS = new Set([
 ]);
 const SAFE_GIT = new Set(['status', 'log', 'diff', 'show', 'branch', 'remote', 'blame', 'ls-files', 'rev-parse', 'describe', 'tag']);
 const DANGER: [RegExp, string][] = [
-  [/\brm\b|\bshred\b|\bunlink\b|\brmdir\b/, '删除文件'],
+  [/\brm\b|\bshred\b|\bunlink\b|\brmdir\b|\bfind\b[^|;&]*\s-(delete|exec\s+rm)\b/, '删除文件'],
   [/\bsudo\b|\bsu\b/, '提升权限'],
   [/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|python)/, '下载并执行脚本'],
   [/\bgit\s+(push|reset\s+--hard|clean|rebase|commit\s+--amend)/, '改写或推送代码'],
@@ -60,15 +60,36 @@ const DANGER: [RegExp, string][] = [
   [/\bcurl\b[^\n]*\s-(X|-request)\s*(POST|PUT|DELETE|PATCH)|\bcurl\b[^\n]*\s(-d|--data)/i, '向外部发送数据'],
 ];
 
-/** bash 命令的风险：只读的放行，危险的询问，其余询问 */
-function assessCommand(cmd: string): Decision {
+/** 去掉 heredoc 的正文（里面是脚本代码，不是 shell 语法），避免把代码里的 > $( 当成重定向 */
+const stripHeredocs = (cmd: string) => cmd.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s|$)/g, '<<HEREDOC');
+/** 去掉单引号字符串（shell 不会展开里面的内容） */
+const stripSingleQuoted = (cmd: string) => cmd.replace(/'[^']*'/g, "''");
+
+/** 写到哪里：重定向的目标路径 */
+const redirectTargets = (cmd: string) => [...cmd.matchAll(/(?:^|[^2&<])>>?\s*([^\s;&|]+)/g)].map((m) => m[1]).filter((t) => t !== '/dev/null' && !t.startsWith('&'));
+const insideSandboxDirs = (p: string) => !p.startsWith('/') || p.startsWith('/workspace/') || p === '/workspace' || p.startsWith('/tmp/');
+
+/**
+ * bash 命令的风险。
+ * - 云电脑里（OpenBot 自己的 bash 工具）：容器本身就是边界，跑脚本、装依赖、改工作目录里的文件都直接执行；
+ *   只有删除、提权、推送/发布、向外发数据、连远程主机、写工作目录以外的位置才问。
+ * - 本机（Claude Code 的 Bash）：只读命令放行，其余都问。
+ */
+function assessCommand(cmd: string, sandboxed: boolean): Decision {
   for (const [re, why] of DANGER) if (re.test(cmd)) return { action: 'ask', reason: `命令可能${why}` };
-  // 只要有重定向写文件或命令替换，就不算只读
-  if (/[^2&]>|>>|`|\$\(/.test(cmd.replace(/2>&1|2>\/dev\/null|>\s*\/dev\/null/g, ''))) return { action: 'ask', reason: '命令会写文件或执行子命令' };
-  const segments = cmd.split(/&&|\|\||;|\|/).map((s) => s.trim()).filter(Boolean);
+  const shell = stripSingleQuoted(stripHeredocs(cmd));
+  if (sandboxed) {
+    const outside = redirectTargets(shell).find((t) => !insideSandboxDirs(t));
+    if (outside) return { action: 'ask', reason: `会写入工作目录以外的 ${outside}` };
+    return { action: 'allow', reason: '在云电脑里执行（不涉及删除、推送或向外发送数据）' };
+  }
+  // 本机：只要有重定向写文件或命令替换，就不算只读
+  if (/[^2&]>|>>|`|\$\(/.test(shell.replace(/2>&1|2>\/dev\/null|>\s*\/dev\/null/g, ''))) return { action: 'ask', reason: '命令会写文件或执行子命令' };
+  const segments = shell.split(/&&|\|\||;|\|/).map((x) => x.trim()).filter(Boolean);
   for (const seg of segments) {
     const words = seg.replace(/^(\w+=\S+\s+)+/, '').split(/\s+/);
     const c = words[0]?.replace(/^.*\//, '');
+    if (['cd', 'pushd', 'popd'].includes(c)) continue;
     if (c === 'git' && SAFE_GIT.has(words[1])) continue;
     if (c === 'find' && !/-delete|-exec|-ok/.test(seg)) continue;
     if (c === 'sed' && /\s-i\b/.test(seg)) return { action: 'ask', reason: 'sed -i 会修改文件' };
@@ -83,8 +104,9 @@ export const RISKY_LABEL = /(支付|付款|购买|下单|结算|提交订单|删
 function assessSmart(tool: string, input: any, arg: string): Decision {
   switch (tool) {
     case 'bash':
+      return assessCommand(String(input?.command ?? ''), true);
     case 'Bash':
-      return assessCommand(String(input?.command ?? ''));
+      return assessCommand(String(input?.command ?? ''), false);
     case 'write_file':
       return String(input?.path ?? '').startsWith('/workspace/') || !String(input?.path ?? '').startsWith('/') ? { action: 'allow', reason: '只写云电脑工作目录' } : { action: 'ask', reason: '写工作目录以外的位置' };
     case 'browser_click':
