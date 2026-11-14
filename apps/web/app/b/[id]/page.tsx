@@ -309,6 +309,8 @@ function BotChatPage() {
           onClose={() => setScreen({ open: false, control: false })}
           control={screen.control}
           onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
+          botId={botId}
+          onSkillSaved={() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => {})}
           banner={approvals
             .filter((a) => a.toolName === 'request_human_takeover')
             .map((a) => (

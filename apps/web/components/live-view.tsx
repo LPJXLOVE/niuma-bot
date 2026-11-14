@@ -1,16 +1,20 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, wsBase } from '@/lib/api';
+import { RecordSkill } from './record-skill';
 import { ExpandIcon, MonitorIcon, RefreshIcon, ShrinkIcon, XIcon } from './icons';
 
 type Status = 'connecting' | 'connected' | 'disconnected' | 'error';
 
 /** 云电脑实时画面：可以只看，也可以接管鼠标键盘 */
-export function LiveView({ onClose, control, onControlChange, banner }: {
+export function LiveView({ onClose, control, onControlChange, banner, botId, onSkillSaved }: {
   onClose: () => void;
   control: boolean;
   onControlChange: (v: boolean) => void;
   banner?: React.ReactNode;
+  /** 传了才显示「录制」：录好的技能存到这个 Bot */
+  botId?: string;
+  onSkillSaved?: () => void;
 }) {
   const screen = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -100,6 +104,7 @@ export function LiveView({ onClose, control, onControlChange, banner }: {
           <button className={`rounded-full px-2.5 py-1 ${!control ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => onControlChange(false)}>观看</button>
           <button className={`rounded-full px-2.5 py-1 ${control ? 'bg-accent font-medium text-white' : 'text-muted'}`} onClick={() => onControlChange(true)}>接管</button>
         </div>
+        {botId && <RecordSkill botId={botId} onStart={() => onControlChange(true)} onSaved={onSkillSaved} />}
         <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover" onClick={() => setFit(!fit)} title="切换显示大小">{fit ? '适应' : '100%'}</button>
         <button className="icon-btn" onClick={wake} title="唤醒浏览器（画面空白时点这里）" disabled={waking}><RefreshIcon className={waking ? 'size-[18px] animate-spin' : 'size-[18px]'} /></button>
         <button className="icon-btn" onClick={toggleFull} title={full ? '退出全屏' : '全屏'}>{full ? <ShrinkIcon /> : <ExpandIcon />}</button>

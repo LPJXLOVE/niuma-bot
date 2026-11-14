@@ -78,7 +78,7 @@ function assessCommand(cmd: string): Decision {
   return { action: 'allow', reason: '只读命令' };
 }
 
-const RISKY_LABEL = /(支付|付款|购买|下单|结算|提交订单|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|pay|buy|purchase|checkout|order|delete|remove|send|publish|submit|confirm|authorize|transfer|subscribe)/i;
+export const RISKY_LABEL = /(支付|付款|购买|下单|结算|提交订单|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|pay|buy|purchase|checkout|order|delete|remove|send|publish|submit|confirm|authorize|transfer|subscribe)/i;
 
 function assessSmart(tool: string, input: any, arg: string): Decision {
   switch (tool) {

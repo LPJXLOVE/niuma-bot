@@ -80,6 +80,7 @@ async function openPage() {
     });
     ctx.on('close', () => { ctx = null; page = null; });
     ctx.on('page', (pg) => wirePage(pg));
+    await setupRecorder(ctx);
   }
   // 用户在接管时关掉了最后一个标签页：换一个还开着的，或者新开
   page = ctx.pages().find((p) => !p.isClosed()) ?? (await ctx.newPage());
@@ -97,12 +98,135 @@ if (HEADED) {
   setInterval(() => getPage().catch(() => {}), 10_000);
 }
 
+
+// ---------------- 录制（教 Bot 做事） ----------------
+const RECORD_LIMIT_MS = 10 * 60 * 1000;
+const recording = { on: false, startedAt: 0, events: [] };
+
+function recordEvent(ev) {
+  if (!recording.on) return;
+  if (Date.now() - recording.startedAt > RECORD_LIMIT_MS) {
+    recording.on = false;
+    return;
+  }
+  recording.events.push({ ...ev, at: Date.now() - recording.startedAt });
+}
+
+/** 注入到页面里：监听点击、输入、选择、回车；密码等敏感输入不记录内容 */
+function recorderScript() {
+  if (window.__obRecInstalled) return;
+  window.__obRecInstalled = true;
+  const isField = (el) => el.matches('input:not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]):not([type=file]),textarea,select');
+  const describe = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const labelText = () => { const l = el.labels && el.labels[0]; if (!l) return ''; const c = l.cloneNode(true); c.querySelectorAll('input,select,textarea,option').forEach((x) => x.remove()); return c.textContent; };
+    const fieldLabel = labelText().trim() || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.id || '';
+    const label = isField(el) ? fieldLabel : el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('title') || el.getAttribute('alt') || '';
+    return { tag, type: el.getAttribute('type') || '', label: String(label).trim().replace(/\s+/g, ' ').slice(0, 60) };
+  };
+  const sensitive = (el) =>
+    el.type === 'password' || /pass|pwd|card|cvv|cvc|otp|token|secret|验证码|密码|卡号/i.test(`${el.name || ''} ${el.id || ''} ${el.autocomplete || ''} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`);
+  const send = (ev) => window.__obRecord && window.__obRecord(ev);
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!(e.target instanceof Element)) return;
+      const el = e.target.closest('a,button,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],input,summary,label,[onclick]') || e.target;
+      if (isField(el)) return;
+      const d = describe(el);
+      if (el.type === 'checkbox' || el.type === 'radio') d.checked = el.checked;
+      send({ kind: 'click', ...d });
+    },
+    true,
+  );
+  document.addEventListener(
+    'change',
+    (e) => {
+      const el = e.target;
+      if (!(el instanceof Element)) return;
+      const d = describe(el);
+      if (el.tagName === 'SELECT') return send({ kind: 'select', ...d, value: [...el.selectedOptions].map((o) => o.label).join('、') });
+      if (el.type === 'file') return send({ kind: 'upload', ...d, value: [...el.files].map((f) => f.name).join('、') });
+      if (!isField(el)) return;
+      const s = sensitive(el);
+      send({ kind: 'type', ...d, sensitive: s, value: s ? null : String(el.value).slice(0, 200) });
+    },
+    true,
+  );
+  // 逐字输入也记（合并时只保留最后的内容）；有些网站不触发 change
+  document.addEventListener(
+    'input',
+    (e) => {
+      const el = e.target;
+      if (!(el instanceof Element) || !isField(el) || el.tagName === 'SELECT') return;
+      const s = sensitive(el);
+      send({ kind: 'type', ...describe(el), sensitive: s, value: s ? null : String(el.value).slice(0, 200) });
+    },
+    true,
+  );
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Enter' && e.target instanceof Element && e.target.matches('input')) {
+        // 回车提交前，先把输入框的最终内容记下来
+        e.target.dispatchEvent(new Event('change', { bubbles: true }));
+        send({ kind: 'press', key: 'Enter', ...describe(e.target) });
+      }
+    },
+    true,
+  );
+}
+
+async function setupRecorder(context) {
+  await context.exposeBinding('__obRecord', ({ frame }, ev) => recordEvent({ ...ev, url: frame?.url?.() ?? '' }));
+  await context.addInitScript(recorderScript);
+}
+
+/** 合并：同一个输入框连续多次输入只保留最后一次；重复的跳转去掉 */
+function tidy(events) {
+  const out = [];
+  for (const ev of events) {
+    const last = out.at(-1);
+    if (ev.kind === 'type' && last?.kind === 'type' && last.label === ev.label && last.url === ev.url) {
+      out[out.length - 1] = ev;
+      continue;
+    }
+    if (ev.kind === 'type' && out.slice(-3).some((o) => o.kind === 'type' && o.label === ev.label && o.value === ev.value)) continue;
+    if (ev.kind === 'navigate' && (last?.kind === 'navigate' && last.url === ev.url)) continue;
+    if (ev.kind === 'navigate' && /^(about:blank|file:\/\/\/opt\/openbot\/start\.html)/.test(ev.url)) continue;
+    out.push(ev);
+  }
+  return out;
+}
+
+async function record(body) {
+  if (body.action === 'record_start') {
+    const p = await getPage();
+    recording.on = true;
+    recording.startedAt = Date.now();
+    recording.events = [];
+    // 已经打开的页面也装上监听
+    for (const pg of ctx?.pages() ?? []) for (const f of pg.frames()) await f.evaluate(recorderScript).catch(() => {});
+    recordEvent({ kind: 'navigate', url: p.url() });
+    return { recording: true, limitMs: RECORD_LIMIT_MS };
+  }
+  if (body.action === 'record_stop') {
+    const was = recording.on;
+    recording.on = false;
+    return { recording: false, wasRecording: was, durationMs: Date.now() - recording.startedAt, events: tidy(recording.events) };
+  }
+  return { recording: recording.on, count: recording.events.length, elapsedMs: recording.on ? Date.now() - recording.startedAt : 0, limitMs: RECORD_LIMIT_MS };
+}
+
 // ---------------- 页面快照 ----------------
 let lastDialog = null;
 /** 每个标签页：自动接受 alert / confirm，记录内容告诉模型 */
 function wirePage(pg) {
   if (pg.__obWired) return;
   pg.__obWired = true;
+  pg.on('framenavigated', (f) => {
+    if (f === pg.mainFrame()) recordEvent({ kind: 'navigate', url: f.url() });
+  });
   pg.on('dialog', async (d) => {
     lastDialog = `${d.type()}：${d.message()}`.slice(0, 300);
     await d.accept().catch(() => {});
@@ -250,6 +374,7 @@ async function tableMarkdown(p, handle) {
 }
 
 async function browser(body) {
+  if (String(body.action).startsWith('record_')) return record(body);
   let p = await getPage();
   wirePage(p);
   const count = () => ctx?.pages().length ?? 1;

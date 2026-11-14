@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { getVncTarget, sandboxCall } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 import { tenant } from '../lib/tenant.js';
+import { draftFromRecording } from '../lib/recording.js';
 
 const WS_PATH = '/api/sandbox/vnc/ws';
 
@@ -18,6 +19,14 @@ export async function sandboxRoutes(app: FastifyInstance) {
 
   /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的） */
   app.post('/api/sandbox/wake', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'wake' }, 60_000));
+
+  /** 录制：用户在云电脑里操作一遍，生成技能草稿 */
+  app.get('/api/sandbox/recording', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'record_status' }, 30_000));
+  app.post('/api/sandbox/recording/start', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'record_start' }, 60_000));
+  app.post<{ Body: { title?: string } | null }>('/api/sandbox/recording/stop', async (req) => {
+    const r = await sandboxCall<{ events: any[]; durationMs: number; wasRecording: boolean }>(tenant(req).teamId, '/browser', { action: 'record_stop' }, 30_000);
+    return { ...draftFromRecording(r.events ?? [], req.body?.title), events: r.events ?? [], durationMs: r.durationMs, wasRecording: r.wasRecording };
+  });
 
   // WebSocket 升级请求不走 Fastify 路由，在 HTTP server 上直接处理（TCP 透传）
   app.server.on('upgrade', async (req, socket, head) => {
