@@ -14,6 +14,7 @@ import { mailQueue, startRun, type Delivery } from './queue/index.js';
 import { pollAllMailboxes } from './lib/mailbox.js';
 import { fireRoutine } from './lib/routines.js';
 import { startTelegramManager } from './lib/telegram/poller.js';
+import { startFeishuManager } from './lib/feishu/ws.js';
 
 initSlots(config.workerConcurrency);
 
@@ -70,12 +71,15 @@ for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWor
 await db.update(schema.runs).set({ status: 'failed', error: 'worker 重启，任务中断' }).where(eq(schema.runs.status, 'running'));
 
 const stopTelegram = startTelegramManager();
+// 测试环境用模拟的飞书接口，只测事件回调方式
+const stopFeishu = process.env.NODE_ENV === 'test' ? () => {} : startFeishuManager();
 
 console.log(`[worker] started, concurrency=${config.workerConcurrency}, sandbox=${config.sandboxDriver}`);
 
 const shutdown = async () => {
   killAllAgents();
   stopTelegram();
+  stopFeishu();
   await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close(), mailWorker.close()]);
   process.exit(0);
 };

@@ -328,6 +328,47 @@ export const telegramConversations = pgTable('telegram_conversations', {
   chatId: text('chat_id').notNull(),
 });
 
+/** 飞书：用户（open_id）与 OpenBot 账号的绑定 */
+export const feishuLinks = pgTable(
+  'feishu_links',
+  {
+    id: id(),
+    teamId: teamId(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    openId: text('open_id').notNull(),
+    name: text('name'),
+    /** 和机器人的单聊（用来判断通知是不是发回同一个聊天） */
+    p2pChatId: text('p2p_chat_id'),
+    notify: boolean('notify').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('feishu_team_open_idx').on(t.teamId, t.openId)],
+);
+
+/** 飞书聊天（单聊或群聊）当前对话的 Bot 和对话 */
+export const feishuChats = pgTable(
+  'feishu_chats',
+  {
+    id: id(),
+    teamId: teamId(),
+    chatId: text('chat_id').notNull(),
+    chatType: text('chat_type').notNull().default('p2p'),
+    activeBotId: text('active_bot_id'),
+    activeConversationId: text('active_conversation_id'),
+  },
+  (t) => [uniqueIndex('feishu_team_chat_idx').on(t.teamId, t.chatId)],
+);
+
+/** 从飞书发起的对话：结果发回哪个聊天、回复哪条消息 */
+export const feishuConversations = pgTable('feishu_conversations', {
+  conversationId: text('conversation_id')
+    .primaryKey()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  teamId: teamId(),
+  chatId: text('chat_id').notNull(),
+  replyTo: text('reply_to'),
+});
+
 /**
  * 成果：Bot 发布的网页报告（page）和产出的文件（file）。
  * 网页内容存在库里（每次发布一个新版本）；文件只记录位置，内容仍在云电脑 / Agent 工作目录。

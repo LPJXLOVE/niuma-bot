@@ -22,6 +22,7 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.8",
+    "@larksuiteoapi/node-sdk": "^1.76.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^7.0.172",
     "bullmq": "^6.7.6",

@@ -69,11 +69,13 @@ export async function globalSetup() {
   const env = serverEnv();
   start('mock-llm', process.execPath, ['scripts/mock-llm.mjs'], { ...env, PORT: String(T.mockPort), HOST: '127.0.0.1' });
   start('mock-telegram', process.execPath, ['--import', 'tsx', 'test/mock-telegram.ts'], { ...env, PORT: String(T.telegramPort) });
+  start('mock-feishu', process.execPath, ['--import', 'tsx', 'test/mock-feishu.ts'], { ...env, PORT: String(T.feishuPort) });
   start('api', process.execPath, ['--import', 'tsx', 'src/api.ts'], env);
   await waitFor(`${API}/api/health`);
   start('worker', process.execPath, ['--import', 'tsx', 'src/worker.ts'], env);
   await waitFor(`http://127.0.0.1:${T.mockPort}/v1/models`);
   await waitFor(`http://127.0.0.1:${T.telegramPort}/_test/health`);
+  await waitFor(`http://127.0.0.1:${T.feishuPort}/_test/health`);
 
   const res = await fetch(`${API}/api/auth/setup`, {
     method: 'POST',

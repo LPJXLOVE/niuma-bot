@@ -3,6 +3,7 @@ export const T = {
   apiPort: 4100,
   mockPort: 11998,
   telegramPort: 11997,
+  feishuPort: 11995,
   smtpPort: 3027,
   imapPort: 3145,
   db: 'openbot_test',
@@ -30,4 +31,5 @@ export const serverEnv = (): Record<string, string> => ({
   RUN_MIGRATIONS: '1',
   WORKER_CONCURRENCY: '4',
   TELEGRAM_API_BASE: `http://127.0.0.1:${T.telegramPort}`,
+  FEISHU_API_BASE: `http://127.0.0.1:${T.feishuPort}`,
 });

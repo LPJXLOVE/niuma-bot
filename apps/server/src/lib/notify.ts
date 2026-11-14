@@ -26,6 +26,10 @@ export async function notify(n: { botId: string; conversationId?: string | null;
   await telegramNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
     console.error('[telegram]', e),
   );
+  const { feishuNotify } = await import('./feishu/service.js');
+  await feishuNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
+    console.error('[feishu]', e),
+  );
 
   const { pushToTeam } = await import('./push.js');
   const path = `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;

@@ -13,6 +13,7 @@ import { botRoutes } from './routes/bots.js';
 import { chatRoutes } from './routes/chat.js';
 import { insightRoutes } from './routes/insights.js';
 import { telegramRoutes } from './routes/telegram.js';
+import { feishuRoutes } from './routes/feishu.js';
 import { artifactRoutes } from './routes/artifacts.js';
 import { groupBoardRoutes, groupRoutes } from './routes/groups.js';
 import { internalRoutes } from './routes/internal.js';
@@ -39,7 +40,7 @@ const PUBLIC = ['/api/health', '/api/auth/state', '/api/auth/setup', '/api/auth/
 /** 鉴权：登录会话（Cookie）或 ADMIN_TOKEN（给脚本 / 自动化用） */
 app.addHook('onRequest', async (req, reply) => {
   const path = req.url.split('?')[0];
-  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/') || path.startsWith('/api/hooks/')) return;
+  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/') || path.startsWith('/api/hooks/') || path.startsWith('/api/feishu/events/')) return;
   const user = await userFromSession(req.cookies[SESSION_COOKIE]);
   if (user) {
     (req as any).user = user;
@@ -78,6 +79,7 @@ await app.register(secretRoutes);
 await app.register(settingsRoutes);
 await app.register(insightRoutes);
 await app.register(telegramRoutes);
+await app.register(feishuRoutes);
 await app.register(artifactRoutes);
 await app.register(groupRoutes);
 await app.register(pushRoutes);

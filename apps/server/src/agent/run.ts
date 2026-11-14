@@ -402,6 +402,8 @@ export async function executeRun(runId: string) {
       const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
       const { telegramRunEnded } = await import('../lib/telegram/service.js');
       await telegramRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[telegram]', e));
+      const { feishuRunEnded } = await import('../lib/feishu/service.js');
+      await feishuRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[feishu]', e));
     }
   }
 }

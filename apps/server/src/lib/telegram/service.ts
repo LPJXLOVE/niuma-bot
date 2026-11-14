@@ -4,7 +4,7 @@
  * - 发：任务结果回到发起的聊天；通知（含审批按钮）推送给团队里已连接的聊天
  */
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, asc, desc, eq, like } from 'drizzle-orm';
 import { db, schema } from '../../db/index.js';
@@ -14,7 +14,7 @@ import { audit } from '../audit.js';
 import { decrypt, encrypt } from '../crypto.js';
 import { newId } from '../id.js';
 import { mimeOf, type Attachment } from '../media.js';
-import { defaultAgentCwd, uploadsDir } from '../paths.js';
+import { uploadsDir } from '../paths.js';
 import { redis } from '../redis.js';
 import { getSetting, setSetting } from '../settings.js';
 import { splitMessage, tg, tgDownload, tgUpload } from './api.js';
@@ -256,25 +256,7 @@ export async function telegramApprovalResolved(teamId: string, approvalId: strin
   await redis.del(APPROVAL_MSGS(approvalId));
 }
 
-/** 读取 Bot 产出的文件（云电脑或本机 Agent 工作目录），用于发图片 */
-async function readBotFile(bot: typeof schema.bots.$inferSelect, p: string): Promise<Buffer | null> {
-  try {
-    if (bot.engine === 'model') {
-      const norm = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
-      if (!norm.startsWith('/workspace/')) return null;
-      const { getSandbox } = await import('../../sandbox/index.js');
-      const res = await (await getSandbox(bot.teamId)).raw(norm);
-      return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
-    }
-    const root = await realpath(bot.agentConfig?.cwd || defaultAgentCwd(bot.id));
-    const abs = await realpath(path.resolve(root, p));
-    return abs.startsWith(root + path.sep) ? await readFile(abs) : null;
-  } catch {
-    return null;
-  }
-}
-
-const IMG = /(?:`([^`\n]+?\.(?:png|jpe?g|gif|webp))`)|(\/[^\s`'"()<>（）【】，。；、]+?\.(?:png|jpe?g|gif|webp))(?=[\s`'"()<>（）【】，。；、:：]|$)|!?\[[^\]]*\]\(([^)\s]+\.(?:png|jpe?g|gif|webp))\)/gi;
+import { readBotFile, replyImages } from '../bot-files.js';
 
 /** 从 Telegram 发起的对话：任务结束后把结果（和图片）发回去 */
 export async function telegramRunEnded(conversationId: string, bot: typeof schema.bots.$inferSelect, status: string, reply: string, error?: string) {
@@ -286,7 +268,7 @@ export async function telegramRunEnded(conversationId: string, bot: typeof schem
     if (status === 'cancelled') return void (await send(cfg.token, tc.chatId, '⏹ 已停止。'));
     if (status !== 'succeeded') return void (await send(cfg.token, tc.chatId, `⚠️ 任务失败：${error ?? '未知错误'}`));
     await send(cfg.token, tc.chatId, reply || '（完成，没有文字结果）');
-    const images = [...new Set([...reply.matchAll(IMG)].map((m) => m[1] ?? m[2] ?? m[3]).filter((x) => x && !/^https?:/i.test(x)))].slice(0, 5);
+    const images = replyImages(reply);
     for (const p of images) {
       const data = await readBotFile(bot, p);
       if (data) await tgUpload(cfg.token, 'sendPhoto', tc.chatId, 'photo', { name: path.basename(p), data, type: mimeOf(p) }, path.basename(p)).catch(() => {});
