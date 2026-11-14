@@ -19,7 +19,7 @@ function summarize(name: string, input: any): string {
   if (name === 'edit_files' && Array.isArray(input.changes)) return input.changes.map((c: any) => String(c.path).split('/').pop()).join(', ');
   if (input.description) return input.description;
   if (name === 'remember') return input.content;
-  if (name === 'use_skill') return input.name;
+  if (name === 'use_skill' || name === 'save_skill' || name === 'create_routine') return input.name;
   if (name === 'publish_page') return input.title;
   if (name === 'delegate_task') return input.task;
   return '';

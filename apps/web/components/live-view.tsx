@@ -37,7 +37,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
         const info = await api<{ wsPath: string; password: string; width: number; height: number }>('/api/sandbox/vnc');
         setSize({ width: info.width, height: info.height });
         // 确保浏览器开着（刚开机或被关掉时画面会是空的）
-        api('/api/sandbox/wake', { method: 'POST' }).catch(() => {});
+        api('/api/sandbox/wake', { method: 'POST', body: botId ? { botId } : {} }).catch(() => {});
         const { default: RFB } = await import('@novnc/novnc');
         if (cancelled || !screen.current) return;
         const url = wsBase() + info.wsPath;
@@ -86,7 +86,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const toggleFull = () => void (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())?.catch(() => {});
   const wake = async () => {
     setWaking(true);
-    await api('/api/sandbox/wake', { method: 'POST' }).catch(() => {});
+    await api('/api/sandbox/wake', { method: 'POST', body: botId ? { botId } : {} }).catch(() => {});
     setWaking(false);
     if (status !== 'connected') setAttempt((a) => a + 1);
   };

@@ -6,7 +6,7 @@ import { Avatar, AvatarPicker } from '@/components/avatar';
 import { ApprovalRules } from '@/components/approval-rules';
 import { PageHeader } from '@/components/shell';
 import { AgentModelPicker } from '@/components/agent-model-picker';
-import { api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
+import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
 const TABS = ['基本设置', '记忆', '技能', '定时任务', 'MCP 工具'] as const;
 type Tab = (typeof TABS)[number];
@@ -75,6 +75,7 @@ export default function BotDetailPage() {
 }
 
 function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean>; onRemove: () => void }) {
+  const router = useRouter();
   const [f, setF] = useState(bot);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [agents, setAgents] = useState<LocalAgent[]>([]);
@@ -229,6 +230,14 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
           a.click();
           URL.revokeObjectURL(a.href);
         }}>导出模板</button>
+        <button className="btn" onClick={async () => {
+          const name = prompt('复制出一个新 Bot：设置、技能、定时任务和头像会一起复制，对话和记忆不复制。\n\n新 Bot 的名字：', `${f.name}（副本）`);
+          if (!name) return;
+          const r = await api<{ botId: string; routines: number }>(`/api/bots/${f.id}/duplicate`, { method: 'POST', body: { name } });
+          refreshSidebar();
+          if (r.routines) alert(`已复制。${r.routines} 个定时任务默认是暂停的，检查后再打开。`);
+          router.push(`/b/${r.botId}/settings`);
+        }}>复制 Bot</button>
         <button className="btn-danger" onClick={onRemove}>删除 Bot</button>
       </div>
     </div>
@@ -326,11 +335,12 @@ function RoutinesTab({ botId }: { botId: string }) {
     if (!edit) return;
     setError(null);
     try {
-      const email = edit.triggerType === 'email';
+      const trigger = edit.triggerType ?? 'cron';
+      const email = trigger === 'email';
       const body = {
         name: edit.name,
-        triggerType: email ? 'email' : 'cron',
-        cron: email ? '' : edit.cron,
+        triggerType: trigger,
+        cron: trigger === 'cron' ? edit.cron : '',
         emailFilter: email ? { from: edit.emailFilter?.from ?? '', subject: edit.emailFilter?.subject ?? '' } : null,
         prompt: edit.prompt,
         timezone: edit.timezone ?? 'Asia/Shanghai',
@@ -345,7 +355,7 @@ function RoutinesTab({ botId }: { botId: string }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-muted">按时间或收到邮件时自动执行的任务。即使你关掉浏览器也会运行，结果保存在对应的对话里。无人值守时建议把审批模式设为「全部自动执行」或预先「始终允许」所需工具。</p>
+        <p className="text-muted">按时间、收到邮件或外部系统调用 Webhook 时自动执行的任务，也可以直接在对话里让 Bot 帮你建。即使你关掉浏览器也会运行，结果保存在对应的对话里。无人值守时建议把审批模式设为「全部自动执行」或预先「始终允许」所需工具。</p>
         <button className="btn-primary shrink-0" onClick={() => setEdit({ cron: '0 9 * * *', enabled: true })}>＋ 新任务</button>
       </div>
       {notice && <div className="text-ok">{notice}</div>}
@@ -353,15 +363,17 @@ function RoutinesTab({ botId }: { botId: string }) {
         <div className="card space-y-3 p-4">
           <label className="block"><span className="label">名称</span><input className="input" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
           <div className="flex gap-1.5">
-            {(['cron', 'email'] as const).map((t) => (
+            {(['cron', 'email', 'webhook'] as const).map((t) => (
               <button key={t} className={`rounded-full border px-3 py-1 text-sm ${(edit.triggerType ?? 'cron') === t ? 'border-accent bg-accent-soft text-accent' : 'border-line'}`} onClick={() => setEdit({ ...edit, triggerType: t })}>
-                {t === 'cron' ? '⏰ 按时间' : '📧 收到邮件时'}
+                {t === 'cron' ? '⏰ 按时间' : t === 'email' ? '📧 收到邮件时' : '🔗 Webhook'}
               </button>
             ))}
           </div>
-          {(edit.triggerType ?? 'cron') === 'cron' ? (
+          {edit.triggerType === 'webhook' ? (
+            <p className="text-xs text-muted">保存后会生成专属地址和密钥。外部系统（GitHub、监控告警、表单、自动化工具）用 POST 调用这个地址时运行；请求内容会作为数据交给 Bot。</p>
+          ) : (edit.triggerType ?? 'cron') === 'cron' ? (
             <div>
-              <span className="label">执行时间（cron 表达式：分 时 日 月 周，时区 Asia/Shanghai）</span>
+              <span className="label">执行时间（cron 表达式：分 时 日 月 周，时区 Asia/Shanghai；间隔不少于 5 分钟）</span>
               <div className="flex flex-wrap items-center gap-2">
                 <input className="input w-44 font-mono" value={edit.cron ?? ''} onChange={(e) => setEdit({ ...edit, cron: e.target.value })} />
                 {CRON_PRESETS.map((p) => <button key={p.cron} className="btn text-xs" onClick={() => setEdit({ ...edit, cron: p.cron })}>{p.label}</button>)}
@@ -381,14 +393,16 @@ function RoutinesTab({ botId }: { botId: string }) {
           )}
           <label className="block"><span className="label">要做什么</span><textarea className="input" rows={4} placeholder="例如：查看 Hacker News 和 36氪 今天的科技新闻，挑 5 条最重要的写成摘要，保存到 /workspace/daily/日期.md" value={edit.prompt ?? ''} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })} /></label>
           {error && <div className="text-err">{error}</div>}
-          <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || !edit.cron || !edit.prompt}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
+          <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || ((edit.triggerType ?? 'cron') === 'cron' && !edit.cron) || !edit.prompt}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
         </div>
       )}
       {list.map((r) => (
         <div key={r.id} className="card space-y-1 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{r.triggerType === 'email' ? '📧' : '⏰'} {r.name}</span>
-            {r.triggerType === 'email' ? (
+            <span className="font-medium">{r.triggerType === 'email' ? '📧' : r.triggerType === 'webhook' ? '🔗' : '⏰'} {r.name}</span>
+            {r.triggerType === 'webhook' ? (
+              <span className="rounded bg-code px-1.5 text-xs">Webhook 调用时</span>
+            ) : r.triggerType === 'email' ? (
               <span className="rounded bg-code px-1.5 text-xs">
                 收到{r.emailFilter?.from ? `来自 ${r.emailFilter.from} ` : ''}{r.emailFilter?.subject ? `主题含「${r.emailFilter.subject}」` : ''}的邮件{!r.emailFilter?.from && !r.emailFilter?.subject ? '（任意）' : ''}
               </span>
@@ -397,14 +411,14 @@ function RoutinesTab({ botId }: { botId: string }) {
             )}
             {!r.enabled && <span className="text-xs text-warn">已暂停</span>}
             <div className="ml-auto flex gap-1.5">
-              <button className="btn text-xs" onClick={async () => { await api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => setNotice(`已触发「${r.name}」，可在对话页查看`)).catch((e) => setError(e.message)); load(); }}>立即运行</button>
+              <button className="btn text-xs" title="立即运行一次（会执行真实操作）" onClick={async () => { await api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => setNotice(`「${r.name}」测试运行已开始，结果在它的对话里`)).catch((e) => setError(e.message)); load(); }}>测试</button>
               <button className="btn text-xs" onClick={async () => { await api(`/api/routines/${r.id}`, { method: 'PATCH', body: { enabled: !r.enabled } }); load(); }}>{r.enabled ? '暂停' : '启用'}</button>
               <button className="btn text-xs" onClick={() => setEdit(r)}>编辑</button>
               <button className="btn-danger text-xs" onClick={async () => { if (confirm('删除定时任务？')) { await api(`/api/routines/${r.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
             </div>
           </div>
           <div className="line-clamp-2 text-muted">{r.prompt}</div>
-          <div className="text-xs text-muted">上次运行：{r.lastRunAt ? new Date(r.lastRunAt).toLocaleString('zh-CN') : '从未'}</div>
+          <RoutineDetails r={r} />
         </div>
       ))}
       {list.length === 0 && !edit && <div className="card p-4 text-center text-muted">暂无定时任务</div>}
@@ -449,6 +463,59 @@ function McpTab({ bot, patch }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<
         <button className="btn" onClick={() => setText(MCP_EXAMPLE)}>填入示例</button>
         {saved && <span className="text-ok">已保存</span>}
       </div>
+    </div>
+  );
+}
+
+type RoutineRun = { id: string; conversationId: string; status: string; error: string | null; createdAt: string; finishedAt: string | null };
+const RUN_STATUS: Record<string, [string, string]> = {
+  queued: ['排队中', 'text-muted'], running: ['运行中', 'text-accent'], waiting_approval: ['等待确认', 'text-warn'],
+  succeeded: ['成功', 'text-ok'], failed: ['失败', 'text-err'], cancelled: ['已停止', 'text-muted'],
+};
+
+/** 定时任务的运行记录（最近 20 次）和 Webhook 地址 */
+function RoutineDetails({ r }: { r: Routine }) {
+  const [runs, setRuns] = useState<RoutineRun[] | null>(null);
+  const [hook, setHook] = useState<{ path: string; key: string } | null>(null);
+  const [copied, setCopied] = useState('');
+  const url = hook ? `${API_URL || window.location.origin}${hook.path}` : '';
+  const copy = (label: string, text: string) => navigator.clipboard.writeText(text).then(() => { setCopied(label); setTimeout(() => setCopied(''), 1500); });
+  return (
+    <div className="space-y-2 text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-3">
+        <span>上次运行：{r.lastRunAt ? new Date(r.lastRunAt).toLocaleString('zh-CN') : '从未'}</span>
+        <button className="underline" onClick={() => (runs ? setRuns(null) : api<RoutineRun[]>(`/api/routines/${r.id}/runs`).then(setRuns))}>{runs ? '收起运行记录' : '运行记录'}</button>
+        {r.triggerType === 'webhook' && (
+          <button className="underline" onClick={() => (hook ? setHook(null) : api<{ path: string; key: string }>(`/api/routines/${r.id}/webhook`).then(setHook))}>{hook ? '收起 Webhook' : 'Webhook 地址和密钥'}</button>
+        )}
+      </div>
+      {hook && (
+        <div className="space-y-1.5 rounded-xl bg-code p-2.5">
+          <div className="flex items-center gap-2"><span className="w-10 shrink-0">地址</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? '已复制' : '复制'}</button></div>
+          <div className="flex items-center gap-2"><span className="w-10 shrink-0">请求头</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? '已复制' : '复制'}</button></div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>返回 200 表示已开始运行（不代表已完成），其他状态表示没有运行。请求内容（JSON 或文字）会交给 Bot。</span>
+            <button className="btn text-xs" onClick={async () => { if (confirm('换一个新密钥？旧密钥会立即失效。')) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>换密钥</button>
+          </div>
+        </div>
+      )}
+      {runs && (
+        <div className="divide-y divide-line rounded-xl border border-line">
+          {runs.length === 0 && <div className="p-2.5">还没有运行过</div>}
+          {runs.map((x) => {
+            const [label, cls] = RUN_STATUS[x.status] ?? [x.status, ''];
+            const secs = x.finishedAt ? Math.round((+new Date(x.finishedAt) - +new Date(x.createdAt)) / 1000) : null;
+            return (
+              <Link key={x.id} href={`/b/${r.botId}?c=${x.conversationId}`} className="flex items-center gap-3 p-2.5 hover:bg-code">
+                <span className="w-36 shrink-0">{new Date(x.createdAt).toLocaleString('zh-CN')}</span>
+                <span className={`w-14 shrink-0 ${cls}`}>{label}</span>
+                <span className="w-14 shrink-0">{secs !== null ? `${secs}s` : ''}</span>
+                <span className="min-w-0 flex-1 truncate text-err">{x.error ?? ''}</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

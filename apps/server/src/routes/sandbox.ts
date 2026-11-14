@@ -5,6 +5,8 @@ import { getVncTarget, sandboxCall } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 import { tenant } from '../lib/tenant.js';
 import { draftFromRecording } from '../lib/recording.js';
+import { and, eq } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
 
 const WS_PATH = '/api/sandbox/vnc/ws';
 
@@ -18,7 +20,16 @@ export async function sandboxRoutes(app: FastifyInstance) {
   });
 
   /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的） */
-  app.post('/api/sandbox/wake', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'wake' }, 60_000));
+  app.post<{ Body: { botId?: string } }>('/api/sandbox/wake', async (req) => {
+    const { teamId } = tenant(req);
+    // 传了 botId：把画面切到这个 Bot 自己的标签页
+    let owner: string | undefined;
+    if (req.body?.botId) {
+      const [b] = await db.select({ id: schema.bots.id }).from(schema.bots).where(and(eq(schema.bots.id, req.body.botId), eq(schema.bots.teamId, teamId)));
+      owner = b?.id;
+    }
+    return sandboxCall(teamId, '/browser', { action: 'wake', owner }, 60_000);
+  });
 
   /** 录制：用户在云电脑里操作一遍，生成技能草稿 */
   app.get('/api/sandbox/recording', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'record_status' }, 30_000));

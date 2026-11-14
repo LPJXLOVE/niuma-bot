@@ -12,6 +12,7 @@ import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
 import { mailQueue, startRun, type Delivery } from './queue/index.js';
 import { pollAllMailboxes } from './lib/mailbox.js';
+import { fireRoutine } from './lib/routines.js';
 import { startTelegramManager } from './lib/telegram/poller.js';
 
 initSlots(config.workerConcurrency);
@@ -30,17 +31,9 @@ const routineWorker = new Worker<{ routineId: string }>(
     const [r] = await db.select().from(schema.routines).where(eq(schema.routines.id, job.data.routineId));
     if (!r || !r.enabled) return;
     try {
-      const { conversationId } = await startRun({
-        botId: r.botId,
-        conversationId: r.conversationId,
-        text: `【定时任务：${r.name}】\n${r.prompt}`,
-        trigger: 'routine',
-        routineId: r.id,
-        title: `⏰ ${r.name}`,
-      });
-      await db.update(schema.routines).set({ lastRunAt: new Date(), conversationId }).where(eq(schema.routines.id, r.id));
+      await fireRoutine(r, { source: 'cron' });
     } catch (e: any) {
-      // 上一次还没跑完：跳过本次
+      // 上一次还没跑完、超过次数限制：跳过本次
       console.warn(`[routine ${r.name}] skipped: ${e.message}`);
     }
   },

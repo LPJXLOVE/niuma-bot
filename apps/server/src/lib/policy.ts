@@ -18,7 +18,7 @@ export const MAX_RULES_PER_EFFECT = 20;
 export const SAFE_TOOLS = new Set([
   'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
   'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'remember', 'forget', 'use_skill',
-  'list_bots', 'get_current_time', 'delegate_task', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools',
+  'list_bots', 'get_current_time', 'delegate_task', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_routines', 'run_routine',
 ]);
 
 /** 规则匹配的“主参数”：命令、网址、路径、元素名称 */
@@ -123,6 +123,14 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
       return { action: 'allow', reason: '下载到云电脑' };
     case 'browser_upload':
       return { action: 'ask', reason: '会把文件上传到网站' };
+    case 'create_routine':
+    case 'update_routine': {
+      if (tool === 'update_routine' && input?.enabled === false && Object.keys(input).every((k) => k === 'id' || k === 'enabled')) return { action: 'allow', reason: '只是暂停定时任务' };
+      const when = input?.trigger === 'webhook' ? '外部系统调用 Webhook 时' : input?.cron ? `按「${input.cron}」${input.timezone ? `（${input.timezone}）` : ''}` : '';
+      return { action: 'ask', reason: `${tool === 'create_routine' ? '新建' : '修改'}的定时任务会在你不在时自动执行${when ? `：${when}` : ''}` };
+    }
+    case 'delete_routine':
+      return { action: 'ask', reason: '删除定时任务不能恢复' };
     case 'browser_fill_secret':
       return { action: 'ask', reason: `要把凭据 ${input?.name ?? ''} 填进网页` };
     case 'Read':

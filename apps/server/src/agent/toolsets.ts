@@ -20,6 +20,7 @@ export const TOOL_GROUPS = {
   },
   vault: { label: '保险箱：查看保存的账号和密钥，把凭据填进网页（需要同时加载 browser）', tools: ['list_secrets', 'browser_fill_secret'] },
   team: { label: '团队：查看团队里的其他 Bot，把任务委派给更专业的 Bot', tools: ['list_bots', 'delegate_task'] },
+  routines: { label: '定时任务：创建、修改、暂停、删除、测试你的定时任务（按时间或 Webhook 触发）', tools: ['list_routines', 'create_routine', 'update_routine', 'delete_routine', 'run_routine'] },
 } as const;
 export type ToolGroup = keyof typeof TOOL_GROUPS;
 const GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
@@ -29,6 +30,7 @@ const HINTS: Record<ToolGroup, RegExp> = {
   browser: /https?:\/\/|file:\/\/|www\.|\.(com|cn|org|net|io)\b|网页|网站|浏览器|页面|网址|链接|登录|搜索|截图|点击|表单|下载|上传|打开.{0,6}(站|页)|看一下.{0,4}(站|页)/i,
   vault: /密码|账号|帐号|登录|凭据|密钥|口令|token|api[ _-]?key|secret/i,
   team: /委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot/i,
+  routines: /定时|每天|每日|每周|每月|每小时|每分钟|每隔|每个工作日|工作日|早上\s*\d|晚上\s*\d|点钟|提醒我|自动(执行|运行|跑)|routine|cron|webhook|计划任务/i,
 };
 
 /** 这次需要预先加载哪些分组 */

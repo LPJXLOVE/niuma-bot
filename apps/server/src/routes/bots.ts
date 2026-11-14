@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
-import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
+import { removeRoutineSchedule } from '../queue/index.js';
+import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBody, routineHistory, routinePatch, updateRoutine, webhookKeyOf, type Routine } from '../lib/routines.js';
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
 import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
 
@@ -46,15 +47,6 @@ const skillBody = z.object({
   content: z.string().min(1),
 });
 
-const routineBody = z.object({
-  name: z.string().min(1),
-  triggerType: z.enum(['cron', 'email']).default('cron'),
-  cron: z.string().default(''),
-  emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
-  timezone: z.string().default('Asia/Shanghai'),
-  prompt: z.string().min(1),
-  enabled: z.boolean().default(true),
-});
 
 async function clearOtherPrimary(id: string, teamId: string) {
   await db.update(schema.bots).set({ isPrimary: false }).where(and(eq(schema.bots.isPrimary, true), eq(schema.bots.teamId, teamId)));
@@ -222,7 +214,7 @@ export async function botRoutes(app: FastifyInstance) {
   });
   app.patch<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {
     await childOf(req, schema.skills, req.params.sid, '技能');
-    const b = skillBody.partial().parse(req.body);
+    const b = skillBody.extend({ description: z.string() }).partial().parse(req.body);
     const [s] = await db.update(schema.skills).set(b).where(eq(schema.skills.id, req.params.sid)).returning();
     return s;
   });
@@ -233,40 +225,59 @@ export async function botRoutes(app: FastifyInstance) {
   });
 
   // ---------- 定时任务 ----------
+  const withWebhook = (r: Routine) => ({ ...r, webhookKey: undefined, webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null });
   app.get<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
-    return db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id)).orderBy(schema.routines.createdAt);
+    const rows = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id)).orderBy(schema.routines.createdAt);
+    return rows.map(withWebhook);
   });
   app.post<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
-    const b = routineBody.parse(req.body);
-    if (b.triggerType === 'cron' && !b.cron.trim()) throw Object.assign(new Error('请填写执行时间（cron 表达式）'), { statusCode: 400 });
-    const [r] = await db.insert(schema.routines).values({ id: newId('rtn'), botId: req.params.id, ...b }).returning();
-    try {
-      await syncRoutine(r);
-    } catch (e: any) {
-      await db.delete(schema.routines).where(eq(schema.routines.id, r.id));
-      throw Object.assign(new Error(`cron 表达式无效：${e.message}`), { statusCode: 400 });
-    }
-    return r;
+    return withWebhook(await createRoutine(req.params.id, routineBody.parse(req.body)));
   });
   app.patch<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
-    await childOf(req, schema.routines, req.params.rid, '定时任务');
-    const b = routineBody.partial().parse(req.body);
-    const [r] = await db.update(schema.routines).set(b).where(eq(schema.routines.id, req.params.rid)).returning();
-    await syncRoutine(r);
-    return r;
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    return withWebhook(await updateRoutine(r, routinePatch.parse(req.body)));
   });
   app.delete<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
     await childOf(req, schema.routines, req.params.rid, '定时任务');
-    await removeRoutineSchedule(req.params.rid);
-    await db.delete(schema.routines).where(eq(schema.routines.id, req.params.rid));
+    await deleteRoutine(req.params.rid);
     return { ok: true };
   });
+  /** 测试：立即运行一次（会执行真实操作） */
   app.post<{ Params: { rid: string } }>('/api/routines/:rid/run', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
-    const res = await startRun({ botId: r.botId, conversationId: r.conversationId, text: `【定时任务：${r.name}（手动触发）】\n${r.prompt}`, trigger: 'routine', routineId: r.id, title: `⏰ ${r.name}` });
-    await db.update(schema.routines).set({ lastRunAt: new Date(), conversationId: res.conversationId }).where(eq(schema.routines.id, r.id));
-    return res;
+    return fireRoutine(r, { source: 'test' });
+  });
+  /** 最近 20 次运行记录 */
+  app.get<{ Params: { rid: string } }>('/api/routines/:rid/runs', async (req) => {
+    await childOf(req, schema.routines, req.params.rid, '定时任务');
+    return routineHistory(req.params.rid);
+  });
+  /** Webhook 的地址和密钥（只有团队成员能看） */
+  app.get<{ Params: { rid: string } }>('/api/routines/:rid/webhook', async (req) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
+    return { path: `/api/hooks/routines/${r.id}`, key: webhookKeyOf(r) ?? (await rotateWebhookKey(r)) };
+  });
+  app.post<{ Params: { rid: string } }>('/api/routines/:rid/webhook/rotate', async (req) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
+    return { path: `/api/hooks/routines/${r.id}`, key: await rotateWebhookKey(r) };
+  });
+
+  // ---------- 复制 Bot：设置、技能、定时任务和头像，不含对话和记忆 ----------
+  app.post<{ Params: { id: string }; Body: { name?: string } }>('/api/bots/:id/duplicate', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const t = await exportBot(bot.id, { memories: false });
+    const res = await importTemplate(bot.teamId, { ...t, mcpServers: bot.mcpServers ?? [] } as any, {
+      name: req.body?.name?.trim() || `${bot.name}（副本）`,
+      providerId: bot.providerId,
+      modelId: bot.modelId,
+    });
+    // 导出时去掉了 MCP 密钥，复制时原样保留；保留始终允许的工具
+    await db.update(schema.bots).set({ alwaysAllow: bot.alwaysAllow, agentConfig: bot.agentConfig }).where(eq(schema.bots.id, res.botId));
+    await auditReq(req, { action: 'bot.duplicate', target: { type: 'bot', id: res.botId }, summary: `复制 Bot「${bot.name}」` });
+    return { ...res, notes: res.notes.filter((n) => !n.includes('MCP')) };
   });
 }

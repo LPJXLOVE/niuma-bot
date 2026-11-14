@@ -158,3 +158,28 @@ describe('浏览器操作能力', () => {
     await waitRun(c, r2.conversationId);
   });
 });
+
+describe('每个 Bot 有自己的标签页', () => {
+  it('两个 Bot 同时上网互不干扰', async () => {
+    const { c } = await newTeam('多 Bot 浏览器');
+    const a = (await mockBot(c, { approvalMode: 'auto', name: '甲' })).id;
+    const b = (await mockBot(c, { approvalMode: 'auto', name: '乙' })).id;
+    const convs: Record<string, string | undefined> = {};
+    const call = async (bot: string, tool: string, args: unknown = {}) => {
+      const r = await chat(c, bot, `调用工具 ${tool} ${JSON.stringify(args)}`, convs[bot]);
+      convs[bot] = r.conversationId;
+      return lastToolOutput(await waitRun(c, r.conversationId));
+    };
+    await call(a, 'write_file', { path: '/workspace/t/a.html', content: '<!doctype html><meta charset="utf-8"><title>甲的页面</title><p>甲</p>' });
+    await call(a, 'write_file', { path: '/workspace/t/b.html', content: '<!doctype html><meta charset="utf-8"><title>乙的页面</title><p>乙</p>' });
+    // 两个 Bot 同时打开不同页面
+    const [sa, sb] = await Promise.all([call(a, 'browser_navigate', { url: 'file:///workspace/t/a.html' }), call(b, 'browser_navigate', { url: 'file:///workspace/t/b.html' })]);
+    assert.equal(sa.title, '甲的页面');
+    assert.equal(sb.title, '乙的页面');
+    // 乙打开页面之后，甲看到的还是自己的页面
+    assert.equal((await call(a, 'browser_snapshot')).title, '甲的页面');
+    assert.equal((await call(b, 'browser_snapshot')).title, '乙的页面');
+    // 标签页列表只有自己的
+    assert.equal((await call(a, 'browser_snapshot')).tabs, undefined);
+  });
+});

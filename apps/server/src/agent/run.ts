@@ -9,7 +9,7 @@ import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { memoryTools, pageTools, reviewTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
+import { memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -20,6 +20,7 @@ import { normalizeUsage } from '../lib/usage.js';
 import { toolTitle } from './tool-names.js';
 import { initialGroups, toolsUsedIn, withToolLoading } from './toolsets.js';
 import { connectMcpServers } from './tools/mcp.js';
+import { sandboxCall } from '../sandbox/index.js';
 import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext } from './context.js';
@@ -69,6 +70,8 @@ function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet
         if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
         const decision = decide(ctx.bot, name, input, labels);
         if (decision.action === 'ask') {
+          // 请用户接管：先把实时画面切到这个 Bot 的页面
+          if (name === 'request_human_takeover') await sandboxCall(ctx.userId, '/browser', { action: 'wake', owner: ctx.bot.id }, 30_000).catch(() => {});
           const status = await requestApproval(ctx, name, input, decision.reason);
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {
@@ -222,6 +225,9 @@ export async function executeRun(runId: string) {
       ...reviewTools(ctx),
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
+      ...skillSaveTools(ctx),
+      // 定时任务自己触发的运行里不给：避免定时任务再去创建定时任务
+      ...(run.trigger === 'routine' ? {} : routineTools(ctx)),
       ...teamTools(ctx, run.delegationDepth, (botId, task, fromBot) =>
         startRun({
           botId,

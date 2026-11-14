@@ -42,6 +42,43 @@ function exec({ command, cwd, timeoutMs = 120_000, env = {} }) {
 let ctx = null;
 let page = null;
 let launching = null;
+/**
+ * 每个 Bot 一个自己的标签页：几个 Bot 同时上网不会互相抢页面。
+ * 登录状态（cookie）在同一个浏览器里，所有 Bot 共享。没有 owner 的调用（用户唤醒、录制）用默认页面。
+ */
+const owned = new Map();
+const ownerOf = new WeakMap();
+const isStart = (pg) => /^(about:blank|file:\/\/\/opt\/openbot\/start\.html)/.test(pg.url());
+
+async function pageFor(owner) {
+  const base = await getPage();
+  if (!owner) return base;
+  const cur = owned.get(owner);
+  if (cur && !cur.isClosed()) return cur;
+  // 有空白、没人用的标签页就直接用，免得多开
+  const free = ctx.pages().find((pg) => !pg.isClosed() && !ownerOf.has(pg) && isStart(pg));
+  const pg = free ?? (await ctx.newPage());
+  wirePage(pg);
+  claim(pg, owner);
+  if (pg.url() === 'about:blank') await pg.goto(START_URL).catch(() => {});
+  return pg;
+}
+function claim(pg, owner) {
+  if (!owner) {
+    page = pg;
+    return;
+  }
+  owned.set(owner, pg);
+  ownerOf.set(pg, owner);
+  pg.on('close', () => {
+    if (owned.get(owner) !== pg) return;
+    // 关掉的是当前页：换到这个 Bot 自己的另一个标签页
+    const rest = ctx?.pages().filter((x) => !x.isClosed() && ownerOf.get(x) === owner) ?? [];
+    if (rest.length) owned.set(owner, rest.at(-1));
+    else owned.delete(owner);
+  });
+}
+const tabsOf = (owner) => (ctx?.pages() ?? []).filter((pg) => !pg.isClosed() && (!owner || ownerOf.get(pg) === owner));
 const START_URL = 'file:///opt/openbot/start.html';
 const HEADED = process.env.HEADED === '1' && !!process.env.DISPLAY;
 
@@ -78,12 +115,12 @@ async function openPage() {
       locale: 'zh-CN',
       acceptDownloads: true,
     });
-    ctx.on('close', () => { ctx = null; page = null; });
+    ctx.on('close', () => { ctx = null; page = null; owned.clear(); });
     ctx.on('page', (pg) => wirePage(pg));
     await setupRecorder(ctx);
   }
   // 用户在接管时关掉了最后一个标签页：换一个还开着的，或者新开
-  page = ctx.pages().find((p) => !p.isClosed()) ?? (await ctx.newPage());
+  page = ctx.pages().find((p) => !p.isClosed() && !ownerOf.has(p)) ?? ctx.pages().find((p) => !p.isClosed()) ?? (await ctx.newPage());
   page.on('close', () => {
     const rest = ctx?.pages().filter((p) => !p.isClosed()) ?? [];
     page = rest[0] ?? null;
@@ -310,7 +347,7 @@ async function snapshot(p, opts = {}) {
       /* 跨域或已销毁的 frame 跳过 */
     }
   }
-  const pages = ctx?.pages() ?? [p];
+  const pages = ctx ? tabsOf(ownerOf.get(p)) : [p];
   const out = {
     url: p.url(),
     title: await p.title(),
@@ -345,15 +382,18 @@ function locate(p, ref) {
 }
 
 /** 点击等操作后：如果打开了新标签页，切过去 */
-async function settle(p, before) {
+async function settle(p, before, owner) {
   await p.waitForLoadState('domcontentloaded').catch(() => {});
   await p.waitForTimeout(700);
-  const pages = ctx?.pages() ?? [];
-  if (pages.length > before) {
-    page = pages.at(-1);
-    wirePage(page);
-    await page.waitForLoadState('domcontentloaded').catch(() => {});
-    return page;
+  // 这个页面弹出的新标签页（多个 Bot 同时操作时，不能简单取最后一个）
+  const opened = (ctx?.pages() ?? []).filter((pg) => !before.has(pg) && !pg.isClosed() && !ownerOf.has(pg) && true);
+  let mine = null;
+  for (const pg of opened) if ((await pg.opener().catch(() => null)) === p) mine = pg;
+  if (mine) {
+    wirePage(mine);
+    claim(mine, owner);
+    await mine.waitForLoadState('domcontentloaded').catch(() => {});
+    return mine;
   }
   return p;
 }
@@ -375,9 +415,13 @@ async function tableMarkdown(p, handle) {
 
 async function browser(body) {
   if (String(body.action).startsWith('record_')) return record(body);
-  let p = await getPage();
+  const owner = body.owner ? String(body.owner) : '';
+  const mine = owned.get(owner);
+  let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage() : await pageFor(owner);
   wirePage(p);
-  const count = () => ctx?.pages().length ?? 1;
+  // 实时画面里显示正在操作的 Bot 的页面
+  if (HEADED && owner) await p.bringToFront().catch(() => {});
+  const count = () => new Set(ctx?.pages() ?? []);
   switch (body.action) {
     case 'navigate':
       await p.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -386,17 +430,18 @@ async function browser(body) {
     case 'snapshot':
       return snapshot(p, body);
     case 'wake':
+      // 只是把画面切到这个 Bot 的页面，它还没有自己的页面时不新开
       await p.bringToFront().catch(() => {});
       return { url: p.url(), title: await p.title() };
     case 'click': {
       const before = count();
       await locate(p, body.ref).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
-      return snapshot(await settle(p, before));
+      return snapshot(await settle(p, before, owner));
     }
     case 'click_xy': {
       const before = count();
       await p.mouse.click(Number(body.x), Number(body.y), { clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
-      return snapshot(await settle(p, before));
+      return snapshot(await settle(p, before, owner));
     }
     case 'hover':
       await locate(p, body.ref).hover({ timeout: 10_000 });
@@ -407,7 +452,7 @@ async function browser(body) {
       if (body.submit) {
         const before = count();
         await locate(p, body.ref).press('Enter');
-        return snapshot(await settle(p, before));
+        return snapshot(await settle(p, before, owner));
       }
       await p.waitForTimeout(500);
       return snapshot(p);
@@ -447,23 +492,22 @@ async function browser(body) {
       return snapshot(p);
     }
     case 'tabs': {
-      const pages = ctx.pages();
+      const pages = tabsOf(owner);
       if (body.op === 'new') {
-        page = await ctx.newPage();
-        wirePage(page);
-        if (body.url) await page.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        const pg = await ctx.newPage();
+        wirePage(pg);
+        claim(pg, owner);
+        if (body.url) await pg.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       } else if (body.op === 'switch' || body.op === 'close') {
         const target = pages[Number(body.index)];
         if (!target) throw new Error(`没有第 ${body.index} 个标签页`);
-        if (body.op === 'close') {
-          await target.close();
-          page = ctx.pages().at(-1) ?? null;
-        } else {
-          page = target;
-          await page.bringToFront().catch(() => {});
+        if (body.op === 'close') await target.close();
+        else {
+          claim(target, owner);
+          await target.bringToFront().catch(() => {});
         }
       }
-      return snapshot(await getPage());
+      return snapshot(await pageFor(owner));
     }
     case 'extract': {
       if (body.ref) {

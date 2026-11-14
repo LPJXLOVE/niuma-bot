@@ -28,7 +28,8 @@ export const visualOutput = (ctx: Pick<RunContext, 'imagesInToolResults'>) => ({
 
 export function sandboxTools(ctx: RunContext): ToolSet {
   const call = (route: Parameters<typeof sandboxCall>[1], body: unknown, timeoutMs?: number) => sandboxCall(ctx.userId, route, body, timeoutMs);
-  const browser = (body: Record<string, unknown>) => call('/browser', body, 90_000);
+  // owner：每个 Bot 用自己的标签页，几个 Bot 同时上网互不干扰
+  const browser = (body: Record<string, unknown>) => call('/browser', { ...body, owner: ctx.bot.id }, 90_000);
 
   return {
     bash: tool({
@@ -209,7 +210,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
         const text = s.value[field];
         if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
         await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `把凭据 ${name} 的 ${field} 填入网页`, detail: { runId: ctx.runId } });
-        return sandboxCall(ctx.userId, '/browser', { action: 'type', ref, text, submit }, 90_000);
+        return sandboxCall(ctx.userId, '/browser', { action: 'type', ref, text, submit, owner: ctx.bot.id }, 90_000);
       },
     }),
   };
@@ -337,6 +338,122 @@ export function teamTools(ctx: RunContext, depth: number, enqueueDelegation: (bo
         local: new Date().toLocaleString('zh-CN', { timeZone: timezone }),
         timezone,
       }),
+    }),
+  };
+}
+
+/** 在对话里保存技能：用户说「把刚才的流程存成技能」时用 */
+export function skillSaveTools(ctx: RunContext): ToolSet {
+  return {
+    save_skill: tool({
+      description:
+        '把一套可复用的做事流程保存成技能（同名会覆盖更新）。用户让你“记住这个流程 / 存成技能 / 以后都这么做”时使用。content 用 Markdown 写清楚：什么时候用、需要什么输入和权限、按顺序的步骤、怎么检查结果、返回什么、哪些步骤要先征求同意、出错或缺数据时怎么办。',
+      inputSchema: z.object({
+        name: z.string().min(1).max(40).describe('简短的名字，例如“周报汇总”'),
+        description: z.string().min(1).max(200).describe('一句话说明什么时候用'),
+        content: z.string().min(20),
+      }),
+      execute: async ({ name: raw, description, content }) => {
+        // 和设置页的规则一致：用于 /名字 调用，只能有字母、数字、下划线、短横线或中文
+        const name = raw.trim().replace(/[^a-zA-Z0-9_\-一-龥]+/g, '-').replace(/^-+|-+$/g, '');
+        if (!name) return { error: '技能名只能包含字母、数字、下划线、短横线或中文' };
+        const [old] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, ctx.bot.id), eq(schema.skills.name, name.trim())));
+        if (old) await db.update(schema.skills).set({ description, content }).where(eq(schema.skills.id, old.id));
+        else await db.insert(schema.skills).values({ id: newId('skill'), botId: ctx.bot.id, name: name.trim(), description, content });
+        await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: old ? 'skill.update' : 'skill.create', target: { type: 'skill', id: old?.id ?? name }, summary: `${old ? '更新' : '保存'}技能「${name}」`, detail: { runId: ctx.runId } });
+        return { ok: true, updated: !!old, note: `技能「${name}」已${old ? '更新' : '保存'}，以后可以用 /${name.trim()} 调用` };
+      },
+    }),
+  };
+}
+
+/** 定时任务：Bot 在对话里替用户创建和管理自己的定时任务 */
+export function routineTools(ctx: RunContext): ToolSet {
+  // 按需加载：定时任务模块会连接任务队列，直接 import 会让只用到纯函数的地方（单元测试）也连上 Redis
+  const R = () => import('../../lib/routines.js');
+  const mine = async (id: string) => {
+    const [r] = await db.select().from(schema.routines).where(and(eq(schema.routines.id, id), eq(schema.routines.botId, ctx.bot.id)));
+    return r;
+  };
+  const who = { type: 'bot' as const, id: ctx.bot.id, name: ctx.bot.name };
+  return {
+    list_routines: tool({
+      description: '列出你自己的定时任务（触发方式、下次执行时间、是否暂停）',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const { describeRoutine } = await R();
+        const rows = await db.select().from(schema.routines).where(eq(schema.routines.botId, ctx.bot.id)).orderBy(schema.routines.createdAt);
+        return rows.map(describeRoutine);
+      },
+    }),
+    create_routine: tool({
+      description:
+        '创建一个定时任务，到时间由你自动执行（用户不在线也会执行）。创建前先和用户确认：执行时间和时区、要做什么、数据从哪里来、产出什么、哪些操作要先征求同意、没有数据时怎么办。cron 用标准 5 位格式（分 时 日 月 周），例如每个工作日 9 点 "0 9 * * 1-5"，每 2 小时 "0 */2 * * *"；间隔不能少于 5 分钟。trigger=webhook 时由外部系统调用专属地址触发（地址和密钥在 Bot 设置的定时任务里查看）。prompt 写成到时候给你自己的完整任务说明。',
+      inputSchema: z.object({
+        name: z.string().min(1).max(80),
+        trigger: z.enum(['cron', 'webhook']).default('cron'),
+        cron: z.string().optional(),
+        timezone: z.string().optional().describe('IANA 时区，默认 Asia/Shanghai'),
+        prompt: z.string().min(1),
+      }),
+      execute: async ({ name, trigger, cron, timezone, prompt }) => {
+        const { createRoutine, describeRoutine, routineBody } = await R();
+        try {
+          const r = await createRoutine(ctx.bot.id, routineBody.parse({ name, triggerType: trigger, cron: cron ?? '', timezone: timezone || 'Asia/Shanghai', prompt }));
+          await audit({ teamId: ctx.bot.teamId, actor: who, action: 'routine.create', target: { type: 'routine', id: r.id }, summary: `创建定时任务「${name}」`, detail: { runId: ctx.runId } });
+          return { ok: true, ...describeRoutine(r), note: trigger === 'webhook' ? 'Webhook 地址和密钥在 Bot 设置的「定时任务」里查看。' : '第一次会在下次到点时执行；想马上验证可以用 run_routine 测试一次。' };
+        } catch (e: any) {
+          return { error: e.message };
+        }
+      },
+    }),
+    update_routine: tool({
+      description: '修改你的定时任务：改时间、改任务说明、暂停（enabled=false）或恢复（enabled=true）',
+      inputSchema: z.object({
+        id: z.string(),
+        name: z.string().optional(),
+        cron: z.string().optional(),
+        timezone: z.string().optional(),
+        prompt: z.string().optional(),
+        enabled: z.boolean().optional(),
+      }),
+      execute: async ({ id, ...patch }) => {
+        const r = await mine(id);
+        if (!r) return { error: '没有这个定时任务，请先用 list_routines 查看' };
+        const { describeRoutine, updateRoutine } = await R();
+        try {
+          const u = await updateRoutine(r, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
+          await audit({ teamId: ctx.bot.teamId, actor: who, action: 'routine.update', target: { type: 'routine', id }, summary: `修改定时任务「${u.name}」`, detail: { runId: ctx.runId, patch } });
+          return { ok: true, ...describeRoutine(u) };
+        } catch (e: any) {
+          return { error: e.message };
+        }
+      },
+    }),
+    delete_routine: tool({
+      description: '删除你的一个定时任务（不可恢复；只是想暂时不跑时用 update_routine 暂停）',
+      inputSchema: z.object({ id: z.string() }),
+      execute: async ({ id }) => {
+        const r = await mine(id);
+        if (!r) return { error: '没有这个定时任务' };
+        await (await R()).deleteRoutine(id);
+        await audit({ teamId: ctx.bot.teamId, actor: who, action: 'routine.delete', target: { type: 'routine', id }, summary: `删除定时任务「${r.name}」`, detail: { runId: ctx.runId } });
+        return { ok: true, deleted: r.name };
+      },
+    }),
+    run_routine: tool({
+      description: '测试：立即运行一次定时任务（会执行真实操作，结果进入这个定时任务自己的对话）。刚创建完想验证时用。',
+      inputSchema: z.object({ id: z.string() }),
+      execute: async ({ id }) => {
+        const r = await mine(id);
+        if (!r) return { error: '没有这个定时任务' };
+        try {
+          const res = await (await R()).fireRoutine(r, { source: 'test' });
+          return { ok: true, ...res, note: '已开始测试运行，结果会出现在这个定时任务的对话里' };
+        } catch (e: any) {
+          return { error: e.message };
+        }
+      },
     }),
   };
 }

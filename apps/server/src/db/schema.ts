@@ -178,12 +178,14 @@ export const routines = pgTable('routines', {
   id: id(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-  /** cron：按时间；email：收到符合条件的邮件时 */
-  triggerType: text('trigger_type', { enum: ['cron', 'email'] }).notNull().default('cron'),
+  /** cron：按时间；email：收到符合条件的邮件时；webhook：外部系统调用专属地址时 */
+  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook'] }).notNull().default('cron'),
   /** 标准 cron 表达式，例如 "0 9 * * 1-5"（邮件触发时为空） */
   cron: text('cron').notNull().default(''),
   /** 邮件触发条件：发件人 / 主题包含（都不填表示任意邮件） */
   emailFilter: jsonb('email_filter').$type<{ from?: string; subject?: string }>(),
+  /** Webhook 触发的密钥（加密存储） */
+  webhookKey: text('webhook_key'),
   timezone: text('timezone').notNull().default('Asia/Shanghai'),
   prompt: text('prompt').notNull(),
   enabled: boolean('enabled').notNull().default(true),

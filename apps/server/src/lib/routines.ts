@@ -1,0 +1,185 @@
+/**
+ * 定时任务的公共逻辑：设置页、Bot 在对话里创建、Webhook 触发都走这里，规则只有一套。
+ *
+ * 限制（和 Grok Bot 一致）：每个 Bot 最多 50 个；按时间执行的间隔不少于 5 分钟；
+ * 每个定时任务每小时最多 200 次、每个团队每小时最多 300 次；每个定时任务保留最近 20 次运行记录。
+ */
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import { checkCron, nextRuns } from './cron.js';
+import { z } from 'zod';
+import { db, schema } from '../db/index.js';
+import { newId } from './id.js';
+import { redis } from './redis.js';
+import { decrypt, encrypt } from './crypto.js';
+import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
+
+export type Routine = typeof schema.routines.$inferSelect;
+
+export const MAX_ROUTINES_PER_BOT = 50;
+export const RUN_HISTORY = 20;
+const PER_ROUTINE_HOURLY = 200;
+const PER_TEAM_HOURLY = 300;
+
+export const routineBody = z.object({
+  name: z.string().trim().min(1).max(80),
+  triggerType: z.enum(['cron', 'email', 'webhook']).default('cron'),
+  cron: z.string().default(''),
+  emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
+  timezone: z.string().default('Asia/Shanghai'),
+  prompt: z.string().trim().min(1),
+  enabled: z.boolean().default(true),
+});
+export type RoutineInput = z.infer<typeof routineBody>;
+/** 修改用：不能带默认值，否则只改 enabled 时也会把触发方式重置成 cron */
+export const routinePatch = z.object({
+  name: z.string().trim().min(1).max(80),
+  triggerType: z.enum(['cron', 'email', 'webhook']),
+  cron: z.string(),
+  emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
+  timezone: z.string(),
+  prompt: z.string().trim().min(1),
+  enabled: z.boolean(),
+}).partial();
+
+export { checkCron, nextRuns };
+
+const bad = (msg: string) => Object.assign(new Error(msg), { statusCode: 400 });
+
+function validate(b: Pick<RoutineInput, 'triggerType' | 'cron' | 'timezone'>) {
+  if (b.triggerType === 'cron') {
+    if (!b.cron.trim()) throw bad('请填写执行时间（cron 表达式）');
+    checkCron(b.cron, b.timezone);
+  }
+}
+
+export async function createRoutine(botId: string, input: RoutineInput): Promise<Routine> {
+  validate(input);
+  const count = (await db.select({ id: schema.routines.id }).from(schema.routines).where(eq(schema.routines.botId, botId))).length;
+  if (count >= MAX_ROUTINES_PER_BOT) throw bad(`每个 Bot 最多 ${MAX_ROUTINES_PER_BOT} 个定时任务`);
+  const [r] = await db
+    .insert(schema.routines)
+    .values({ id: newId('rtn'), botId, ...input, cron: input.triggerType === 'cron' ? input.cron.trim() : '', webhookKey: input.triggerType === 'webhook' ? encrypt(newWebhookKey()) : null })
+    .returning();
+  try {
+    await syncRoutine(r);
+  } catch (e: any) {
+    await db.delete(schema.routines).where(eq(schema.routines.id, r.id));
+    throw bad(`定时任务保存失败：${e.message}`);
+  }
+  return r;
+}
+
+export async function updateRoutine(r: Routine, patch: Partial<RoutineInput>): Promise<Routine> {
+  const next = { ...r, ...patch };
+  validate(next);
+  const set: Partial<Routine> = { ...patch };
+  if (next.triggerType === 'webhook' && !r.webhookKey) set.webhookKey = encrypt(newWebhookKey());
+  if (patch.cron !== undefined) set.cron = patch.cron.trim();
+  const [u] = await db.update(schema.routines).set(set).where(eq(schema.routines.id, r.id)).returning();
+  await syncRoutine(u);
+  return u;
+}
+
+export async function deleteRoutine(id: string) {
+  await removeRoutineSchedule(id);
+  await db.delete(schema.routines).where(eq(schema.routines.id, id));
+}
+
+// ---------------- Webhook ----------------
+
+const newWebhookKey = () => `obk_${randomBytes(24).toString('base64url')}`;
+
+export function webhookKeyOf(r: Routine): string | null {
+  try {
+    return r.webhookKey ? decrypt(r.webhookKey) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function rotateWebhookKey(r: Routine): Promise<string> {
+  const key = newWebhookKey();
+  await db.update(schema.routines).set({ webhookKey: encrypt(key) }).where(eq(schema.routines.id, r.id));
+  return key;
+}
+
+export function checkWebhookKey(r: Routine, given: string): boolean {
+  const key = webhookKeyOf(r);
+  if (!key || !given) return false;
+  const a = Buffer.from(key);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ---------------- 运行 ----------------
+
+/** 每小时次数限制：超过时抛出 Automation run rate limit exceeded */
+async function takeQuota(r: Routine, teamId: string) {
+  const hour = Math.floor(Date.now() / 3_600_000);
+  const keys = [`routine-rate:${r.id}:${hour}`, `routine-rate:team:${teamId}:${hour}`];
+  const [a, b] = await Promise.all(keys.map((k) => redis.incr(k)));
+  await Promise.all(keys.map((k) => redis.expire(k, 3700)));
+  if (a > PER_ROUTINE_HOURLY || b > PER_TEAM_HOURLY) {
+    await Promise.all(keys.map((k) => redis.decr(k)));
+    throw Object.assign(new Error(`Automation run rate limit exceeded（每个定时任务每小时最多 ${PER_ROUTINE_HOURLY} 次，每个团队最多 ${PER_TEAM_HOURLY} 次）`), { statusCode: 429 });
+  }
+}
+
+/** 运行一次定时任务（定时、测试、Webhook、邮件都走这里），结果进入它自己的对话 */
+export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 'webhook' | 'email'; extra?: string; title?: string; attachments?: any[] }) {
+  const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, r.botId));
+  if (!bot) throw bad('Bot 不存在');
+  await takeQuota(r, bot.teamId);
+  const label = { cron: '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）' }[opts.source];
+  const res = await startRun({
+    botId: r.botId,
+    // 邮件触发每封邮件一个对话，其他都进同一个对话，方便看历史
+    conversationId: opts.source === 'email' ? null : r.conversationId,
+    text: `【定时任务：${r.name}】${label}\n${r.prompt}${opts.extra ? `\n\n---\n${opts.extra}` : ''}`,
+    trigger: 'routine',
+    routineId: r.id,
+    title: opts.title ?? `⏰ ${r.name}`,
+    attachments: opts.attachments,
+  });
+  await db
+    .update(schema.routines)
+    .set({ lastRunAt: new Date(), ...(opts.source === 'email' ? {} : { conversationId: res.conversationId }) })
+    .where(eq(schema.routines.id, r.id));
+  await pruneHistory(r.id);
+  return res;
+}
+
+/** 只保留最近 20 次运行记录的关联（运行本身和对话不删，只是不再算在这个定时任务名下） */
+async function pruneHistory(routineId: string) {
+  const rows = await db.select({ id: schema.runs.id }).from(schema.runs).where(eq(schema.runs.routineId, routineId)).orderBy(desc(schema.runs.createdAt));
+  const old = rows.slice(RUN_HISTORY).map((x) => x.id);
+  if (old.length) await db.update(schema.runs).set({ routineId: null }).where(and(eq(schema.runs.routineId, routineId), inArray(schema.runs.id, old)));
+}
+
+export async function routineHistory(routineId: string) {
+  return db
+    .select({ id: schema.runs.id, conversationId: schema.runs.conversationId, status: schema.runs.status, error: schema.runs.error, createdAt: schema.runs.createdAt, finishedAt: schema.runs.finishedAt })
+    .from(schema.runs)
+    .where(eq(schema.runs.routineId, routineId))
+    .orderBy(desc(schema.runs.createdAt))
+    .limit(RUN_HISTORY);
+}
+
+/** 给模型和前端看的定时任务描述 */
+export function describeRoutine(r: Routine) {
+  return {
+    id: r.id,
+    name: r.name,
+    enabled: r.enabled,
+    trigger:
+      r.triggerType === 'cron'
+        ? `按时间：${r.cron}（${r.timezone}）`
+        : r.triggerType === 'email'
+          ? `收到邮件时${r.emailFilter?.from ? `，发件人包含「${r.emailFilter.from}」` : ''}${r.emailFilter?.subject ? `，主题包含「${r.emailFilter.subject}」` : ''}`
+          : '外部系统调用 Webhook 时',
+    ...(r.triggerType === 'cron' && r.enabled ? { nextRuns: nextRuns(r.cron, r.timezone) } : {}),
+    prompt: r.prompt,
+    lastRunAt: r.lastRunAt,
+  };
+}

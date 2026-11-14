@@ -36,7 +36,7 @@ export const templateSchema = z.object({
     .array(
       z.object({
         name: z.string().min(1),
-        triggerType: z.enum(['cron', 'email']).default('cron'),
+        triggerType: z.enum(['cron', 'email', 'webhook']).default('cron'),
         cron: z.string().default(''),
         emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
         timezone: z.string().default('Asia/Shanghai'),

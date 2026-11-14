@@ -16,6 +16,7 @@ import { telegramRoutes } from './routes/telegram.js';
 import { artifactRoutes } from './routes/artifacts.js';
 import { groupBoardRoutes, groupRoutes } from './routes/groups.js';
 import { internalRoutes } from './routes/internal.js';
+import { hookRoutes } from './routes/hooks.js';
 import { mediaRoutes } from './routes/media.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { sandboxRoutes } from './routes/sandbox.js';
@@ -38,7 +39,7 @@ const PUBLIC = ['/api/health', '/api/auth/state', '/api/auth/setup', '/api/auth/
 /** 鉴权：登录会话（Cookie）或 ADMIN_TOKEN（给脚本 / 自动化用） */
 app.addHook('onRequest', async (req, reply) => {
   const path = req.url.split('?')[0];
-  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/')) return;
+  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/') || path.startsWith('/api/hooks/')) return;
   const user = await userFromSession(req.cookies[SESSION_COOKIE]);
   if (user) {
     (req as any).user = user;
@@ -69,6 +70,7 @@ await app.register(providerRoutes);
 await app.register(botRoutes);
 await app.register(chatRoutes);
 await app.register(internalRoutes);
+await app.register(hookRoutes);
 await app.register(mediaRoutes);
 await app.register(notificationRoutes);
 await app.register(sandboxRoutes);

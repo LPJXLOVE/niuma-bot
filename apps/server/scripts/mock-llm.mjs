@@ -32,6 +32,9 @@ function decide(messages, tools) {
   else if (hasMarker && latestKind === '【交接：') text = fullText.slice(fullText.lastIndexOf('【交接：'));
   const latest = text;
   if (/我是谁/.test(text)) return { text: `你是 ${speaker ?? '用户'}` };
+  if (/存成技能/.test(text) && has('save_skill')) return { tool: 'save_skill', args: { name: '整理发票', description: '把收到的发票整理成表格', content: '## 步骤\n1. 读取 /workspace/invoices 里的文件\n2. 汇总成表格\n## 需要确认\n发送前先问用户' } };
+  if (/每分钟/.test(text) && has('create_routine')) return { tool: 'create_routine', args: { name: '太频繁', cron: '* * * * *', prompt: '检查' } };
+  if (/每天.*提醒/.test(text) && has('create_routine')) return { tool: 'create_routine', args: { name: '喝水提醒', cron: '0 9 * * *', prompt: '提醒用户喝水' } };
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
   if (/用密钥/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "token is $TEST_TOKEN"; echo "length ${#TEST_TOKEN}"', secrets: ['TEST_TOKEN'] } };

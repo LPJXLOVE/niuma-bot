@@ -4,7 +4,7 @@ import { and, eq, like } from 'drizzle-orm';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import { db, schema } from '../db/index.js';
-import { startRun } from '../queue/index.js';
+import { fireRoutine } from './routines.js';
 import { decrypt, encrypt } from './crypto.js';
 import { newId } from './id.js';
 import type { Attachment } from './media.js';
@@ -111,15 +111,17 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
             const body = (mail.text || (typeof mail.html === 'string' ? mail.html.replace(/<[^>]+>/g, ' ') : '') || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
             const attachments = await saveAttachments(mail, teamId);
             for (const r of matched) {
-              await startRun({
-                botId: r.botId,
-                text: `【定时任务：${r.name}】（收到邮件）\n${r.prompt}\n\n---\n发件人：${from}\n主题：${subject}\n时间：${mail.date?.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) ?? ''}\n\n${body}`,
-                trigger: 'routine',
-                routineId: r.id,
-                title: `📧 ${subject.slice(0, 26)}`,
-                attachments,
-              });
-              await db.update(schema.routines).set({ lastRunAt: new Date() }).where(eq(schema.routines.id, r.id));
+              try {
+                await fireRoutine(r, {
+                  source: 'email',
+                  extra: `发件人：${from}\n主题：${subject}\n时间：${mail.date?.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) ?? ''}\n\n${body}`,
+                  title: `📧 ${subject.slice(0, 26)}`,
+                  attachments,
+                });
+              } catch (e: any) {
+                console.warn(`[mail routine ${r.name}] skipped: ${e.message}`);
+                continue;
+              }
               triggered++;
             }
           }
