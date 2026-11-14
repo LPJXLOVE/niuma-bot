@@ -187,12 +187,12 @@ export async function botRoutes(app: FastifyInstance) {
   // ---------- 记忆 ----------
   app.get<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) => {
     await botOf(req, req.params.id);
-    return db.select().from(schema.memories).where(eq(schema.memories.botId, req.params.id)).orderBy(schema.memories.createdAt);
+    return db.select().from(schema.memories).where(eq(schema.memories.botId, req.params.id)).orderBy(desc(schema.memories.updatedAt));
   });
   app.post<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) => {
     await botOf(req, req.params.id);
     const { content } = z.object({ content: z.string().min(1) }).parse(req.body);
-    const [m] = await db.insert(schema.memories).values({ id: newId('mem'), botId: req.params.id, content }).returning();
+    const [m] = await db.insert(schema.memories).values({ id: newId('mem'), botId: req.params.id, content, source: 'user' }).returning();
     return m;
   });
   app.delete<{ Params: { mid: string } }>('/api/memories/:mid', async (req) => {

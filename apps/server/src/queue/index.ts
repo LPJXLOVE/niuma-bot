@@ -123,7 +123,15 @@ export async function syncRoutine(routine: typeof schema.routines.$inferSelect) 
   } else {
     await routineQueue.removeJobScheduler(routine.id);
   }
+  // 一次性：到点执行一次（延迟任务）
+  await routineQueue.remove(`once-${routine.id}`).catch(() => {});
+  if (routine.enabled && routine.triggerType === 'once' && routine.runAt) {
+    await routineQueue.add('routine', { routineId: routine.id }, { jobId: `once-${routine.id}`, delay: Math.max(0, routine.runAt.getTime() - Date.now()), removeOnComplete: true, removeOnFail: 100 });
+  }
 }
 
-export const removeRoutineSchedule = (id: string) => routineQueue.removeJobScheduler(id);
+export const removeRoutineSchedule = async (id: string) => {
+  await routineQueue.removeJobScheduler(id);
+  await routineQueue.remove(`once-${id}`).catch(() => {});
+};
 export const cancelKey = (runId: string) => `cancel:${runId}`;

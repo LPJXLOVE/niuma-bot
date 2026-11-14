@@ -10,9 +10,10 @@ process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e)
 import { db, schema } from './db/index.js';
 import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
-import { mailQueue, startRun, type Delivery } from './queue/index.js';
+import { mailQueue, routineQueue, startRun, type Delivery } from './queue/index.js';
 import { pollAllMailboxes } from './lib/mailbox.js';
 import { fireRoutine } from './lib/routines.js';
+import { reflectConversation } from './lib/reflect.js';
 import { startTelegramManager } from './lib/telegram/poller.js';
 import { startFeishuManager } from './lib/feishu/ws.js';
 
@@ -34,6 +35,12 @@ const routineWorker = new Worker<{ routineId: string }>(
     try {
       await fireRoutine(r, { source: 'cron' });
     } catch (e: any) {
+      // 一次性提醒不能丢：对话正忙时 2 分钟后再试（最多 1 小时）
+      const attempt = (job.data as any).attempt ?? 0;
+      if (r.triggerType === 'once' && e?.statusCode === 409 && attempt < 30) {
+        await routineQueue.add('routine', { routineId: r.id, attempt: attempt + 1 } as any, { jobId: `once-${r.id}-${attempt + 1}`, delay: 120_000, removeOnComplete: true });
+        return;
+      }
       // 上一次还没跑完、超过次数限制：跳过本次
       console.warn(`[routine ${r.name}] skipped: ${e.message}`);
     }
@@ -61,6 +68,7 @@ const mailWorker = new Worker('mail', async () => pollAllMailboxes(), { connecti
 await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
 
 // 每日简报
+const reflectWorker = new Worker<{ conversationId: string }>('reflections', async (job) => { await reflectConversation(job.data.conversationId); }, { connection: createRedis(), concurrency: 4 });
 const digestWorker = new Worker<{ teamId: string }>('digests', async (job) => { await sendDigest(job.data.teamId); }, { connection: createRedis(), concurrency: 2 });
 
 for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWorker]) {
@@ -80,7 +88,7 @@ const shutdown = async () => {
   killAllAgents();
   stopTelegram();
   stopFeishu();
-  await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close(), mailWorker.close()]);
+  await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close(), mailWorker.close(), reflectWorker.close(), digestWorker.close()]);
   process.exit(0);
 };
 process.on('SIGINT', shutdown);

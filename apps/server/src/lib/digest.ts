@@ -56,7 +56,10 @@ export async function buildDigest(teamId: string, since: Date) {
   const name = new Map(bots.map((b) => [b.id, b.name]));
   if (!botIds.length) return { markdown: '团队里还没有 Bot。', stats: { done: 0, failed: 0, pending: 0 } };
 
-  const runs = await db.select().from(schema.runs).where(and(inArray(schema.runs.botId, botIds), gte(schema.runs.createdAt, since)));
+  const runs = (await db.select().from(schema.runs).where(and(inArray(schema.runs.botId, botIds), gte(schema.runs.createdAt, since)))).filter((r) => r.trigger !== 'reflect');
+  // 长期积累：这段时间学到的东西、等你决定的建议
+  const learned = await db.select().from(schema.memories).where(and(inArray(schema.memories.botId, botIds), eq(schema.memories.source, 'reflection'), gte(schema.memories.updatedAt, since))).orderBy(desc(schema.memories.updatedAt)).limit(10);
+  const suggestions = await db.select().from(schema.suggestions).where(and(eq(schema.suggestions.teamId, teamId), eq(schema.suggestions.status, 'pending'))).orderBy(desc(schema.suggestions.createdAt)).limit(5);
   const pending = await db.select().from(schema.approvals).where(and(inArray(schema.approvals.botId, botIds), eq(schema.approvals.status, 'pending'))).orderBy(schema.approvals.createdAt);
   const dones = await db
     .select()
@@ -102,6 +105,14 @@ export async function buildDigest(teamId: string, since: Date) {
   if (pages.length) {
     lines.push('', '### 📄 新成果');
     for (const p of pages) lines.push(`- ${p.kind === 'page' ? '页面' : '文件'}「${p.title}」${p.botId ? `（${name.get(p.botId)}）` : ''} → [打开](${p.kind === 'page' ? `/pages/${p.id}` : '/results'})`);
+  }
+  if (suggestions.length) {
+    lines.push('', '### 💡 建议');
+    for (const x of suggestions) lines.push(`- **${name.get(x.botId)}** 建议${x.kind === 'routine' ? '做成定时任务' : '存成技能'}：${x.title}${x.reason ? `（${clip(x.reason, 60)}）` : ''} → 在通知里采纳或忽略`);
+  }
+  if (learned.length) {
+    lines.push('', '### 🧠 新学到的');
+    for (const m of learned) lines.push(`- **${name.get(m.botId)}**：${clip(m.content, 80)}`);
   }
   if (running.length) lines.push('', `### ⏳ 进行中\n- ${[...new Set(running.map((r) => name.get(r.botId)))].join('、')}`);
   if (per.size) {

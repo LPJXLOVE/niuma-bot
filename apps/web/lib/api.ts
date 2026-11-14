@@ -69,9 +69,9 @@ export interface ConversationDetail extends Conversation {
   /** 发消息的成员：账号 ID → 名字 */
   authors?: Record<string, string>;
 }
-export interface Memory { id: string; content: string; createdAt: string }
+export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null }
 export interface Skill { id: string; name: string; description: string; content: string }
-export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook'; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; conversationId: string | null }
+export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once'; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; conversationId: string | null }
 
 export const TOOL_LABELS: Record<string, string> = {
   bash: '执行命令', read_file: '读取文件', write_file: '写入文件', list_files: '列出文件',
@@ -159,7 +159,7 @@ export function findMediaPaths(text: string): string[] {
 // ---------- 通知 ----------
 export interface AppNotification {
   id: string; botId: string; conversationId: string | null; runId: string | null;
-  kind: 'done' | 'failed' | 'approval' | 'takeover'; title: string; body: string; read: boolean; createdAt: string;
+  kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion'; title: string; body: string; read: boolean; createdAt: string;
   botName: string; botAvatar: string;
 }
 export const globalEventsUrl = () => withToken(`${API_URL}/api/events`);
@@ -180,3 +180,5 @@ export interface BoardTask { id: string; title: string; owner?: string | null; s
 export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string }
 export interface Fanout { id: string; askerBotId: string; createdAt: string; completedAt: string | null; tasks: { botId: string; task: string; threadId: string; status: 'running' | 'done' | 'failed'; result?: string }[] }
 export interface BoardState { board: GroupBoard; fanouts: Fanout[]; outputs: Omit<Artifact, 'shared' | 'shareUrl'>[] }
+
+export interface Suggestion { id: string; botId: string; botName: string; botAvatar: string; kind: 'routine' | 'skill'; title: string; reason: string; payload: Record<string, string>; createdAt: string }

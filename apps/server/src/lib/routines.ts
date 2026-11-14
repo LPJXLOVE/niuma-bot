@@ -6,7 +6,7 @@
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { checkCron, nextRuns } from './cron.js';
+import { checkCron, checkRunAt, localTime, nextRuns, zonedToUtc } from './cron.js';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
@@ -23,8 +23,12 @@ const PER_TEAM_HOURLY = 300;
 
 export const routineBody = z.object({
   name: z.string().trim().min(1).max(80),
-  triggerType: z.enum(['cron', 'email', 'webhook']).default('cron'),
+  triggerType: z.enum(['cron', 'email', 'webhook', 'once']).default('cron'),
   cron: z.string().default(''),
+  /** 一次性：ISO 时间（带时区），或本地时间 "YYYY-MM-DD HH:mm"（按 timezone 换算） */
+  runAt: z.union([z.string(), z.date()]).nullish(),
+  /** 一次性提醒在哪个对话里执行（Bot 在对话里创建时就是那个对话，到时候能接着上下文） */
+  conversationId: z.string().nullish(),
   emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
   timezone: z.string().default('Asia/Shanghai'),
   prompt: z.string().trim().min(1),
@@ -34,8 +38,9 @@ export type RoutineInput = z.infer<typeof routineBody>;
 /** 修改用：不能带默认值，否则只改 enabled 时也会把触发方式重置成 cron */
 export const routinePatch = z.object({
   name: z.string().trim().min(1).max(80),
-  triggerType: z.enum(['cron', 'email', 'webhook']),
+  triggerType: z.enum(['cron', 'email', 'webhook', 'once']),
   cron: z.string(),
+  runAt: z.union([z.string(), z.date()]).nullish(),
   emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
   timezone: z.string(),
   prompt: z.string().trim().min(1),
@@ -44,16 +49,28 @@ export const routinePatch = z.object({
 
 export { checkCron, nextRuns };
 
+/** runAt 统一成 Date：带时区的 ISO 直接解析；不带时区的按 Bot 的时区当本地时间 */
+function toDate(v: string | Date | null | undefined, timezone: string): Date | null {
+  if (!v) return null;
+  if (v instanceof Date) return v;
+  return /[zZ]|[+-]\d{2}:?\d{2}$/.test(v.trim()) ? new Date(v) : zonedToUtc(v, timezone);
+}
+
 const bad = (msg: string) => Object.assign(new Error(msg), { statusCode: 400 });
 
-function validate(b: Pick<RoutineInput, 'triggerType' | 'cron' | 'timezone'>) {
+function validate(b: { triggerType: string; cron: string; timezone: string; runAt?: Date | null }) {
   if (b.triggerType === 'cron') {
     if (!b.cron.trim()) throw bad('请填写执行时间（cron 表达式）');
     checkCron(b.cron, b.timezone);
   }
+  if (b.triggerType === 'once') {
+    if (!b.runAt) throw bad('请填写提醒时间');
+    checkRunAt(b.runAt);
+  }
 }
 
-export async function createRoutine(botId: string, input: RoutineInput): Promise<Routine> {
+export async function createRoutine(botId: string, raw: RoutineInput): Promise<Routine> {
+  const input = { ...raw, runAt: raw.triggerType === 'once' ? toDate(raw.runAt, raw.timezone) : null };
   validate(input);
   const count = (await db.select({ id: schema.routines.id }).from(schema.routines).where(eq(schema.routines.botId, botId))).length;
   if (count >= MAX_ROUTINES_PER_BOT) throw bad(`每个 Bot 最多 ${MAX_ROUTINES_PER_BOT} 个定时任务`);
@@ -70,10 +87,13 @@ export async function createRoutine(botId: string, input: RoutineInput): Promise
   return r;
 }
 
-export async function updateRoutine(r: Routine, patch: Partial<RoutineInput>): Promise<Routine> {
+export async function updateRoutine(r: Routine, raw: Partial<RoutineInput>): Promise<Routine> {
+  const tz = raw.timezone ?? r.timezone;
+  const patch = { ...raw, ...(raw.runAt !== undefined ? { runAt: toDate(raw.runAt, tz) } : {}) } as Omit<Partial<RoutineInput>, 'runAt'> & { runAt?: Date | null };
   const next = { ...r, ...patch };
-  validate(next);
-  const set: Partial<Routine> = { ...patch };
+  // 已经执行过（自动关闭）的一次性提醒，只改别的字段时不再检查时间
+  if (!(next.triggerType === 'once' && raw.runAt === undefined && !raw.enabled)) validate(next);
+  const set: Partial<Routine> = { ...patch } as Partial<Routine>;
   if (next.triggerType === 'webhook' && !r.webhookKey) set.webhookKey = encrypt(newWebhookKey());
   if (patch.cron !== undefined) set.cron = patch.cron.trim();
   const [u] = await db.update(schema.routines).set(set).where(eq(schema.routines.id, r.id)).returning();
@@ -131,7 +151,7 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, r.botId));
   if (!bot) throw bad('Bot 不存在');
   await takeQuota(r, bot.teamId);
-  const label = { cron: '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）' }[opts.source];
+  const label = { cron: r.triggerType === 'once' ? '（到了你约定的时间）' : '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）' }[opts.source];
   const res = await startRun({
     botId: r.botId,
     // 邮件触发每封邮件一个对话，其他都进同一个对话，方便看历史
@@ -144,7 +164,7 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   });
   await db
     .update(schema.routines)
-    .set({ lastRunAt: new Date(), ...(opts.source === 'email' ? {} : { conversationId: res.conversationId }) })
+    .set({ lastRunAt: new Date(), ...(opts.source === 'email' ? {} : { conversationId: res.conversationId }), ...(r.triggerType === 'once' && opts.source === 'cron' ? { enabled: false } : {}) })
     .where(eq(schema.routines.id, r.id));
   await pruneHistory(r.id);
   return res;
@@ -175,7 +195,9 @@ export function describeRoutine(r: Routine) {
     trigger:
       r.triggerType === 'cron'
         ? `按时间：${r.cron}（${r.timezone}）`
-        : r.triggerType === 'email'
+        : r.triggerType === 'once'
+          ? `一次性：${r.runAt ? localTime(r.runAt, r.timezone) : '未设置'}（${r.timezone}）${r.enabled ? '' : '，已执行或已暂停'}`
+          : r.triggerType === 'email'
           ? `收到邮件时${r.emailFilter?.from ? `，发件人包含「${r.emailFilter.from}」` : ''}${r.emailFilter?.subject ? `，主题包含「${r.emailFilter.subject}」` : ''}`
           : '外部系统调用 Webhook 时',
     ...(r.triggerType === 'cron' && r.enabled ? { nextRuns: nextRuns(r.cron, r.timezone) } : {}),

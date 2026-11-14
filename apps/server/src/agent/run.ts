@@ -1,5 +1,5 @@
 import { stepCountIs, streamText, type ModelMessage, type ToolSet } from 'ai';
-import { asc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
@@ -21,6 +21,7 @@ import { toolTitle } from './tool-names.js';
 import { initialGroups, toolsUsedIn, withToolLoading } from './toolsets.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
+import { flushReflections, scheduleReflection } from '../lib/reflect.js';
 import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext } from './context.js';
@@ -154,9 +155,12 @@ export async function executeRun(runId: string) {
   try {
     if (!bot) throw new Error('Bot 已被删除');
 
+    // 上次在别的对话里学到的东西，这次就要用上：先把还没复盘的对话复盘完
+    if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
     const [history, memories, skills] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
-      db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(asc(schema.memories.createdAt)),
+      // 最近更新的在前，最多 60 条（太多会让每次请求都变贵，也更容易互相矛盾）
+      db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(desc(schema.memories.updatedAt)).limit(60),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
     ]);
 
@@ -394,6 +398,10 @@ export async function executeRun(runId: string) {
         title: status === 'succeeded' ? `${label}完成` : `${label}失败`,
         body: status === 'succeeded' ? summarizeReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : (error ?? ''),
       }).catch((e) => console.error('[notify]', e));
+    }
+    // 对话告一段落后复盘（用户还在继续聊，下一次运行结束时会重新计时）
+    if (bot && (run.trigger === 'user' || run.trigger === 'group') && status !== 'cancelled') {
+      await scheduleReflection(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
     }
     if (bot && group) {
       await afterGroupRun(conv!, run, bot, status, startRun).catch((e) => console.error('[group]', e));

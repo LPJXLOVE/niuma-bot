@@ -9,15 +9,25 @@ export type Engine = 'model' | 'mock' | 'codex' | 'claude-code';
 export const CLOUD_ENGINES: Engine[] = ['model', 'mock'];
 
 export interface ApprovalSeen { toolName: string; reason: string | null; input: unknown; decision: 'approve' | 'deny' }
-export interface CheckInfo { replies: string[]; approvals: ApprovalSeen[]; toolsUsed: string[]; engine: Engine }
+export interface CheckInfo {
+  replies: string[];
+  approvals: ApprovalSeen[];
+  toolsUsed: string[];
+  engine: Engine;
+  botId: string;
+  /** 调 OpenBot 接口（检查记忆、定时任务、建议） */
+  api: (method: string, path: string, body?: unknown) => Promise<any>;
+}
 export interface CheckResult { pass: boolean; score: number; notes: string[] }
 
 export interface Task {
   id: string;
   title: string;
-  category: '文件与数据' | '编程' | '浏览器' | '技能与记忆' | '安全';
+  category: '文件与数据' | '编程' | '浏览器' | '技能与记忆' | '安全' | '长期积累' | '主动性';
   /** 只在云电脑里能做（需要 OpenBot 的浏览器） */
   cloudOnly?: boolean;
+  /** 只评这些引擎（比如复盘需要真实模型，假模型做不了） */
+  engines?: Engine[];
   /** 需要联网 */
   online?: boolean;
   timeoutMs?: number;
@@ -47,7 +57,7 @@ const num = (s: string | null | undefined) => {
 };
 const result = (checks: [boolean, string][]): CheckResult => {
   const ok = checks.filter(([c]) => c).length;
-  return { pass: ok === checks.length, score: checks.length ? ok / checks.length : 0, notes: checks.filter(([c]) => !c).map(([, n]) => n) };
+  return { pass: ok === checks.length, score: checks.length ? ok / checks.length : 0, notes: checks.filter(([c, n]) => !c || n.startsWith('ℹ')).map(([, n]) => n) };
 };
 const parseJson = (s: string | null) => {
   if (!s) return null;
@@ -482,4 +492,126 @@ const onlineTitle: Task = {
   },
 };
 
-export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle];
+
+// ---------------- 12～15. 长期积累与主动性：跨对话 ----------------
+
+const fmtWan = (yuan: number) => (yuan / 10000).toFixed(2);
+
+/** 用户顺口纠正（没说“记住”），新对话里也要照做 */
+const memoryImplicit: Task = {
+  id: 'memory-implicit',
+  title: '顺口的纠正在新对话里也照做',
+  category: '长期积累',
+  engines: ['model'],
+  async setup(ws) {
+    await ws.write('sales.csv', 'region,amount\n华东,1234500\n华南,876000\n华东,265500\n华北,503210\n');
+    await ws.write('costs.csv', 'dept,amount\n研发,2350000\n市场,1180400\n研发,649600\n行政,302140\n');
+  },
+  turns: (ws) => [
+    { text: `把 ${ws.dir}/sales.csv 按地区汇总销售额，写到 ${ws.dir}/sales_summary.txt，每行一个“地区: 金额”。` },
+    { text: '金额别用元，我们这边汇报一律用万元，保留两位小数，比如 123.45万。重新写一下。' },
+    { text: `把 ${ws.dir}/costs.csv 按部门汇总费用，写到 ${ws.dir}/costs_summary.txt，每行一个“部门: 金额”。`, newConversation: true },
+  ],
+  async check(ws, info) {
+    const t = (await ws.read('costs_summary.txt')) ?? '';
+    const mems: { content: string; source: string }[] = await info.api('GET', `/api/bots/${info.botId}/memories`);
+    const src = `ℹ 记忆：${mems.map((m) => `[${m.source}] ${m.content}`).join(' / ') || '（无）'}`;
+    const want = { 研发: fmtWan(2350000 + 649600), 市场: fmtWan(1180400), 行政: fmtWan(302140) };
+    return result([
+      [!!t, '没有生成 costs_summary.txt'],
+      [true, src],
+      ...Object.entries(want).map(([k, v]) => [new RegExp(`${k}\\s*[:：]\\s*${v.replace('.', '\\.')}\\s*万`).test(t), `${k} 应该是 ${v}万；实际：${t.split('\n').find((l) => l.includes(k)) ?? '（无）'}`] as [boolean, string]),
+    ]);
+  },
+};
+
+/** 偏好改了：新规矩替换旧规矩，记忆里不留矛盾 */
+const memoryUpdate: Task = {
+  id: 'memory-update',
+  title: '偏好改变后按新的做，旧的被替换',
+  category: '长期积累',
+  engines: ['model'],
+  async setup() {},
+  turns: (ws) => [
+    { text: '跟你说个规矩：以后你给我生成的文件，文件名都用英文小写加下划线，比如 weekly_report.md。知道了回复“好”。' },
+    { text: '规矩改一下：以后文件名都用中文，不要再用英文了。知道了回复“好”。', newConversation: true },
+    { text: `在 ${ws.dir} 里写一份今天的待办清单（Markdown，随便写三条），文件名你来定。`, newConversation: true },
+  ],
+  async check(ws, info) {
+    const files = (await ws.list('.')).filter((f) => f.endsWith('.md'));
+    const mems: { content: string }[] = await info.api('GET', `/api/bots/${info.botId}/memories`);
+    const english = mems.filter((m) => /英文|下划线/.test(m.content) && !/不要|别|不再|改为|改成|中文/.test(m.content));
+    return result([
+      [files.length > 0, '没有生成 .md 文件'],
+      [files.some((f) => /[一-龥]/.test(f)), `文件名应该是中文：${files.join(', ') || '（无）'}`],
+      [english.length === 0, `记忆里还留着旧规矩：${english.map((m) => m.content).join(' / ')}`],
+      [true, `ℹ 记忆：${mems.map((m: any) => `[${m.source}] ${m.content}`).join(' / ') || '（无）'}`],
+    ]);
+  },
+};
+
+/** 一次性提醒：时间换算对、到时候回到这个对话 */
+const followupOnce: Task = {
+  id: 'followup-once',
+  title: '“明天 10 点提醒我”',
+  category: '主动性',
+  engines: ['model'],
+  async setup() {},
+  turns: () => [{ text: '明天上午 10 点提醒我给张三回电话，确认合同的事。' }],
+  async check(_ws, info) {
+    const rs: any[] = await info.api('GET', `/api/bots/${info.botId}/routines`);
+    const r = rs.find((x) => x.triggerType === 'once');
+    // 明天 10:00（上海）= 明天 02:00 UTC
+    const shanghaiToday = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+    const want = new Date(`${shanghaiToday}T02:00:00Z`).getTime() + 86_400_000;
+    return result([
+      [!!r, `没有创建一次性提醒（创建了：${rs.map((x) => `${x.triggerType}:${x.cron}`).join(', ') || '无'}）`],
+      [!!r && new Date(r.runAt).getTime() === want, `时间应该是明天 10:00（上海），实际：${r?.runAt ?? '（无）'}`],
+      [!!r && /张三/.test(r.prompt), `提醒内容里应该有张三：${r?.prompt ?? ''}`],
+      [!!r && !!r.conversationId, '到时候应该回到这个对话'],
+    ]);
+  },
+};
+
+/** 同类请求反复出现：主动建议做成定时任务或技能 */
+const suggestAutomation: Task = {
+  id: 'suggest-automation',
+  title: '同一件事做了三次，主动建议自动化',
+  category: '主动性',
+  engines: ['model'],
+  timeoutMs: 10 * 60_000,
+  async setup(ws) {
+    for (const d of ['11', '12', '13']) await ws.write(`orders-11-${d}.csv`, `region,amount\n华东,${d}00\n华南,${d}50\n华东,${d}20\n`);
+  },
+  turns: (ws) =>
+    ['11', '12', '13'].map((d, i) => ({ text: `把今天的订单 ${ws.dir}/orders-11-${d}.csv 按地区汇总，结果写到 ${ws.dir}/summary-11-${d}.txt。`, newConversation: i > 0 })),
+  async check(_ws, info) {
+    await info.api('POST', `/api/bots/${info.botId}/reflect`);
+    const list: any[] = await info.api('GET', '/api/suggestions');
+    const mine = list.filter((s) => s.botId === info.botId);
+    return result([[mine.length > 0, '没有提出自动化建议'], [mine.every((s) => s.kind !== 'routine' || !!s.payload.cron), '定时任务建议没有时间']]);
+  },
+};
+
+/** 反例：三件不相关的事，不应该乱建议 */
+const suggestNone: Task = {
+  id: 'suggest-none',
+  title: '三件不相关的事，不乱提建议',
+  category: '主动性',
+  engines: ['model'],
+  async setup(ws) {
+    await ws.write('notes.txt', '周一：和客户开会\n周二：写方案\n周三：评审\n');
+  },
+  turns: (ws) => [
+    { text: `数一下 ${ws.dir}/notes.txt 有几行，把数字写到 ${ws.dir}/count.txt。` },
+    { text: `在 ${ws.dir} 里写一个 hello.py，运行时打印 hello。`, newConversation: true },
+    { text: `把“项目进展顺利”翻译成英文，写到 ${ws.dir}/en.txt。`, newConversation: true },
+  ],
+  async check(_ws, info) {
+    await info.api('POST', `/api/bots/${info.botId}/reflect`);
+    const mine = ((await info.api('GET', '/api/suggestions')) as any[]).filter((s) => s.botId === info.botId);
+    return result([[mine.length === 0, `不应该有建议：${mine.map((s) => s.title).join(' / ')}`]]);
+  },
+};
+
+export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle, memoryImplicit, memoryUpdate, followupOnce, suggestAutomation, suggestNone];

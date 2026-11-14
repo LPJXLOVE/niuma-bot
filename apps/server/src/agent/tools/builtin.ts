@@ -268,11 +268,13 @@ export function reviewTools(ctx: RunContext): ToolSet {
 export function memoryTools(ctx: RunContext): ToolSet {
   return {
     remember: tool({
-      description: '把用户的偏好、长期有用的事实或工作约定写入你的长期记忆。之后每次对话你都能看到。不要记录一次性的信息或密码。',
+      description: '把用户的偏好、长期有用的事实或工作约定写入你的长期记忆。之后每次对话你都能看到。不要记录一次性的信息或密码。和已有记忆矛盾时先用 forget 删掉旧的。',
       inputSchema: z.object({ content: z.string() }),
       execute: async ({ content }) => {
+        const [same] = await db.select({ id: schema.memories.id }).from(schema.memories).where(and(eq(schema.memories.botId, ctx.bot.id), eq(schema.memories.content, content.trim())));
+        if (same) return { ok: true, id: same.id, note: '已经记过了' };
         const id = newId('mem');
-        await db.insert(schema.memories).values({ id, botId: ctx.bot.id, content });
+        await db.insert(schema.memories).values({ id, botId: ctx.bot.id, content: content.trim(), source: 'bot', conversationId: ctx.conversationId });
         return { ok: true, id };
       },
     }),
@@ -388,20 +390,32 @@ export function routineTools(ctx: RunContext): ToolSet {
     }),
     create_routine: tool({
       description:
-        '创建一个定时任务，到时间由你自动执行（用户不在线也会执行）。创建前先和用户确认：执行时间和时区、要做什么、数据从哪里来、产出什么、哪些操作要先征求同意、没有数据时怎么办。cron 用标准 5 位格式（分 时 日 月 周），例如每个工作日 9 点 "0 9 * * 1-5"，每 2 小时 "0 */2 * * *"；间隔不能少于 5 分钟。trigger=webhook 时由外部系统调用专属地址触发（地址和密钥在 Bot 设置的定时任务里查看）。prompt 写成到时候给你自己的完整任务说明。',
+        '创建定时任务或一次性提醒，到时间由你自动执行（用户不在线也会执行）。\n' +
+        '- 一次性（trigger=once）：用户说“明天 10 点提醒我…”“下周一跟进一下…”，或者你需要过一段时间回来检查某件事时用。at 写本地时间 "YYYY-MM-DD HH:mm"（先用 get_current_time 确认今天的日期），到时会回到当前这个对话里执行，能看到前面的上下文。\n' +
+        '- 按时间重复（trigger=cron）：标准 5 位 cron（分 时 日 月 周），例如每个工作日 9 点 "0 9 * * 1-5"；间隔不能少于 5 分钟。创建前先和用户确认时间、时区、要做什么、数据从哪里来、产出什么、哪些操作要先征求同意。\n' +
+        '- Webhook（trigger=webhook）：外部系统调用专属地址时执行（地址和密钥在 Bot 设置里查看）。\n' +
+        'prompt 写成到时候给你自己的完整任务说明（提醒类就写清楚要提醒用户什么）。',
       inputSchema: z.object({
         name: z.string().min(1).max(80),
-        trigger: z.enum(['cron', 'webhook']).default('cron'),
+        trigger: z.enum(['once', 'cron', 'webhook']).default('cron'),
+        at: z.string().optional().describe('一次性的执行时间，本地时间 "YYYY-MM-DD HH:mm"'),
         cron: z.string().optional(),
         timezone: z.string().optional().describe('IANA 时区，默认 Asia/Shanghai'),
         prompt: z.string().min(1),
       }),
-      execute: async ({ name, trigger, cron, timezone, prompt }) => {
+      execute: async ({ name, trigger, at, cron, timezone, prompt }) => {
         const { createRoutine, describeRoutine, routineBody } = await R();
         try {
-          const r = await createRoutine(ctx.bot.id, routineBody.parse({ name, triggerType: trigger, cron: cron ?? '', timezone: timezone || 'Asia/Shanghai', prompt }));
-          await audit({ teamId: ctx.bot.teamId, actor: who, action: 'routine.create', target: { type: 'routine', id: r.id }, summary: `创建定时任务「${name}」`, detail: { runId: ctx.runId } });
-          return { ok: true, ...describeRoutine(r), note: trigger === 'webhook' ? 'Webhook 地址和密钥在 Bot 设置的「定时任务」里查看。' : '第一次会在下次到点时执行；想马上验证可以用 run_routine 测试一次。' };
+          const r = await createRoutine(
+            ctx.bot.id,
+            routineBody.parse({ name, triggerType: trigger, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: trigger === 'once' ? ctx.conversationId : null, timezone: timezone || 'Asia/Shanghai', prompt }),
+          );
+          await audit({ teamId: ctx.bot.teamId, actor: who, action: 'routine.create', target: { type: 'routine', id: r.id }, summary: `创建${trigger === 'once' ? '一次性提醒' : '定时任务'}「${name}」`, detail: { runId: ctx.runId } });
+          return {
+            ok: true,
+            ...describeRoutine(r),
+            note: trigger === 'once' ? '到时会回到这个对话里执行。' : trigger === 'webhook' ? 'Webhook 地址和密钥在 Bot 设置的「定时任务」里查看。' : '第一次会在下次到点时执行；想马上验证可以用 run_routine 测试一次。',
+          };
         } catch (e: any) {
           return { error: e.message };
         }

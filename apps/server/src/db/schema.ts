@@ -85,6 +85,8 @@ export const conversations = pgTable(
     members: jsonb('members').$type<string[]>(),
     /** 群聊里本机 Agent 成员各自的会话 ID */
     agentSessions: jsonb('agent_sessions').$type<Record<string, string>>().notNull().default({}),
+    /** 复盘到哪条消息了（seq）：之后的消息还没复盘 */
+    reflectedSeq: integer('reflected_seq').notNull().default(0),
     /** 本机 Agent 的会话 ID（Codex thread / Claude Code session），用于续接上下文 */
     agentSessionId: text('agent_session_id'),
     /** 长对话压缩：较早消息的摘要，以及它覆盖到的消息序号 */
@@ -120,7 +122,7 @@ export const runs = pgTable('runs', {
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
   /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group'] }).notNull(),
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect'] }).notNull(),
   /** 属于哪次并行分派 */
   fanoutId: text('fanout_id'),
   /** 委派链：这个任务是谁委派的、委派深度 */
@@ -162,7 +164,46 @@ export const memories = pgTable('memories', {
   id: id(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   content: text('content').notNull(),
+  /** user：用户手动添加；bot：Bot 在对话里用 remember 记的；reflection：对话结束后复盘提炼的 */
+  source: text('source', { enum: ['user', 'bot', 'reflection'] }).notNull().default('bot'),
+  /** 从哪个对话里学到的 */
+  conversationId: text('conversation_id'),
   createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 用户对 Bot 回复的评价：复盘时作为最重要的信号 */
+export const feedback = pgTable(
+  'feedback',
+  {
+    id: id(),
+    teamId: teamId(),
+    botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    messageId: text('message_id').notNull(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    rating: text('rating', { enum: ['up', 'down'] }).notNull(),
+    note: text('note').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('feedback_msg_user_idx').on(t.messageId, t.userId)],
+);
+
+/** 主动建议：复盘时发现同类请求反复出现，建议做成定时任务或技能 */
+export const suggestions = pgTable('suggestions', {
+  id: id(),
+  teamId: teamId(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  kind: text('kind', { enum: ['routine', 'skill'] }).notNull(),
+  title: text('title').notNull(),
+  reason: text('reason').notNull().default(''),
+  /** routine：{ name, cron, timezone, prompt }；skill：{ name, description, content } */
+  payload: jsonb('payload').$type<Record<string, string>>().notNull(),
+  /** 去重用：同一件事不反复建议（包括被忽略过的） */
+  signature: text('signature').notNull(),
+  status: text('status', { enum: ['pending', 'accepted', 'dismissed'] }).notNull().default('pending'),
+  createdAt: createdAt(),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
 });
 
 export const skills = pgTable('skills', {
@@ -179,7 +220,9 @@ export const routines = pgTable('routines', {
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   /** cron：按时间；email：收到符合条件的邮件时；webhook：外部系统调用专属地址时 */
-  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook'] }).notNull().default('cron'),
+  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook', 'once'] }).notNull().default('cron'),
+  /** 一次性（once）：什么时候执行；执行后自动关闭 */
+  runAt: timestamp('run_at', { withTimezone: true }),
   /** 标准 cron 表达式，例如 "0 9 * * 1-5"（邮件触发时为空） */
   cron: text('cron').notNull().default(''),
   /** 邮件触发条件：发件人 / 主题包含（都不填表示任意邮件） */
@@ -204,7 +247,7 @@ export const notifications = pgTable(
     botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
     conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
     runId: text('run_id'),
-    kind: text('kind', { enum: ['done', 'failed', 'approval', 'takeover'] }).notNull(),
+    kind: text('kind', { enum: ['done', 'failed', 'approval', 'takeover', 'suggestion'] }).notNull(),
     title: text('title').notNull(),
     body: text('body').notNull().default(''),
     read: boolean('read').notNull().default(false),

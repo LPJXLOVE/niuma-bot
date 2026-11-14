@@ -125,6 +125,7 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
   const convs: string[] = [];
   let status: JobResult['status'] = 'done';
   let error: string | undefined;
+  let botId: string | undefined;
   try {
     await task.setup(ws);
     const bot = await ctx.client.req('POST', '/api/bots', {
@@ -137,6 +138,7 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
       modelId: ctx.modelId ?? null,
       ...(CLOUD_ENGINES.includes(ctx.engine) ? {} : { agentConfig: { cwd: ws.dir, sandbox: 'workspace-write' } }),
     });
+    botId = bot.id;
     for (const s of task.skills ?? []) await ctx.client.req('POST', `/api/bots/${bot.id}/skills`, s);
     const deadline = Date.now() + (task.timeoutMs ?? timeoutMs);
     let conv: string | undefined;
@@ -163,7 +165,7 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
   const toolsUsed = [...new Set(calls.map((p: any) => p.toolName as string))];
   let check: CheckResult = { pass: false, score: 0, notes: [] };
   try {
-    check = await task.check(ws, { replies, approvals, toolsUsed, engine: ctx.engine });
+    check = await task.check(ws, { replies, approvals, toolsUsed, engine: ctx.engine, botId: botId!, api: (m, p, b) => ctx.client.req(m, p, b) });
   } catch (e: any) {
     check = { pass: false, score: 0, notes: [`检查出错：${e.message}`] };
   }
@@ -276,6 +278,7 @@ try {
       for (let rep = 1; rep <= repeat; rep++)
         for (const t of tasks) {
           if (t.cloudOnly && !CLOUD_ENGINES.includes(engine)) continue;
+          if (t.engines && !t.engines.includes(engine)) continue;
           const r = await runJob(ctx, t, rep, db);
           results.push(r);
           console.log(`${r.pass ? '✅' : '❌'} ${engine.padEnd(11)} ${t.id.padEnd(20)} ${sec(r.durationMs).padStart(5)} 工具 ${String(r.toolCalls).padStart(2)} 未缓存 ${String(r.uncachedTokens).padStart(6)} ${r.pass ? '' : r.notes.join('；').slice(0, 160)}`);

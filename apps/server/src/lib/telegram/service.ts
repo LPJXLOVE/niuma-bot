@@ -205,7 +205,7 @@ async function handleCallback(teamId: string, token: string, cq: any) {
 
 // ---------------- 发消息 ----------------
 
-const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️' } as const;
+const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' } as const;
 
 /** 通知推送到团队里已连接的聊天；审批类附带按钮。发起任务的那个聊天会单独收到结果，这里跳过 */
 export async function telegramNotify(

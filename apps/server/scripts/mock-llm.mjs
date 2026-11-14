@@ -6,7 +6,34 @@ import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 11999);
 
+/**
+ * 复盘请求（系统提示词以【复盘】开头）：按固定规则给出记忆改动，测试用。
+ * - 用户说的话里带「以后」「别用」「一律」→ 新增一条记忆（和已有记忆里同一主题“文件名/金额”冲突时改写那条）
+ * - 差评意见 → 新增“以后：意见”
+ * - 最近的请求里 3 条以上带「汇总」→ 建议做成每天 9 点的定时任务
+ */
+function reflect(system, prompt) {
+  const section = (name) => (prompt.split(`# ${name}\n`)[1] ?? '').split('\n# ')[0];
+  const existing = [...section('已有记忆').matchAll(/^- \((mem_[^)]+)\) (.*)$/gm)].map((m) => ({ id: m[1], content: m[2] }));
+  const memories = [];
+  for (const line of section('这次的对话').split('\n')) {
+    const u = line.match(/^用户：(.*)$/);
+    if (u && /以后|别用|一律/.test(u[1])) {
+      const topic = ['文件名', '金额'].find((t) => u[1].includes(t));
+      const old = topic && existing.find((m) => m.content.includes(topic));
+      memories.push(old ? { op: 'update', id: old.id, content: u[1].trim() } : { op: 'add', content: u[1].trim() });
+    }
+    const f = line.match(/意见：(.*)】$/);
+    if (f) memories.push({ op: 'add', content: `以后：${f[1]}` });
+  }
+  const reqs = section('最近的请求（30 天内每个对话的第一句）').split('\n').filter((l) => l.includes('汇总'));
+  const suggestion = reqs.length >= 3 ? { kind: 'routine', title: '每天自动汇总销售数据', reason: `最近 ${reqs.length} 次都让我做汇总`, routine: { name: '每日销售汇总', cron: '0 9 * * *', prompt: '汇总当天的销售数据' } } : null;
+  return { text: '```json\n' + JSON.stringify({ memories, suggestion }) + '\n```' };
+}
+
 function decide(messages, tools) {
+  const sys = messages.find((m) => m.role === 'system');
+  if (sys && String(sys.content).startsWith('【复盘】')) return reflect(String(sys.content), String(messages.at(-1).content));
   const last = messages[messages.length - 1];
   const has = (n) => tools.some((t) => t.function?.name === n);
   if (last.role === 'tool') {
@@ -34,6 +61,10 @@ function decide(messages, tools) {
   if (/我是谁/.test(text)) return { text: `你是 ${speaker ?? '用户'}` };
   if (/存成技能/.test(text) && has('save_skill')) return { tool: 'save_skill', args: { name: '整理发票', description: '把收到的发票整理成表格', content: '## 步骤\n1. 读取 /workspace/invoices 里的文件\n2. 汇总成表格\n## 需要确认\n发送前先问用户' } };
   if (/每分钟/.test(text) && has('create_routine')) return { tool: 'create_routine', args: { name: '太频繁', cron: '* * * * *', prompt: '检查' } };
+  if (/明天.*提醒我/.test(text) && has('create_routine')) {
+    const d = new Date(Date.now() + 8 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
+    return { tool: 'create_routine', args: { name: '回电话提醒', trigger: 'once', at: `${d} 10:00`, prompt: '提醒用户给张三回电话' } };
+  }
   if (/每天.*提醒/.test(text) && has('create_routine')) return { tool: 'create_routine', args: { name: '喝水提醒', cron: '0 9 * * *', prompt: '提醒用户喝水' } };
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };

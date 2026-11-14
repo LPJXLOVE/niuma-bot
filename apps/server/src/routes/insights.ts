@@ -45,8 +45,8 @@ export async function insightRoutes(app: FastifyInstance) {
     const since = sql`now() - make_interval(days => ${days})`;
     const [totals] = (
       await db.execute(sql`
-        select count(*)::int as runs,
-          count(*) filter (where r.status = 'succeeded')::int as succeeded,
+        select count(*) filter (where r.trigger <> 'reflect')::int as runs,
+          count(*) filter (where r.status = 'succeeded' and r.trigger <> 'reflect')::int as succeeded,
           count(*) filter (where r.status = 'failed')::int as failed,
           coalesce(sum(r.input_tokens), 0)::bigint as input_tokens,
           coalesce(sum(r.output_tokens), 0)::bigint as output_tokens,
@@ -57,7 +57,7 @@ export async function insightRoutes(app: FastifyInstance) {
     const daily = (
       await db.execute(sql`
         select to_char(d.day, 'YYYY-MM-DD') as date,
-          count(r.id)::int as runs,
+          count(r.id) filter (where r.trigger <> 'reflect')::int as runs,
           coalesce(sum(r.input_tokens), 0)::bigint as input_tokens,
           coalesce(sum(r.output_tokens), 0)::bigint as output_tokens
         from generate_series(date_trunc('day', now() at time zone 'Asia/Shanghai') - make_interval(days => ${days - 1}),
@@ -69,7 +69,7 @@ export async function insightRoutes(app: FastifyInstance) {
     const byBot = (
       await db.execute(sql`
         select b.id, b.name, b.avatar, b.engine,
-          count(r.id)::int as runs,
+          count(r.id) filter (where r.trigger <> 'reflect')::int as runs,
           count(r.id) filter (where r.status = 'failed')::int as failed,
           coalesce(sum(r.input_tokens), 0)::bigint as input_tokens,
           coalesce(sum(r.output_tokens), 0)::bigint as output_tokens,

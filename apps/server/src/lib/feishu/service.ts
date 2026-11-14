@@ -280,8 +280,8 @@ export async function handleFeishuCardAction(teamId: string, cfg: FsLoaded, ev: 
 
 // ---------------- 通知和结果 ----------------
 
-const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️' } as const;
-const TEMPLATE = { done: 'green', failed: 'red', approval: 'orange', takeover: 'orange' } as const;
+const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' } as const;
+const TEMPLATE = { done: 'green', failed: 'red', approval: 'orange', takeover: 'orange', suggestion: 'blue' } as const;
 
 /** 通知推送给已绑定、开了通知的成员；审批带按钮。发起任务的聊天会单独收到结果，这里跳过 */
 export async function feishuNotify(

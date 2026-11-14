@@ -8,6 +8,7 @@ import { ClockIcon, BoltIcon, CheckIcon } from './icons';
 import { Markdown } from './markdown';
 import { ToolCard } from './tool-card';
 import { useMe } from './me';
+import { FeedbackBar, type Feedback } from './learning';
 
 function unwrapOutput(o: any): { value: unknown; isError: boolean } {
   if (!o || typeof o !== 'object' || !('type' in o)) return { value: o, isError: false };
@@ -51,13 +52,17 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages, speakers, authors }: { messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string> }) {
+export function MessageList({ messages, speakers, authors, feedback }: { messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback> }) {
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean }>();
   for (const m of messages) {
     if (m.role !== 'tool') continue;
     for (const p of m.content.content ?? []) if (p.type === 'tool-result') results.set(p.toolCallId, unwrapOutput(p.output));
   }
+
+  // 每轮回复的最后一条（下一条不是助理消息）显示 👍/👎
+  const visible = messages.filter((m) => m.role !== 'tool');
+  const turnEnd = new Set(visible.filter((m, i) => m.role === 'assistant' && visible[i + 1]?.role !== 'assistant' && userText(m.content.content).trim()).map((m) => m.id));
 
   let lastTime = 0;
   let lastSpeaker: string | null = null;
@@ -157,9 +162,9 @@ export function MessageList({ messages, speakers, authors }: { messages: StoredM
               <div key={m.id}>
                 {divider}
                 <SystemLine icon={routine ? <ClockIcon className="size-3.5" /> : <BoltIcon className="size-3.5" />}>
-                  {routine ? `${routine[2].startsWith('（收到邮件）') ? '📧 邮件触发' : '定时任务'} · ${routine[1]}` : `${delegated![1]} 委派了一个任务`}
+                  {routine ? `${routine[2].startsWith('（收到邮件）') ? '📧 邮件触发' : routine[2].startsWith('（到了你约定的时间）') ? '⏰ 约定的时间到了' : routine[2].startsWith('（Webhook 触发）') ? '🔗 Webhook 触发' : '定时任务'} · ${routine[1]}` : `${delegated![1]} 委派了一个任务`}
                 </SystemLine>
-                <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{(routine ?? delegated)![2].trim()}</div>
+                <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{(routine ?? delegated)![2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '').trim()}</div>
                 {userAttachments(m.content.content).length > 0 && (
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
                     {userAttachments(m.content.content).map((a) => {
@@ -204,6 +209,7 @@ export function MessageList({ messages, speakers, authors }: { messages: StoredM
               }
               return null;
             })}
+            {feedback && turnEnd.has(m.id) && <FeedbackBar messageId={m.id} initial={feedback[m.id]} />}
           </div>
         );
         // 群聊里每个 Bot 的文件在它自己的工作区

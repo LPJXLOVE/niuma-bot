@@ -9,6 +9,7 @@ import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
 import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble } from '@/components/messages';
 import { ToolCard } from '@/components/tool-card';
+import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
 import { api, botReady, ENGINE_LABEL, eventsUrl, openEvents, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
 
 type LiveSeg =
@@ -83,6 +84,8 @@ function BotChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId, detail?.messages.length]);
 
+  const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
+  const [learned, setLearned] = useState<LearnedMemory[]>([]);
   const loadDetail = useCallback(async (id: string) => {
     const d = await api<ConversationDetail>(`/api/conversations/${id}`);
     // 群聊（比如从通知点进来）：去群聊页面
@@ -93,6 +96,9 @@ function BotChatPage() {
     setDetail(d);
     setApprovals(d.pendingApprovals);
     setRunId(d.activeRun?.id ?? null);
+    // 反馈和学到的东西：不影响主流程，失败就不显示
+    api<Feedback[]>(`/api/conversations/${id}/feedback`).then((fb) => setFeedback(Object.fromEntries(fb.map((f) => [f.messageId, f])))).catch(() => {});
+    api<LearnedMemory[]>(`/api/conversations/${id}/learned`).then(setLearned).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -257,7 +263,8 @@ function BotChatPage() {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
-          {detail && <MessageList messages={detail.messages} authors={detail.authors} />}
+          {detail && <MessageList messages={detail.messages} authors={detail.authors} feedback={feedback} />}
+          {detail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
           {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
           {live.length > 0 && (
             <div className="space-y-1.5">

@@ -14,7 +14,7 @@ export type GlobalEvent =
 export const publishTeam = (teamId: string, e: GlobalEvent) => redis.publish(teamChannel(teamId), JSON.stringify(e));
 
 /** 生成一条通知：写入收件箱、实时推给页面、转发到外部渠道 */
-export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover'; title: string; body?: string; approvalId?: string }) {
+export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion'; title: string; body?: string; approvalId?: string }) {
   const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar, teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, n.botId));
   if (!bot) return;
   const [row] = await db
@@ -36,7 +36,7 @@ export async function notify(n: { botId: string; conversationId?: string | null;
   await pushToTeam(bot.teamId, { title: `${bot.name}：${n.title}`, body: (n.body ?? '').slice(0, 180), url: path, tag: n.approvalId ?? n.runId ?? row.id }).catch((e) => console.error('[push]', e));
 
   const link = `${config.webUrl}/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
-  const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️' }[n.kind];
+  const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' }[n.kind];
   const text = `${icon} ${bot.name}：${n.title}${n.body ? `\n\n${n.body.slice(0, 500)}` : ''}\n\n${link}`;
   await Promise.allSettled([
     config.telegramBotToken && config.telegramChatId

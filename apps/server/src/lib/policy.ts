@@ -126,7 +126,7 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
     case 'create_routine':
     case 'update_routine': {
       if (tool === 'update_routine' && input?.enabled === false && Object.keys(input).every((k) => k === 'id' || k === 'enabled')) return { action: 'allow', reason: '只是暂停定时任务' };
-      const when = input?.trigger === 'webhook' ? '外部系统调用 Webhook 时' : input?.cron ? `按「${input.cron}」${input.timezone ? `（${input.timezone}）` : ''}` : '';
+      const when = input?.trigger === 'webhook' ? '外部系统调用 Webhook 时' : input?.trigger === 'once' && input?.at ? `在 ${input.at}${input.timezone ? `（${input.timezone}）` : ''} 执行一次` : input?.cron ? `按「${input.cron}」${input.timezone ? `（${input.timezone}）` : ''}` : '';
       return { action: 'ask', reason: `${tool === 'create_routine' ? '新建' : '修改'}的定时任务会在你不在时自动执行${when ? `：${when}` : ''}` };
     }
     case 'delete_routine':

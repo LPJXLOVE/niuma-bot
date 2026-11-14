@@ -251,7 +251,7 @@ function MemoryTab({ botId }: { botId: string }) {
   useEffect(() => { load(); }, [load]);
   return (
     <div className="space-y-3">
-      <p className="text-muted">Bot 在对话中会自动记下你的偏好；你也可以手动添加或删除。每条记忆都会在每次任务开始时提供给模型。</p>
+      <p className="text-muted">Bot 会在对话结束后复盘，自动记下你的偏好和纠正（新说法会替换旧的）；你也可以手动添加或删除。最近更新的 60 条会在每次任务开始时提供给模型。</p>
       <div className="flex gap-2">
         <input className="input" placeholder="例如：周报用表格，金额统一用人民币" value={text} onChange={(e) => setText(e.target.value)} />
         <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={async () => { await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text } }); setText(''); load(); }}>添加</button>
@@ -260,6 +260,10 @@ function MemoryTab({ botId }: { botId: string }) {
       {list.map((m) => (
         <div key={m.id} className="card flex items-start gap-2 p-3">
           <div className="flex-1 whitespace-pre-wrap">{m.content}</div>
+          <span className="shrink-0 text-xs text-muted" title={new Date(m.updatedAt ?? m.createdAt).toLocaleString('zh-CN')}>
+            {m.source === 'reflection' ? '🧠 复盘' : m.source === 'user' ? '✍️ 手动' : '💬 对话中'}
+            {m.conversationId && <> · <Link className="underline" href={`/b/${botId}?c=${m.conversationId}`}>来源</Link></>}
+          </span>
           <button className="text-muted hover:text-err" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
         </div>
       ))}
@@ -314,6 +318,12 @@ function SkillsTab({ botId }: { botId: string }) {
   );
 }
 
+/** ISO 时间 → datetime-local 输入框需要的本地时间字符串 */
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
 const CRON_PRESETS = [
   { label: '每天 9:00', cron: '0 9 * * *' },
   { label: '工作日 9:00', cron: '0 9 * * 1-5' },
@@ -341,6 +351,7 @@ function RoutinesTab({ botId }: { botId: string }) {
         name: edit.name,
         triggerType: trigger,
         cron: trigger === 'cron' ? edit.cron : '',
+        runAt: trigger === 'once' ? edit.runAt : null,
         emailFilter: email ? { from: edit.emailFilter?.from ?? '', subject: edit.emailFilter?.subject ?? '' } : null,
         prompt: edit.prompt,
         timezone: edit.timezone ?? 'Asia/Shanghai',
@@ -363,13 +374,17 @@ function RoutinesTab({ botId }: { botId: string }) {
         <div className="card space-y-3 p-4">
           <label className="block"><span className="label">名称</span><input className="input" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
           <div className="flex gap-1.5">
-            {(['cron', 'email', 'webhook'] as const).map((t) => (
+            {(['cron', 'once', 'email', 'webhook'] as const).map((t) => (
               <button key={t} className={`rounded-full border px-3 py-1 text-sm ${(edit.triggerType ?? 'cron') === t ? 'border-accent bg-accent-soft text-accent' : 'border-line'}`} onClick={() => setEdit({ ...edit, triggerType: t })}>
-                {t === 'cron' ? '⏰ 按时间' : t === 'email' ? '📧 收到邮件时' : '🔗 Webhook'}
+                {t === 'cron' ? '⏰ 按时间重复' : t === 'once' ? '📌 一次性' : t === 'email' ? '📧 收到邮件时' : '🔗 Webhook'}
               </button>
             ))}
           </div>
-          {edit.triggerType === 'webhook' ? (
+          {edit.triggerType === 'once' ? (
+            <label className="block"><span className="label">什么时候执行（执行一次后自动关闭）</span>
+              <input className="input w-60" type="datetime-local" value={edit.runAt ? toLocalInput(edit.runAt) : ''} onChange={(e) => setEdit({ ...edit, runAt: e.target.value ? new Date(e.target.value).toISOString() : null })} />
+            </label>
+          ) : edit.triggerType === 'webhook' ? (
             <p className="text-xs text-muted">保存后会生成专属地址和密钥。外部系统（GitHub、监控告警、表单、自动化工具）用 POST 调用这个地址时运行；请求内容会作为数据交给 Bot。</p>
           ) : (edit.triggerType ?? 'cron') === 'cron' ? (
             <div>
@@ -393,14 +408,16 @@ function RoutinesTab({ botId }: { botId: string }) {
           )}
           <label className="block"><span className="label">要做什么</span><textarea className="input" rows={4} placeholder="例如：查看 Hacker News 和 36氪 今天的科技新闻，挑 5 条最重要的写成摘要，保存到 /workspace/daily/日期.md" value={edit.prompt ?? ''} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })} /></label>
           {error && <div className="text-err">{error}</div>}
-          <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || ((edit.triggerType ?? 'cron') === 'cron' && !edit.cron) || !edit.prompt}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
+          <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || ((edit.triggerType ?? 'cron') === 'cron' && !edit.cron) || (edit.triggerType === 'once' && !edit.runAt) || !edit.prompt}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
         </div>
       )}
       {list.map((r) => (
         <div key={r.id} className="card space-y-1 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{r.triggerType === 'email' ? '📧' : r.triggerType === 'webhook' ? '🔗' : '⏰'} {r.name}</span>
-            {r.triggerType === 'webhook' ? (
+            <span className="font-medium">{r.triggerType === 'email' ? '📧' : r.triggerType === 'webhook' ? '🔗' : r.triggerType === 'once' ? '📌' : '⏰'} {r.name}</span>
+            {r.triggerType === 'once' ? (
+              <span className="rounded bg-code px-1.5 text-xs">{r.runAt ? new Date(r.runAt).toLocaleString('zh-CN', { hour12: false }) : '未设置时间'} 执行一次{!r.enabled && r.lastRunAt ? '（已执行）' : ''}</span>
+            ) : r.triggerType === 'webhook' ? (
               <span className="rounded bg-code px-1.5 text-xs">Webhook 调用时</span>
             ) : r.triggerType === 'email' ? (
               <span className="rounded bg-code px-1.5 text-xs">

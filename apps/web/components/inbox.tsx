@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, notificationLink, relTime, type AppNotification } from '@/lib/api';
+import { api, notificationLink, relTime, type AppNotification, type Suggestion } from '@/lib/api';
 import { Avatar } from './avatar';
 import { BellIcon, XIcon } from './icons';
 
@@ -11,7 +11,49 @@ const KIND = {
   failed: { icon: '⚠️', color: 'text-err' },
   approval: { icon: '🛡️', color: 'text-warn' },
   takeover: { icon: '🖐️', color: 'text-warn' },
+  suggestion: { icon: '💡', color: 'text-accent' },
 } as const;
+
+/** 主动建议：同类的事做了好几次，建议做成定时任务或技能。可以改时间再采纳 */
+function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) => void }) {
+  const [cron, setCron] = useState(s.payload.cron ?? '');
+  const [open, setOpen] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <div className="rounded-xl border border-dashed border-accent/40 bg-accent-soft/40 px-2.5 py-2 text-sm">
+      <div className="flex items-center gap-1.5">
+        <Avatar id={s.botId} emoji={s.botAvatar} size={20} />
+        <span className="font-medium">{s.botName}</span>
+        <span className="text-xs text-accent">💡 建议{s.kind === 'routine' ? '做成定时任务' : '存成技能'}</span>
+      </div>
+      <div className="mt-1 font-medium">{s.title}</div>
+      {s.reason && <div className="text-xs text-muted">{s.reason}</div>}
+      <button className="mt-1 text-xs text-muted underline" onClick={() => setOpen(!open)}>{open ? '收起' : '看看具体内容'}</button>
+      {open && (
+        <div className="mt-1 space-y-1 rounded-lg bg-panel p-2 text-xs">
+          {s.kind === 'routine' ? (
+            <>
+              <label className="flex items-center gap-1.5">执行时间（cron）<input className="input h-7 w-32 py-0 font-mono text-xs" value={cron} onChange={(e) => setCron(e.target.value)} /></label>
+              <div className="whitespace-pre-wrap text-muted">{s.payload.prompt}</div>
+            </>
+          ) : (
+            <div className="max-h-40 overflow-y-auto whitespace-pre-wrap text-muted">/{s.payload.name}：{s.payload.description}{'\n\n'}{s.payload.content}</div>
+          )}
+        </div>
+      )}
+      {err && <div className="mt-1 text-xs text-err">{err}</div>}
+      <div className="mt-1.5 flex gap-1.5">
+        <button className="btn-primary h-7 py-0 text-xs" onClick={async () => {
+          try {
+            await api(`/api/suggestions/${s.id}/accept`, { method: 'POST', body: s.kind === 'routine' ? { payload: { cron } } : {} });
+            onDone(s.kind === 'routine' ? `已创建定时任务「${s.payload.name}」` : `已保存技能 /${s.payload.name}`);
+          } catch (e: any) { setErr(e.message); }
+        }}>采纳</button>
+        <button className="btn h-7 py-0 text-xs" onClick={async () => { await api(`/api/suggestions/${s.id}/dismiss`, { method: 'POST' }); onDone(''); }}>不用了</button>
+      </div>
+    </div>
+  );
+}
 
 /** 当前正在看的对话（用于判断是否需要弹通知） */
 function useViewing() {
@@ -31,7 +73,12 @@ export function Inbox({ incoming }: { incoming: AppNotification | null }) {
   const viewingRef = useRef(viewing);
   viewingRef.current = viewing;
 
-  const load = useCallback(() => api<AppNotification[]>('/api/notifications').then(setItems).catch(() => {}), []);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [note, setNote] = useState('');
+  const load = useCallback(() => {
+    api<AppNotification[]>('/api/notifications').then(setItems).catch(() => {});
+    api<Suggestion[]>('/api/suggestions').then(setSuggestions).catch(() => {});
+  }, []);
   useEffect(() => {
     load();
     setPerm(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
@@ -95,7 +142,13 @@ export function Inbox({ incoming }: { incoming: AppNotification | null }) {
                 </button>
               )}
               <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-                {items.length === 0 && <div className="px-3 py-8 text-center text-sm text-muted">还没有通知</div>}
+                {note && <div className="px-2.5 py-1.5 text-xs text-ok">✅ {note}</div>}
+                {suggestions.length > 0 && (
+                  <div className="space-y-1.5 px-1 pb-1.5">
+                    {suggestions.map((s) => <SuggestionCard key={s.id} s={s} onDone={(m) => { setNote(m); load(); }} />)}
+                  </div>
+                )}
+                {items.length === 0 && !suggestions.length && <div className="px-3 py-8 text-center text-sm text-muted">还没有通知</div>}
                 {items.map((n) => (
                   <button key={n.id} onClick={() => openItem(n)} className={`flex w-full gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-hover ${n.read ? 'opacity-60' : ''}`}>
                     <Avatar id={n.botId} emoji={n.botAvatar} size={32} />

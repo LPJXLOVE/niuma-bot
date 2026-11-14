@@ -77,7 +77,8 @@ export async function exportBot(botId: string, opts: { memories?: boolean } = {}
     enabledTools: bot.enabledTools,
     mcpServers: stripMcp(bot.mcpServers ?? []),
     skills: skills.map((s) => ({ name: s.name, description: s.description, content: s.content })),
-    routines: routines.map((r) => ({ name: r.name, triggerType: r.triggerType, cron: r.cron, emailFilter: r.emailFilter, timezone: r.timezone, prompt: r.prompt })),
+    // 一次性提醒属于具体的某次对话，不进模板
+    routines: routines.filter((r) => r.triggerType !== 'once').map((r) => ({ name: r.name, triggerType: r.triggerType as 'cron' | 'email' | 'webhook', cron: r.cron, emailFilter: r.emailFilter, timezone: r.timezone, prompt: r.prompt })),
     memories: memories.map((m) => m.content),
   };
 }
