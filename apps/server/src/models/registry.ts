@@ -42,6 +42,16 @@ export async function getModelForBot(bot: typeof schema.bots.$inferSelect): Prom
   return buildModel(p, bot.modelId);
 }
 
+/**
+ * 模型接口能不能在工具结果里接收图片：Anthropic 和 OpenAI Responses 可以；
+ * OpenAI 兼容接口（以及 OpenAI Chat Completions）会把图片转成文字，不能。
+ */
+export function supportsImagesInToolResults(model: LanguageModel): boolean {
+  const provider = typeof model === 'string' ? '' : String((model as any).provider ?? '');
+  // 精确匹配：OpenAI 兼容服务商的名字是用户起的（比如叫 anthropic-proxy），结尾总是 .chat
+  return provider === 'anthropic.messages' || provider === 'openai.responses';
+}
+
 /** 调用服务商的 /models 接口拉取可用模型（OpenAI 兼容格式 & Anthropic） */
 export async function fetchRemoteModels(p: Provider): Promise<string[]> {
   const apiKey = p.apiKeyEnc ? decrypt(p.apiKeyEnc) : '';

@@ -8,10 +8,15 @@ import { getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
 import type { RunContext } from '../approval.js';
 
-/** 视觉快照：把带编号的截图作为图片交给模型（支持多模态的模型才能看到） */
-const visualOutput = ({ output }: { output: any }) => {
+/**
+ * 视觉快照：能看图的模型拿到带编号的截图；不能看图的只拿文字。
+ * OpenAI 兼容接口（DeepSeek、通义千问等）的工具结果只能是文字，图片会被转成一大串 base64 文字发过去——
+ * 模型看不懂，还要按 token 计费（实测一张截图约 1.7 万 token）。
+ */
+export const visualOutput = (ctx: Pick<RunContext, 'imagesInToolResults'>) => ({ output }: { output: any }) => {
   if (!output?.base64) return { type: 'json', value: output };
   const { base64, ...rest } = output;
+  if (!ctx.imagesInToolResults) return { type: 'json', value: { ...rest, note: '当前模型看不到图片，已省略截图；请根据文字和 interactiveElements 操作' } };
   return {
     type: 'content',
     value: [
@@ -69,14 +74,16 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         '用云电脑上的浏览器打开网址。返回页面标题、正文文本和可交互元素列表，每个元素前的 [编号] 用于点击、输入等操作（iframe 里的元素编号形如 2.5）。浏览器的登录状态会保留。',
       inputSchema: z.object({ url: z.string(), visual: z.boolean().optional().describe('同时返回带编号标注的截图') }),
       execute: ({ url, visual }: { url: string; visual?: boolean }) => browser({ action: 'navigate', url, visual }),
-      toModelOutput: visualOutput,
+      toModelOutput: visualOutput(ctx),
     } as any),
     browser_snapshot: tool({
       description:
-        '重新获取当前页面的文字和可交互元素列表。visual=true 时还会返回一张截图，图上每个可交互元素都标了编号（黄色标签）：页面布局复杂、文字难以判断位置、或者是画布/图表类页面时使用。',
+        ctx.imagesInToolResults
+          ? '重新获取当前页面的文字和可交互元素列表。visual=true 时还会返回一张截图，图上每个可交互元素都标了编号（黄色标签）：页面布局复杂、文字难以判断位置、或者是画布/图表类页面时使用。'
+          : '重新获取当前页面的文字和可交互元素列表。',
       inputSchema: z.object({ visual: z.boolean().optional() }),
       execute: ({ visual }: { visual?: boolean }) => browser({ action: 'snapshot', visual }),
-      toModelOutput: visualOutput,
+      toModelOutput: visualOutput(ctx),
     } as any),
     browser_click: tool({
       description: '点击页面元素（编号来自最近一次快照）。如果点击打开了新标签页，会自动切换过去。double=true 双击，button=right 右键。',
@@ -156,17 +163,22 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       execute: async () => ({ done: true, message: '用户已完成操作并交还控制权。请先用 browser_snapshot 查看页面当前状态再继续。' }),
     }),
     browser_screenshot: tool({
-      description: '对当前页面截图，截图保存在 /workspace/screenshots。当文字快照不足以理解页面时使用。',
+      description: ctx.imagesInToolResults
+        ? '对当前页面截图，截图保存在 /workspace/screenshots。当文字快照不足以理解页面时使用。'
+        : '对当前页面截图，保存在 /workspace/screenshots，用于给用户看或附在报告里。注意：当前模型看不到图片内容，理解页面请用 browser_snapshot 的文字快照。',
       inputSchema: z.object({ fullPage: z.boolean().optional() }),
       execute: (input: { fullPage?: boolean }) => browser({ action: 'screenshot', ...input }),
-      // 把截图作为图片交给模型（支持视觉的模型能看到）
-      toModelOutput: ({ output }: { output: any }) => ({
-        type: 'content',
-        value: [
-          { type: 'text', text: `截图已保存：${output.path}（${output.url}）` },
-          { type: 'file', mediaType: 'image/png', data: { type: 'data', data: output.base64 } },
-        ],
-      }),
+      // 能看图的模型拿到图片；不能看图的只拿路径
+      toModelOutput: ({ output }: { output: any }) =>
+        ctx.imagesInToolResults && output?.base64
+          ? {
+              type: 'content',
+              value: [
+                { type: 'text', text: `截图已保存：${output.path}（${output.url}）` },
+                { type: 'file', mediaType: 'image/png', data: { type: 'data', data: output.base64 } },
+              ],
+            }
+          : { type: 'text', value: `截图已保存：${output?.path}（${output?.url}）。当前模型看不到图片内容，可以把这个路径给用户看。` },
     } as any),
   };
 }

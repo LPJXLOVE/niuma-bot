@@ -53,13 +53,13 @@ describe('浏览器操作能力', () => {
     assert.match(s.interactiveElements, /input\[file\].*\[文件上传\]/);
   });
 
-  it('视觉快照：返回带编号标注的截图给模型', async () => {
+  it('视觉快照：模型看不到图片时（OpenAI 兼容接口）只给文字，不把截图转成一大串文字', async () => {
     const out = await call('browser_snapshot', { visual: true });
-    assert.ok(Array.isArray(out), JSON.stringify(out).slice(0, 200));
-    assert.equal(out[1].type, 'file');
-    assert.equal(out[1].mediaType, 'image/png');
-    assert.ok(out[1].data.data.length > 1000);
-    assert.match(out[0].text, /黄色编号/);
+    assert.equal(typeof out, 'object');
+    assert.ok(!Array.isArray(out), '不应该是带图片的多段内容');
+    assert.match(out.note, /看不到图片/);
+    assert.equal(out.base64, undefined);
+    assert.match(out.interactiveElements, /select/);
   });
 
   it('下拉选择', async () => {

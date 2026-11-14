@@ -16,6 +16,8 @@ export interface RunContext {
   abortSignal?: AbortSignal;
   /** 立即中止本次运行 */
   abort?: () => void;
+  /** 模型接口能在工具结果里接收图片（截图、视觉快照）；不能时只给文字，避免图片被当成一大串文字发过去 */
+  imagesInToolResults?: boolean;
 }
 
 export { decide } from '../lib/policy.js';

@@ -27,3 +27,36 @@ describe('纯函数', () => {
     assert.ok(estimateTokens({ text: 'x'.repeat(2000) }) >= 1000);
   });
 });
+
+describe('模型能不能在工具结果里看图', async () => {
+  const { supportsImagesInToolResults } = await import('../src/models/registry.js');
+  const { createAnthropic } = await import('@ai-sdk/anthropic');
+  const { createOpenAI } = await import('@ai-sdk/openai');
+  const { createOpenAICompatible } = await import('@ai-sdk/openai-compatible');
+  it('Anthropic、OpenAI Responses 可以；OpenAI 兼容和 Chat Completions 不行（服务商名字不影响判断）', () => {
+    assert.equal(supportsImagesInToolResults(createAnthropic({ apiKey: 'x' })('m')), true);
+    assert.equal(supportsImagesInToolResults(createOpenAI({ apiKey: 'x' })('m')), true);
+    assert.equal(supportsImagesInToolResults(createOpenAI({ apiKey: 'x' }).chat('m')), false);
+    assert.equal(supportsImagesInToolResults(createOpenAICompatible({ name: 'DeepSeek', baseURL: 'https://x' })('m')), false);
+    assert.equal(supportsImagesInToolResults(createOpenAICompatible({ name: 'anthropic', baseURL: 'https://x' })('m')), false);
+    assert.equal(supportsImagesInToolResults(createOpenAICompatible({ name: 'anthropic-proxy', baseURL: 'https://x' })('m')), false);
+  });
+});
+
+describe('视觉快照交给模型的内容', async () => {
+  const { visualOutput } = await import('../src/agent/tools/builtin.js');
+  const output = { title: 't', interactiveElements: '[1] button "OK"', base64: 'iVBORw0KGgo=' };
+  it('能看图：文字 + 图片', () => {
+    const r: any = visualOutput({ imagesInToolResults: true })({ output });
+    assert.equal(r.type, 'content');
+    assert.equal(r.value[1].type, 'file');
+    assert.equal(r.value[1].data.data, output.base64);
+  });
+  it('看不到图：只有文字，没有 base64', () => {
+    const r: any = visualOutput({ imagesInToolResults: false })({ output });
+    assert.equal(r.type, 'json');
+    assert.equal(r.value.base64, undefined);
+    assert.match(r.value.note, /看不到图片/);
+    assert.doesNotMatch(JSON.stringify(r), /iVBORw0KGgo/);
+  });
+});

@@ -8,6 +8,7 @@ import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext } from './prompt.js';
+import { supportsImagesInToolResults } from '../models/registry.js';
 import { memoryTools, pageTools, reviewTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
@@ -205,6 +206,7 @@ export async function executeRun(runId: string) {
     }
 
     const model = await getModelForBot(bot);
+    ctx.imagesInToolResults = supportsImagesInToolResults(model);
 
     // 本次消息的附件放进云电脑，历史里的附件引用换成真实内容
     const lastUser = [...history].reverse().find((m) => m.role === 'user');
