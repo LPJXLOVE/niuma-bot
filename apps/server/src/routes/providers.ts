@@ -8,6 +8,7 @@ import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
 import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
+import { claudeModels, codexModels } from '../lib/agent-models.js';
 import { buildModel, fetchRemoteModels, providerPresets } from '../models/registry.js';
 import { providerOf, tenant } from '../lib/tenant.js';
 
@@ -43,8 +44,8 @@ export async function providerRoutes(app: FastifyInstance) {
   app.get('/api/local-agents', async () => {
     const [codex, claude] = await Promise.all([detect('codex'), detect('claude')]);
     return [
-      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex },
-      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude },
+      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels() },
+      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels() },
     ];
   });
 

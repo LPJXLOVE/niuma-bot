@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Avatar, AvatarPicker } from '@/components/avatar';
 import { ApprovalRules } from '@/components/approval-rules';
 import { PageHeader } from '@/components/shell';
+import { AgentModelPicker } from '@/components/agent-model-picker';
 import { api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
 const TABS = ['基本设置', '记忆', '技能', '定时任务', 'MCP 工具'] as const;
@@ -117,7 +118,7 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
                 key={e}
                 type="button"
                 disabled={disabled}
-                onClick={() => setF({ ...f, engine: e })}
+                onClick={() => setF({ ...f, engine: e, ...(e !== f.engine ? { agentConfig: { ...(f.agentConfig ?? {}), model: undefined } } : {}) })}
                 className={`rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${f.engine === e ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover'}`}
               >
                 <div className="font-medium">{ENGINE_LABEL[e]}</div>
@@ -159,10 +160,10 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
               <span className="label">工作目录（绝对路径，例如你的项目仓库；留空则使用 OpenBot 为这个 Bot 准备的独立目录）</span>
               <input className="input font-mono" placeholder={`data/agents/${bot.id}`} value={ac.cwd ?? ''} onChange={(e) => setAc({ cwd: e.target.value })} />
             </label>
-            <label>
-              <span className="label">模型（可选，留空用 {ENGINE_LABEL[f.engine]} 自己的默认设置）</span>
-              <input className="input font-mono" placeholder={f.engine === 'codex' ? 'gpt-5-codex' : 'sonnet / opus'} value={ac.model ?? ''} onChange={(e) => setAc({ model: e.target.value })} />
-            </label>
+            <div>
+              <span className="label">模型</span>
+              <AgentModelPicker key={f.engine} agent={agents.find((a) => a.id === f.engine)} value={ac.model ?? ''} onChange={(model) => setAc({ model })} />
+            </div>
             {f.engine === 'codex' && (
               <label>
                 <span className="label">沙箱级别</span>
