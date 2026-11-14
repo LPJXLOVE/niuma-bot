@@ -42,7 +42,11 @@ export async function chatRoutes(app: FastifyInstance) {
       const rows = ids.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar, engine: schema.bots.engine }).from(schema.bots).where(inArray(schema.bots.id, ids)) : [];
       groupMembers = ids.map((id) => rows.find((r) => r.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
     }
-    return { ...conv, messages, activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers };
+    // 发消息的成员（群聊里显示是谁说的）
+    const authorIds = [...new Set(messages.map((m) => m.authorUserId).filter((x): x is string => !!x))];
+    const authorRows = authorIds.length ? await db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, authorIds)) : [];
+    const authors = Object.fromEntries(authorRows.map((u) => [u.id, u.email.split('@')[0]]));
+    return { ...conv, messages, activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors };
   });
 
   app.patch<{ Params: { id: string } }>('/api/conversations/:id', async (req) => {
@@ -70,7 +74,7 @@ export async function chatRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     if (!b.text.trim() && !b.attachments.length) throw Object.assign(new Error('消息不能为空'), { statusCode: 400 });
-    const { teamId } = tenant(req);
+    const { teamId, userId } = tenant(req);
     let botId = b.botId;
     if (b.conversationId) {
       const conv = await conversationOf(req, b.conversationId);
@@ -81,7 +85,7 @@ export async function chatRoutes(app: FastifyInstance) {
           // Bot 正在发言：消息先显示出来并排队；可选打断当前发言
           if (b.attachments.length) throw Object.assign(new Error('Bot 发言期间暂不支持发附件，请稍后再发或先打断'), { statusCode: 409 });
           const messageId = newId('msg');
-          await db.insert(schema.messages).values({ id: messageId, conversationId: conv.id, role: 'user', content: { role: 'user', content: b.text } as any, seq: await nextSeq(conv.id) });
+          await db.insert(schema.messages).values({ id: messageId, conversationId: conv.id, role: 'user', authorUserId: userId, content: { role: 'user', content: b.text } as any, seq: await nextSeq(conv.id) });
           if (b.interrupt) {
             for (const id of busy) {
               await redis.set(cancelKey(id), '1', 'EX', 3600);
@@ -109,7 +113,7 @@ export async function chatRoutes(app: FastifyInstance) {
       if (!u || !existsSync(hostUploadPath({ id: u.id, name: u.name }))) throw Object.assign(new Error(`附件 ${a.name} 不存在，请重新上传`), { statusCode: 400 });
       Object.assign(a, { name: u.name, mediaType: u.mediaType, size: u.size });
     }
-    return startRun({ ...b, botId, trigger: 'user' });
+    return startRun({ ...b, botId, trigger: 'user', authorUserId: userId });
   });
 
   app.post<{ Params: { id: string } }>('/api/runs/:id/cancel', async (req) => {

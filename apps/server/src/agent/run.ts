@@ -8,9 +8,9 @@ import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { buildSystemPrompt } from './prompt.js';
-import { memoryTools, pageTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
+import { memoryTools, pageTools, reviewTools, sandboxTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
-import { afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
+import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
@@ -137,6 +137,7 @@ export async function executeRun(runId: string) {
   const group = conv?.kind === 'group';
   const members = group ? await groupMembers(conv) : [];
   const names = new Map(members.map((m) => [m.id, m.name]));
+  if (group) await addUserNames(names, conv!.id);
   const boardText = group ? await renderBoard(conv!, names).catch(() => '') : '';
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
 
@@ -215,6 +216,7 @@ export async function executeRun(runId: string) {
       ...sandboxTools(ctx),
       ...vaultTools(ctx),
       ...pageTools(ctx),
+      ...reviewTools(ctx),
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
       ...teamTools(ctx, run.delegationDepth, (botId, task, fromBot) =>

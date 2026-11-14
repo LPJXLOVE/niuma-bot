@@ -222,6 +222,23 @@ export async function renderBoard(conv: Conv, names: Map<string, string>) {
 // ---------------- 并行分派 ----------------
 
 /** 最近的群聊内容，作为子任务的背景 */
+/** 群聊里发过言的人：把账号 ID 加进名字表（显示邮箱 @ 前面的部分） */
+export async function addUserNames(names: Map<string, string>, convId: string) {
+  const rows = await db
+    .selectDistinct({ id: schema.users.id, email: schema.users.email })
+    .from(schema.messages)
+    .innerJoin(schema.users, eq(schema.users.id, schema.messages.authorUserId))
+    .where(eq(schema.messages.conversationId, convId));
+  for (const u of rows) names.set(u.id, u.email.split('@')[0]);
+  return names;
+}
+
+/** 用户消息的前缀：知道是谁时带上名字 */
+const userTag = (r: { authorUserId?: string | null }, names: Map<string, string>) => {
+  const n = r.authorUserId ? names.get(r.authorUserId) : undefined;
+  return n ? `[用户·${n}]` : '[用户]';
+};
+
 async function recentTranscript(convId: string, names: Map<string, string>, limit = 16) {
   const rows = await db
     .select()
@@ -234,7 +251,7 @@ async function recentTranscript(convId: string, names: Map<string, string>, limi
     .map((r) => {
       const c: any = (r.content as any).content;
       const t = typeof c === 'string' ? c : (c ?? []).filter((p: any) => p.type === 'text').map((p: any) => p.text).join('');
-      return t.trim() ? `${r.role === 'user' ? '[用户]' : `[${names.get(r.authorBotId ?? '') ?? '成员'}]`}：${t.slice(0, 600)}` : '';
+      return t.trim() ? `${r.role === 'user' ? userTag(r, names) : `[${names.get(r.authorBotId ?? '') ?? '成员'}]`}：${t.slice(0, 600)}` : '';
     })
     .filter(Boolean)
     .join('\n');
@@ -249,7 +266,7 @@ export async function dispatchFanout(
   startRun: StartRun,
 ) {
   const members = await groupMembers(conv);
-  const names = new Map(members.map((m) => [m.id, m.name]));
+  const names = await addUserNames(new Map(members.map((m) => [m.id, m.name])), conv.id);
   const context = await recentTranscript(conv.id, names);
   const fanoutId = newId('fan');
   const board = await updateBoard(conv.id, (b) => {
@@ -330,8 +347,8 @@ export function groupHistoryFor(rows: Row[], botId: string, names: Map<string, s
       continue;
     }
     if (r.role === 'user') {
-      if (typeof c.content === 'string') pushUserText(r, c.content.startsWith('【') ? c.content.replace(/<!--[\s\S]*?-->/g, '') : `[用户]：${c.content}`);
-      else out.push({ ...r, content: { role: 'user', content: [{ type: 'text', text: '[用户]：' }, ...c.content] } as any });
+      if (typeof c.content === 'string') pushUserText(r, c.content.startsWith('【') ? c.content.replace(/<!--[\s\S]*?-->/g, '') : `${userTag(r, names)}：${c.content}`);
+      else out.push({ ...r, content: { role: 'user', content: [{ type: 'text', text: `${userTag(r, names)}：` }, ...c.content] } as any });
       continue;
     }
     if (r.role === 'tool') continue;

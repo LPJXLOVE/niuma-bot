@@ -15,6 +15,10 @@ function decide(messages, tools) {
     return { text: `工具执行完毕，结果如下：\n\n\`\`\`\n${String(last.content).slice(0, 400)}\n\`\`\`` };
   }
   let text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c) => c.text ?? '').join('');
+  // 群聊里用户消息带名字「[用户·alice]：」：记下最后一个说话的人，再统一成「[用户]：」
+  const speakers = [...text.matchAll(/\[用户·([^\]]+)\]：/g)];
+  const speaker = speakers.at(-1)?.[1];
+  text = text.replace(/\[用户·[^\]]+\]：/g, '[用户]：');
   // 群聊会把历史合并成一段：找出“最新的那一段”是什么
   const fullText = text;
   const kinds = ['【成员回复', '【交回', '【交接：', '[用户]：'];
@@ -27,6 +31,7 @@ function decide(messages, tools) {
   else if (hasMarker && latestKind === '[用户]：') text = fullText.slice(fullText.lastIndexOf('[用户]：') + '[用户]：'.length);
   else if (hasMarker && latestKind === '【交接：') text = fullText.slice(fullText.lastIndexOf('【交接：'));
   const latest = text;
+  if (/我是谁/.test(text)) return { text: `你是 ${speaker ?? '用户'}` };
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
   if (/用密钥/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "token is $TEST_TOKEN"; echo "length ${#TEST_TOKEN}"', secrets: ['TEST_TOKEN'] } };

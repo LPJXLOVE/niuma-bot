@@ -11,7 +11,7 @@ export const connection = createRedis();
 export const runQueue = new Queue<{ runId: string }>('runs', { connection });
 export const routineQueue = new Queue<{ routineId: string }>('routines', { connection });
 /** 委派结果回流：把子任务的结果送回委派方的对话 */
-export interface Delivery { parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number }
+export interface Delivery { parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number; /** 直接用这段文字（审阅结果等） */ text?: string }
 export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
 /** 邮件触发：定期检查邮箱 */
 export const mailQueue = new Queue('mail', { connection });
@@ -44,6 +44,8 @@ export async function startRun(opts: {
   fanoutId?: string;
   title?: string;
   attachments?: Attachment[];
+  /** 发消息的账号（群聊里区分是谁说的） */
+  authorUserId?: string | null;
 }): Promise<{ conversationId: string; runId: string }> {
   const [owner] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, opts.botId));
   if (!owner) throw Object.assign(new Error('Bot 不存在'), { statusCode: 404 });
@@ -99,6 +101,7 @@ export async function startRun(opts: {
       conversationId,
       runId,
       role: 'user',
+      authorUserId: opts.authorUserId ?? null,
       content: { role: 'user', content } as any,
       seq: await nextSeq(conversationId),
     });

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { registerSW } from '@/lib/push';
+import { MeContext } from './me';
 import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
 import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
@@ -182,7 +183,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
         </div>
       </aside>
 
-      <main className={`${isHome ? 'hidden md:flex' : 'flex'} min-w-0 flex-1 flex-col`}>{children}</main>
+      <main className={`${isHome ? 'hidden md:flex' : 'flex'} min-w-0 flex-1 flex-col`}><MeContext.Provider value={me.id}>{children}</MeContext.Provider></main>
     </div>
   );
 }

@@ -257,7 +257,7 @@ function BotChatPage() {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
-          {detail && <MessageList messages={detail.messages} />}
+          {detail && <MessageList messages={detail.messages} authors={detail.authors} />}
           {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
           {live.length > 0 && (
             <div className="space-y-1.5">

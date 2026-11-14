@@ -4,6 +4,7 @@ import { findMediaPaths, kindOf, toolLabel } from '@/lib/api';
 import { MediaGallery } from './media';
 import { PageCard } from './page-card';
 import { CheckIcon, ChevronIcon, XIcon } from './icons';
+import { ReviewCard } from './review-card';
 
 function summarize(name: string, input: any): string {
   if (!input || typeof input !== 'object') return '';
@@ -63,6 +64,7 @@ export function ToolCard({ name, input, output, isError, pending }: { name: stri
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
         </div>
       )}
+      {name === 'request_review' && (output as any)?.reviewId && <ReviewCard id={(output as any).reviewId} />}
       {name === 'delegate_task' && (output as any)?.conversationId && (
         <a href={`/b/${(output as any).botId}?c=${(output as any).conversationId}`} className="mt-0.5 ml-7 inline-block text-xs text-accent hover:underline">
           查看 {(output as any).delegatedTo} 的进展 →

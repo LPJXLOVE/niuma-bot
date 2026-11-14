@@ -133,7 +133,7 @@ export default function GroupChatPage() {
               </p>
             </div>
           )}
-          {d && <MessageList messages={d.messages} speakers={speakers} />}
+          {d && <MessageList messages={d.messages} speakers={speakers} authors={d.authors} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
           {live.length > 0 && (
             <BotContext.Provider value={liveBot}>

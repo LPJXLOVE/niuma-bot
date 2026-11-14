@@ -54,7 +54,7 @@ export interface Bot {
   alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string }
-export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null }
+export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null }
 export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
 
@@ -65,6 +65,8 @@ export interface ConversationDetail extends Conversation {
   messages: StoredMessage[];
   activeRun: { id: string; status: string } | null;
   pendingApprovals: Approval[];
+  /** 发消息的成员：账号 ID → 名字 */
+  authors?: Record<string, string>;
 }
 export interface Memory { id: string; content: string; createdAt: string }
 export interface Skill { id: string; name: string; description: string; content: string }

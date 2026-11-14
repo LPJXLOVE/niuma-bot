@@ -4,9 +4,10 @@ import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
 
 export interface Speaker { id: string; name: string; avatar: string }
-import { ClockIcon, BoltIcon } from './icons';
+import { ClockIcon, BoltIcon, CheckIcon } from './icons';
 import { Markdown } from './markdown';
 import { ToolCard } from './tool-card';
+import { useMe } from './me';
 
 function unwrapOutput(o: any): { value: unknown; isError: boolean } {
   if (!o || typeof o !== 'object' || !('type' in o)) return { value: o, isError: false };
@@ -50,7 +51,8 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages, speakers }: { messages: StoredMessage[]; speakers?: Map<string, Speaker> }) {
+export function MessageList({ messages, speakers, authors }: { messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string> }) {
+  const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean }>();
   for (const m of messages) {
     if (m.role !== 'tool') continue;
@@ -137,6 +139,17 @@ export function MessageList({ messages, speakers }: { messages: StoredMessage[];
               </div>
             );
           }
+          const review = text.match(/^【审阅结果：(.+?)】(通过|需要修改)（(.+?)）\n?([\s\S]*?)\n\n/);
+          if (review) {
+            lastSpeaker = null;
+            return (
+              <div key={m.id}>
+                {divider}
+                <SystemLine icon={<CheckIcon className="size-3.5" />}>{review[3]} 审阅了「{review[1]}」：{review[2]}</SystemLine>
+                {review[4].trim() && <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{review[4].trim()}</div>}
+              </div>
+            );
+          }
           const routine = text.match(/^【定时任务：(.+?)】\n?([\s\S]*)$/);
           const delegated = text.match(/^【来自 (.+?) 的委派任务】\n?([\s\S]*)$/);
           if (routine || delegated) {
@@ -163,6 +176,7 @@ export function MessageList({ messages, speakers }: { messages: StoredMessage[];
           return (
             <div key={m.id}>
               {divider}
+              {m.authorUserId && m.authorUserId !== me && authors?.[m.authorUserId] && <div className="pt-1 pr-1 text-right text-xs font-medium text-muted">{authors[m.authorUserId]}</div>}
               <UserBubble text={text.replace(/^【用户调用了技能 \/(\S+)[^】]*】\n?(<skill[\s\S]*?<\/skill>\n*)?/, '/$1 ')} attachments={userAttachments(m.content.content)} />
             </div>
           );

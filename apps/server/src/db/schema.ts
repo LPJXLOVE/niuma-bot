@@ -106,6 +106,8 @@ export const messages = pgTable(
     role: text('role', { enum: ['user', 'assistant', 'tool'] }).notNull(),
     /** 群聊里是哪个 Bot 说的（assistant / tool 消息） */
     authorBotId: text('author_bot_id'),
+    /** 群聊里是哪位成员发的（user 消息；多人协作时区分是谁说的） */
+    authorUserId: text('author_user_id'),
     content: jsonb('content').notNull(),
     seq: integer('seq').notNull(),
     createdAt: createdAt(),
@@ -374,4 +376,24 @@ export const pushSubscriptions = pgTable('push_subscriptions', {
   auth: text('auth').notNull(),
   userAgent: text('user_agent').notNull().default(''),
   createdAt: createdAt(),
+});
+
+/** 审阅：Bot 把成果交给用户审阅，用户通过或提出修改意见，结果回到 Bot */
+export const reviews = pgTable('reviews', {
+  id: id(),
+  teamId: teamId(),
+  conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  runId: text('run_id'),
+  title: text('title').notNull(),
+  summary: text('summary').notNull().default(''),
+  /** 审阅的内容：页面 / 文件 / 链接 */
+  pageId: text('page_id'),
+  path: text('path'),
+  url: text('url'),
+  status: text('status', { enum: ['pending', 'approved', 'changes_requested'] }).notNull().default('pending'),
+  feedback: text('feedback'),
+  decidedBy: text('decided_by'),
+  createdAt: createdAt(),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
 });

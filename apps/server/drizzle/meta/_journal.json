@@ -64,6 +64,13 @@
       "when": 1794632409490,
       "tag": "0008_web_push",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794632744751,
+      "tag": "0009_reviews",
+      "breakpoints": true
     }
   ]
 }

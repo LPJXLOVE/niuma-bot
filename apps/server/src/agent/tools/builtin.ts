@@ -228,6 +228,30 @@ export function pageTools(ctx: RunContext): ToolSet {
   };
 }
 
+/** 审阅：把成果交给用户确认，不阻塞；用户的结论会作为新消息发回来 */
+export function reviewTools(ctx: RunContext): ToolSet {
+  return {
+    request_review: tool({
+      description:
+        '请用户审阅你的成果（报告、页面、文件、改动），用户可以「通过」或「提出修改意见」，结论会作为新消息发回给你。适合需要用户拍板才能继续、或交付前需要确认的情况。调用后简短说明你提交了什么，然后结束发言，不要等待。',
+      inputSchema: z.object({
+        title: z.string().min(1).max(120).describe('审阅什么'),
+        summary: z.string().max(2000).default('').describe('要点、需要用户重点看的地方'),
+        pageId: z.string().optional().describe('publish_page 返回的页面 ID'),
+        path: z.string().optional().describe('云电脑里的文件路径'),
+        url: z.string().url().optional(),
+      }),
+      execute: async ({ title, summary, pageId, path, url }) => {
+        const id = newId('rev');
+        await db.insert(schema.reviews).values({ id, teamId: ctx.bot.teamId, conversationId: ctx.conversationId, botId: ctx.bot.id, runId: ctx.runId, title, summary, pageId, path, url });
+        const { notify } = await import('../../lib/notify.js');
+        await notify({ botId: ctx.bot.id, conversationId: ctx.conversationId, runId: ctx.runId, kind: 'approval', title: `请你审阅：${title}`, body: summary }).catch(() => {});
+        return { ok: true, reviewId: id, note: '已经发给用户审阅。用户给出结论后会作为新消息发回给你；现在简短说明提交了什么，然后结束发言。' };
+      },
+    }),
+  };
+}
+
 export function memoryTools(ctx: RunContext): ToolSet {
   return {
     remember: tool({

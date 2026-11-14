@@ -23,6 +23,7 @@ import { secretRoutes } from './routes/secrets.js';
 import { settingsRoutes } from './routes/settings.js';
 import { providerRoutes } from './routes/providers.js';
 import { pushRoutes } from './routes/push.js';
+import { reviewRoutes } from './routes/reviews.js';
 
 if (config.runMigrations) await runMigrations();
 
@@ -78,6 +79,7 @@ await app.register(telegramRoutes);
 await app.register(artifactRoutes);
 await app.register(groupRoutes);
 await app.register(pushRoutes);
+await app.register(reviewRoutes);
 await app.register(groupBoardRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });
