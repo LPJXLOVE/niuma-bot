@@ -18,7 +18,7 @@ export const MAX_RULES_PER_EFFECT = 20;
 export const SAFE_TOOLS = new Set([
   'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
   'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'remember', 'forget', 'use_skill',
-  'list_bots', 'get_current_time', 'delegate_task', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review',
+  'list_bots', 'get_current_time', 'delegate_task', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools',
 ]);
 
 /** 规则匹配的“主参数”：命令、网址、路径、元素名称 */

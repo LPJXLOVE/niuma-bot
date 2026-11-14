@@ -45,7 +45,7 @@ async function browserAnswer(id: string, ws: Workspace): Promise<string | null> 
   const b = await chromium.launch();
   const p = await b.newPage();
   try {
-    if (id === 'browser-search') {
+    if (id === 'browser-search' || id === 'browser-implicit') {
       await p.goto(`file://${ws.dir}/shop.html`);
       await p.fill('#q', '蓝牙耳机');
       await p.click('#go');

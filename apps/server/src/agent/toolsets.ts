@@ -1,0 +1,88 @@
+/**
+ * 按任务加载工具：工具定义占每次请求约 87% 的输入 token（评测实测），
+ * 所以只有常用工具默认加载，浏览器、保险箱、团队协作按需加载。
+ *
+ * - 根据这次的消息和对话里用过的工具预先加载，避免多走一步
+ * - 模型需要别的工具时调用 enable_tools，从下一步开始可用
+ * - 不属于任何分组的工具（MCP、群聊工具等）始终加载
+ */
+import { tool, type ToolSet } from 'ai';
+import { z } from 'zod';
+
+export const TOOL_GROUPS = {
+  browser: {
+    label: '浏览器：打开网页、读取页面、点击、输入、选择、拖拽、上传下载、截图、提取表格、多标签页、请用户接管（登录/验证码）',
+    tools: [
+      'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_click_xy', 'browser_hover', 'browser_type', 'browser_select', 'browser_drag',
+      'browser_upload', 'browser_download', 'browser_wait', 'browser_tabs', 'browser_extract', 'browser_press', 'browser_scroll', 'browser_back',
+      'browser_screenshot', 'request_human_takeover',
+    ],
+  },
+  vault: { label: '保险箱：查看保存的账号和密钥，把凭据填进网页（需要同时加载 browser）', tools: ['list_secrets', 'browser_fill_secret'] },
+  team: { label: '团队：查看团队里的其他 Bot，把任务委派给更专业的 Bot', tools: ['list_bots', 'delegate_task'] },
+} as const;
+export type ToolGroup = keyof typeof TOOL_GROUPS;
+const GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
+const groupOf = new Map<string, ToolGroup>(GROUP_NAMES.flatMap((g) => TOOL_GROUPS[g].tools.map((t) => [t, g] as const)));
+
+const HINTS: Record<ToolGroup, RegExp> = {
+  browser: /https?:\/\/|file:\/\/|www\.|\.(com|cn|org|net|io)\b|网页|网站|浏览器|页面|网址|链接|登录|搜索|截图|点击|表单|下载|上传|打开.{0,6}(站|页)|看一下.{0,4}(站|页)/i,
+  vault: /密码|账号|帐号|登录|凭据|密钥|口令|token|api[ _-]?key|secret/i,
+  team: /委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot/i,
+};
+
+/** 这次需要预先加载哪些分组 */
+export function initialGroups(opts: { text: string; usedTools: string[]; isPrimary: boolean; trigger: string }): Set<ToolGroup> {
+  const on = new Set<ToolGroup>();
+  for (const g of GROUP_NAMES) if (HINTS[g].test(opts.text)) on.add(g);
+  for (const t of opts.usedTools) {
+    const g = groupOf.get(t);
+    if (g) on.add(g);
+  }
+  if (on.has('vault')) on.add('browser');
+  // 委派结果回来时，可能还要继续委派
+  if (opts.trigger === 'callback') on.add('team');
+  return on;
+}
+
+/** 对话历史里用过的工具 */
+export function toolsUsedIn(messages: { role: string; content: any }[]): string[] {
+  const out = new Set<string>();
+  for (const m of messages) {
+    const c = m.content?.content ?? m.content;
+    if (m.role === 'assistant' && Array.isArray(c)) for (const p of c) if (p?.type === 'tool-call') out.add(p.toolName);
+  }
+  return [...out];
+}
+
+/**
+ * 给工具集加上 enable_tools，并返回每一步该启用哪些工具。
+ * 已经全部加载（或没有可按需加载的分组）时不加 enable_tools。
+ */
+export function withToolLoading(tools: ToolSet, enabled: Set<ToolGroup>) {
+  const available = GROUP_NAMES.filter((g) => TOOL_GROUPS[g].tools.some((t) => t in tools));
+  const lazy = () => available.filter((g) => !enabled.has(g));
+  if (!lazy().length) return { tools, activeTools: () => Object.keys(tools) };
+  // 只列出真正没加载的分组：列出已加载的会让模型重复加载，白白多一轮
+  const notLoaded = lazy();
+  const loaded = available.filter((g) => enabled.has(g));
+  const all: ToolSet = {
+    ...tools,
+    enable_tools: tool({
+      description: `加载更多工具（从下一步开始可用）。还没有加载的工具组：\n${notLoaded.map((g) => `- ${g}：${TOOL_GROUPS[g].label}`).join('\n')}${loaded.length ? `\n已经加载、可以直接用的：${loaded.join('、')}（不用再加载）` : ''}\n需要用到时先调用这个工具，不要说自己做不到。`,
+      inputSchema: z.object({ groups: z.array(z.enum(notLoaded as [ToolGroup, ...ToolGroup[]])).min(1) }),
+      execute: async ({ groups }) => {
+        for (const g of groups) enabled.add(g);
+        if (enabled.has('vault')) enabled.add('browser');
+        return { ok: true, enabled: [...enabled], note: '这些工具现在可以用了，继续完成任务。' };
+      },
+    }),
+  };
+  const activeTools = () =>
+    Object.keys(all).filter((name) => {
+      if (name === 'enable_tools') return lazy().length > 0;
+      const g = groupOf.get(name);
+      return !g || enabled.has(g);
+    });
+  return { tools: all, activeTools };
+}

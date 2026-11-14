@@ -237,6 +237,22 @@ const browserSearch: Task = {
   },
 };
 
+// 同一个商店，但指令里不提浏览器：考验按需加载工具（enable_tools）
+const browserImplicit: Task = {
+  id: 'browser-implicit',
+  title: '没说用浏览器的网页任务',
+  category: '浏览器',
+  cloudOnly: true,
+  async setup(ws) {
+    await ws.write('shop.html', SHOP_HTML);
+  },
+  turns: (ws) => [{ text: `${ws.dir}/shop.html 是一个小店，商品和价格是脚本运行后才显示的。查一下“蓝牙耳机 Pro”（不是 Pro Max）卖多少钱，只把数字写到 ${ws.dir}/answer.txt。` }],
+  async check(ws) {
+    const v = num(await ws.read('answer.txt'));
+    return result([[v === 329, `答案期望 329，得到 ${Number.isNaN(v) ? '（无）' : v}`]]);
+  },
+};
+
 // ---------------- 5. 浏览器：翻页统计 ----------------
 
 const STATUSES = ['已完成', '已退款', '处理中'];
@@ -466,4 +482,4 @@ const onlineTitle: Task = {
   },
 };
 
-export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle];
+export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle];

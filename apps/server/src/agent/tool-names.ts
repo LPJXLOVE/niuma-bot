@@ -6,7 +6,7 @@ const NAMES: Record<string, string> = {
   remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
   browser_click_xy: '按坐标点击', browser_hover: '悬停', browser_select: '选择选项', browser_drag: '拖拽', browser_upload: '上传文件',
   browser_download: '下载文件', browser_wait: '等待', browser_tabs: '标签页', browser_extract: '提取数据', publish_page: '发布网页',
-  handoff: '交给其他成员', request_review: '请你审阅', ask_members: '并行分派', board_update: '更新看板',
+  handoff: '交给其他成员', request_review: '请你审阅', enable_tools: '加载工具', ask_members: '并行分派', board_update: '更新看板',
   list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', request_human_takeover: '接管云电脑', TodoWrite: '更新待办', todo_list: '更新待办',
 };
 export const toolTitle = (n: string) => NAMES[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);

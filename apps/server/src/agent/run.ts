@@ -17,6 +17,7 @@ import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { audit } from '../lib/audit.js';
 import { normalizeUsage } from '../lib/usage.js';
 import { toolTitle } from './tool-names.js';
+import { initialGroups, toolsUsedIn, withToolLoading } from './toolsets.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { runExternalAgent } from './external.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
@@ -235,6 +236,16 @@ export async function executeRun(runId: string) {
       const allow = new Set(bot.enabledTools);
       tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__')));
     }
+    // 按任务加载工具：浏览器、保险箱、团队协作按需加载（工具定义是每次请求最大的固定开销）
+    const lastText = (() => {
+      const c = (lastUser?.content as any)?.content;
+      return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
+    })();
+    const loading = withToolLoading(
+      tools,
+      initialGroups({ text: lastText, usedTools: toolsUsedIn(history as any), isPrimary: bot.isPrimary, trigger: run.trigger }),
+    );
+    tools = loading.tools;
 
     const result = streamText({
       model,
@@ -244,6 +255,7 @@ export async function executeRun(runId: string) {
         (fitted.summary ? `\n\n## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : ''),
       messages: modelMessages,
       tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId)),
+      prepareStep: () => ({ activeTools: loading.activeTools() as any }),
       stopWhen: stepCountIs(bot.maxSteps),
       temperature: bot.temperature ?? undefined,
       abortSignal: abort.signal,
