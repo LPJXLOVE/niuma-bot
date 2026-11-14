@@ -22,6 +22,7 @@ import { sandboxRoutes } from './routes/sandbox.js';
 import { secretRoutes } from './routes/secrets.js';
 import { settingsRoutes } from './routes/settings.js';
 import { providerRoutes } from './routes/providers.js';
+import { pushRoutes } from './routes/push.js';
 
 if (config.runMigrations) await runMigrations();
 
@@ -29,7 +30,7 @@ if (config.runMigrations) await runMigrations();
 const app = Fastify({ logger: { level: 'info' }, trustProxy: true, bodyLimit: 10 * 1024 * 1024 });
 
 await app.register(cookie);
-await app.register(cors, { origin: [config.webOrigin], methods: ['GET', 'POST', 'PATCH', 'DELETE'], credentials: true });
+await app.register(cors, { origin: [config.webOrigin], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], credentials: true });
 
 const PUBLIC = ['/api/health', '/api/auth/state', '/api/auth/setup', '/api/auth/login', '/api/auth/logout'];
 
@@ -76,6 +77,7 @@ await app.register(insightRoutes);
 await app.register(telegramRoutes);
 await app.register(artifactRoutes);
 await app.register(groupRoutes);
+await app.register(pushRoutes);
 await app.register(groupBoardRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

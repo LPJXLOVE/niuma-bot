@@ -27,6 +27,10 @@ export async function notify(n: { botId: string; conversationId?: string | null;
     console.error('[telegram]', e),
   );
 
+  const { pushToTeam } = await import('./push.js');
+  const path = `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
+  await pushToTeam(bot.teamId, { title: `${bot.name}：${n.title}`, body: (n.body ?? '').slice(0, 180), url: path, tag: n.approvalId ?? n.runId ?? row.id }).catch((e) => console.error('[push]', e));
+
   const link = `${config.webUrl}/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
   const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️' }[n.kind];
   const text = `${icon} ${bot.name}：${n.title}${n.body ? `\n\n${n.body.slice(0, 500)}` : ''}\n\n${link}`;

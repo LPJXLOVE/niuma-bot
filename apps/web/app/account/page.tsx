@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shell';
+import { PushSettings } from '@/components/push-settings';
 import { api, TEAM_ROLE_LABEL, type SessionUser } from '@/lib/api';
 
 export default function AccountPage() {
@@ -19,6 +20,7 @@ export default function AccountPage() {
             <div className="font-medium">{user?.email}</div>
             <div className="text-xs text-muted">在当前团队中是 {user ? TEAM_ROLE_LABEL[user.teamRole] : ''}</div>
           </div>
+          <PushSettings />
           <PasswordForm />
           <a href="/team" className="card block p-4 transition hover:bg-hover">
             <div className="font-medium">团队成员与设置 →</div>

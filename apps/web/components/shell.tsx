@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import { registerSW } from '@/lib/push';
 import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
 import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
@@ -21,9 +22,21 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const [offline, setOffline] = useState(false);
   useEffect(() => {
     api<AuthState>('/api/auth/state')
-      .then((s) => {
-        if (!s.user) window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
-        else setAuth(s);
+      .then(async (s) => {
+        if (!s.user) return void (window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        // 从系统通知点进来：带着 ?team=，先切到那个团队
+        const u = new URL(window.location.href);
+        const team = u.searchParams.get('team');
+        if (team !== null) {
+          u.searchParams.delete('team');
+          if (team && team !== s.team?.id && s.teams?.some((t) => t.id === team)) {
+            await api('/api/teams/switch', { method: 'POST', body: { teamId: team } }).catch(() => {});
+            return void window.location.replace(u.href);
+          }
+          window.history.replaceState(null, '', u.href);
+        }
+        setAuth(s);
+        registerSW();
       })
       .catch(() => setOffline(true));
   }, []);

@@ -364,3 +364,14 @@ export const fanouts = pgTable('fanouts', {
   createdAt: createdAt(),
   completedAt: timestamp('completed_at', { withTimezone: true }),
 });
+
+/** 系统推送（Web Push）：每个账号的每个浏览器/设备一条 */
+export const pushSubscriptions = pgTable('push_subscriptions', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  endpoint: text('endpoint').notNull().unique(),
+  p256dh: text('p256dh').notNull(),
+  auth: text('auth').notNull(),
+  userAgent: text('user_agent').notNull().default(''),
+  createdAt: createdAt(),
+});

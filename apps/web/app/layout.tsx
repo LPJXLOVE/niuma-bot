@@ -1,8 +1,21 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Shell } from '@/components/shell';
 
-export const metadata: Metadata = { title: 'OpenBot', description: '可自定义模型的 AI 同事' };
+export const metadata: Metadata = {
+  title: 'OpenBot',
+  description: '可自定义模型的 AI 同事',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: { capable: true, title: 'OpenBot', statusBarStyle: 'default' },
+  icons: { apple: '/apple-touch-icon.png' },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f6f6f7' },
+    { media: '(prefers-color-scheme: dark)', color: '#1c1c1f' },
+  ],
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
