@@ -81,6 +81,8 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       if (e.type === 'notification') setIncoming(e.notification);
+      // 别处（这个页面、其他标签页、其他设备）标了已读：红点跟着刷新
+      if (e.type === 'notifications-read') window.dispatchEvent(new Event('openbot:notifications-read'));
       load();
     };
     const t = setInterval(load, 60_000);

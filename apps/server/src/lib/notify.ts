@@ -9,7 +9,9 @@ export const teamChannel = (teamId: string) => `events:team:${teamId}`;
 
 export type GlobalEvent =
   | { type: 'notification'; notification: typeof schema.notifications.$inferSelect & { botName: string; botAvatar: string } }
-  | { type: 'bots-changed' };
+  | { type: 'bots-changed' }
+  /** 有通知被标为已读：各个页面刷新红点 */
+  | { type: 'notifications-read' };
 
 export const publishTeam = (teamId: string, e: GlobalEvent) => redis.publish(teamChannel(teamId), JSON.stringify(e));
 

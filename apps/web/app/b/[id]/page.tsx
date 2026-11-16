@@ -126,7 +126,8 @@ function BotChatPage({ botId }: { botId: string }) {
   }, [convId]);
 
   useEffect(() => {
-    if (!convId) return;
+    // 切到别的标签页时不算看过：红点留着，切回来时再清（见收件箱）
+    if (!convId || document.hidden) return;
     api('/api/notifications/read', { method: 'POST', body: { conversationId: convId } }).then(refreshSidebar).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId, detail?.messages.length]);

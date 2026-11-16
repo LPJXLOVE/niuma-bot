@@ -59,7 +59,9 @@ function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) =>
 function useViewing() {
   const path = usePathname();
   const params = useSearchParams();
-  return { botId: path.match(/^\/b\/([^/]+)$/)?.[1] ?? null, conversationId: params.get('c') };
+  // 正在看的对话：Bot 单聊（?c=）或群聊页
+  const group = path.match(/^\/g\/([^/]+)$/)?.[1] ?? null;
+  return { botId: path.match(/^\/b\/([^/]+)$/)?.[1] ?? null, conversationId: group ?? params.get('c') };
 }
 
 /** 侧栏的 🔔：未读角标 + 收件箱 + 实时提醒 */
@@ -79,6 +81,21 @@ export function Inbox({ incoming }: { incoming: AppNotification | null }) {
     api<AppNotification[]>('/api/notifications').then(setItems).catch(() => {});
     api<Suggestion[]>('/api/suggestions').then(setSuggestions).catch(() => {});
   }, []);
+  // 别处标了已读（对话页、其他标签页、其他设备）：重新拉取，红点不会残留
+  useEffect(() => {
+    window.addEventListener('openbot:notifications-read', load);
+    return () => window.removeEventListener('openbot:notifications-read', load);
+  }, [load]);
+  // 切回这个标签页：正在看的对话里的通知算已读（切走时到达的那些）
+  useEffect(() => {
+    const onVisible = () => {
+      const v = viewingRef.current;
+      if (!document.hidden && v.conversationId) api('/api/notifications/read', { method: 'POST', body: { conversationId: v.conversationId } }).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
   useEffect(() => {
     load();
     setPerm(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
@@ -89,9 +106,10 @@ export function Inbox({ incoming }: { incoming: AppNotification | null }) {
     if (!incoming) return;
     setItems((list) => [incoming, ...list.filter((x) => x.id !== incoming.id)].slice(0, 60));
     const v = viewingRef.current;
-    const watching = !document.hidden && v.botId === incoming.botId;
-    if (watching && incoming.kind !== 'failed') {
-      // 正在看这个 Bot：直接标记已读，不打扰
+    // 正在看这个对话（没有对话的通知：正在看这个 Bot）——包括失败，你已经在页面上看到了
+    const watching = !document.hidden && (incoming.conversationId ? v.conversationId === incoming.conversationId : v.botId === incoming.botId);
+    if (watching) {
+      // 直接标记已读，不打扰
       api('/api/notifications/read', { method: 'POST', body: { ids: [incoming.id] } }).then(load).catch(() => {});
       return;
     }

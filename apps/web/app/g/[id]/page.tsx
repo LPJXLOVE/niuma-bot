@@ -44,7 +44,7 @@ function GroupChat({ id }: { id: string }) {
 
   useEffect(() => {
     load().catch((e) => setError(e.message));
-    api('/api/notifications/read', { method: 'POST', body: { conversationId: id } }).then(refreshSidebar).catch(() => {});
+    if (!document.hidden) api('/api/notifications/read', { method: 'POST', body: { conversationId: id } }).then(refreshSidebar).catch(() => {});
   }, [id, load]);
 
   const { run: streamedRun, synced, live, approvals, dismissApproval } = useConversationRun(id, (event) => {

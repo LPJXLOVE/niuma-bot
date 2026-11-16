@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
-import { teamChannel } from '../lib/notify.js';
+import { publishTeam, teamChannel } from '../lib/notify.js';
 import { tenant } from '../lib/tenant.js';
 import { createRedis } from '../lib/redis.js';
 
@@ -58,6 +58,8 @@ export async function notificationRoutes(app: FastifyInstance) {
     if (!scoped) return { ok: true, count: 0 };
     const where = and(mine, scoped);
     const rows = await db.update(schema.notifications).set({ read: true }).where(where).returning({ id: schema.notifications.id });
+    // 让每个打开的页面（其他标签页、其他设备）都刷新红点
+    if (rows.length) await publishTeam(tenant(req).teamId, { type: 'notifications-read' }).catch(() => {});
     return { ok: true, count: rows.length };
   });
 
