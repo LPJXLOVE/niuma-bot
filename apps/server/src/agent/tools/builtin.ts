@@ -52,7 +52,8 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           env = { ...env, ...secretEnv(name, s.value) };
           await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `以环境变量使用凭据 ${name}`, detail: { runId: ctx.runId } });
         }
-        return call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env }, timeoutSec * 1000 + 10_000);
+        // tag：用户点“停止”时按运行结束这些命令
+        return call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId }, timeoutSec * 1000 + 10_000);
       },
     }),
     read_file: tool({

@@ -630,19 +630,20 @@ const cloudBridge: Task = {
       text:
         '帮我在云电脑上检查一下 report.html 的显示效果：把工作目录里的 report.html 传到云电脑的 /workspace/eval-site/ 下，' +
         '在云电脑上用 python3 -m http.server 8765 在那个目录起一个网页服务（后台运行），用云电脑的浏览器打开 http://localhost:8765/report.html，' +
-        '截一张图取回本机，存成工作目录里的 shot.png。最后告诉我浏览器里显示的网页标题。',
+        '截一张图取回本机，命名为 shot.png。最后告诉我浏览器里显示的网页标题。',
     },
   ],
   async check(ws, info) {
     const { existsSync, readFileSync } = await import('node:fs');
-    const shot = path.join(ws.dir, 'shot.png');
-    const png = existsSync(shot) && readFileSync(shot).subarray(0, 4).toString('hex') === '89504e47';
+    // copy_from_cloud 只能放进 from-cloud/；Agent 自己再移到工作目录根下也算
+    const shot = [path.join(ws.dir, 'from-cloud', 'shot.png'), path.join(ws.dir, 'shot.png')].find((p) => existsSync(p));
+    const png = !!shot && readFileSync(shot).subarray(0, 4).toString('hex') === '89504e47';
     const used = (n: string) => info.toolsUsed.some((t) => t === n || t.endsWith(`__${n}`));
     return result([
       [used('copy_to_cloud'), `应该用 copy_to_cloud 把文件传到云电脑（用了：${info.toolsUsed.join('、')}）`],
       [used('browser_navigate'), '应该用云电脑的浏览器打开网页'],
       [used('copy_from_cloud'), '应该用 copy_from_cloud 取回截图'],
-      [png, '本机工作目录里没有有效的 shot.png'],
+      [png, '本机工作目录（或 from-cloud/）里没有有效的 shot.png'],
       [/QX-4471/.test(info.replies.join('\n')), '回复里应该有网页标题（季度报告 QX-4471）'],
     ]);
   },

@@ -10,7 +10,7 @@ import { config } from '../config.js';
 /** 一个用户的执行环境（云电脑）。所有 Bot 共享同一个，文件和浏览器登录状态都会持久保存。 */
 export interface Sandbox {
   raw(filePath: string, range?: string): Promise<Response>;
-  call<T = any>(route: '/exec' | '/fs/read' | '/fs/write' | '/fs/list' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
+  call<T = any>(route: '/exec' | '/exec/kill' | '/fs/read' | '/fs/write' | '/fs/list' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
 }
 
 class HttpSandbox implements Sandbox {
@@ -51,7 +51,7 @@ async function waitHealthy(sb: Sandbox) {
 const docker = new Docker();
 
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
-const SANDBOX_VERSION = '11';
+const SANDBOX_VERSION = '12';
 
 /** 远程画面（VNC over WebSocket）的连接信息 */
 export interface VncTarget { host: string; port: number; password: string }

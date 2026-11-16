@@ -24,18 +24,56 @@ function resolvePath(p = '.') {
 
 const clip = (s) => (s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT / 2) + `\n…[已截断 ${s.length - MAX_OUTPUT} 字符]…\n` + s.slice(-MAX_OUTPUT / 2) : s);
 
-function exec({ command, cwd, timeoutMs = 120_000, env = {} }) {
+/** 按运行（tag）记录正在跑的命令：用户点“停止”时把这次运行启动的命令连同后台子进程一起结束 */
+const running = new Map();
+/** tag → 进程组 ID：命令返回后还留在后台的进程（比如 http.server &）也要能结束 */
+const groups = new Map();
+const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch { return false; } };
+const killGroup = (child) => {
+  try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} }
+};
+
+function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag }) {
   return new Promise((resolve) => {
-    const child = spawn('bash', ['-lc', command], { cwd: resolvePath(cwd), env: { ...process.env, SANDBOX_TOKEN: '', ...env } });
-    let stdout = '', stderr = '', timedOut = false;
+    // detached：自成一个进程组，结束时能连带它启动的后台进程
+    const child = spawn('bash', ['-lc', command], { cwd: resolvePath(cwd), env: { ...process.env, SANDBOX_TOKEN: '', ...env }, detached: true });
+    if (tag) {
+      if (!running.has(tag)) running.set(tag, new Set());
+      running.get(tag).add(child);
+      if (!groups.has(tag)) groups.set(tag, new Set());
+      groups.get(tag).add(child.pid);
+    }
+    let stdout = '', stderr = '', timedOut = false, killed = false;
+    child.killedByStop = () => (killed = true);
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; killGroup(child); }, timeoutMs);
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ exitCode: code, timedOut, stdout: clip(stdout), stderr: clip(stderr) });
+      running.get(tag)?.delete(child);
+      if (tag && !running.get(tag)?.size) running.delete(tag);
+      // 进程组里没有后台进程了就不再记（避免进程组 ID 被复用后误杀别的命令）
+      if (tag && !groupAlive(child.pid)) {
+        groups.get(tag)?.delete(child.pid);
+        if (!groups.get(tag)?.size) groups.delete(tag);
+      }
+      resolve({ exitCode: code, timedOut, ...(killed ? { stopped: true } : {}), stdout: clip(stdout), stderr: clip(stderr) });
     });
   });
+}
+
+/** POST /exec/kill {tag}：结束这次运行启动的所有命令（包括后台进程） */
+async function execKill({ tag }) {
+  if (!tag) throw new Error('缺少 tag');
+  // 还在跑的命令：标记一下，结果里会写明是被停止的
+  for (const child of running.get(tag) ?? []) child.killedByStop?.();
+  // 每条命令自成一个进程组；已经返回、但留在后台的进程也在各自的组里
+  let killed = 0;
+  for (const pgid of groups.get(tag) ?? []) {
+    try { process.kill(-pgid, 'SIGKILL'); killed++; } catch {}
+  }
+  groups.delete(tag);
+  return { killed };
 }
 
 // ---------------- 浏览器（持久化登录状态） ----------------
@@ -594,6 +632,7 @@ async function fsList({ path: p = '.' }) {
 const routes = {
   '/health': async () => ({ ok: true, root: ROOT }),
   '/exec': exec,
+  '/exec/kill': execKill,
   '/fs/read': fsRead,
   '/fs/write': fsWrite,
   '/fs/list': fsList,

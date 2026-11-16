@@ -3,13 +3,16 @@
 // - remember：把用户的长期偏好存进 OpenBot 的记忆
 // - 云电脑工具（cloud_bash、browser_* 等）：在 OpenBot 服务端执行，审批、审计规则和模型 Bot 一样
 // - copy_to_cloud / copy_from_cloud：在本机工作目录和云电脑 /workspace 之间传文件
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+//
+// 注意：这个进程不在 Codex 的沙箱里，所以往本机写文件要自己把好关（见 inboxFile）
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-const { OPENBOT_API, OPENBOT_RUN_ID, OPENBOT_TOKEN, OPENBOT_CWD, OPENBOT_CLOUD, OPENBOT_ENGINE } = process.env;
+const { OPENBOT_API, OPENBOT_RUN_ID, OPENBOT_TOKEN, OPENBOT_CWD, OPENBOT_CLOUD, OPENBOT_ENGINE, OPENBOT_READONLY } = process.env;
 const WORKDIR = OPENBOT_CWD || process.cwd();
 const MAX_TRANSFER = 50 * 1024 * 1024;
 const LONG = 31 * 60 * 1000; // 等审批 / 长命令
@@ -25,13 +28,48 @@ async function post(route, body, timeout = 15_000) {
 }
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], isError });
 
-/** 本机路径只能在这个 Bot 的工作目录里（避免把 Mac 上的其他文件传出去） */
-async function localPath(p, mustExist) {
+/** 本机路径只能在这个 Bot 的工作目录里（避免把 Mac 上的其他文件传出去）；软链接按指向的真实位置判断 */
+async function localPath(p) {
   const root = await realpath(WORKDIR);
-  const abs = path.resolve(root, p);
-  const real = mustExist ? await realpath(abs) : path.join(await realpath(path.dirname(abs)).catch(() => path.dirname(abs)), path.basename(abs));
+  const real = await realpath(path.resolve(root, p));
   if (real !== root && !real.startsWith(root + path.sep)) throw new Error(`只能访问本机工作目录 ${root} 里的文件`);
   return real;
+}
+
+/** 从云电脑取回的文件只放进工作目录下的这个子目录 */
+const INBOX = 'from-cloud';
+
+/**
+ * 打开 from-cloud/ 里的目标文件准备写入。
+ * - 不能写到 from-cloud/ 以外（.git/hooks、package.json、.envrc 这类会被自动执行的文件都在外面）
+ * - 路径里不能有隐藏文件或目录（以 . 开头）
+ * - 路径上任何一级是软链接、目标是软链接或硬链接，都拒绝：否则能借它改写工作目录外的文件
+ */
+async function inboxFile(p) {
+  const rel = path.posix.normalize(String(p).replace(/\\/g, '/'));
+  const parts = rel.split('/').filter(Boolean);
+  if (!parts.length || rel.startsWith('/') || parts.some((x) => x.startsWith('.'))) {
+    throw new Error(`本机路径要写成 ${INBOX}/ 里的相对路径，不能以 / 开头，也不能有以 . 开头的部分（例如 report.pdf 或 data/a.csv）`);
+  }
+  let dir = await realpath(WORKDIR);
+  for (const seg of [INBOX, ...parts.slice(0, -1)]) {
+    dir = path.join(dir, seg);
+    await mkdir(dir).catch((e) => { if (e.code !== 'EEXIST') throw e; });
+    const st = await lstat(dir);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${path.relative(WORKDIR, dir)} 不是普通目录（可能是软链接），拒绝写入`);
+  }
+  const dest = path.join(dir, parts[parts.length - 1]);
+  // O_NOFOLLOW：目标是软链接时直接失败；先不截断，确认是普通文件、没有硬链接后再清空
+  const fh = await open(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o644).catch((e) => {
+    throw new Error(e.code === 'ELOOP' ? `${INBOX}/${parts.join('/')} 是软链接，拒绝写入` : e.message);
+  });
+  const st = await fh.stat();
+  if (!st.isFile() || st.nlink > 1) {
+    await fh.close();
+    throw new Error(`${INBOX}/${parts.join('/')} 不是普通文件（可能是硬链接），拒绝写入`);
+  }
+  await fh.truncate(0);
+  return { fh, dest };
 }
 
 const STATIC = [
@@ -76,7 +114,7 @@ const TRANSFER = [
       required: ['localPath', 'cloudPath'],
     },
     async call({ localPath: lp, cloudPath }) {
-      const abs = await localPath(lp, true);
+      const abs = await localPath(lp);
       const st = await stat(abs);
       if (!st.isFile()) throw new Error('不是文件');
       if (st.size > MAX_TRANSFER) throw new Error(`文件太大（${Math.round(st.size / 1048576)} MB），上限 50 MB`);
@@ -88,19 +126,25 @@ const TRANSFER = [
   },
   {
     name: 'copy_from_cloud',
-    description: '把云电脑上的文件（比如浏览器下载的文件、截图）复制到本机工作目录。最大 50 MB。',
+    description: `把云电脑上的文件（比如浏览器下载的文件、截图）复制到本机工作目录下的 ${INBOX}/ 文件夹。最大 50 MB。只能放进 ${INBOX}/，不能覆盖工作目录里的其他文件；要用到别处时，检查内容后再自己移动。`,
     inputSchema: {
       type: 'object',
-      properties: { cloudPath: { type: 'string', description: '云电脑上的文件，例如 /workspace/downloads/a.csv' }, localPath: { type: 'string', description: '本机目标路径，相对工作目录；默认用原文件名' } },
+      properties: {
+        cloudPath: { type: 'string', description: '云电脑上的文件，例如 /workspace/downloads/a.csv' },
+        localPath: { type: 'string', description: `${INBOX}/ 里的相对路径，例如 a.csv 或 data/a.csv；默认用原文件名` },
+      },
       required: ['cloudPath'],
     },
     async call({ cloudPath, localPath: lp }) {
-      const dest = await localPath(lp || path.posix.basename(cloudPath), false);
       const res = await post('/api/internal/files/get', { path: cloudPath }, 5 * 60_000);
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
-      await mkdir(path.dirname(dest), { recursive: true });
-      await writeFile(dest, buf);
+      const { fh, dest } = await inboxFile(lp || path.posix.basename(cloudPath));
+      try {
+        await fh.writeFile(buf);
+      } finally {
+        await fh.close();
+      }
       return text(`已复制到本机：${dest}（${buf.length} 字节）`);
     },
   },
@@ -118,7 +162,9 @@ if (OPENBOT_CLOUD === '1') {
 }
 const cloudNames = new Set(cloud.map((t) => t.name));
 // approve 只给 Claude Code 当权限确认工具用，Codex 看不到
-const local = [...STATIC.filter((t) => t.name !== 'approve' || OPENBOT_ENGINE !== 'codex'), ...(cloud.length ? TRANSFER : [])];
+// Codex 设成「只读」时不提供 copy_from_cloud：这个进程不受 Codex 沙箱限制，不能让它替只读的 Agent 写文件
+const transfer = TRANSFER.filter((t) => t.name !== 'copy_from_cloud' || OPENBOT_READONLY !== '1');
+const local = [...STATIC.filter((t) => t.name !== 'approve' || OPENBOT_ENGINE !== 'codex'), ...(cloud.length ? transfer : [])];
 const byName = new Map(local.map((t) => [t.name, t]));
 
 const server = new Server({ name: 'openbot', version: '0.2.0' }, { capabilities: { tools: {} } });

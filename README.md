@@ -106,7 +106,9 @@ Codex / Claude Code 始终在本机运行，但可以通过 OpenBot 的 MCP 服�
 - `browser_*`：云电脑里的浏览器（登录状态保留，实时画面可见，每个 Bot 自己的标签页）
 - `cloud_bash` / `cloud_read_file` / `cloud_write_file` / `cloud_list_files`：在云电脑上执行（加 `cloud_` 前缀，和本机自带的命令、文件工具区分）
 - `list_secrets` / `browser_fill_secret` / `request_human_takeover` / `publish_page`
-- `copy_to_cloud` / `copy_from_cloud`：本机工作目录 ↔ 云电脑互传文件（最大 50 MB，本机一侧只能是这个 Bot 工作目录里的文件）
+- `copy_to_cloud` / `copy_from_cloud`：本机工作目录 ↔ 云电脑互传文件（最大 50 MB）。上传只能传工作目录里的文件；取回只能放进工作目录下的 `from-cloud/`，拒绝隐藏文件、软链接和硬链接（MCP 桥不在 Codex 沙箱里，`.git/hooks`、`package.json` 这类会被自动执行的文件不能让它改）。Codex 设成「只读」时不提供 `copy_from_cloud`
+
+点「停止」时，这次运行在云电脑上启动的命令（包括后台进程）会一起结束（模型 Bot 也一样）。
 
 这些工具在 OpenBot 服务端执行（`/api/internal/tools*`，每次运行独立的 token，运行结束即失效），审批、审计、凭据脱敏和模型 Bot 完全一样；Claude Code 用 `--allowedTools mcp__openbot` 避免重复确认，Codex 的工具超时调到 1 小时以便等审批。
 

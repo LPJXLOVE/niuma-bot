@@ -46,6 +46,10 @@ export async function executeRun(runId: string) {
   // 云电脑按团队隔离：sandbox 的 key 就是团队 ID
   const userId = bot?.teamId ?? 'default';
   const ctx: RunContext = { runId, conversationId, bot, userId, abortSignal: abort.signal, abort: () => abort.abort() };
+  // 停止时把这次运行在云电脑上启动的命令（包括后台进程）一起结束；本机 Agent 通过 MCP 发的命令也在内
+  abort.signal.addEventListener('abort', () => {
+    sandboxCall(userId, '/exec/kill', { tag: runId }, 10_000).catch(() => {});
+  });
   // 运行名额：等待审批时让出，结束等待后拿回
   const slots = getSlots();
   let holding = false;
