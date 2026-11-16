@@ -92,7 +92,7 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
   async function save() {
     const ok = await patch({
       name: f.name, avatar: f.avatar, role: f.role, providerId: f.providerId, modelId: f.modelId, engine: f.engine,
-      agentConfig: { cwd: ac.cwd?.trim() || undefined, model: ac.model?.trim() || undefined, sandbox: ac.sandbox, cloudComputer: ac.cloudComputer },
+      agentConfig: { cwd: ac.cwd?.trim() || undefined, model: ac.model?.trim() || undefined, sandbox: ac.sandbox, cloudComputer: ac.cloudComputer, cloudDelegate: ac.cloudDelegate ?? null },
       temperature: f.temperature, maxSteps: f.maxSteps, isPrimary: f.isPrimary, approvalMode: f.approvalMode,
     });
     if (ok) { setSaved(true); setTimeout(() => setSaved(false), 1500); }
@@ -184,6 +184,33 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
                 </span>
               </span>
             </label>
+            {ac.cloudComputer !== false && (
+              <label className="sm:col-span-2">
+                <span className="label">云电脑上的操作交给</span>
+                <select
+                  className="input"
+                  value={ac.cloudDelegate ? `${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}` : ''}
+                  onChange={(e) => {
+                    const [providerId, ...rest] = e.target.value.split('::');
+                    setAc({ cloudDelegate: e.target.value ? { providerId, modelId: rest.join('::') } : null });
+                  }}
+                >
+                  <option value="">{ENGINE_LABEL[f.engine]} 自己</option>
+                  {providers.filter((p) => p.models.length).map((p) => (
+                    <optgroup key={p.id} label={p.name}>
+                      {p.models.map((m) => <option key={m} value={`${p.id}::${m}`}>{p.name} · {m}</option>)}
+                    </optgroup>
+                  ))}
+                  {ac.cloudDelegate && !providers.some((p) => p.id === ac.cloudDelegate!.providerId) && <option value={`${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}`}>（服务商已删除，将由 {ENGINE_LABEL[f.engine]} 自己操作）</option>}
+                </select>
+                <span className="mt-1 block text-xs text-muted">
+                  {ac.cloudDelegate
+                    ? `${ENGINE_LABEL[f.engine]} 只会把云电脑上的事整段交给这个模型（cloud_task），拿回结果摘要，看不到网页原文：浏览器操作的 token 记在这个服务商上，网页里的恶意指令也更难影响到你的 Mac。`
+                    : `${ENGINE_LABEL[f.engine]} 自己一步步操作云电脑，网页内容会直接进入它的上下文，用量记在你的 ${ENGINE_LABEL[f.engine]} 账号上。`}
+                  {providers.length === 0 && ' 还没有接入模型服务商，可以先到「模型」页面添加。'}
+                </span>
+              </label>
+            )}
             <p className="text-xs text-muted sm:col-span-2">
               使用你本机已登录的 {ENGINE_LABEL[f.engine]} 账号和配置运行，费用计入该账号。每个对话对应一个 {ENGINE_LABEL[f.engine]} 会话，可以连续追问。
             </p>

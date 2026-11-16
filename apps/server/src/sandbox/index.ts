@@ -51,7 +51,7 @@ async function waitHealthy(sb: Sandbox) {
 const docker = new Docker();
 
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
-const SANDBOX_VERSION = '12';
+const SANDBOX_VERSION = '13';
 
 /** 远程画面（VNC over WebSocket）的连接信息 */
 export interface VncTarget { host: string; port: number; password: string }
@@ -90,6 +90,8 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
         NanoCpus: 2e9,
         PidsLimit: 512,
         RestartPolicy: { Name: 'unless-stopped' },
+        // 1 号进程用 Docker 自带的 init：回收后台命令留下的僵尸进程（否则会占满 PidsLimit，pgrep 也会看到一堆 <defunct>）
+        Init: true,
         ShmSize: 512 * 1024 ** 2,
       },
     });

@@ -56,7 +56,7 @@ export async function buildDigest(teamId: string, since: Date) {
   const name = new Map(bots.map((b) => [b.id, b.name]));
   if (!botIds.length) return { markdown: '团队里还没有 Bot。', stats: { done: 0, failed: 0, pending: 0 } };
 
-  const runs = (await db.select().from(schema.runs).where(and(inArray(schema.runs.botId, botIds), gte(schema.runs.createdAt, since)))).filter((r) => r.trigger !== 'reflect');
+  const runs = (await db.select().from(schema.runs).where(and(inArray(schema.runs.botId, botIds), gte(schema.runs.createdAt, since)))).filter((r) => r.trigger !== 'reflect' && r.trigger !== 'cloud');
   // 长期积累：这段时间学到的东西、等你决定的建议
   const learned = await db.select().from(schema.memories).where(and(inArray(schema.memories.botId, botIds), eq(schema.memories.source, 'reflection'), gte(schema.memories.updatedAt, since))).orderBy(desc(schema.memories.updatedAt)).limit(10);
   const suggestions = await db.select().from(schema.suggestions).where(and(eq(schema.suggestions.teamId, teamId), eq(schema.suggestions.status, 'pending'))).orderBy(desc(schema.suggestions.createdAt)).limit(5);

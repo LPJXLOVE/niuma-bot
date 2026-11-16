@@ -43,13 +43,26 @@ function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag }) {
       if (!groups.has(tag)) groups.set(tag, new Set());
       groups.get(tag).add(child.pid);
     }
-    let stdout = '', stderr = '', timedOut = false, killed = false;
+    let stdout = '', stderr = '', timedOut = false, killed = false, done = false, exitCode = null, grace = null;
     child.killedByStop = () => (killed = true);
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
     const timer = setTimeout(() => { timedOut = true; killGroup(child); }, timeoutMs);
-    child.on('close', (code) => {
+    // bash 退出后最多再等一会儿把输出收完就返回：
+    // 后台启动的进程（比如 `cd dir && python3 -m http.server &` 里的子 shell）可能一直拿着输出管道，
+    // 不能等它们结束，否则要一直等到超时
+    child.on('exit', (code) => {
+      exitCode = code;
+      grace = setTimeout(() => finish(), 300);
+    });
+    child.on('close', (code) => finish(code));
+    const finish = (code = exitCode) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
+      clearTimeout(grace);
+      child.stdout.destroy();
+      child.stderr.destroy();
       running.get(tag)?.delete(child);
       if (tag && !running.get(tag)?.size) running.delete(tag);
       // 进程组里没有后台进程了就不再记（避免进程组 ID 被复用后误杀别的命令）
@@ -58,7 +71,7 @@ function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag }) {
         if (!groups.get(tag)?.size) groups.delete(tag);
       }
       resolve({ exitCode: code, timedOut, ...(killed ? { stopped: true } : {}), stdout: clip(stdout), stderr: clip(stderr) });
-    });
+    };
   });
 }
 

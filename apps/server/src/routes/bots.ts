@@ -25,6 +25,7 @@ const botBody = z.object({
       model: z.string().optional(),
       sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
       cloudComputer: z.boolean().optional(),
+      cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
     })
     .optional(),
   providerId: z.string().nullish(),
@@ -114,6 +115,7 @@ export async function botRoutes(app: FastifyInstance) {
     const b = botBody.parse(req.body);
     const { teamId } = tenant(req);
     if (b.providerId) await providerOf(req, b.providerId);
+    if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     const id = newId('bot');
     const count = await db.$count(schema.bots, eq(schema.bots.teamId, teamId));
     await db.insert(schema.bots).values({ ...b, id, teamId, isPrimary: false } as any);
@@ -161,6 +163,7 @@ export async function botRoutes(app: FastifyInstance) {
     await botOf(req, req.params.id);
     const b = botBody.partial().parse(req.body);
     if (b.providerId) await providerOf(req, b.providerId);
+    if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     const { isPrimary, ...rest } = b;
     if (Object.keys(rest).length) await db.update(schema.bots).set(rest as any).where(eq(schema.bots.id, req.params.id));
     if (isPrimary) await clearOtherPrimary(req.params.id, tenant(req).teamId);

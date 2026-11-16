@@ -108,6 +108,11 @@ Codex / Claude Code 始终在本机运行，但可以通过 OpenBot 的 MCP 服�
 - `list_secrets` / `browser_fill_secret` / `request_human_takeover` / `publish_page`
 - `copy_to_cloud` / `copy_from_cloud`：本机工作目录 ↔ 云电脑互传文件（最大 50 MB）。上传只能传工作目录里的文件；取回只能放进工作目录下的 `from-cloud/`，拒绝隐藏文件、软链接和硬链接（MCP 桥不在 Codex 沙箱里，`.git/hooks`、`package.json` 这类会被自动执行的文件不能让它改）。Codex 设成「只读」时不提供 `copy_from_cloud`
 
+**云电脑上的操作交给另一个模型**：Bot 设置里「云电脑上的操作交给」默认是 Agent 自己；选成某个服务商的模型后，本机 Agent 只拿到 `cloud_task`（以及传文件的两个工具），把云电脑上的事整段交给这个模型完成，拿回结果摘要：
+- 浏览器操作步骤多、每步都带页面内容，交给便宜的模型能省下 Codex / Claude 的额度；也可以选能看图的模型
+- 网页原文不进本机 Agent 的上下文，网页里的恶意指令更难影响到你的 Mac（但摘要仍可能夹带，不能当成绝对的隔离）
+- 子任务的每一步照样审批、审计，实时显示在原对话里；点「停止」会一起停下；用量单独记一条（`runs.trigger = 'cloud'`，不算一次任务）
+
 点「停止」时，这次运行在云电脑上启动的命令（包括后台进程）会一起结束（模型 Bot 也一样）。
 
 这些工具在 OpenBot 服务端执行（`/api/internal/tools*`，每次运行独立的 token，运行结束即失效），审批、审计、凭据脱敏和模型 Bot 完全一样；Claude Code 用 `--allowedTools mcp__openbot` 避免重复确认，Codex 的工具超时调到 1 小时以便等审批。

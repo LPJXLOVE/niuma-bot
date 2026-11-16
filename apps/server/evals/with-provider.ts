@@ -26,5 +26,7 @@ const env = {
   EVAL_MODEL: model,
 };
 console.log(`▶ 服务商 ${p.name}（${p.kind}，${p.baseUrl}），模型 ${model}`);
-const child = spawn(process.execPath, ['--import', 'tsx', 'evals/run.ts', '--engines', 'model', ...rest], { stdio: 'inherit', env });
+// 默认评 model 引擎；传了 --engines 就用传的（比如 codex 把云电脑操作交给这个模型）
+const engines = rest.includes('--engines') ? [] : ['--engines', 'model'];
+const child = spawn(process.execPath, ['--import', 'tsx', 'evals/run.ts', ...engines, ...rest], { stdio: 'inherit', env });
 child.on('exit', (code) => process.exit(code ?? 1));

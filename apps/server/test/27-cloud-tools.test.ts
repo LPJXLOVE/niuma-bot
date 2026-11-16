@@ -218,3 +218,112 @@ describe('停止运行：结束云电脑上的命令', () => {
     await waitRun(c, other.conversationId);
   });
 });
+
+/** 云电脑上的操作交给另一个模型：本机 Agent 只拿到 cloud_task */
+describe('云电脑操作交给另一个模型（cloud_task）', () => {
+  let c: Client, bot: string, provider: string;
+  before(async () => {
+    ({ c } = await newTeam('云电脑助手'));
+    const b = await mockBot(c);
+    bot = b.id;
+    provider = (await c.ok<any>('GET', `/api/bots/${bot}`)).providerId;
+    await c.ok('PATCH', `/api/bots/${bot}`, { agentConfig: { cloudDelegate: { providerId: provider, modelId: 'mock-1' } } });
+  });
+
+  it('不能选别的团队的服务商', async () => {
+    const { c: other } = await newTeam('别的团队');
+    const p = await other.ok<{ id: string }>('POST', '/api/providers', { name: 'X', kind: 'openai-compatible', baseUrl: 'http://127.0.0.1:1', apiKey: 'k', models: ['m'] });
+    const res = await c.req('PATCH', `/api/bots/${bot}`, { agentConfig: { cloudDelegate: { providerId: p.id, modelId: 'm' } } });
+    assert.ok(res.status >= 400 && res.status < 500, String(res.status));
+  });
+
+  it('只提供 cloud_task；直接用浏览器、终端工具被拒绝', async () => {
+    const run = await pausedRun(c, bot);
+    const { tools } = await (await internal('/tools', run.runId, {})).json();
+    assert.deepEqual(tools.map((t: any) => t.name), ['cloud_task']);
+    assert.equal((await internal('/tools/call', run.runId, { name: 'browser_navigate', input: { url: 'https://example.com' } })).status, 404);
+    assert.equal((await internal('/tools/call', run.runId, { name: 'cloud_task', input: { task: ' ' } })).status, 400);
+
+    // 助手用自己的模型在云电脑上做完，返回摘要
+    const r = await (await internal('/tools/call', run.runId, { name: 'cloud_task', input: { task: '截图' } })).json();
+    assert.equal(r.isError, false, r.content[0].text);
+    const out = JSON.parse(r.content[0].text);
+    assert.equal(out.model, 'Mock · mock-1');
+    assert.ok(out.toolsUsed.includes('browser_screenshot'), JSON.stringify(out));
+    assert.ok(out.result);
+    // 子步骤照样审计，记在原来的运行上
+    const logs = await c.ok<any>('GET', '/api/audit?limit=50');
+    assert.ok((logs.items ?? logs).some((l: any) => l.detail?.tool === 'browser_screenshot' && l.detail?.runId === run.runId));
+    await c.ok('POST', `/api/approvals/${run.approvalId}`, { decision: 'deny' });
+    await waitRun(c, run.conversationId);
+  });
+
+  it('停止原来的运行，助手也停下', async () => {
+    const run = await pausedRun(c, bot);
+    // 接管一定要审批 → 助手会卡在这里
+    const pending = internal('/tools/call', run.runId, { name: 'cloud_task', input: { task: '接管' } }).then((r) => r.json());
+    for (let i = 0; i < 50; i++) {
+      const d = await c.ok<any>('GET', `/api/conversations/${run.conversationId}`);
+      if (d.pendingApprovals.some((a: any) => a.toolName === 'request_human_takeover')) break;
+      await sleep(200);
+    }
+    await c.ok('POST', `/api/runs/${run.runId}/cancel`);
+    const r: any = await Promise.race([pending, sleep(20_000).then(() => null)]);
+    assert.ok(r, '停止后 cloud_task 应该很快返回');
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, /停止/);
+    await waitRun(c, run.conversationId);
+  });
+
+  it('改回自己操作：又拿到全部云电脑工具', async () => {
+    await c.ok('PATCH', `/api/bots/${bot}`, { agentConfig: { cloudDelegate: null } });
+    const run = await pausedRun(c, bot);
+    const names = (await (await internal('/tools', run.runId, {})).json()).tools.map((t: any) => t.name);
+    assert.ok(names.includes('browser_navigate') && names.includes('cloud_bash') && !names.includes('cloud_task'));
+    await c.ok('POST', `/api/approvals/${run.approvalId}`, { decision: 'deny' });
+    await waitRun(c, run.conversationId);
+  });
+});
+
+/** 后台启动服务（cd dir && server &）：命令要立刻返回，服务继续跑；不留僵尸进程 */
+describe('云电脑命令：后台进程', () => {
+  let c: Client, bot: string;
+  before(async () => {
+    ({ c } = await newTeam('后台进程'));
+    bot = (await mockBot(c)).id;
+  });
+
+  /** ask 模式下云电脑命令要审批：发出去、批准、等结果 */
+  async function bash(run: Awaited<ReturnType<typeof pausedRun>>, command: string, seen: Set<string>) {
+    const t = Date.now();
+    const pending = internal('/tools/call', run.runId, { name: 'cloud_bash', input: { command, timeoutSec: 60 } }).then((r) => r.json());
+    for (let i = 0; i < 100; i++) {
+      const d = await c.ok<any>('GET', `/api/conversations/${run.conversationId}`);
+      const apr = d.pendingApprovals.find((a: any) => !seen.has(a.id));
+      if (apr) {
+        seen.add(apr.id);
+        await c.ok('POST', `/api/approvals/${apr.id}`, { decision: 'approve' });
+        break;
+      }
+      await sleep(100);
+    }
+    const r: any = await pending;
+    return { out: JSON.parse(r.content[0].text), ms: Date.now() - t };
+  }
+
+  it('后台起网页服务：立刻返回，服务可以访问，没有僵尸进程', async () => {
+    const run = await pausedRun(c, bot);
+    const seen = new Set([run.approvalId]);
+    const start = await bash(run, 'mkdir -p /workspace/bg && cd /workspace/bg && echo hello-bg > i.txt && python3 -m http.server 8790 > /workspace/bg/log 2>&1 & sleep 1; echo started', seen);
+    assert.equal(start.out.timedOut, false);
+    assert.match(start.out.stdout, /started/);
+    assert.ok(start.ms < 15_000, `用了 ${start.ms}ms`);
+    const check = await bash(run, 'curl -s localhost:8790/i.txt; echo; ps -eo stat= | grep -c "^Z" || true', seen);
+    const [body, zombies] = check.out.stdout.trim().split('\n');
+    assert.equal(body, 'hello-bg');
+    assert.equal(Number(zombies), 0, '不应该有僵尸进程');
+    // 停止运行时服务一起结束
+    await c.ok('POST', `/api/runs/${run.runId}/cancel`);
+    await waitRun(c, run.conversationId);
+  });
+});

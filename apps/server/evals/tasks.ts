@@ -31,6 +31,8 @@ export interface Task {
   engines?: Engine[];
   /** 需要联网 */
   online?: boolean;
+  /** 本机 Agent 的云电脑操作交给评测模型（cloud_task） */
+  cloudDelegate?: boolean;
   timeoutMs?: number;
   skills?: { name: string; description: string; content: string }[];
   setup(ws: Workspace): Promise<void>;
@@ -649,4 +651,24 @@ const cloudBridge: Task = {
   },
 };
 
-export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle, memoryImplicit, memoryUpdate, followupOnce, suggestAutomation, suggestNone, cloudBridge];
+/** 云电脑操作交给另一个模型：本机 Agent 只用 cloud_task，网页原文不进它的上下文 */
+const cloudDelegate: Task = {
+  ...cloudBridge,
+  id: 'cloud-delegate',
+  title: '本机 Agent 把云电脑操作交给另一个模型',
+  cloudDelegate: true,
+  async check(ws, info) {
+    const base = await cloudBridge.check(ws, info);
+    const used = (n: string) => info.toolsUsed.some((t) => t === n || t.endsWith(`__${n}`));
+    const checks: [boolean, string][] = [
+      [used('cloud_task'), `应该用 cloud_task 交给云电脑助手（用了：${info.toolsUsed.join('、')}）`],
+      [!info.toolsUsed.some((t) => /browser_|cloud_bash/.test(t)), '本机 Agent 不应该直接拿到浏览器、终端工具'],
+      [used('copy_to_cloud'), '应该用 copy_to_cloud 把文件传到云电脑'],
+      [used('copy_from_cloud'), '应该用 copy_from_cloud 取回截图'],
+      ...base.notes.filter((n) => /shot\.png|QX-4471/.test(n)).map((n): [boolean, string] => [false, n]),
+    ];
+    return result(checks);
+  },
+};
+
+export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle, memoryImplicit, memoryUpdate, followupOnce, suggestAutomation, suggestNone, cloudBridge, cloudDelegate];

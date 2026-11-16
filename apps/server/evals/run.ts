@@ -41,6 +41,7 @@ if (engines.includes('model') && !(process.env.EVAL_BASE_URL && process.env.EVAL
   throw new Error('model 引擎需要 EVAL_BASE_URL、EVAL_MODEL（和 EVAL_API_KEY）环境变量');
 
 const tasks = TASKS.filter((t) => (!taskIds || taskIds.includes(t.id)) && (online || !t.online));
+if (tasks.some((t) => t.cloudDelegate) && !process.env.EVAL_BASE_URL) throw new Error('cloud_task 类任务需要 EVAL_BASE_URL、EVAL_MODEL（用 evals/with-provider.ts 跑）');
 if (!tasks.length) throw new Error('没有要跑的任务');
 
 // ---------------- API 客户端 ----------------
@@ -136,7 +137,9 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
       approvalMode: 'smart',
       providerId: ctx.providerId ?? null,
       modelId: ctx.modelId ?? null,
-      ...(CLOUD_ENGINES.includes(ctx.engine) ? {} : { agentConfig: { cwd: ws.dir, sandbox: 'workspace-write' } }),
+      ...(CLOUD_ENGINES.includes(ctx.engine)
+        ? {}
+        : { agentConfig: { cwd: ws.dir, sandbox: 'workspace-write', ...(task.cloudDelegate ? { cloudDelegate: ctx.delegate } : {}) } }),
     });
     botId = bot.id;
     for (const s of task.skills ?? []) await ctx.client.req('POST', `/api/bots/${bot.id}/skills`, s);
@@ -192,7 +195,7 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
 }
 
 // ---------------- 每个引擎一个团队（各自的云电脑，互不干扰） ----------------
-interface EngineCtx { engine: Engine; client: Client; teamId: string; container?: string; providerId?: string; modelId?: string }
+interface EngineCtx { engine: Engine; client: Client; teamId: string; container?: string; providerId?: string; modelId?: string; delegate?: { providerId: string; modelId: string } }
 
 async function setupEngine(engine: Engine): Promise<EngineCtx> {
   const client = new Client();
@@ -213,6 +216,17 @@ async function setupEngine(engine: Engine): Promise<EngineCtx> {
       models: [process.env.EVAL_MODEL],
     });
     Object.assign(ctx, { providerId: p.id, modelId: process.env.EVAL_MODEL });
+  }
+  // 本机 Agent 的云电脑操作交给评测模型（cloud_task）：有 EVAL_BASE_URL 时才配
+  if (!CLOUD_ENGINES.includes(engine) && process.env.EVAL_BASE_URL && process.env.EVAL_MODEL) {
+    const p = await client.req('POST', '/api/providers', {
+      name: 'Eval',
+      kind: process.env.EVAL_KIND || 'openai-compatible',
+      baseUrl: process.env.EVAL_BASE_URL,
+      apiKey: process.env.EVAL_API_KEY || 'none',
+      models: [process.env.EVAL_MODEL],
+    });
+    ctx.delegate = { providerId: p.id, modelId: process.env.EVAL_MODEL };
   }
   if (CLOUD_ENGINES.includes(engine)) {
     await client.req('POST', '/api/sandbox/wake', {});
