@@ -9,7 +9,7 @@ import { db, schema } from '../db/index.js';
 import { newId } from '../lib/id.js';
 import { mimeOf } from '../lib/media.js';
 import { defaultAgentCwd, uploadsDir } from '../lib/paths.js';
-import { onCloud } from '../lib/bot-files.js';
+import { onCloud, teamAgentRoots } from '../lib/bot-files.js';
 import { getSandbox } from '../sandbox/index.js';
 import { botOf, tenant } from '../lib/tenant.js';
 import { and } from 'drizzle-orm';
@@ -67,10 +67,18 @@ export async function mediaRoutes(app: FastifyInstance) {
       return sendHostFile(req, reply, up, name);
     }
 
+    // 委派回来的文件在另一个本机 Agent 的工作目录里（任何 Bot 的对话里都会引用到）：同一团队的都可以打开
+    if (path.isAbsolute(p) && !p.startsWith('/workspace/')) {
+      for (const other of await teamAgentRoots(bot.teamId)) {
+        const abs = await resolveInside(other.root, p);
+        if (abs) return sendHostFile(req, reply, abs, name);
+      }
+    }
+
     if (!onCloud(bot, p)) {
       const root = bot.agentConfig?.cwd || defaultAgentCwd(bot.id);
       const abs = await resolveInside(root, p);
-      if (!abs) return reply.code(403).send({ error: '只能访问这个 Bot 工作目录里的文件' });
+      if (!abs) return reply.code(403).send({ error: '只能访问团队里 Bot 工作目录中的文件' });
       return sendHostFile(req, reply, abs, name);
     }
 

@@ -400,6 +400,13 @@ function BotChatPage({ botId }: { botId: string }) {
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
           {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
+            onRetry={!runId ? () => {
+              // 本机 Agent：把上一条消息再发一次
+              const last = [...currentDetail.messages].reverse().find((m) => m.role === 'user');
+              const c = last?.content.content;
+              const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
+              if (t.trim()) send(t.trim());
+            } : undefined}
             onEdit={canRewrite ? (id, text) => { setEditing({ id }); fillRef.current?.(text, 'replace'); } : undefined}
             onQuote={(text) => fillRef.current?.(text, 'quote')}
             editingId={editing?.id} />}

@@ -1,4 +1,7 @@
 'use client';
+import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
+import { kindOf, mediaUrl } from '@/lib/api';
+import { FileChip, useBotId } from './media';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { toolLabel } from '@/lib/api';
 import { ChevronIcon } from './icons';
@@ -34,13 +37,9 @@ const KEEP_VISIBLE = new Set(['publish_page', 'request_review', 'delegate_task']
 
 function summary(process: Step[]) {
   const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
-  const counts = new Map<string, number>();
-  for (const t of tools) counts.set(toolLabel(t.name), (counts.get(toolLabel(t.name)) ?? 0) + 1);
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const parts = top.slice(0, 3).map(([k, n]) => (n > 1 ? `${k} ${n}` : k));
-  if (top.length > 3) parts.push('…');
-  const failed = tools.filter((t) => !t.pending && failureOf(t.output, t.isError)).length;
-  return { steps: tools.length, parts, failed };
+  const failedSet = new Set(tools.filter((t) => !t.pending && failureOf(t.output, t.isError)).map((t) => t.id));
+  const parts = activityParts(tools.map((t) => ({ name: t.name, input: t.input, output: t.output, failed: failedSet.has(t.id) })));
+  return { steps: tools.length, parts: parts.length > 3 ? [...parts.slice(0, 3), '…'] : parts, failed: failedSet.size };
 }
 
 const duration = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : ms < 3600_000 ? `${Math.round(ms / 60_000)} 分钟` : `${(ms / 3600_000).toFixed(1)} 小时`);
@@ -80,8 +79,7 @@ export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; li
           <div>
             <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg" aria-expanded={open}>
               <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
-              <span className="shrink-0">{s.steps ? `${s.steps} 步` : '思考过程'}</span>
-              {s.parts.length > 0 && <span className="truncate">· {s.parts.join('、')}</span>}
+              {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : '思考过程'}</span>}
               {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
               {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
             </button>
@@ -89,7 +87,54 @@ export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; li
           </div>
         ))}
       {!live && !open && kept.map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} extrasOnly />)}
-      {final.map((x, i) => (x.kind === 'text' && x.text.trim() ? <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} /> : null))}
+      {final.map((x, i) => {
+        if (x.kind !== 'text' || !x.text.trim()) return null;
+        const fail = /^⚠️ 任务(?:失败：([\s\S]*)|已停止)$/.exec(x.text.trim());
+        if (fail) return <RunEnded key={i} error={fail[1]} />;
+        return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} />;
+      })}
+      {!live && <ProducedFiles paths={writtenPaths(process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool').map((t) => ({ name: t.name, input: t.input, failed: !!failureOf(t.output, t.isError) })))} />}
+    </div>
+  );
+}
+
+/** 这一轮没做完：失败（说清原因，原始错误放详情里）或被停止 */
+function RunEnded({ error }: { error?: string }) {
+  const [open, setOpen] = useState(false);
+  if (error === undefined) return <div className="pl-1 text-[13px] text-muted">已停止</div>;
+  return (
+    <div className="max-w-[min(560px,85%)] rounded-2xl border border-err/30 bg-err/5 px-3.5 py-2 text-sm">
+      <div className="text-err">没做完：{friendlyError(error)}</div>
+      <button type="button" className="mt-0.5 text-xs text-muted hover:text-fg" onClick={() => setOpen(!open)}>{open ? '收起详情' : '详情'}</button>
+      {open && <pre className="mt-1 max-h-48 overflow-auto rounded-lg bg-code p-2 font-mono text-xs whitespace-pre-wrap text-muted">{error}</pre>}
+    </div>
+  );
+}
+
+const KIND_WORD: Record<string, [string, string]> = {
+  image: ['张', '图片'], video: ['段', '视频'], audio: ['段', '音频'], pdf: ['个', 'PDF'], markdown: ['个', '文档'], html: ['个', '网页'],
+};
+
+/** 这一轮产出 / 改过的文件：按类型计数，点开就能看 */
+function ProducedFiles({ paths }: { paths: string[] }) {
+  const botId = useBotId();
+  const [all, setAll] = useState(false);
+  const files = paths.filter((p) => !/\/(node_modules|\.git)\//.test(p));
+  if (!files.length || !botId) return null;
+  const kind = (p: string) => (/\.html?$/i.test(p) ? 'html' : kindOf(p.split('/').pop() ?? p));
+  const counts = new Map<string, number>();
+  for (const f of files) counts.set(kind(f), (counts.get(kind(f)) ?? 0) + 1);
+  const label = [...counts.entries()].map(([k, n]) => (KIND_WORD[k] ? `${n} ${KIND_WORD[k][0]}${KIND_WORD[k][1]}` : `${n} 个文件`)).join(' · ');
+  const shown = all ? files : files.slice(0, 6);
+  return (
+    <div className="max-w-[min(680px,85%)] pt-0.5 pl-0.5">
+      <div className="mb-1 text-xs text-muted">产出 {label}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {shown.map((f) => <FileChip key={f} name={f.split('/').pop() ?? f} href={mediaUrl(botId, f)} />)}
+        {files.length > shown.length && (
+          <button type="button" className="rounded-xl border border-dashed border-line px-2.5 text-xs text-muted hover:bg-hover" onClick={() => setAll(true)}>还有 {files.length - shown.length} 个</button>
+        )}
+      </div>
     </div>
   );
 }

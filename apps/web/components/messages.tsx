@@ -11,6 +11,7 @@ import { useMe } from './me';
 import { FeedbackBar, type Feedback } from './learning';
 import { splitFinal, Turn, type Step } from './turn';
 import { CopyButton } from './tool-card';
+import { DelegationResult, resultPreview } from './delegation-result';
 import { EditIcon, QuoteIcon, RefreshIcon } from './icons';
 
 function unwrapOutput(o: any): { value: unknown; isError: boolean } {
@@ -55,17 +56,19 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onEdit, onQuote, editingId, delegatedFrom }: {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onEdit, onQuote, editingId, delegatedFrom }: {
   delegatedFrom?: ConversationDetail['delegatedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
   /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
   editingId?: string | null;
+  /** 最后一轮没做完时「再试一次」（不支持重新生成的 Bot：重发上一条消息） */ onRetry?: () => void;
 }) {
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
   for (const m of messages) {
     if (m.role !== 'tool') continue;
-    for (const p of m.content.content ?? []) if (p.type === 'tool-result') results.set(p.toolCallId, { ...unwrapOutput(p.output), msgId: m.id, truncated: !!p.truncated });
+    // 按「哪一轮 + 编号」匹配：Codex 每轮都从 item_1 开始编号，只看编号会串到别的轮
+    for (const p of m.content.content ?? []) if (p.type === 'tool-result') results.set(`${m.runId}:${p.toolCallId}`, { ...unwrapOutput(p.output), msgId: m.id, truncated: !!p.truncated });
   }
 
   // 每轮回复的最后一条（下一条不是助理消息）显示 👍/👎
@@ -100,7 +103,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
         if (p.type === 'text' && p.text?.trim()) steps.push({ kind: 'text', text: p.text });
         else if (p.type === 'reasoning' && p.text) steps.push({ kind: 'reasoning', text: p.text });
         else if (p.type === 'tool-call') {
-          const r = results.get(p.toolCallId);
+          const r = results.get(`${m.runId}:${p.toolCallId}`);
           const truncated = !!p.truncated || !!r?.truncated;
           steps.push({
             kind: 'tool',
@@ -128,6 +131,18 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
         {(() => {
           const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();
           const isLast = msgs.includes(lastVisible);
+          const ended = /^⚠️ 任务(失败|已停止)/.test(finalText);
+          const retry = isLast && ended ? (onRegenerate ?? onRetry) : undefined;
+          if (retry) {
+            return (
+              <div className="pl-0.5">
+                <button type="button" onClick={retry} className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-xs transition hover:bg-hover">
+                  <RefreshIcon className="size-3.5" />{finalText.includes('已停止') ? '重新运行' : '再试一次'}
+                </button>
+              </div>
+            );
+          }
+          if (ended) return null;
           if (!finalText && !(isLast && onRegenerate) && !(feedback && end)) return null;
           return (
             <div className="flex flex-wrap items-center gap-0.5 pl-0.5">
@@ -235,8 +250,9 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                         <span className="font-medium text-fg">{cb[1]}</span>
                         <span className={`ml-1.5 text-xs ${cb[2] ? 'text-err' : 'text-ok'}`}>{cb[2] ?? '完成'}</span>
                         {cb[4] && <Link className="ml-2 text-accent hover:underline" href={`/b/${cb[4]}?c=${cb[5]}`} onClick={(e) => e.stopPropagation()}>查看对话 →</Link>}
+                        {resultPreview(cb[3]) && <span className="mt-0.5 block truncate text-xs">{resultPreview(cb[3])}</span>}
                       </summary>
-                      <div className="mt-1 whitespace-pre-wrap">{cb[3]}</div>
+                      <DelegationResult botId={cb[4]} text={cb[3]} />
                     </details>
                   ))}
                 </div>

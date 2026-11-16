@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { eq, sql } from 'drizzle-orm';
 import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
+import { relatedAgentRoots } from '../lib/bot-files.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { defaultAgentCwd } from '../lib/paths.js';
@@ -249,6 +250,9 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     mcpServers.openbot = openbotBridge(runId, cwd, cloud, bot.engine);
     // OpenBot 的工具自己会按规则审批，Claude Code 不用再问一遍
     args.push('--allowedTools', 'mcp__openbot');
+    // 委派关系里其他本机 Agent 的工作目录：读得到对方交回 / 交来的文件
+    const [self] = await db.select({ parentBotId: schema.runs.parentBotId }).from(schema.runs).where(eq(schema.runs.id, runId));
+    for (const dir of await relatedAgentRoots(bot, conversationId, self?.parentBotId).catch(() => [])) args.push('--add-dir', dir);
     if (bot.approvalMode === 'auto') {
       args.push('--permission-mode', 'bypassPermissions');
     } else {

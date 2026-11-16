@@ -57,4 +57,32 @@ describe('多媒体与附件', () => {
     const r = await c.req('GET', `/api/bots/${agent.id}/media?path=${encodeURIComponent('../../../../.env')}`, undefined, { raw: true });
     assert.equal(r.status, 403);
   });
+
+  it('委派回来的文件：同一团队里另一个本机 Agent 目录下的文件，在任何 Bot 的对话里都能打开；别的团队不行', async () => {
+    const { defaultAgentCwd } = await import('../src/lib/paths.js');
+    const { mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+    const path = (await import('node:path')).default;
+    const assistant = await c.ok('POST', '/api/bots', { name: '助理', engine: 'codex' });
+    const writer = await c.ok('POST', '/api/bots', { name: '写手', engine: 'codex' });
+    const modelBot = (await mockBot(c)).id;
+    const dir = defaultAgentCwd(writer.id);
+    mkdirSync(path.join(dir, 'out'), { recursive: true });
+    const file = path.join(dir, 'out', 'cover.png');
+    writeFileSync(file, PNG);
+    try {
+      for (const via of [writer.id, assistant.id, modelBot]) {
+        const r = await c.req('GET', `/api/bots/${via}/media?path=${encodeURIComponent(file)}`, undefined, { raw: true });
+        assert.equal(r.status, 200, via);
+      }
+      // 跳出目录、团队外：不行
+      const escape = await c.req('GET', `/api/bots/${assistant.id}/media?path=${encodeURIComponent(path.join(dir, '..', '..', '..', '.env'))}`, undefined, { raw: true });
+      assert.equal(escape.status, 403);
+      const { c: other } = await newTeam('别的团队-文件');
+      const outsider = await other.ok('POST', '/api/bots', { name: '外人', engine: 'codex' });
+      const r = await other.req('GET', `/api/bots/${outsider.id}/media?path=${encodeURIComponent(file)}`, undefined, { raw: true });
+      assert.equal(r.status, 403);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
