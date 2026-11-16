@@ -8,7 +8,7 @@ interface TgState {
 }
 
 /** 团队设置里的 Telegram：管理员配置机器人；每个成员连接自己的聊天 */
-export function TelegramSettings({ isAdmin }: { isAdmin: boolean }) {
+export function TelegramSettings({ isAdmin, embedded }: { isAdmin: boolean; embedded?: boolean }) {
   const [st, setSt] = useState<TgState | null>(null);
   const [bots, setBots] = useState<Bot[]>([]);
   const [token, setToken] = useState('');
@@ -41,13 +41,15 @@ export function TelegramSettings({ isAdmin }: { isAdmin: boolean }) {
   const mine = st.links.find((l) => l.mine);
 
   return (
-    <div className="card space-y-3 p-4">
+    <div className={embedded ? 'space-y-3' : 'card space-y-3 p-4'}>
+      {!embedded && (
       <div>
         <div className="font-medium">✈️ Telegram</div>
         <p className="mt-0.5 text-xs text-muted">
           在 Telegram 里直接给 Bot 派活：发文字、图片或文件，结果自动发回；需要审批时消息里带「允许 / 拒绝」按钮。用长轮询接收消息，不需要公网地址。
         </p>
       </div>
+      )}
 
       {isAdmin && (
         <div className="space-y-2 rounded-xl bg-hover p-3">

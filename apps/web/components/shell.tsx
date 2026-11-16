@@ -8,7 +8,9 @@ import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotificati
 import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
-import { ChipIcon, FolderIcon, GridIcon, KeyIcon, PlusIcon, SearchIcon, XIcon } from './icons';
+import { QuickChat } from './quick-chat';
+import { AppMenu } from './app-menu';
+import { PlusIcon, SearchIcon, XIcon } from './icons';
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
@@ -171,19 +173,11 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
           })}
         </div>
 
-        <div className="flex items-center gap-1 border-t border-line px-3 py-2.5">
-          <Link href="/account" className={`flex min-w-0 flex-1 items-center gap-2 rounded-full px-1 py-0.5 transition hover:bg-hover ${path.startsWith('/account') ? 'bg-active' : ''}`} title="账号">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-active text-xs uppercase">{me?.email[0] ?? '我'}</div>
-            <span className="truncate text-sm">{me?.email ?? '我的团队'}</span>
-          </Link>
-          <Link href="/results" className={`icon-btn ${path.startsWith('/results') || path.startsWith('/pages') ? 'bg-active' : ''}`} title="成果"><GridIcon /></Link>
-          <Link href="/models" className={`icon-btn ${path.startsWith('/models') ? 'bg-active' : ''}`} title="模型服务商"><ChipIcon /></Link>
-          <Link href="/vault" className={`icon-btn ${path.startsWith('/vault') ? 'bg-active' : ''}`} title="凭据保险箱"><KeyIcon /></Link>
-          <Link href="/files" className={`icon-btn ${path.startsWith('/files') ? 'bg-active' : ''}`} title="云电脑文件"><FolderIcon /></Link>
-        </div>
+        <AppMenu me={me} auth={auth} />
       </aside>
 
       <main className={`${isHome ? 'hidden md:flex' : 'flex'} min-w-0 flex-1 flex-col`}><MeContext.Provider value={me.id}>{children}</MeContext.Provider></main>
+      <QuickChat bots={bots} />
     </div>
   );
 }

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, TEAM_ROLE_LABEL, type AuthState } from '@/lib/api';
-import { CheckIcon, ChevronDownIcon, PlusIcon, UsersIcon } from './icons';
+import { CheckIcon, ChevronDownIcon, PlusIcon, UsersIcon, ChartIcon, ListIcon } from './icons';
 
 const MenuLink = ({ href, children, onClick }: { href: string; children: React.ReactNode; onClick: () => void }) => (
   <Link href={href} onClick={onClick} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-sm hover:bg-hover">{children}</Link>
@@ -75,9 +75,9 @@ export function TeamSwitcher({ auth }: { auth: AuthState }) {
               </button>
             )}
             <MenuLink href="/team" onClick={() => setOpen(false)}><UsersIcon className="size-4" /> 团队设置与成员</MenuLink>
-            <MenuLink href="/usage" onClick={() => setOpen(false)}><span className="w-4 text-center">📊</span> 用量统计</MenuLink>
+            <MenuLink href="/usage" onClick={() => setOpen(false)}><ChartIcon className="size-4" /> 用量统计</MenuLink>
             {(team?.role === 'owner' || team?.role === 'admin') && (
-              <MenuLink href="/audit" onClick={() => setOpen(false)}><span className="w-4 text-center">📜</span> 审计日志</MenuLink>
+              <MenuLink href="/audit" onClick={() => setOpen(false)}><ListIcon className="size-4" /> 审计日志</MenuLink>
             )}
           </div>
         </>

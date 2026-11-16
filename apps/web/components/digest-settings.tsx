@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 interface Digest { enabled: boolean; time: string; timezone: string; weekdaysOnly: boolean; conversationId: string | null; lastSentAt: string | null }
 
 /** 团队设置：主 Bot 每日简报 */
-export function DigestSettings({ isAdmin }: { isAdmin: boolean }) {
+export function DigestSettings({ isAdmin, embedded }: { isAdmin: boolean; embedded?: boolean }) {
   const [d, setD] = useState<Digest | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,11 +43,13 @@ export function DigestSettings({ isAdmin }: { isAdmin: boolean }) {
 
   if (!d) return null;
   return (
-    <div className="card space-y-3 p-4">
+    <div className={embedded ? 'space-y-3' : 'card space-y-3 p-4'}>
+      {!embedded && (
       <div>
         <div className="font-medium">📋 每日简报</div>
         <p className="mt-0.5 text-xs text-muted">主 Bot 每天定时汇总所有 Bot 做完了什么、哪里失败了、哪些事在等你确认，发到「每日简报」对话，同时进收件箱并推送到 Telegram。直接根据运行记录生成，不消耗模型用量。</p>
       </div>
+      )}
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-2">
           <input type="checkbox" disabled={!isAdmin} checked={d.enabled} onChange={(e) => save({ enabled: e.target.checked })} />

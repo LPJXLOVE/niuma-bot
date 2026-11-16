@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { KeyIcon } from '@/components/icons';
 import { PageHeader } from '@/components/shell';
 import { api } from '@/lib/api';
+import { ChromeImport } from '@/components/chrome-import';
 
 type Kind = 'login' | 'token' | 'note';
 interface Secret { id: string; name: string; kind: Kind; description: string; domain: string | null; username: string | null; hasPassword: boolean; hasValue: boolean; updatedAt: string }
@@ -52,9 +53,9 @@ export default function VaultPage() {
             <div className="font-medium text-accent">🔒 明文永远不会出现在对话里</div>
             <p className="mt-1 text-muted">
               内容用服务器密钥加密保存，网页和模型都拿不到明文。Bot 只知道凭据的名称：需要时由服务端直接填进网页或注入到命令环境变量里；工具输出中如果出现密码或密钥，会被自动替换成 ***。
-              目前仅「模型 API」引擎的 Bot 可以使用保险箱。
             </p>
           </div>
+          <ChromeImport />
           {error && <div className="text-err">{error}</div>}
 
           {draft && (

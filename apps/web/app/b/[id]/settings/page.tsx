@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/shell';
 import { AgentModelPicker } from '@/components/agent-model-picker';
 import { Choice, Field, Section, Toggle } from '@/components/settings-ui';
 import { RoutinesTab } from '@/components/routines';
+import { CopyButton } from '@/components/tool-card';
 import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
 const TABS = ['基本设置', '记忆', '技能', '定时任务', 'MCP 工具'] as const;
@@ -113,6 +114,44 @@ export default function BotDetailPage() {
 
 // ---------------- 基本设置 ----------------
 
+/** 模板分享链接：拿到链接的人可以导入这个 Bot（不含密钥；可选是否带记忆） */
+function ShareLink({ botId }: { botId: string }) {
+  const [s, setS] = useState<{ path: string; memories: boolean } | null | undefined>(undefined);
+  const [withMem, setWithMem] = useState(false);
+  useEffect(() => { api<{ path: string; memories: boolean } | null>(`/api/bots/${botId}/share-template`).then((r) => { setS(r); setWithMem(!!r?.memories); }).catch(() => setS(null)); }, [botId]);
+  const url = s ? `${API_URL || window.location.origin}${s.path}` : '';
+  const make = async () => setS(await api(`/api/bots/${botId}/share-template`, { method: 'POST', body: { memories: withMem } }));
+  if (s === undefined) return null;
+  return (
+    <div className="space-y-2 border-b border-line pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 text-sm">
+          <div className="font-medium">分享链接</div>
+          <div className="text-xs text-muted">别人在「新建 Bot」里粘贴链接就能导入；不含密钥，改了设置后点「更新」</div>
+        </div>
+        {s ? (
+          <div className="flex gap-1.5">
+            <button className="btn" onClick={make}>更新</button>
+            <button className="btn-danger" onClick={async () => { await api(`/api/bots/${botId}/share-template`, { method: 'DELETE' }); setS(null); }}>停止分享</button>
+          </div>
+        ) : (
+          <button className="btn" onClick={make}>生成链接</button>
+        )}
+      </div>
+      {s && (
+        <div className="flex items-center gap-1.5">
+          <code className="min-w-0 flex-1 truncate rounded-lg bg-code px-2 py-1 text-xs">{url}</code>
+          <CopyButton text={url} />
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-xs text-muted">
+        <input type="checkbox" checked={withMem} onChange={(e) => setWithMem(e.target.checked)} />
+        包含记忆（{s ? '更新后生效' : '生成时'}；记忆里可能有私人信息）
+      </label>
+    </div>
+  );
+}
+
 /** 保存时提交的字段；也用来判断有没有改动 */
 function formPayload(f: Bot) {
   const ac = f.agentConfig ?? {};
@@ -129,6 +168,7 @@ function formPayload(f: Bot) {
       sandbox: ac.sandbox,
       cloudComputer: ac.cloudComputer,
       cloudDelegate: ac.cloudDelegate ?? null,
+      connectors: ac.connectors ?? null,
     },
     temperature: f.temperature,
     maxSteps: f.maxSteps,
@@ -144,6 +184,10 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
   const [providers, setProviders] = useState<Provider[]>([]);
   const [agents, setAgents] = useState<LocalAgent[]>([]);
   const [saving, setSaving] = useState(false);
+  const [email, setEmail] = useState<string | null>(null);
+  const [connectors, setConnectors] = useState<{ id: string; name: string; status: string }[] | null>(null);
+  useEffect(() => { api<{ connectors: { id: string; name: string; status: string }[] }>('/api/connectors').then((r) => setConnectors(r.connectors.filter((c) => c.status === 'connected'))).catch(() => setConnectors([])); }, []);
+  useEffect(() => { api<{ address: string | null }>(`/api/bots/${bot.id}/email`).then((r) => setEmail(r.address)).catch(() => {}); }, [bot.id]);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     api<Provider[]>('/api/providers').then(setProviders).catch(() => {});
@@ -229,6 +273,17 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
         <Field label="角色说明" hint={<span className="block text-right tabular-nums">{f.role.length} 字</span>}>
           <textarea className="input min-h-28 resize-y" rows={5} value={f.role} placeholder="例如：你负责信息调研。用浏览器查多个来源，交叉核对，结论放最前面并附上链接。" onChange={(e) => setF({ ...f, role: e.target.value })} />
         </Field>
+        <div>
+          <span className="label">专属邮箱</span>
+          {email ? (
+            <div className="flex items-center gap-1.5">
+              <code className="min-w-0 truncate rounded-lg bg-code px-2 py-1 text-sm">{email}</code>
+              <CopyButton text={email} />
+            </div>
+          ) : (
+            <p className="text-xs text-muted">未开通 · <Link className="underline" href="/team?tab=邮箱">在团队设置里连接邮箱</Link></p>
+          )}
+        </div>
         <Toggle checked={f.isPrimary} onChange={(isPrimary) => setF({ ...f, isPrimary })} title="设为主 Bot" desc="处理日常请求，可以把任务分派给其他 Bot" />
       </Section>
 
@@ -357,6 +412,29 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
         </Section>
       )}
 
+      {f.engine !== 'codex' && (
+      <Section title="连接器">
+        {!connectors?.length ? (
+          <p className="text-xs text-muted">团队还没有连接器。到 <Link className="underline" href="/connectors">连接器</Link> 页面接入 Notion、Linear、GitHub 等应用。</p>
+        ) : (
+          <>
+            <Toggle checked={ac.connectors == null} onChange={(all) => setAc({ connectors: all ? null : connectors.map((c) => c.id) })} title="使用团队的全部连接器" desc="包括以后新加的" />
+            {ac.connectors != null && (
+              <div className="flex flex-wrap gap-1.5">
+                {connectors.map((c) => {
+                  const on = ac.connectors!.includes(c.id);
+                  return (
+                    <button key={c.id} type="button" aria-pressed={on} onClick={() => setAc({ connectors: on ? ac.connectors!.filter((x) => x !== c.id) : [...ac.connectors!, c.id] })}
+                      className={`rounded-full border px-3 py-1 text-sm transition ${on ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{c.name}</button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </Section>
+      )}
+
       <Section
         title="审批"
         desc={f.engine === 'codex' ? (cloud ? '只管云电脑上的操作；本机由沙箱级别控制' : '本机上的操作由沙箱级别控制') : undefined}
@@ -382,6 +460,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
       </Section>
 
       <Section title="导出与复制">
+        <ShareLink botId={bot.id} />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 text-sm">
             <div className="font-medium">导出模板</div>
@@ -430,11 +509,16 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
 function MemoryTab({ botId }: { botId: string }) {
   const [list, setList] = useState<Memory[]>([]);
   const [text, setText] = useState('');
+  const [importing, setImporting] = useState(false);
   const load = useCallback(() => api<Memory[]>(`/api/bots/${botId}/memories`).then(setList), [botId]);
   useEffect(() => { load(); }, [load]);
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted">对话后自动记下你的偏好和纠正，也可以手动添加。</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-muted">对话后自动记下你的偏好和纠正，也可以手动添加。</p>
+        <button className="btn shrink-0 text-sm" onClick={() => setImporting(!importing)}>从其他 AI 助手导入</button>
+      </div>
+      {importing && <MemoryImport botId={botId} onDone={() => { setImporting(false); load(); }} />}
       <div className="flex gap-2">
         <input className="input" placeholder="例如：周报用表格，金额统一用人民币" value={text} onChange={(e) => setText(e.target.value)} />
         <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={async () => { await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text } }); setText(''); load(); }}>添加</button>
@@ -450,6 +534,61 @@ function MemoryTab({ botId }: { botId: string }) {
           <button className="text-muted hover:text-err" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
         </div>
       ))}
+    </div>
+  );
+}
+
+const MEMORY_EXPORT_PROMPT = `请把你记得的关于我的所有信息列出来，每条一行，只写你确实记得的，不要编造。包括：
+- 我是谁、做什么工作、在哪里
+- 我偏好的回答方式（语言、长短、格式）
+- 我正在做的项目和目标
+- 我常用的工具、账号和习惯
+- 对我重要的人和事
+直接输出列表，不要开场白和总结。`;
+
+/** 粘贴别的 AI 助手给出的记忆列表 → 逐条勾选 → 存进这个 Bot 的记忆 */
+function MemoryImport({ botId, onDone }: { botId: string; onDone: () => void }) {
+  const [raw, setRaw] = useState('');
+  const [skip, setSkip] = useState<Set<number>>(new Set());
+  const [msg, setMsg] = useState<string | null>(null);
+  const items = raw
+    .split('\n')
+    .map((l) => l.replace(/^\s*(?:[-*•·]|\d+[.、)])\s*/, '').replace(/\*\*/g, '').trim())
+    .filter((l) => l.length >= 2 && !l.startsWith('#') && !/[:：]$/.test(l));
+  async function save() {
+    const picked = items.filter((_, i) => !skip.has(i));
+    if (!picked.length) return;
+    const r = await api<{ added: number; skipped: number }>(`/api/bots/${botId}/memories/import`, { method: 'POST', body: { items: picked.slice(0, 200) } });
+    setMsg(`已导入 ${r.added} 条${r.skipped ? `，${r.skipped} 条已经有了` : ''}`);
+    setTimeout(onDone, 1200);
+  }
+  return (
+    <div className="card space-y-3 p-4">
+      <div className="text-sm">1. 把下面这段话发给 ChatGPT、Claude 或其他 AI 助手：</div>
+      <div className="relative">
+        <pre className="max-h-40 overflow-auto rounded-lg bg-code p-3 pr-10 text-xs whitespace-pre-wrap">{MEMORY_EXPORT_PROMPT}</pre>
+        <div className="absolute top-1 right-1"><CopyButton text={MEMORY_EXPORT_PROMPT} /></div>
+      </div>
+      <div className="text-sm">2. 把它的回答粘贴到这里：</div>
+      <textarea className="input text-sm" rows={5} value={raw} onChange={(e) => { setRaw(e.target.value); setSkip(new Set()); }} placeholder="- 我在上海做产品经理&#10;- 回复用中文，结论放前面" />
+      {items.length > 0 && (
+        <>
+          <div className="text-sm">3. 去掉不想导入的（{items.length - skip.size} 条）：</div>
+          <div className="max-h-60 space-y-1 overflow-y-auto">
+            {items.map((x, i) => (
+              <label key={i} className="flex items-start gap-2 rounded-lg px-2 py-1 text-sm hover:bg-hover">
+                <input type="checkbox" className="mt-1" checked={!skip.has(i)} onChange={() => { const n = new Set(skip); if (n.has(i)) n.delete(i); else n.add(i); setSkip(n); }} />
+                <span>{x}</span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+      {msg && <div className="text-sm text-ok">{msg}</div>}
+      <div className="flex gap-2">
+        <button className="btn-primary" disabled={!items.length || items.length === skip.size} onClick={save}>导入</button>
+        <button className="btn" onClick={onDone}>取消</button>
+      </div>
     </div>
   );
 }

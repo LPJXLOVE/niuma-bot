@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { API_URL, api, type Routine } from '@/lib/api';
+import { API_URL, api, type GithubEvent, type Routine } from '@/lib/api';
 import { Field, Segmented, Switch } from '@/components/settings-ui';
 
 // ---------------- 时间规则：可视化选择 ↔ cron ----------------
@@ -181,6 +181,8 @@ function quickTimes(): { label: string; date: Date }[] {
   ];
 }
 
+const GH_EVENTS: [GithubEvent, string][] = [['pull_request', 'PR'], ['issues', 'Issue'], ['comment', '评论'], ['review', '代码审阅'], ['push', '推送'], ['ci', 'CI 失败']];
+
 // ---------------- 编辑表单 ----------------
 
 type Trigger = Routine['triggerType'];
@@ -192,7 +194,12 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
   const [saving, setSaving] = useState(false);
   const trigger: Trigger = e.triggerType ?? 'cron';
 
-  const ready = !!e.prompt?.trim() && (trigger !== 'cron' || !!e.cron?.trim()) && (trigger !== 'once' || !!e.runAt);
+  const gf = e.githubFilter ?? { repo: '', events: ['pull_request', 'issues', 'comment'] as GithubEvent[], secret: '' };
+  const ready = !!e.prompt?.trim() && (trigger !== 'cron' || !!e.cron?.trim()) && (trigger !== 'once' || !!e.runAt) && (trigger !== 'github' || (!!gf.repo.trim() && gf.events.length > 0 && !!gf.secret));
+  const [tokens, setTokens] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (trigger === 'github' && tokens === null) api<{ name: string; kind: string }[]>('/api/secrets').then((l) => setTokens(l.filter((x) => x.kind === 'token').map((x) => x.name))).catch(() => setTokens([]));
+  }, [trigger, tokens]);
 
   async function save() {
     setError(null);
@@ -206,6 +213,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
         cron: trigger === 'cron' ? e.cron : '',
         runAt: trigger === 'once' ? e.runAt : null,
         emailFilter: trigger === 'email' ? { from: e.emailFilter?.from ?? '', subject: e.emailFilter?.subject ?? '' } : null,
+        githubFilter: trigger === 'github' ? e.githubFilter : null,
         prompt,
         timezone: e.timezone ?? 'Asia/Shanghai',
         enabled: e.enabled ?? true,
@@ -241,6 +249,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
             { value: 'cron', label: '重复' },
             { value: 'once', label: '一次' },
             { value: 'email', label: '收到邮件' },
+            { value: 'github', label: 'GitHub' },
             { value: 'webhook', label: 'Webhook' },
           ]}
         />
@@ -265,7 +274,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
             <div className="space-y-2">
               {mailboxReady === false && (
                 <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
-                  还没有连接邮箱，先到 <Link className="underline" href="/account">账号</Link> 页面设置。
+                  还没有连接邮箱，先到 <Link className="underline" href="/team">团队设置</Link> 里连接。
                 </p>
               )}
               <div className="grid gap-2 sm:grid-cols-2">
@@ -275,6 +284,30 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
             </div>
           )}
           {trigger === 'webhook' && <p className="text-xs text-muted">保存后生成调用地址和密钥。</p>}
+          {trigger === 'github' && (
+            <div className="space-y-2.5">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input className="input font-mono" placeholder="owner/repo" value={gf.repo} onChange={(x) => setE({ ...e, githubFilter: { ...gf, repo: x.target.value.trim() } })} />
+                <select className="input" value={gf.secret} onChange={(x) => setE({ ...e, githubFilter: { ...gf, secret: x.target.value } })}>
+                  <option value="">选择保险箱里的 GitHub 令牌</option>
+                  {(tokens ?? []).map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {GH_EVENTS.map(([k, label]) => {
+                  const on = gf.events.includes(k);
+                  return (
+                    <button key={k} type="button" aria-pressed={on} onClick={() => setE({ ...e, githubFilter: { ...gf, events: on ? gf.events.filter((x) => x !== k) : [...gf.events, k] } })}
+                      className={`rounded-full border px-3 py-1 text-sm transition ${on ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{label}</button>
+                  );
+                })}
+              </div>
+              {tokens !== null && tokens.length === 0 && (
+                <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">保险箱里还没有令牌：到 <Link className="underline" href="/vault">保险箱</Link> 添加一个「API 密钥 / 令牌」（GitHub 的 Personal access token，需要仓库读权限）。</p>
+              )}
+              <p className="text-xs text-muted">每分钟检查一次；第一次只记下位置，不处理以前的事件；忽略令牌主人自己的操作。</p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -302,6 +335,7 @@ function triggerText(r: Routine) {
       const cond = [f?.from && `来自 ${f.from}`, f?.subject && `主题含「${f.subject}」`].filter(Boolean).join('、');
       return cond ? `收到邮件：${cond}` : '收到任意邮件';
     }
+    case 'github': return `GitHub ${r.githubFilter?.repo ?? ''}：${(r.githubFilter?.events ?? []).map((k) => GH_EVENTS.find((x) => x[0] === k)?.[1] ?? k).join('、')}`;
     default: return 'Webhook 调用时';
   }
 }

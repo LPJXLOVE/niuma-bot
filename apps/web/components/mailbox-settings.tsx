@@ -12,7 +12,7 @@ const PRESETS = [
 ];
 
 /** 邮件触发用的收件箱（IMAP） */
-export function MailboxSettings() {
+export function MailboxSettings({ embedded }: { embedded?: boolean } = {}) {
   const [mb, setMb] = useState<Mailbox | null>(null);
   const [f, setF] = useState({ host: '', port: 993, secure: true, user: '', password: '', folder: 'INBOX' });
   const [msg, setMsg] = useState<string | null>(null);
@@ -41,13 +41,15 @@ export function MailboxSettings() {
   }
 
   return (
-    <div className="card space-y-3 p-4">
+    <div className={embedded ? 'space-y-3' : 'card space-y-3 p-4'}>
+      {!embedded && (
       <div>
         <div className="font-medium">📧 邮件触发</div>
         <p className="mt-0.5 text-xs text-muted">
           连接一个邮箱后，可以在 Bot 的「定时任务」里设置“收到某类邮件时自动处理”。建议用一个专门的邮箱，密码填授权码 / 应用专用密码（加密保存）。每分钟检查一次新邮件。
         </p>
       </div>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {PRESETS.map((p) => (
           <button key={p.name} className="btn text-xs" onClick={() => setF({ ...f, host: p.host, port: p.port, secure: true })}>{p.name}</button>

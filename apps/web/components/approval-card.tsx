@@ -136,6 +136,15 @@ export function approvalBody(name: string, input: any): ReactNode {
           {i.prompt && <Row k="要做">{i.prompt}</Row>}
         </div>
       );
+    case 'send_email':
+      return (
+        <div className="space-y-1">
+          <Row k="收件人">{i.reply && !i.to ? '回复收到的那封邮件的发件人' : i.to}</Row>
+          {i.cc && <Row k="抄送">{i.cc}</Row>}
+          <Row k="主题">{i.subject || (i.reply ? 'Re: 原邮件主题' : '（无主题）')}</Row>
+          <Code>{i.body}</Code>
+        </div>
+      );
     case 'delegate_task':
       return <Row k="任务">{i.task}</Row>;
     case 'publish_page':

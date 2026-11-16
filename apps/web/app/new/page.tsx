@@ -97,6 +97,10 @@ export default function NewBotPage() {
             </button>
             <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f); }} />
           </div>
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('link'); if (v) run({ link: String(v).trim() }); }}>
+            <input name="link" className="input" placeholder="粘贴模板分享链接或分享 ID" />
+            <button className="btn shrink-0" disabled={busy}>导入</button>
+          </form>
           {bots.length > 0 && <p className="text-center text-sm text-muted">你已经有 {bots.length} 个 Bot。</p>}
         </div>
       </div>

@@ -44,6 +44,11 @@ function BotChatPage() {
   const [showHistory, setShowHistory] = useState(false);
   const [ready, setReady] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  // 消息里 @连接器（Notion、Linear……）
+  const [connectorNames, setConnectorNames] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    api<{ connectors: { id: string; name: string; status: string }[] }>('/api/connectors').then((r) => setConnectorNames(r.connectors.filter((c) => c.status === 'connected'))).catch(() => {});
+  }, []);
 
   const loadConvs = useCallback(async () => {
     const list = await api<Conversation[]>(`/api/conversations?botId=${botId}`);
@@ -303,7 +308,16 @@ function BotChatPage() {
       </div>
 
       <RunStatus runId={runId} startedAt={detail?.activeRun?.id === runId ? detail?.activeRun?.createdAt : undefined} live={live} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
-      <Composer name={bot?.name ?? ''} disabled={!bot} running={!!runId} onSend={send} onStop={stop} skills={skills} addFilesRef={addFilesRef} />
+      <Composer
+        name={bot?.name ?? ''}
+        disabled={!bot}
+        running={!!runId}
+        onSend={send}
+        onStop={stop}
+        skills={skills}
+        addFilesRef={addFilesRef}
+        mentions={bot && bot.engine !== 'codex' ? connectorNames.filter((c) => !bot.agentConfig?.connectors || bot.agentConfig.connectors.includes(c.id)).map((c) => ({ id: c.id, name: c.name, avatar: '🔌' })) : []}
+      />
     </div>
     {screen.open && (
       <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,720px)] md:shrink-0 md:border-l md:border-line">

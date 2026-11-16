@@ -19,7 +19,7 @@ const PERMISSIONS = [
 ];
 
 /** 团队设置里的飞书：管理员配置自建应用；每个成员绑定自己的飞书账号 */
-export function FeishuSettings({ isAdmin }: { isAdmin: boolean }) {
+export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedded?: boolean }) {
   const [st, setSt] = useState<FsState | null>(null);
   const [bots, setBots] = useState<Bot[]>([]);
   const [f, setF] = useState({ appId: '', appSecret: '', domain: 'feishu' as 'feishu' | 'lark', mode: 'ws' as 'ws' | 'webhook', verificationToken: '', encryptKey: '' });
@@ -62,13 +62,15 @@ export function FeishuSettings({ isAdmin }: { isAdmin: boolean }) {
   const showForm = isAdmin && (!st.configured || editing);
 
   return (
-    <div className="card space-y-3 p-4">
+    <div className={embedded ? 'space-y-3' : 'card space-y-3 p-4'}>
+      {!embedded && (
       <div>
         <div className="font-medium">🪶 飞书</div>
         <p className="mt-0.5 text-xs text-muted">
           在飞书里给 Bot 派活：单聊直接发，群聊里 @机器人；支持文字、富文本、图片和文件，结果以卡片发回；需要审批时卡片上带「允许 / 拒绝」按钮。默认用长连接接收消息，不需要公网地址。
         </p>
       </div>
+      )}
 
       {isAdmin && (
         <div className="space-y-2 rounded-xl bg-hover p-3">

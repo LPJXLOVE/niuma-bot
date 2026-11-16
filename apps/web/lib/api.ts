@@ -42,7 +42,7 @@ export type ProviderKind = 'openai-compatible' | 'anthropic' | 'openai';
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[] }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }
 export type Engine = 'model' | 'codex' | 'claude-code';
-export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; cloudDelegate?: { providerId: string; modelId: string } | null }
+export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null }
 export interface AgentModel { id: string; name: string; description: string }
 export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null; models: AgentModel[]; defaultModel: string | null }
 export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code' };
@@ -71,11 +71,12 @@ export interface ConversationDetail extends Conversation {
 }
 export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null }
 export interface Skill { id: string; name: string; description: string; content: string }
-export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once'; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null }
+export type GithubEvent = 'pull_request' | 'issues' | 'comment' | 'review' | 'push' | 'ci';
+export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once' | 'github'; githubFilter?: { repo: string; events: GithubEvent[]; secret: string; includeSelf?: boolean } | null; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null }
 
 export const TOOL_LABELS: Record<string, string> = {
   bash: '执行命令', read_file: '读取文件', write_file: '写入文件', list_files: '列出文件',
-  cloud_task: '交给云电脑助手', cloud_bash: '在云电脑执行命令', cloud_read_file: '读取云电脑文件', cloud_write_file: '写入云电脑文件', cloud_list_files: '列出云电脑文件',
+  send_email: '发邮件', cloud_task: '交给云电脑助手', cloud_bash: '在云电脑执行命令', cloud_read_file: '读取云电脑文件', cloud_write_file: '写入云电脑文件', cloud_list_files: '列出云电脑文件',
   copy_to_cloud: '传文件到云电脑', copy_from_cloud: '从云电脑取回文件',
   browser_navigate: '打开网页', browser_snapshot: '读取页面', browser_click: '点击', browser_type: '输入',
   browser_press: '按键', browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图',
