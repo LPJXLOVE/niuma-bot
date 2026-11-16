@@ -28,11 +28,20 @@ export async function deliverDelegation(
   if (!run.parentConversationId || !run.parentBotId || run.fanoutId) return;
   // 被连带停止的（委派方已经被你停掉了）：不再送回，免得把它唤醒
   if (await connection.get(`run:quiet:${run.id}`)) return;
-  // 子任务产出的文件（团队共用一个云电脑，委派方可以直接读）
+  // 子任务产出的文件：委派方读不到的（比如本机 Agent 的文件交给模型 Bot），复制一份到它读得到的地方
   const files = await db.select({ kind: schema.artifacts.kind, title: schema.artifacts.title, path: schema.artifacts.path })
     .from(schema.artifacts).where(eq(schema.artifacts.conversationId, run.conversationId)).limit(20);
+  const filePaths = files.filter((f) => f.kind === 'file' && f.path).map((f) => f.path!);
+  const [childBot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
+  const [parentBot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.parentBotId));
+  const moved = new Map<string, string>();
+  if (childBot && parentBot && filePaths.length) {
+    const { handoffFiles } = await import('../lib/handoff.js');
+    for (const h of await handoffFiles(childBot, parentBot, filePaths, `from-${childBot.name}`).catch(() => [])) if (!h.error && h.to !== h.from) moved.set(h.from, h.to);
+  }
+  for (const [from, to] of moved) result = result.split(from).join(to);
   const produced = files.length
-    ? `\n\n产出：\n${files.map((f) => (f.kind === 'page' ? `- 网页「${f.title}」` : `- ${f.path ?? f.title}`)).join('\n')}`
+    ? `\n\n产出：\n${files.map((f) => (f.kind === 'page' ? `- 网页「${f.title}」` : `- ${moved.get(f.path ?? '') ?? f.path ?? f.title}`)).join('\n')}`
     : '';
   await deliveryQueue.add('deliver', {
     parentBotId: run.parentBotId, parentConversationId: run.parentConversationId,

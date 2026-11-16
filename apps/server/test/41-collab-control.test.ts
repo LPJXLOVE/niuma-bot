@@ -92,6 +92,18 @@ describe('Bot 协作：一次只做一件事、连带停止、等待有截止时
     assert.match(JSON.stringify(d.messages), /知道了，继续等它/);
   });
 
+  it('还没到等待时间：主 Bot 结束本轮时不会提前收到进展报告', async () => {
+    const { c } = await newTeam('不提前报告');
+    const boss = (await mockBot(c, { approvalMode: 'auto' })).id;
+    const worker = (await mockBot(c, { approvalMode: 'auto', name: '准时' })).id;
+    // 等 100「分钟」= 40 秒；子任务 3.5 秒就做完
+    const r = await chat(c, boss, `委派给 ${worker} 限时 100：慢慢做`);
+    const d = await until(c, r.conversationId, (x) => users(x).some((t: string) => /委派结果/.test(t)) && !x.activeRun, 30_000);
+    const u = users(d);
+    assert.ok(u.some((t: string) => /^【委派结果：准时】/.test(t)), u.join(' | '));
+    assert.ok(!u.some((t: string) => /委派进度/.test(t)), u.join(' | '));
+  });
+
   it('主 Bot 用 stop_delegation 停掉自己派出去的任务；别的对话的不行', async () => {
     const { c } = await newTeam('停掉委派');
     const boss = (await mockBot(c, { approvalMode: 'auto' })).id;

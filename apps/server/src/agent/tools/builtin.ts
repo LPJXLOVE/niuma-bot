@@ -340,8 +340,9 @@ export function teamTools(ctx: RunContext): ToolSet {
         task: z.string().trim().min(1).describe('清楚完整的任务说明，包括背景、输入和期望产出。文件放在云电脑里，写清路径'),
         continueConversationId: z.string().optional().describe('继续之前委派给同一个 Bot 的对话'),
         waitMinutes: z.number().int().min(1).max(240).optional().describe('最多等多少分钟（默认 30）；到时间还没做完会先报告进展'),
+        files: z.array(z.string().min(1)).max(20).optional().describe('要交给对方的文件路径（你的工作目录或云电脑上的，包括用户发来的附件）。系统会放到对方读得到的地方，并把新路径写进任务说明'),
       }),
-      execute: async ({ botId, task, continueConversationId, waitMinutes = 30 }) => {
+      execute: async ({ botId, task, continueConversationId, waitMinutes = 30, files }) => {
         if (botId === ctx.bot.id || botId === ctx.bot.name) return { error: '不能委派给自己' };
         const roster = await teamRoster(ctx.bot);
         const named = roster.filter((bot) => bot.name === botId);
@@ -349,6 +350,15 @@ export function teamTools(ctx: RunContext): ToolSet {
         if (!target) return { error: named.length > 1 ? '有多个同名 Bot，请使用团队名单中的 ID' : 'Bot 不存在，请先调用 list_bots' };
         if (!target.ready) return { error: `「${target.name}」尚未配置模型` };
         const depth = ctx.delegationDepth ?? 0;
+        // 不能派回给上游（把任务派给你的、更上一层的）：只会来回兜圈子
+        const upstream = new Set<string>();
+        let cursor: string | null = ctx.runId;
+        for (let i = 0; cursor && i < 10; i++) {
+          const [r] = await db.select({ parentRunId: schema.runs.parentRunId, parentBotId: schema.runs.parentBotId }).from(schema.runs).where(eq(schema.runs.id, cursor));
+          if (r?.parentBotId) upstream.add(r.parentBotId);
+          cursor = r?.parentRunId ?? null;
+        }
+        if (upstream.has(target.id)) return { error: `「${target.name}」是把这件事派给你的上游，不能再派回去。做不了的部分，在你的结果里说明，交回给它处理` };
         if (depth >= MAX_DELEGATION_DEPTH) return { error: `委派层级已达上限（${MAX_DELEGATION_DEPTH} 层），请自己完成或请用户处理` };
         if (continueConversationId) {
           // 只能接着「从这个对话委派给这个 Bot」的那条对话
@@ -358,12 +368,20 @@ export function teamTools(ctx: RunContext): ToolSet {
           )).limit(1);
           if (!prev) return { error: '找不到之前委派给这个 Bot 的对话，去掉 continueConversationId 重新委派' };
         }
+        // 带过去的文件：放到对方读得到的地方
+        let attached = '';
+        if (files?.length) {
+          const [targetBot] = await db.select().from(schema.bots).where(eq(schema.bots.id, target.id));
+          const { handoffFiles, handedList } = await import('../../lib/handoff.js');
+          const handed = await handoffFiles(ctx.bot, targetBot, files, `from-${ctx.bot.name}`);
+          attached = `\n\n附带的文件（已放到你读得到的地方）：\n${handedList(handed)}`;
+        }
         const { startRun } = await import('../../queue/index.js');
         try {
           const result = await startRun({
             botId: target.id,
             conversationId: continueConversationId,
-            text: `【来自 ${ctx.bot.name} 的委派任务】\n${task}`,
+            text: `【来自 ${ctx.bot.name} 的委派任务】\n${task}${attached}`,
             trigger: 'delegate',
             title: `委派：${task.slice(0, 24)}`,
             parent: { runId: ctx.runId, conversationId: ctx.conversationId, botId: ctx.bot.id, depth },

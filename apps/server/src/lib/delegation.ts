@@ -37,7 +37,13 @@ async function putBack(parentRunId: string, list: Delivery[]) {
 }
 
 async function send(d: Delivery, text: string) {
-  await startRun({ botId: d.parentBotId, conversationId: d.parentConversationId, text, trigger: 'callback' });
+  try {
+    await startRun({ botId: d.parentBotId, conversationId: d.parentConversationId, text, trigger: 'callback' });
+  } catch (e: any) {
+    // 原对话已经删掉了（或委派方 Bot 没了）：结果没地方送，丢弃，不再重试
+    if (e?.statusCode === 404) return;
+    throw e;
+  }
 }
 
 /** 到时间了还没做完：报告进展（一次） */
@@ -83,5 +89,6 @@ export async function handleDelivery(d: Delivery) {
 /** 委派方这一轮刚结束：之前因为「对话正忙」在等重试的结果，马上送进来，不用干等 15 秒 */
 export async function promoteDeliveries(conversationId: string) {
   const jobs = await deliveryQueue.getDelayed(0, 500);
-  await Promise.all(jobs.filter((j) => j.data.parentConversationId === conversationId && !j.data.flush).map((j) => j.promote().catch(() => {})));
+  // 只提前「已经到期、因为对话正忙在等重试」的（尝试过至少一次）；还没到时间的（截止时间报告、兜底合并）按时触发
+  await Promise.all(jobs.filter((j) => j.data.parentConversationId === conversationId && j.attemptsMade > 0).map((j) => j.promote().catch(() => {})));
 }

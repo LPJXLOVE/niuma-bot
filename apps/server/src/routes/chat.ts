@@ -207,7 +207,7 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/runs/:id/brief', async (req) => {
     const run = await runOf(req, req.params.id);
     const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(eq(schema.bots.id, run.botId));
-    const [pending] = await db.select({ id: schema.approvals.id, toolName: schema.approvals.toolName }).from(schema.approvals)
+    const [pending] = await db.select({ id: schema.approvals.id, toolName: schema.approvals.toolName, input: schema.approvals.input, reason: schema.approvals.reason }).from(schema.approvals)
       .where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending'))).limit(1);
     const recent = await db.select({ content: schema.messages.content }).from(schema.messages)
       .where(and(eq(schema.messages.runId, run.id), eq(schema.messages.role, 'assistant'))).orderBy(desc(schema.messages.seq)).limit(5);
@@ -224,7 +224,8 @@ export async function chatRoutes(app: FastifyInstance) {
     return {
       id: run.id, conversationId: run.conversationId, botId: run.botId, botName: bot?.name ?? '', avatar: bot?.avatar ?? '',
       status: run.status, error: run.error, createdAt: run.createdAt, finishedAt: run.finishedAt,
-      waitingApproval: pending ? { id: pending.id, toolName: pending.toolName } : null, lastTool,
+      waitingApproval: pending ? { id: pending.id, toolName: pending.toolName, input: pending.input, reason: pending.reason } : null, lastTool,
+      usage: { inputTokens: run.inputTokens, outputTokens: run.outputTokens, costUsd: run.costUsd },
     };
   });
 

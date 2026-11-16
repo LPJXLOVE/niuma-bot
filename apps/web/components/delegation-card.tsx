@@ -10,8 +10,18 @@ interface Brief {
   id: string; conversationId: string; botId: string; botName: string; avatar: string;
   status: 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
   error: string | null; createdAt: string; finishedAt: string | null;
-  waitingApproval: { id: string; toolName: string } | null;
+  waitingApproval: { id: string; toolName: string; input?: unknown; reason?: string | null } | null;
   lastTool: { name: string; input: unknown } | null;
+  usage?: { inputTokens: number; outputTokens: number; costUsd: number | null };
+}
+
+/** 用量：「1.2 万 tokens · $0.03」 */
+function usageText(u?: Brief['usage']) {
+  if (!u) return '';
+  const t = u.inputTokens + u.outputTokens;
+  if (!t && !u.costUsd) return '';
+  const tok = t >= 10_000 ? `${(t / 10_000).toFixed(1)} 万 tokens` : `${t} tokens`;
+  return u.costUsd ? `${tok} · $${u.costUsd.toFixed(2)}` : tok;
 }
 
 const ACTIVE = new Set(['queued', 'running', 'waiting_approval']);
@@ -33,6 +43,7 @@ export function DelegationCard({ runId, botId, conversationId, name }: { runId?:
   const [brief, setBrief] = useState<Brief | null>(null);
   const [, tick] = useState(0);
   const [stopping, setStopping] = useState(false);
+  const [deciding, setDeciding] = useState(false);
   const active = !brief || ACTIVE.has(brief.status);
 
   useEffect(() => {
@@ -70,8 +81,19 @@ export function DelegationCard({ runId, botId, conversationId, name }: { runId?:
     : brief.status === 'running' && brief.lastTool
       ? `${toolLabel(brief.lastTool.name)} ${summarize(brief.lastTool.name, brief.lastTool.input) ?? ''}`.trim()
       : brief.status === 'failed' ? (brief.error ?? '') : '';
+  const approval = brief.waitingApproval;
+  const decide = async (decision: 'approve' | 'deny') => {
+    if (!approval) return;
+    setDeciding(true);
+    await api(`/api/approvals/${approval.id}`, { method: 'POST', body: { decision } }).catch(() => {});
+    setBrief(await api<Brief>(`/api/runs/${brief.id}/brief`).catch(() => brief));
+    setDeciding(false);
+  };
+  const used = !active ? usageText(brief.usage) : '';
+  const what = approval ? summarize(approval.toolName, approval.input as any) : '';
   return (
-    <div className="flex w-full max-w-md items-center gap-2.5 rounded-2xl border border-line bg-panel px-3 py-2">
+    <div className="w-full max-w-md rounded-2xl border border-line bg-panel">
+    <div className="flex items-center gap-2.5 px-3 py-2">
       <Avatar id={brief.botId} emoji={brief.avatar} size={28} busy={brief.status === 'running'} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5 text-[13px]">
@@ -98,9 +120,20 @@ export function DelegationCard({ runId, botId, conversationId, name }: { runId?:
           <StopIcon className="size-3" />
         </button>
       )}
-      <Link href={href} className={`shrink-0 rounded-full px-2 py-1 text-xs hover:bg-hover ${brief.waitingApproval ? 'font-medium text-warn' : 'text-accent'}`}>
-        {brief.waitingApproval ? '去批准' : '查看'} →
-      </Link>
+      <Link href={href} className="shrink-0 rounded-full px-2 py-1 text-xs text-accent hover:bg-hover">查看 →</Link>
+    </div>
+    {approval && (
+      // 子任务在等批准：不用点进去，就在这里处理
+      <div className="border-t border-line px-3 py-2 text-xs">
+        <div className="text-warn">{brief.botName} 想{toolLabel(approval.toolName)}{what ? `：${what}` : ''}</div>
+        {approval.reason && <div className="mt-0.5 text-muted">{approval.reason}</div>}
+        <div className="mt-1.5 flex gap-1.5">
+          <button type="button" disabled={deciding} className="rounded-full bg-accent px-3 py-1 text-white hover:brightness-95 disabled:opacity-50" onClick={() => decide('approve')}>批准</button>
+          <button type="button" disabled={deciding} className="rounded-full border border-line px-3 py-1 hover:bg-hover disabled:opacity-50" onClick={() => decide('deny')}>拒绝</button>
+        </div>
+      </div>
+    )}
+    {used && <div className="border-t border-line px-3 py-1 text-[11px] text-muted">用量 {used}</div>}
     </div>
   );
 }

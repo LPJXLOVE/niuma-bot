@@ -75,7 +75,8 @@ export async function mediaRoutes(app: FastifyInstance) {
       }
     }
 
-    if (!onCloud(bot, p)) {
+    // /workspace/… 一律是团队云电脑上的（包括交接给别的 Bot 的副本）
+    if (!onCloud(bot, p) && !p.startsWith('/workspace/')) {
       const root = bot.agentConfig?.cwd || defaultAgentCwd(bot.id);
       const abs = await resolveInside(root, p);
       if (!abs) return reply.code(403).send({ error: '只能访问团队里 Bot 工作目录中的文件' });
