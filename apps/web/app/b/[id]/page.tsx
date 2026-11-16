@@ -231,7 +231,8 @@ function BotChatPage() {
           </Link>
         )}
         <div className="pointer-events-auto relative flex gap-0.5">
-          {bot?.engine === 'model' && (
+          {/* 本机 Codex / Claude Code 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
+          {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
             <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => setScreen((x) => ({ open: !x.open, control: false }))}><MonitorIcon /></button>
           )}
           <button className="icon-btn" title="历史对话" onClick={() => setShowHistory(!showHistory)}><HistoryIcon /></button>
