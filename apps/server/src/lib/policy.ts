@@ -10,7 +10,8 @@
 
 export type Effect = 'allow' | 'ask';
 export interface ApprovalRule { effect: Effect; tool: string; pattern?: string }
-export interface Decision { action: Effect; reason: string; rule?: ApprovalRule }
+/** basis：这个结论从哪来（自动审核只复查按风险猜出来的放行，用户自己定的规则照常生效） */
+export interface Decision { action: Effect; reason: string; rule?: ApprovalRule; basis?: 'human' | 'safe' | 'rule' | 'always' | 'mode' | 'smart' }
 
 export const MAX_RULES_PER_EFFECT = 20;
 
@@ -159,18 +160,20 @@ export function decide(
   input: unknown,
   labels?: Map<string, string>,
 ): Decision {
-  if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作' };
-  if (SAFE_TOOLS.has(tool)) return { action: 'allow', reason: '只读工具' };
+  if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
+  if (SAFE_TOOLS.has(tool)) return { action: 'allow', reason: '只读工具', basis: 'safe' };
   const arg = primaryArg(tool, input, labels);
   const rules = bot.approvalRules ?? [];
   const ask = rules.find((r) => r.effect === 'ask' && ruleHits(r, tool, arg));
-  if (ask) return { action: 'ask', reason: `命中询问规则「${ask.tool}${ask.pattern ? ` ${ask.pattern}` : ''}」`, rule: ask };
+  if (ask) return { action: 'ask', reason: `命中询问规则「${ask.tool}${ask.pattern ? ` ${ask.pattern}` : ''}」`, rule: ask, basis: 'rule' };
   const allow = rules.find((r) => r.effect === 'allow' && ruleHits(r, tool, arg));
-  if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow };
-  if (bot.alwaysAllow.includes(tool)) return { action: 'allow', reason: '已设为始终允许' };
-  if (bot.approvalMode === 'auto') return { action: 'allow', reason: '全部自动执行' };
-  if (bot.approvalMode === 'ask') return { action: 'ask', reason: '每次都需要确认' };
-  return assessSmart(tool, input, arg);
+  if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow, basis: 'rule' };
+  if (bot.alwaysAllow.includes(tool)) return { action: 'allow', reason: '已设为始终允许', basis: 'always' };
+  // 发邮件：不管什么模式都先给用户看草稿
+  if (tool === 'send_email') return { action: 'ask', reason: '发邮件前请你确认（这是草稿）', basis: 'human' };
+  if (bot.approvalMode === 'auto') return { action: 'allow', reason: '全部自动执行', basis: 'mode' };
+  if (bot.approvalMode === 'ask') return { action: 'ask', reason: '每次都需要确认', basis: 'mode' };
+  return { ...assessSmart(tool, input, arg), basis: 'smart' };
 }
 
 /** 「以后这类都允许」：命令按第一个词（git 带子命令）生成规则，其他按工具 */

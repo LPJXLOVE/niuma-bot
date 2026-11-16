@@ -1,3 +1,5 @@
+import path from 'node:path';
+import os from 'node:os';
 /** 测试环境配置：和开发环境完全隔离（独立数据库、Redis 库、端口、云电脑前缀） */
 export const T = {
   apiPort: 4100,
@@ -20,6 +22,18 @@ export const serverEnv = (): Record<string, string> => ({
   DATABASE_URL: `postgres://openbot:openbot@localhost:5433/${T.db}`,
   REDIS_URL: 'redis://localhost:6380/1',
   SECRET_KEY: 'test-secret-key-0123456789abcdef',
+  // 从本机浏览器导入登录状态：用假的浏览器目录和钥匙串密码
+  OPENBOT_TEST_BROWSER_DIR: path.join(os.tmpdir(), 'openbot-test-browsers'),
+  OPENBOT_TEST_KEYCHAIN: 'test-keychain-pass',
+  // GitHub 触发：用测试里的假 GitHub 接口
+  GITHUB_API_BASE: 'http://127.0.0.1:11994',
+  // Slack：假的 Web API + Socket Mode，worker 每 0.5 秒同步一次连接
+  SLACK_API_BASE: 'http://127.0.0.1:11993/api',
+  SLACK_SYNC_MS: '500',
+  // iMessage：假的「信息」数据库和发信记录
+  OPENBOT_TEST_CHATDB: path.join(os.tmpdir(), 'openbot-test-chat.db'),
+  OPENBOT_TEST_IMESSAGE_OUT: path.join(os.tmpdir(), 'openbot-test-imessage-out.jsonl'),
+  IMESSAGE_POLL_MS: '300',
   ADMIN_TOKEN: 'test-admin-token',
   API_PORT: String(T.apiPort),
   API_HOST: '127.0.0.1',

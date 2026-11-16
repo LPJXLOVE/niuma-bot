@@ -35,7 +35,7 @@ export async function startRun(opts: {
   botId: string;
   conversationId?: string | null;
   text: string;
-  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group';
+  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group' | 'email';
   /** 群聊里轮到下一个 Bot 发言：不新增用户消息 */
   noMessage?: boolean;
   routineId?: string;

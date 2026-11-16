@@ -5,13 +5,15 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import { db, schema } from '../db/index.js';
 import { fireRoutine } from './routines.js';
+import { aliasOf, deliverToBot } from './bot-email.js';
 import { decrypt, encrypt } from './crypto.js';
 import { newId } from './id.js';
 import type { Attachment } from './media.js';
 import { uploadsDir } from './paths.js';
 import { getSetting, setSetting } from './settings.js';
 
-export interface MailboxConfig { host: string; port: number; secure: boolean; user: string; passwordEnc: string; folder: string }
+/** smtp*：发信用（不填按收信服务器推断：imap.x → smtp.x:465） */
+export interface MailboxConfig { host: string; port: number; secure: boolean; user: string; passwordEnc: string; folder: string; address?: string; smtpHost?: string; smtpPort?: number; smtpSecure?: boolean }
 export interface MailboxState { uidValidity?: string; lastUid?: number; lastCheckedAt?: string; lastError?: string | null; processed?: number }
 
 /** 每个团队一个邮箱 */
@@ -99,7 +101,8 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
         return { checked: 0, triggered: 0 };
       }
       let lastUid = state.lastUid;
-      if (mb.uidNext - 1 > lastUid && routines.length) {
+      // 有新邮件就检查：可能是定时任务要的，也可能是发给某个 Bot 专属地址的
+      if (mb.uidNext - 1 > lastUid) {
         for await (const msg of c.fetch(`${lastUid + 1}:*`, { uid: true, source: true }, { uid: true })) {
           if (msg.uid <= lastUid || !msg.source) continue;
           checked++;
@@ -107,6 +110,14 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
           const from = mail.from?.text ?? '';
           const subject = mail.subject ?? '（无主题）';
           const matched = routines.filter((r) => includes(from, r.emailFilter?.from) && includes(subject, r.emailFilter?.subject));
+          const alias = aliasOf(mail);
+          if (alias) {
+            try {
+              if (await deliverToBot(teamId, alias, mail, await saveAttachments(mail, teamId))) triggered++;
+            } catch (e: any) {
+              console.warn(`[mail → bot ${alias}] skipped: ${e.message}`);
+            }
+          }
           if (matched.length) {
             const body = (mail.text || (typeof mail.html === 'string' ? mail.html.replace(/<[^>]+>/g, ' ') : '') || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
             const attachments = await saveAttachments(mail, teamId);

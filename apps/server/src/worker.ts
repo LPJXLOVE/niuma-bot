@@ -12,10 +12,13 @@ import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
 import { mailQueue, routineQueue, startRun, type Delivery } from './queue/index.js';
 import { pollAllMailboxes } from './lib/mailbox.js';
+import { pollGithubRoutines } from './lib/github-watch.js';
 import { fireRoutine } from './lib/routines.js';
 import { reflectConversation } from './lib/reflect.js';
 import { startTelegramManager } from './lib/telegram/poller.js';
 import { startFeishuManager } from './lib/feishu/ws.js';
+import { startSlackManager } from './lib/slack/socket.js';
+import { pollImessage } from './lib/imessage.js';
 
 initSlots(config.workerConcurrency);
 
@@ -64,7 +67,8 @@ const deliveryWorker = new Worker<Delivery>(
 );
 
 // 邮件触发：每分钟检查一次邮箱（单并发，避免重复处理）
-const mailWorker = new Worker('mail', async () => pollAllMailboxes(), { connection: createRedis(), concurrency: 1 });
+// 邮件触发、GitHub 触发：每分钟检查一次（单并发，避免重复处理）
+const mailWorker = new Worker('mail', async () => { await Promise.allSettled([pollAllMailboxes(), pollGithubRoutines()]); }, { connection: createRedis(), concurrency: 1 });
 await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
 
 // 每日简报
@@ -81,6 +85,15 @@ await db.update(schema.runs).set({ status: 'failed', error: 'worker 重启，任
 const stopTelegram = startTelegramManager();
 // 测试环境用模拟的飞书接口，只测事件回调方式
 const stopFeishu = process.env.NODE_ENV === 'test' ? () => {} : startFeishuManager();
+const stopSlack = startSlackManager();
+// iMessage：每几秒读一次本机「信息」的新消息（没有配置、没有权限时什么都不做）
+let imsgBusy = false;
+const imsgTimer = setInterval(async () => {
+  if (imsgBusy) return;
+  imsgBusy = true;
+  await pollImessage().catch((e) => console.error('[imessage]', e?.message ?? e));
+  imsgBusy = false;
+}, Number(process.env.IMESSAGE_POLL_MS || 5000));
 
 console.log(`[worker] started, concurrency=${config.workerConcurrency}, sandbox=${config.sandboxDriver}`);
 
@@ -88,6 +101,8 @@ const shutdown = async () => {
   killAllAgents();
   stopTelegram();
   stopFeishu();
+  await stopSlack();
+  clearInterval(imsgTimer);
   await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close(), mailWorker.close(), reflectWorker.close(), digestWorker.close()]);
   process.exit(0);
 };

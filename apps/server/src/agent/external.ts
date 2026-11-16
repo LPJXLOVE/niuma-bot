@@ -14,6 +14,9 @@ import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { defaultAgentCwd } from '../lib/paths.js';
+import { toolTitle } from './tool-names.js';
+import { bringsExternalContent, markTainted } from '../lib/auto-review.js';
+import { connectorHeaders, connectorsForBot } from '../lib/connectors.js';
 import type { RunContext } from './approval.js';
 import { copyToDir, type UploadRefPart } from './attachments.js';
 
@@ -208,6 +211,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
               t.toolCall(it.id, call.name, call.input);
               await emit({ type: 'tool-call', runId, toolCallId: it.id, toolName: call.name, input: call.input });
               streamedText = false;
+              if (bringsExternalContent(call.name, call.input)) await markTainted(runId, toolTitle(call.name)).catch(() => {});
             }
             else if (done && callInputs.get(it.id) !== JSON.stringify(call.input)) {
               // 结束时参数才完整（比如网页搜索的搜索词）：更新记录，界面上同一行也跟着更新
@@ -232,6 +236,14 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const mcpServers: Record<string, unknown> = {};
     for (const s of bot.mcpServers ?? []) {
       mcpServers[s.name] = s.type === 'stdio' ? { command: s.command, args: s.args ?? [], env: s.env ?? {} } : { type: 'http', url: s.url, headers: s.headers ?? {} };
+    }
+    // 团队连接器（Notion、Linear……）
+    for (const c of await connectorsForBot(bot).catch(() => [])) {
+      try {
+        mcpServers[c.name] = { type: 'http', url: c.url, headers: await connectorHeaders(bot.teamId, c) };
+      } catch (e: any) {
+        console.warn('[connector]', c.name, e?.message ?? e);
+      }
     }
     // OpenBot 的工具（remember，以及非全自动时的审批）
     mcpServers.openbot = openbotBridge(runId, cwd, cloud, bot.engine);
@@ -267,6 +279,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
             } else if (p.type === 'tool_use' && p.name !== 'mcp__openbot__approve') {
               const name = displayName(p.name);
               toolNames.set(p.id, name);
+              if (bringsExternalContent(name, p.input)) await markTainted(runId, toolTitle(name)).catch(() => {});
               t.toolCall(p.id, name, p.input);
               await emit({ type: 'tool-call', runId, toolCallId: p.id, toolName: name, input: p.input });
             }

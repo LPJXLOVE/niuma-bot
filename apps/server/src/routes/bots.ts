@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
+import { deleteSetting, getSetting, setSetting } from '../lib/settings.js';
 import { newId } from '../lib/id.js';
 import { removeRoutineSchedule } from '../queue/index.js';
 import { checkCron, nextRunTimes } from '../lib/cron.js';
@@ -27,6 +29,7 @@ const botBody = z.object({
       sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
       cloudComputer: z.boolean().optional(),
       cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
+      connectors: z.array(z.string()).nullish(),
     })
     .optional(),
   providerId: z.string().nullish(),
@@ -54,6 +57,22 @@ const skillBody = z.object({
 async function clearOtherPrimary(id: string, teamId: string) {
   await db.update(schema.bots).set({ isPrimary: false }).where(and(eq(schema.bots.isPrimary, true), eq(schema.bots.teamId, teamId)));
   await db.update(schema.bots).set({ isPrimary: true }).where(eq(schema.bots.id, id));
+}
+
+/** 模板链接或分享 ID → 模板。别的 OpenBot 的链接只接受 https，大小有限制 */
+async function templateFromLink(link: string): Promise<unknown> {
+  const m = /(?:\/api\/share\/templates\/)?([A-Za-z0-9_-]{8,40})\/?$/.exec(link);
+  if (!m) throw Object.assign(new Error('不是有效的模板链接或分享 ID'), { statusCode: 400 });
+  const local = await getSetting<{ template: unknown }>(`tpl_share:${m[1]}`);
+  if (local) return local.template;
+  if (!/^https:\/\/[^/]+\/api\/share\/templates\/[A-Za-z0-9_-]+\/?$/.test(link)) throw Object.assign(new Error('找不到这个分享（可能已停止分享）'), { statusCode: 404 });
+  // 不去请求本机和内网地址
+  const host = new URL(link).hostname;
+  if (/^(localhost|.*\.local|.*\.internal)$/i.test(host) || /^[\d.]+$|^\[|:/.test(host)) throw Object.assign(new Error('不支持这个地址'), { statusCode: 400 });
+  const res = await fetch(link, { signal: AbortSignal.timeout(15_000), redirect: 'error' }).catch(() => null);
+  const text = res?.ok ? await res.text() : '';
+  if (!text || text.length > 2_000_000) throw Object.assign(new Error('没能读取这个模板链接'), { statusCode: 400 });
+  return JSON.parse(text);
 }
 
 export async function botRoutes(app: FastifyInstance) {
@@ -137,11 +156,59 @@ export async function botRoutes(app: FastifyInstance) {
     return t;
   });
 
+  // ---------- 模板分享链接 ----------
+  /** 生成（或更新）分享链接：保存一份当时的模板快照，不含密钥；默认不含记忆 */
+  app.post<{ Params: { id: string } }>('/api/bots/:id/share-template', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const b = z.object({ memories: z.boolean().default(false) }).parse(req.body ?? {});
+    const t = await exportBot(bot.id, { memories: b.memories });
+    const old = await getSetting<{ token: string }>(`tpl_share_bot:${bot.id}`);
+    const token = old?.token ?? randomBytes(9).toString('base64url');
+    await setSetting(`tpl_share:${token}`, { template: t, botId: bot.id, teamId: bot.teamId, updatedAt: new Date().toISOString() });
+    await setSetting(`tpl_share_bot:${bot.id}`, { token, memories: b.memories });
+    await auditReq(req, { action: 'bot.share', target: { type: 'bot', id: bot.id }, summary: `${old ? '更新' : '生成'} Bot「${bot.name}」的模板分享链接${b.memories ? '（含记忆）' : ''}` });
+    return { token, path: `/api/share/templates/${token}`, memories: b.memories };
+  });
+  /** 公开：任何拿到链接的人都能读（不需要登录；模板里没有密钥） */
+  app.get<{ Params: { token: string } }>('/api/share/templates/:token', async (req, reply) => {
+    const s = await getSetting<{ template: unknown }>(`tpl_share:${req.params.token}`);
+    if (!s) return reply.code(404).send({ error: '这个模板已停止分享' });
+    reply.header('access-control-allow-origin', '*');
+    return s.template;
+  });
+  app.get<{ Params: { id: string } }>('/api/bots/:id/share-template', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const s = await getSetting<{ token: string; memories: boolean }>(`tpl_share_bot:${bot.id}`);
+    return s ? { token: s.token, path: `/api/share/templates/${s.token}`, memories: s.memories } : null;
+  });
+  app.delete<{ Params: { id: string } }>('/api/bots/:id/share-template', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const s = await getSetting<{ token: string }>(`tpl_share_bot:${bot.id}`);
+    if (s) {
+      await deleteSetting(`tpl_share:${s.token}`);
+      await deleteSetting(`tpl_share_bot:${bot.id}`);
+      await auditReq(req, { action: 'bot.share', target: { type: 'bot', id: bot.id }, summary: `停止分享 Bot「${bot.name}」的模板` });
+    }
+    return { ok: true };
+  });
+
+  // ---------- 从其他 AI 助手导入记忆 ----------
+  app.post<{ Params: { id: string } }>('/api/bots/:id/memories/import', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const b = z.object({ items: z.array(z.string().trim().min(2).max(2000)).min(1).max(200) }).parse(req.body);
+    const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, bot.id))).map((m) => m.content));
+    const fresh = [...new Set(b.items)].filter((x) => !have.has(x));
+    if (fresh.length) await db.insert(schema.memories).values(fresh.map((content) => ({ id: newId('mem'), botId: bot.id, content, source: 'user' as const })));
+    await auditReq(req, { action: 'memory.import', target: { type: 'bot', id: bot.id }, summary: `给「${bot.name}」导入 ${fresh.length} 条记忆` });
+    return { added: fresh.length, skipped: b.items.length - fresh.length };
+  });
+
   app.post('/api/bots/import', async (req) => {
     const b = z
-      .object({ templateId: z.string().optional(), template: z.unknown().optional(), name: z.string().optional(), providerId: z.string().nullish(), modelId: z.string().nullish() })
+      .object({ templateId: z.string().optional(), template: z.unknown().optional(), link: z.string().trim().optional(), name: z.string().optional(), providerId: z.string().nullish(), modelId: z.string().nullish() })
       .parse(req.body);
     const { teamId } = tenant(req);
+    if (b.link) b.template = await templateFromLink(b.link);
     let t;
     if (b.templateId) {
       t = BUILTIN_TEMPLATES.find((x) => x.id === b.templateId);
@@ -227,6 +294,13 @@ export async function botRoutes(app: FastifyInstance) {
     await childOf(req, schema.skills, req.params.sid, '技能');
     await db.delete(schema.skills).where(eq(schema.skills.id, req.params.sid));
     return { ok: true };
+  });
+
+  /** Bot 的专属邮箱地址（团队连了邮箱才有） */
+  app.get<{ Params: { id: string } }>('/api/bots/:id/email', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const { botEmailAddress } = await import('../lib/bot-email.js');
+    return { address: await botEmailAddress(bot.teamId, bot.id) };
   });
 
   // ---------- 定时任务 ----------

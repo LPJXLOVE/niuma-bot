@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { newId } from '../lib/id.js';
 import { decide, requestApproval } from '../agent/approval.js';
+import { autoReview, needsReview, taintedBy } from '../lib/auto-review.js';
 import { approvalToken } from '../agent/external.js';
 import { resetLoginFailures } from '../lib/auth.js';
 import { db, schema } from '../db/index.js';
@@ -28,6 +29,12 @@ export async function internalRoutes(app: FastifyInstance) {
   if (process.env.NODE_ENV === 'test') {
     app.post('/api/internal/test/reset-login-limit', async () => {
       resetLoginFailures();
+      return { ok: true };
+    });
+    // 立即检查一次 GitHub 触发（不用等 worker 的一分钟）
+    app.post('/api/internal/test/poll-github', async () => {
+      const { pollGithubRoutines } = await import('../lib/github-watch.js');
+      await pollGithubRoutines();
       return { ok: true };
     });
   }
@@ -55,7 +62,15 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return { status: 'denied' };
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (!bot) return { status: 'denied' };
-    const decision = decide(bot, b.toolName, b.input);
+    let decision = decide(bot, b.toolName, b.input);
+    // 读过外部内容之后，按风险猜出来的放行要复查
+    if (needsReview(b.toolName, b.input, decision)) {
+      const source = await taintedBy(run.id);
+      if (source) {
+        const review = await autoReview({ bot, runId: run.id, conversationId: run.conversationId, tool: b.toolName, input: b.input, source });
+        if (review.action === 'ask') decision = { action: 'ask', reason: `自动审核：${review.reason}（读过${source}的内容）` };
+      }
+    }
     if (decision.action === 'allow') return { status: 'approved' };
 
     req.raw.setTimeout?.(0);

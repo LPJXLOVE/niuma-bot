@@ -642,8 +642,21 @@ async function fsList({ path: p = '.' }) {
   return { path: abs, items };
 }
 
+/** POST /cookies {cookies}：把从本机浏览器导入的登录状态写进云电脑的浏览器 */
+async function addCookies({ cookies }) {
+  if (!Array.isArray(cookies)) throw new Error('缺少 cookies');
+  await getPage();
+  let added = 0, failed = 0;
+  // 一条格式不对不影响其他的
+  for (const c of cookies) {
+    try { await ctx.addCookies([c]); added++; } catch { failed++; }
+  }
+  return { added, failed };
+}
+
 const routes = {
   '/health': async () => ({ ok: true, root: ROOT }),
+  '/cookies': addCookies,
   '/exec': exec,
   '/exec/kill': execKill,
   '/fs/read': fsRead,

@@ -15,6 +15,12 @@ const mailboxBody = z.object({
   user: z.string().trim().min(1),
   password: z.string().optional(),
   folder: z.string().trim().min(1).default('INBOX'),
+  // 邮件地址：账号不是邮件地址时（比如只填了用户名）用来生成 Bot 的专属地址
+  address: z.string().trim().email().optional(),
+  // 发信（Bot 专属邮箱回信用）：不填按收信服务器推断
+  smtpHost: z.string().trim().optional(),
+  smtpPort: z.number().int().min(1).max(65535).optional(),
+  smtpSecure: z.boolean().optional(),
 });
 
 export async function settingsRoutes(app: FastifyInstance) {
@@ -59,7 +65,7 @@ export async function settingsRoutes(app: FastifyInstance) {
     const b = mailboxBody.parse(req.body);
     const old = await getSetting<MailboxConfig>(MAILBOX_KEY(teamId));
     if (!b.password && !old) return reply.code(400).send({ error: '请填写邮箱密码（建议使用授权码 / 应用专用密码）' });
-    const cfg: MailboxConfig = { host: b.host, port: b.port, secure: b.secure, user: b.user, folder: b.folder, passwordEnc: b.password ? sealPassword(b.password) : old!.passwordEnc };
+    const cfg: MailboxConfig = { host: b.host, port: b.port, secure: b.secure, user: b.user, folder: b.folder, passwordEnc: b.password ? sealPassword(b.password) : old!.passwordEnc, ...(b.address ? { address: b.address } : {}), ...(b.smtpHost ? { smtpHost: b.smtpHost, smtpPort: b.smtpPort, smtpSecure: b.smtpSecure } : {}) };
     try {
       const t = await testMailbox(cfg);
       await setSetting(MAILBOX_KEY(teamId), cfg);

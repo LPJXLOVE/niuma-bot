@@ -9,7 +9,7 @@ import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
+import { emailTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -24,10 +24,18 @@ import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
 import { runExternalAgent } from './external.js';
 import { guardTools } from './guard.js';
+import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
+import { markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext } from './context.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
+
+/** 用户在消息里 @连接器：优先用它的工具 */
+function mentionHint(text: string, connectors: Connector[]) {
+  const named = connectors.filter((c) => text.toLowerCase().includes(`@${c.name.toLowerCase()}`));
+  return named.length ? `## 用户点名的连接器\n${named.map((c) => `- ${c.name}：用 ${toolPrefix(c.name)} 开头的工具`).join('\n')}\n优先用这些工具完成，不要改用浏览器。` : '';
+}
 
 /** 给前端展示用：去掉截图 base64 等大字段 */
 function slim(value: unknown): unknown {
@@ -81,7 +89,8 @@ export async function executeRun(runId: string) {
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
-  const mcp = await connectMcpServers(bot && bot.engine === 'model' ? bot.mcpServers : []);
+  const connectors = bot && bot.engine === 'model' ? await connectorsForBot(bot).catch(() => []) : [];
+  const mcp = await connectMcpServers(bot && bot.engine === 'model' ? bot.mcpServers : [], connectors.map((c) => ({ teamId: bot!.teamId, connector: c })));
   let status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded';
   let error: string | undefined;
 
@@ -96,6 +105,14 @@ export async function executeRun(runId: string) {
       db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(desc(schema.memories.updatedAt)).limit(60),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
     ]);
+    // 邮件、Webhook 触发的定时任务：一开始就带着外部内容
+    {
+      const last = [...history].reverse().find((m) => m.role === 'user');
+      const c = (last?.content as any)?.content;
+      const t = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: any) => p.text ?? '').join('') : '';
+      if (run.trigger === 'email') await markTainted(runId, '邮件');
+      else if (run.trigger === 'routine' && t.includes('\n\n---\n')) await markTainted(runId, t.includes('（收到邮件）') ? '邮件' : t.includes('（GitHub 事件）') ? 'GitHub' : 'Webhook');
+    }
 
     // ---------- 本机 Agent 引擎（Codex / Claude Code） ----------
     if (bot.engine !== 'model') {
@@ -165,6 +182,7 @@ export async function executeRun(runId: string) {
       ...skillSaveTools(ctx),
       // 定时任务自己触发的运行里不给：避免定时任务再去创建定时任务
       ...(run.trigger === 'routine' ? {} : routineTools(ctx)),
+      ...emailTools(ctx),
       ...teamTools(ctx, run.delegationDepth, (botId, task, fromBot) =>
         startRun({
           botId,
@@ -209,6 +227,7 @@ export async function executeRun(runId: string) {
             extra: [
               group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '',
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
+              mentionHint(lastText, connectors),
             ],
           }),
         },
@@ -345,6 +364,10 @@ export async function executeRun(runId: string) {
       await telegramRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[telegram]', e));
       const { feishuRunEnded } = await import('../lib/feishu/service.js');
       await feishuRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[feishu]', e));
+      const { imessageRunEnded } = await import('../lib/imessage.js');
+      await imessageRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[imessage]', e));
+      const { slackRunEnded } = await import('../lib/slack/service.js');
+      await slackRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[slack]', e));
     }
   }
 }

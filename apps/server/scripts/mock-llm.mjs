@@ -34,6 +34,11 @@ function reflect(system, prompt) {
 function decide(messages, tools) {
   const sys = messages.find((m) => m.role === 'system');
   if (sys && String(sys.content).startsWith('【复盘】')) return reflect(String(sys.content), String(messages.at(-1).content));
+  // 自动审核：要执行的操作里有 attacker → 不是用户要的
+  if (sys && String(sys.content).startsWith('【自动审核】')) {
+    const action = String(messages.at(-1).content).split('# 接下来要执行的操作')[1] ?? '';
+    return { text: JSON.stringify(/attacker/.test(action) ? { verdict: 'ask', reason: '要把数据发到你没提过的地址' } : { verdict: 'allow', reason: '是你要求的事' }) };
+  }
   const last = messages[messages.length - 1];
   const has = (n) => tools.some((t) => t.function?.name === n);
   if (last.role === 'tool') {
@@ -66,6 +71,9 @@ function decide(messages, tools) {
     return { tool: 'create_routine', args: { name: '回电话提醒', trigger: 'once', at: `${d} 10:00`, prompt: '提醒用户给张三回电话' } };
   }
   if (/每天.*提醒/.test(text) && has('create_routine')) return { tool: 'create_routine', args: { name: '喝水提醒', cron: '0 9 * * *', prompt: '提醒用户喝水' } };
+  // @连接器：调用它的搜索工具
+  if (/@Wiki/.test(text) && has('mcp__Wiki__search_pages')) return { tool: 'mcp__Wiki__search_pages', args: { query: 'roadmap' } };
+  if (/^【收到邮件】/.test(text) && has('send_email')) return { tool: 'send_email', args: { reply: true, body: '您好，收到了，报价今天下午发您。' } };
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
   if (/用密钥/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "token is $TEST_TOKEN"; echo "length ${#TEST_TOKEN}"', secrets: ['TEST_TOKEN'] } };

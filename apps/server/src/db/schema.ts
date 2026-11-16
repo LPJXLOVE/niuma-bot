@@ -42,6 +42,8 @@ export interface AgentConfig {
   cloudComputer?: boolean;
   /** 云电脑上的操作交给这个模型（cloud_task）；不设置就是 Agent 自己操作 */
   cloudDelegate?: { providerId: string; modelId: string } | null;
+  /** 能用哪些团队连接器（ID）；不设置就是全部 */
+  connectors?: string[] | null;
 }
 
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
@@ -126,7 +128,7 @@ export const runs = pgTable('runs', {
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
   /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud'] }).notNull(),
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email'] }).notNull(),
   /** 属于哪次并行分派 */
   fanoutId: text('fanout_id'),
   /** 委派链：这个任务是谁委派的、委派深度 */
@@ -219,18 +221,22 @@ export const skills = pgTable('skills', {
   createdAt: createdAt(),
 });
 
+export interface GithubFilter { repo: string; events: ('pull_request' | 'issues' | 'comment' | 'review' | 'push' | 'ci')[]; secret: string; includeSelf?: boolean }
+
 export const routines = pgTable('routines', {
   id: id(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   /** cron：按时间；email：收到符合条件的邮件时；webhook：外部系统调用专属地址时 */
-  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook', 'once'] }).notNull().default('cron'),
+  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook', 'once', 'github'] }).notNull().default('cron'),
   /** 一次性（once）：什么时候执行；执行后自动关闭 */
   runAt: timestamp('run_at', { withTimezone: true }),
   /** 标准 cron 表达式，例如 "0 9 * * 1-5"（邮件触发时为空） */
   cron: text('cron').notNull().default(''),
   /** 邮件触发条件：发件人 / 主题包含（都不填表示任意邮件） */
   emailFilter: jsonb('email_filter').$type<{ from?: string; subject?: string }>(),
+  /** GitHub 触发：仓库、关心的事件、用保险箱里哪个令牌；默认忽略令牌主人自己的操作 */
+  githubFilter: jsonb('github_filter').$type<GithubFilter>(),
   /** Webhook 触发的密钥（加密存储） */
   webhookKey: text('webhook_key'),
   timezone: text('timezone').notNull().default('Asia/Shanghai'),

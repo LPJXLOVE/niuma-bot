@@ -472,3 +472,31 @@ export function routineTools(ctx: RunContext): ToolSet {
     }),
   };
 }
+
+/** 邮件：用团队邮箱发信（每封都先弹审批卡片，相当于草稿） */
+export function emailTools(ctx: RunContext): ToolSet {
+  return {
+    send_email: tool({
+      description:
+        '用团队的邮箱发一封邮件（发件人是你的专属地址）。发出前用户会看到草稿并确认。回复这个对话里收到的邮件时设 reply=true，收件人和主题可以不填（自动接上原邮件）。正文用纯文本，写清楚、礼貌、简短。',
+      inputSchema: z.object({
+        to: z.string().optional().describe('收件人，多个用逗号分隔；reply=true 时可不填'),
+        cc: z.string().optional(),
+        subject: z.string().optional().describe('主题；reply=true 时可不填'),
+        body: z.string().min(1).describe('正文（纯文本）'),
+        reply: z.boolean().optional().describe('回复这个对话里收到的邮件'),
+      }),
+      execute: async (input) => {
+        if (!input.reply && !input.to) return { error: '请填写收件人，或者设 reply=true 回复收到的邮件' };
+        const { sendBotEmail } = await import('../../lib/bot-email.js');
+        try {
+          const r = await sendBotEmail(ctx.bot, ctx.conversationId, input);
+          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'email.send', target: { type: 'conversation', id: ctx.conversationId }, summary: `发邮件给 ${r.to}：${r.subject}`, detail: { runId: ctx.runId, to: r.to, subject: r.subject } });
+          return { sent: true, ...r };
+        } catch (e: any) {
+          return { error: `发送失败：${e?.message ?? e}` };
+        }
+      },
+    }),
+  };
+}

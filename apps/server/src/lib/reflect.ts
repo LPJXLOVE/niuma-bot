@@ -57,7 +57,7 @@ export async function flushReflections(botId: string, exceptConversationId: stri
 // ---------------- 复盘本身 ----------------
 
 /** 复盘用的模型：Bot 自己的模型；本机 Agent（Codex / Claude Code）用团队里第一个可用的服务商 */
-async function reflectionModel(bot: Bot): Promise<{ model: LanguageModel; modelId: string } | null> {
+export async function reflectionModel(bot: Bot): Promise<{ model: LanguageModel; modelId: string } | null> {
   if (bot.engine === 'model' && bot.providerId && bot.modelId) {
     const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, bot.providerId));
     if (p) return { model: buildModel(p, bot.modelId), modelId: bot.modelId };

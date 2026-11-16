@@ -68,5 +68,7 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
   await telegramApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
   const { feishuApprovalResolved } = await import('../lib/feishu/service.js');
   await feishuApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
+  const { slackApprovalResolved } = await import('../lib/slack/service.js');
+  await slackApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
   return status;
 }

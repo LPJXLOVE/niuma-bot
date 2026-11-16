@@ -7,6 +7,7 @@ import { cancelKey } from '../queue/index.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { toolTitle } from './tool-names.js';
+import { autoReview, bringsExternalContent, markTainted, needsReview, taintedBy } from '../lib/auto-review.js';
 
 /** 给工具加上审批、取消检查，并把输出里的凭据明文抹掉 */
 export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet {
@@ -42,7 +43,19 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): 
       ...t,
       execute: async (input: unknown, opts: any) => {
         if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
-        const decision = decide(ctx.bot, name, input, labels);
+        let decision = decide(ctx.bot, name, input, labels);
+        // 读过外部内容之后，按风险猜出来的放行要复查：这一步是不是用户本人要的
+        if (needsReview(name, input, decision)) {
+          const source = await taintedBy(ctx.runId);
+          if (source) {
+            const ref = (input as any)?.ref;
+            const review = await autoReview({ bot: ctx.bot, runId: ctx.runId, conversationId: ctx.conversationId, tool: name, input, label: ref ? labels.get(String(ref)) : undefined, source });
+            decision =
+              review.action === 'ask'
+                ? { action: 'ask', reason: `自动审核：${review.reason}（读过${source}的内容）`, basis: decision.basis }
+                : { ...decision, reason: `${decision.reason}；自动审核通过` };
+          }
+        }
         if (decision.action === 'ask') {
           // 请用户接管：先把实时画面切到这个 Bot 的页面
           if (name === 'request_human_takeover') await sandboxCall(ctx.userId, '/browser', { action: 'wake', owner: ctx.bot.id }, 30_000).catch(() => {});
@@ -61,6 +74,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): 
         try {
           const result = scrub(await orig(input, opts), needles);
           learn(result);
+          if (bringsExternalContent(name, input)) await markTainted(ctx.runId, toolTitle(name)).catch(() => {});
           await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input, undefined, decision);
           // 产出的文件登记到「成果」
           const r = result as any;

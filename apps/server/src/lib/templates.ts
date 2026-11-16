@@ -36,9 +36,11 @@ export const templateSchema = z.object({
     .array(
       z.object({
         name: z.string().min(1),
-        triggerType: z.enum(['cron', 'email', 'webhook']).default('cron'),
+        triggerType: z.enum(['cron', 'email', 'webhook', 'github']).default('cron'),
         cron: z.string().default(''),
         emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
+        // 令牌只记保险箱里的名字，不含值
+        githubFilter: z.object({ repo: z.string(), events: z.array(z.enum(['pull_request', 'issues', 'comment', 'review', 'push', 'ci'])), secret: z.string(), includeSelf: z.boolean().optional() }).nullish(),
         timezone: z.string().default('Asia/Shanghai'),
         prompt: z.string().min(1),
       }),
@@ -78,7 +80,7 @@ export async function exportBot(botId: string, opts: { memories?: boolean } = {}
     mcpServers: stripMcp(bot.mcpServers ?? []),
     skills: skills.map((s) => ({ name: s.name, description: s.description, content: s.content })),
     // 一次性提醒属于具体的某次对话，不进模板
-    routines: routines.filter((r) => r.triggerType !== 'once').map((r) => ({ name: r.name, triggerType: r.triggerType as 'cron' | 'email' | 'webhook', cron: r.cron, emailFilter: r.emailFilter, timezone: r.timezone, prompt: r.prompt })),
+    routines: routines.filter((r) => r.triggerType !== 'once').map((r) => ({ name: r.name, triggerType: r.triggerType as 'cron' | 'email' | 'webhook' | 'github', cron: r.cron, emailFilter: r.emailFilter, githubFilter: r.githubFilter, timezone: r.timezone, prompt: r.prompt })),
     memories: memories.map((m) => m.content),
   };
 }
@@ -125,7 +127,7 @@ export async function importTemplate(teamId: string, t: BotTemplate, opts: { nam
       mcpServers: t.mcpServers as any,
     });
     if (t.skills.length) await tx.insert(schema.skills).values(t.skills.map((s) => ({ id: newId('skill'), botId, ...s })));
-    if (t.routines.length) await tx.insert(schema.routines).values(t.routines.map((r) => ({ id: newId('rtn'), botId, ...r, emailFilter: r.emailFilter ?? null, enabled: false })));
+    if (t.routines.length) await tx.insert(schema.routines).values(t.routines.map((r) => ({ id: newId('rtn'), botId, ...r, emailFilter: r.emailFilter ?? null, githubFilter: r.githubFilter ?? null, enabled: false })));
     if (t.memories.length) await tx.insert(schema.memories).values(t.memories.map((content) => ({ id: newId('mem'), botId, content })));
   });
   if (t.routines.length) notes.push(`导入了 ${t.routines.length} 个定时任务，默认未开启，检查后在「定时任务」里打开`);
