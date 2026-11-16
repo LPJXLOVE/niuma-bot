@@ -40,7 +40,21 @@ async function send(d: Delivery, text: string) {
   await startRun({ botId: d.parentBotId, conversationId: d.parentConversationId, text, trigger: 'callback' });
 }
 
+/** 到时间了还没做完：报告进展（一次） */
+async function reportProgress(d: Delivery) {
+  const [child] = await db.select().from(schema.runs).where(eq(schema.runs.id, d.childRunId ?? ''));
+  if (!child || !(ACTIVE as readonly string[]).includes(child.status)) return;
+  const [pending] = await db.select({ toolName: schema.approvals.toolName }).from(schema.approvals)
+    .where(and(eq(schema.approvals.runId, child.id), eq(schema.approvals.status, 'pending'))).limit(1);
+  const state = pending
+    ? `卡在等用户批准（${pending.toolName}），需要用户去它的对话里处理`
+    : child.status === 'queued' ? '还在排队，没开始' : '还在做';
+  const minutes = Math.max(1, Math.round((Date.now() - child.createdAt.getTime()) / 60_000));
+  await send(d, `【委派进度：${d.fromBotName}】已经 ${minutes} 分钟还没做完（超过了你设的 ${d.waitMinutes ?? 30} 分钟），${state}。任务 ID：${child.id}。做完后结果会照常送回；不需要了可以用 stop_delegation 停掉。\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`);
+}
+
 export async function handleDelivery(d: Delivery) {
+  if (d.deadline) return reportProgress(d);
   // 审阅结果等现成文字、旧格式的任务：直接送回
   if (d.text || !d.parentRunId) return send(d, d.text ?? resultText(d));
   const parentRunId = d.parentRunId;

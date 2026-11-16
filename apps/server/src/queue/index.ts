@@ -18,12 +18,16 @@ export interface Delivery {
   parentRunId?: string; childRunId?: string;
   /** 兜底：把已经完成、还在等兄弟任务的结果直接送回 */
   flush?: boolean;
+  /** 到了委派方愿意等的时间：子任务还没做完就先报告进展 */
+  deadline?: boolean; waitMinutes?: number;
 }
 export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
 export async function deliverDelegation(
   run: typeof schema.runs.$inferSelect, botName: string, status: 'succeeded' | 'failed' | 'cancelled', result: string,
 ) {
   if (!run.parentConversationId || !run.parentBotId || run.fanoutId) return;
+  // 被连带停止的（委派方已经被你停掉了）：不再送回，免得把它唤醒
+  if (await connection.get(`run:quiet:${run.id}`)) return;
   // 子任务产出的文件（团队共用一个云电脑，委派方可以直接读）
   const files = await db.select({ kind: schema.artifacts.kind, title: schema.artifacts.title, path: schema.artifacts.path })
     .from(schema.artifacts).where(eq(schema.artifacts.conversationId, run.conversationId)).limit(20);

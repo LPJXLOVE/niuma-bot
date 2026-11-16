@@ -2,7 +2,7 @@ import { redis } from './redis.js';
 
 /** 通过 Redis Stream 将进度从 worker 送到 API，离开对话后也可以回放。 */
 export type RunEvent =
-  | { type: 'run-start' | 'run-queued'; runId: string; botId?: string; createdAt?: string }
+  | { type: 'run-start' | 'run-queued'; runId: string; botId?: string; createdAt?: string; /** 排队的原因（比如 Bot 正在做另一件事） */ reason?: string }
   | { type: 'text-delta'; runId: string; text: string }
   | { type: 'reasoning-delta'; runId: string; text: string }
   | { type: 'tool-call'; runId: string; toolCallId: string; toolName: string; input: unknown }

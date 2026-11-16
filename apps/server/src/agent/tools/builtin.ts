@@ -333,13 +333,15 @@ export function teamTools(ctx: RunContext): ToolSet {
         '将一项具体任务交给同团队其他 Bot。对方会立即排队执行，完成后自动把结果送回当前对话。'
         + '可以连续调用来并行派出多个任务，它们全部完成后结果会合并成一条一起送回。'
         + '要让同一个队友在上次的基础上继续（补充要求、修改），传 continueConversationId（上次委派返回的 conversationId），对方会带着之前的上下文继续。'
-        + '返回成功后告诉用户谁已接手，然后结束本轮等待结果，不要轮询；收到结果后继续推进原任务。',
+        + '返回成功后告诉用户谁已接手，然后结束本轮等待结果，不要轮询；收到结果后继续推进原任务。'
+        + '到了 waitMinutes 还没做完，会先告诉你进展（在做什么、是否卡在等批准）：你可以告诉用户、继续等，或用 stop_delegation 停掉它。',
       inputSchema: z.object({
         botId: z.string().trim().min(1).describe('团队名单中的 Bot ID；也接受团队内唯一的完整名称'),
         task: z.string().trim().min(1).describe('清楚完整的任务说明，包括背景、输入和期望产出。文件放在云电脑里，写清路径'),
         continueConversationId: z.string().optional().describe('继续之前委派给同一个 Bot 的对话'),
+        waitMinutes: z.number().int().min(1).max(240).optional().describe('最多等多少分钟（默认 30）；到时间还没做完会先报告进展'),
       }),
-      execute: async ({ botId, task, continueConversationId }) => {
+      execute: async ({ botId, task, continueConversationId, waitMinutes = 30 }) => {
         if (botId === ctx.bot.id || botId === ctx.bot.name) return { error: '不能委派给自己' };
         const roster = await teamRoster(ctx.bot);
         const named = roster.filter((bot) => bot.name === botId);
@@ -366,11 +368,30 @@ export function teamTools(ctx: RunContext): ToolSet {
             title: `委派：${task.slice(0, 24)}`,
             parent: { runId: ctx.runId, conversationId: ctx.conversationId, botId: ctx.bot.id, depth },
           });
-          return { ok: true, delegatedTo: target.name, botId: target.id, ...result, continued: !!continueConversationId, note: '已委派，结果会自动发回这个对话；现在结束本轮，不要等待或轮询' };
+          // 到时间还没做完：先报告进展（测试里可以把「一分钟」调短）
+          const minute = Number(process.env.DELEGATION_MINUTE_MS) || 60_000;
+          const { deliveryQueue } = await import('../../queue/index.js');
+          await deliveryQueue.add('deliver', {
+            parentBotId: ctx.bot.id, parentConversationId: ctx.conversationId, fromBotId: target.id, fromBotName: target.name,
+            childConversationId: result.conversationId, childRunId: result.runId, status: 'running', result: '', depth, deadline: true, waitMinutes,
+          }, { jobId: `deadline-${result.runId}`, delay: waitMinutes * minute, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: true, removeOnFail: 100 });
+          return { ok: true, delegatedTo: target.name, botId: target.id, ...result, continued: !!continueConversationId, waitMinutes, note: '已委派，结果会自动发回这个对话；现在结束本轮，不要等待或轮询' };
         } catch (e: any) {
           if (e?.statusCode === 409) return { error: `「${target.name}」还在做上一个任务，等结果回来后再继续，或不传 continueConversationId 另开一个任务` };
           throw e;
         }
+      },
+    }),
+    stop_delegation: tool({
+      description: '停掉这个对话之前委派出去、还没做完的任务（比如超时了、或者用户不需要了）。它再往下派的任务也一起停。',
+      inputSchema: z.object({ runId: z.string().describe('委派返回的 runId，或进展报告里的任务 ID') }),
+      execute: async ({ runId }) => {
+        const [child] = await db.select().from(schema.runs).where(and(eq(schema.runs.id, runId), eq(schema.runs.parentConversationId, ctx.conversationId), eq(schema.runs.trigger, 'delegate')));
+        if (!child) return { error: '找不到这个对话委派出去的这个任务' };
+        if (!['queued', 'running', 'waiting_approval'].includes(child.status)) return { ok: true, note: `它已经结束了（${child.status}）` };
+        const { cancelRun } = await import('../../lib/run-control.js');
+        const more = await cancelRun(child, { cascade: true, quiet: true });
+        return { ok: true, stopped: 1 + more };
       },
     }),
     get_current_time: tool({

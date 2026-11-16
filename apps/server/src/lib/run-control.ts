@@ -1,0 +1,99 @@
+/**
+ * 停止运行，以及「一个本机 Agent 同一时间只做一件事」。
+ */
+import { and, eq, gt, inArray, lt, ne } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
+import { approvalChannel, publish } from './events.js';
+import { redis } from './redis.js';
+
+const ACTIVE = ['queued', 'running', 'waiting_approval'] as const;
+type Run = typeof schema.runs.$inferSelect;
+
+/** 被连带停止的子任务：不把「已停止」送回委派方（委派方就是被你停掉的那个，不要再把它唤醒） */
+export const quietKey = (runId: string) => `run:quiet:${runId}`;
+
+/**
+ * 停止一次运行。cascade：连带停止这个对话派出去、还在做的委派任务（一层层往下）。
+ * 返回一共停了几个子任务。
+ */
+export async function cancelRun(run: Run, opts: { cascade?: boolean; quiet?: boolean } = {}): Promise<number> {
+  const { cancelKey, deliverDelegation } = await import('../queue/index.js');
+  await redis.set(cancelKey(run.id), '1', 'EX', 3600);
+  if (opts.quiet) await redis.set(quietKey(run.id), '1', 'EX', 3600);
+  if (run.status === 'queued') {
+    const [cancelled] = await db.update(schema.runs).set({ status: 'cancelled', finishedAt: new Date() })
+      .where(and(eq(schema.runs.id, run.id), eq(schema.runs.status, 'queued'))).returning();
+    if (cancelled) {
+      await publish(run.conversationId, { type: 'run-end', runId: run.id, status: 'cancelled' });
+      if (!opts.quiet && run.parentConversationId && run.parentBotId && !run.fanoutId) {
+        const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
+        if (bot) await deliverDelegation(run, bot.name, 'cancelled', '任务在排队时已停止').catch(() => {});
+      }
+    }
+  }
+  // 正在等审批的，直接拒绝掉以便尽快退出
+  const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending')));
+  for (const a of pend) {
+    await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+    await redis.rpush(approvalChannel(a.id), 'denied');
+  }
+  return opts.cascade ? cancelDelegations(run.conversationId) : 0;
+}
+
+/** 停止这个对话派出去、还在做的委派任务（连同它们再往下派的） */
+export async function cancelDelegations(conversationId: string, seen = new Set<string>()): Promise<number> {
+  if (seen.has(conversationId)) return 0;
+  seen.add(conversationId);
+  const children = await db.select().from(schema.runs).where(and(
+    eq(schema.runs.parentConversationId, conversationId), eq(schema.runs.trigger, 'delegate'), inArray(schema.runs.status, [...ACTIVE]),
+  ));
+  let n = 0;
+  for (const c of children) {
+    n += 1 + (await cancelRun(c, { quiet: true }));
+    n += await cancelDelegations(c.conversationId, seen);
+  }
+  // 已经做完、在等兄弟任务一起送回的结果：委派方已经停了，不再送
+  const parents = await db.selectDistinct({ id: schema.runs.parentRunId }).from(schema.runs)
+    .where(and(eq(schema.runs.parentConversationId, conversationId), eq(schema.runs.trigger, 'delegate')));
+  for (const p of parents) if (p.id) await redis.del(`deleg:held:${p.id}`);
+  return n;
+}
+
+// ---------------- 本机 Agent：同一时间只做一件事 ----------------
+
+const LOCK = (botId: string) => `botlock:${botId}`;
+const LOCK_MS = 10 * 60_000;
+
+/**
+ * 试着占用这个 Bot。被占用时返回正在做的那次运行；排在前面（更早）的任务先做。
+ * 锁 10 分钟过期，运行中每秒续期；进程挂了也不会一直锁着。
+ */
+export async function tryLockBot(run: Run): Promise<{ ok: true } | { ok: false; holder: Run | null }> {
+  const holderId = await redis.get(LOCK(run.botId));
+  if (holderId === run.id) return { ok: true };
+  if (holderId) {
+    const [holder] = await db.select().from(schema.runs).where(eq(schema.runs.id, holderId));
+    // 占着锁的已经结束了（比如进程挂了没来得及释放）：清掉
+    if (!holder || !(ACTIVE as readonly string[]).includes(holder.status)) await redis.del(LOCK(run.botId));
+    else return { ok: false, holder };
+  }
+  // 更早排队、还在等的任务先做（2 小时以前的不算，避免卡死）
+  const [older] = await db.select().from(schema.runs).where(and(
+    eq(schema.runs.botId, run.botId), eq(schema.runs.status, 'queued'), ne(schema.runs.id, run.id),
+    lt(schema.runs.createdAt, run.createdAt), gt(schema.runs.createdAt, new Date(Date.now() - 2 * 3600_000)),
+  )).limit(1);
+  if (older) return { ok: false, holder: older };
+  const set = await redis.set(LOCK(run.botId), run.id, 'PX', LOCK_MS, 'NX');
+  if (set) return { ok: true };
+  const [holder] = await db.select().from(schema.runs).where(eq(schema.runs.id, (await redis.get(LOCK(run.botId))) ?? ''));
+  return { ok: false, holder: holder ?? null };
+}
+
+export async function refreshBotLock(botId: string, runId: string) {
+  if ((await redis.get(LOCK(botId))) === runId) await redis.pexpire(LOCK(botId), LOCK_MS);
+}
+
+export async function releaseBotLock(botId: string, runId: string) {
+  // 只释放自己持有的锁
+  await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", 1, LOCK(botId), runId);
+}

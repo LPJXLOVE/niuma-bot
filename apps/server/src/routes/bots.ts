@@ -30,6 +30,7 @@ const botBody = z.object({
       cloudComputer: z.boolean().optional(),
       cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
       connectors: z.array(z.string()).nullish(),
+      oneAtATime: z.boolean().optional(),
     })
     .optional(),
   providerId: z.string().nullish(),

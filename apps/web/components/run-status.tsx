@@ -12,7 +12,7 @@ const clock = (ms: number) => {
 /**
  * 运行中的状态条：现在在做什么、第几步、已经多久。放在输入框上方，往上翻看的时候也看得到。
  */
-export function RunStatus({ runId, startedAt, live, waiting, who, queued, stopping }: { runId: string | null; startedAt?: string; live: LiveSeg[]; waiting?: string | null; who?: string; queued?: boolean; stopping?: boolean }) {
+export function RunStatus({ runId, startedAt, live, waiting, who, queued, queueReason, stopping }: { runId: string | null; startedAt?: string; live: LiveSeg[]; waiting?: string | null; who?: string; queued?: boolean; queueReason?: string; stopping?: boolean }) {
   const [start, setStart] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -29,7 +29,7 @@ export function RunStatus({ runId, startedAt, live, waiting, who, queued, stoppi
 
   const steps = live.filter((s) => s.kind === 'tool').length;
   const last = live[live.length - 1];
-  let doing: React.ReactNode = queued ? '排队中…' : '准备中…';
+  let doing: React.ReactNode = queued ? (queueReason ? `排队中：${queueReason}` : '排队中…') : '准备中…';
   if (stopping) doing = '正在停止…';
   else if (waiting) doing = <span className="text-warn">等你确认：{waiting}</span>;
   else if (last?.kind === 'tool' && !last.done) {

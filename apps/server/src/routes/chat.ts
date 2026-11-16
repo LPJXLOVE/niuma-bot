@@ -58,7 +58,12 @@ export async function chatRoutes(app: FastifyInstance) {
       .limit(1);
     const { listFollowups, view } = await import('../lib/followups.js');
     const followups = conv.kind === 'group' ? [] : (await listFollowups(conv.id)).map(view);
-    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups };
+    // 这个对话派出去、还在做的任务
+    const delegations = await db.select({ runId: schema.runs.id, botId: schema.runs.botId, botName: schema.bots.name, status: schema.runs.status, conversationId: schema.runs.conversationId })
+      .from(schema.runs).innerJoin(schema.bots, eq(schema.bots.id, schema.runs.botId))
+      .where(and(eq(schema.runs.parentConversationId, conv.id), eq(schema.runs.trigger, 'delegate'), inArray(schema.runs.status, [...ACTIVE])));
+    const activeRun = activeRuns[0] ? { ...activeRuns[0], reason: activeRuns[0].status === 'queued' ? (await redis.get(`run:waitreason:${activeRuns[0].id}`)) ?? undefined : undefined } : null;
+    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
   });
 
   /**
@@ -156,13 +161,11 @@ export async function chatRoutes(app: FastifyInstance) {
       const { addFollowup } = await import('../lib/followups.js');
       const f = await addFollowup(conversationId, { text: b.text, attachments: b.attachments as any, authorUserId: userId ?? null });
       if (b.interrupt) {
+        // 打断：停下当前任务，连同它派出去的
+        const { cancelRun } = await import('../lib/run-control.js');
         for (const id of active) {
-          await redis.set(cancelKey(id), '1', 'EX', 3600);
-          const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, id), eq(schema.approvals.status, 'pending')));
-          for (const a of pend) {
-            await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
-            await redis.rpush(approvalChannel(a.id), 'denied');
-          }
+          const [r] = await db.select().from(schema.runs).where(eq(schema.runs.id, id));
+          if (r) await cancelRun(r, { cascade: true });
         }
       }
       return { conversationId, runId: active[0] ?? null, queued: true, followupId: f.id, interrupted: b.interrupt };
@@ -292,25 +295,17 @@ export async function chatRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>('/api/runs/:id/cancel', async (req) => {
     const run = await runOf(req, req.params.id);
-    await redis.set(cancelKey(run.id), '1', 'EX', 3600);
-    if (run.status === 'queued') {
-      const [cancelled] = await db.update(schema.runs).set({ status: 'cancelled', finishedAt: new Date() })
-        .where(and(eq(schema.runs.id, run.id), eq(schema.runs.status, 'queued'))).returning();
-      if (cancelled) {
-        await publish(run.conversationId, { type: 'run-end', runId: run.id, status: 'cancelled' });
-        if (run.parentConversationId && run.parentBotId && !run.fanoutId) {
-          const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
-          if (bot) await deliverDelegation(run, bot.name, 'cancelled', '任务在排队时已停止').catch((error) => req.log.warn({ err: error }, 'delegation cancellation delivery failed'));
-        }
-      }
-    }
-    // 正在等审批的，直接拒绝掉以便尽快退出
-    const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending')));
-    for (const a of pend) {
-      await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
-      await redis.rpush(approvalChannel(a.id), 'denied');
-    }
-    return { ok: true };
+    // 连带停止这个对话派出去、还在做的委派任务
+    const { cancelRun } = await import('../lib/run-control.js');
+    const stoppedDelegations = await cancelRun(run, { cascade: true });
+    return { ok: true, stoppedDelegations };
+  });
+
+  /** 对话没在跑、但派出去的任务还在做：一起停掉 */
+  app.post<{ Params: { id: string } }>('/api/conversations/:id/stop-delegations', async (req) => {
+    await conversationOf(req, req.params.id);
+    const { cancelDelegations } = await import('../lib/run-control.js');
+    return { ok: true, stoppedDelegations: await cancelDelegations(req.params.id) };
   });
 
   app.post<{ Params: { id: string } }>('/api/approvals/:id', async (req) => {
@@ -348,7 +343,8 @@ export async function chatRoutes(app: FastifyInstance) {
       const events = entries.map(([, fields]) => streamEvent(fields)).filter((e) =>
         'runId' in e && e.runId === activeRun?.id && ['text-delta', 'reasoning-delta', 'tool-call', 'tool-result'].includes(e.type),
       );
-      await write(`data: ${JSON.stringify({ type: 'run-snapshot', activeRun: activeRun ?? null, pendingApprovals, events })}\n\n`);
+      const reason = activeRun?.status === 'queued' ? (await redis.get(`run:waitreason:${activeRun.id}`)) ?? undefined : undefined;
+      await write(`data: ${JSON.stringify({ type: 'run-snapshot', activeRun: activeRun ? { ...activeRun, reason } : null, pendingApprovals, events })}\n\n`);
       while (!abort.signal.aborted) {
         const batches = await reader.xread('COUNT', 128, 'BLOCK', 15_000, 'STREAMS', key, cursor);
         if (!batches) await write(': ping\n\n');

@@ -43,8 +43,10 @@ function decide(messages, tools) {
   const has = (n) => tools.some((t) => t.function?.name === n);
   // 「慢慢做」：先停 2 秒再调用一次工具（测试执行中追加消息）
   const firstUser = String([...messages].reverse().find((m) => m.role === 'user')?.content ?? '');
-  if (last.role === 'user' && /^慢慢做/.test(typeof last.content === 'string' ? last.content : '') && has('get_current_time')) return { delay: 2000, tool: 'get_current_time', args: {} };
-  if (last.role === 'tool' && /^慢慢做/.test(firstUser)) return { delay: 1500, text: '慢慢做完了' };
+  const slowRe = /^(?:【来自 .+? 的委派任务】\n)?慢慢做/;
+  if (last.role === 'user' && slowRe.test(typeof last.content === 'string' ? last.content : '') && has('get_current_time')) return { delay: 2000, tool: 'get_current_time', args: {} };
+  if (last.role === 'tool' && slowRe.test(firstUser)) return { delay: 1500, text: '慢慢做完了' };
+  if (last.role === 'user' && /^【委派进度：/.test(typeof last.content === 'string' ? last.content : '')) return { text: '知道了，继续等它' };
   if (last.role === 'tool') {
     const shot = /"path":"([^"]+\.png)"/.exec(String(last.content)) ?? /(\/workspace\/screenshots\/[^\s"）]+\.png)/.exec(String(last.content));
     if (shot) return { text: `截好了，保存在 \`${shot[1]}\`` };
@@ -105,6 +107,9 @@ function decide(messages, tools) {
     return { calls };
   }
   if (/^【委派结果汇总】/.test(text)) return { text: `汇总：一起收到 ${(text.match(/【委派结果：/g) ?? []).length} 份结果` };
+  // 「委派给 bot_x 限时 1：任务」：最多等 1 分钟
+  const dl = text.match(/委派给 (bot_[a-z0-9]+) 限时 (\d+)[:：]\s*([\s\S]*)/);
+  if (dl && has('delegate_task')) return { tool: 'delegate_task', args: { botId: dl[1], task: dl[3], waitMinutes: Number(dl[2]) } };
   const dg = text.match(/委派给 (bot_[a-z0-9]+)[:：]?\s*([\s\S]*)/);
   if (dg && has('delegate_task')) return { tool: 'delegate_task', args: { botId: dg[1], task: dg[2] || '帮我查一下' } };
   if (/^【委派结果：/.test(text)) return { text: `汇总：${text.split('\n')[1] ?? ''}` };

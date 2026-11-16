@@ -287,6 +287,14 @@ function BotChatPage({ botId }: { botId: string }) {
   }, [bot, runId, approvals.length]);
   useEffect(() => () => { if (titleBase.current) document.title = titleBase.current; }, []);
 
+  // 派出去的任务还在做：定时刷新，做完了提示条自动消失
+  useEffect(() => {
+    if (!convId || runId || !currentDetail?.activeDelegations?.length) return;
+    const t = setInterval(() => loadDetail(convId).catch(() => {}), 8000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [convId, runId, currentDetail?.activeDelegations?.length]);
+
   // 停止：点了之后显示「正在停止…」，10 秒还没停下就恢复按钮，可以再点
   const [stopping, setStopping] = useState(false);
   useEffect(() => setStopping(false), [runId]);
@@ -447,7 +455,24 @@ function BotChatPage({ botId }: { botId: string }) {
         </div>
       </div>
 
-      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} live={live} stopping={stopping} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
+      {!runId && (currentDetail?.activeDelegations?.length ?? 0) > 0 && (
+        <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-1.5 text-[13px] text-muted" role="status">
+          <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-muted/40 border-t-accent" />
+          <span className="min-w-0 flex-1 truncate">
+            {[...new Set(currentDetail!.activeDelegations!.map((d) => d.botName))].join('、')} 还在做你派的任务
+            {currentDetail!.activeDelegations!.some((d) => d.status === 'waiting_approval') && <span className="text-warn"> · 有一个在等你批准</span>}
+          </span>
+          {currentDetail!.activeDelegations!.slice(0, 2).map((d) => (
+            <Link key={d.runId} href={`/b/${d.botId}?c=${d.conversationId}`} className="shrink-0 text-accent hover:underline">{currentDetail!.activeDelegations!.length > 1 ? d.botName : '查看'}</Link>
+          ))}
+          <button type="button" className="shrink-0 rounded-full px-2 py-0.5 hover:bg-hover hover:text-err" onClick={async () => {
+            if (!convId) return;
+            await api(`/api/conversations/${convId}/stop-delegations`, { method: 'POST' }).catch((e) => setError(e.message));
+            loadDetail(convId).catch(() => {});
+          }}>全部停止</button>
+        </div>
+      )}
+      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} queueReason={(run as any)?.reason} live={live} stopping={stopping} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
       <Composer
         name={bot?.name ?? ''}
         disabled={!bot || !ready}

@@ -9,7 +9,7 @@ type Progress =
   | { type: 'tool-call'; runId: string; toolCallId: string; toolName: string; input: unknown }
   | { type: 'tool-result'; runId: string; toolCallId: string; output: unknown; isError?: boolean };
 
-type RunChange<T extends string> = { type: T; runId: string; botId?: string; createdAt?: string };
+type RunChange<T extends string> = { type: T; runId: string; botId?: string; createdAt?: string; reason?: string };
 
 type Event = Progress
   | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; pendingApprovals: Approval[]; events: Progress[] }
@@ -64,9 +64,10 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
           return { ...reset, followups: current.followups, synced: true, run: event.activeRun, live: event.events.reduce<LiveSeg[]>(append, []), approvals: event.pendingApprovals };
         }
         if (event.type === 'run-start' || event.type === 'run-queued') {
-          const run = { id: event.runId, botId: event.botId, createdAt: event.createdAt, status: event.type === 'run-queued' ? 'queued' : 'running' };
+          const run = { id: event.runId, botId: event.botId, createdAt: event.createdAt, status: event.type === 'run-queued' ? 'queued' : 'running', reason: event.type === 'run-queued' ? event.reason : undefined };
           if (current.run?.id !== event.runId) return { ...reset, followups: current.followups, synced: true, run };
-          return event.type === 'run-start' ? { ...current, run } : current;
+          // 排队中又收到一次（带上了排队原因）：更新原因
+          return event.type === 'run-start' || event.reason ? { ...current, run } : current;
         }
         if (event.type === 'conversation-updated') return current;
         if (event.type === 'followups') return { ...current, followups: event.items };

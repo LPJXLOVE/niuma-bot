@@ -34,6 +34,8 @@ export const serverEnv = (): Record<string, string> => ({
   OPENBOT_TEST_CHATDB: path.join(os.tmpdir(), 'openbot-test-chat.db'),
   OPENBOT_TEST_IMESSAGE_OUT: path.join(os.tmpdir(), 'openbot-test-imessage-out.jsonl'),
   IMESSAGE_POLL_MS: '300',
+  // 委派的「等多少分钟」：测试里一分钟算 400 毫秒
+  DELEGATION_MINUTE_MS: '400',
   ADMIN_TOKEN: 'test-admin-token',
   API_PORT: String(T.apiPort),
   API_HOST: '127.0.0.1',

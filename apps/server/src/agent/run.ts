@@ -58,6 +58,37 @@ export async function executeRun(runId: string) {
   abort.signal.addEventListener('abort', () => {
     sandboxCall(userId, '/exec/kill', { tag: runId }, 10_000).catch(() => {});
   });
+  // 本机 Agent（Codex / Claude Code）同一时间只做一件事：同一个 Bot 共用一个工作目录，同时做会互相覆盖文件
+  const local = !!bot && (bot.engine !== 'model' || bot.agentConfig?.oneAtATime === true);
+  if (local) {
+    const { tryLockBot } = await import('../lib/run-control.js');
+    const lock = await tryLockBot(run);
+    if (!lock.ok) {
+      // 告诉前端在等谁（只说一次），3 秒后再试；排队期间可以照常停止
+      if (await redis.set(`run:waitnote:${runId}`, '1', 'EX', 3600, 'NX')) {
+        const [other] = lock.holder ? await db.select({ title: schema.conversations.title }).from(schema.conversations).where(eq(schema.conversations.id, lock.holder.conversationId)) : [];
+        const reason = `${bot!.name} 正在做另一件事${other ? `（「${other.title}」）` : ''}，做完就轮到这个`;
+        // 存起来：之后才打开页面的人也看得到
+        await redis.set(`run:waitreason:${runId}`, reason, 'EX', 3600);
+        await publish(conversationId, { type: 'run-queued', runId, botId: run.botId, createdAt: run.createdAt.toISOString(), reason });
+      }
+      const { runQueue } = await import('../queue/index.js');
+      await runQueue.add('run', { runId }, { jobId: `${runId}-wait-${Date.now()}`, delay: 3000, removeOnComplete: true, removeOnFail: 100 });
+      return;
+    }
+  }
+  const releaseLock = async () => {
+    if (!local) return;
+    const { releaseBotLock } = await import('../lib/run-control.js');
+    await releaseBotLock(bot!.id, runId).catch(() => {});
+    // 等着的任务不用干等 3 秒
+    const [next] = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.botId, bot!.id), eq(schema.runs.status, 'queued'))).orderBy(asc(schema.runs.createdAt)).limit(1);
+    if (next) {
+      const { runQueue } = await import('../queue/index.js');
+      await runQueue.add('run', { runId: next.id }, { jobId: `${next.id}-next-${Date.now()}`, removeOnComplete: true, removeOnFail: 100 }).catch(() => {});
+    }
+  };
+
   // 运行名额：等待审批时让出，结束等待后拿回
   const slots = getSlots();
   let holding = false;
@@ -68,6 +99,7 @@ export async function executeRun(runId: string) {
   const cancelPoll = setInterval(async () => {
     const [cancelled, waiting] = await redis.mget(cancelKey(runId), waitingKey(runId));
     if (cancelled) abort.abort();
+    if (local) import('../lib/run-control.js').then((m) => m.refreshBotLock(bot!.id, runId)).catch(() => {});
     if (!slots) return;
     if (waiting && holding) {
       slots.release();
@@ -83,6 +115,7 @@ export async function executeRun(runId: string) {
   if (!claimed) {
     clearInterval(cancelPoll);
     if (slots && holding) slots.release();
+    await releaseLock();
     return;
   }
   await publish(conversationId, { type: 'run-start', runId, botId: run.botId, createdAt: run.createdAt.toISOString() });
@@ -373,6 +406,7 @@ export async function executeRun(runId: string) {
   } finally {
     stopFollowing();
     clearInterval(cancelPoll);
+    await releaseLock();
     if (slots && holding) slots.release();
     await mcp.close();
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));

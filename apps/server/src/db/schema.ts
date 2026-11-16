@@ -34,6 +34,8 @@ export type McpServerConfig =
 export interface AgentConfig {
   /** 工作目录（绝对路径），默认 data/agents/<botId> */
   cwd?: string;
+  /** 同一时间只做一件事，其余任务排队。本机 Agent 始终如此；模型 Bot 可以单独开启 */
+  oneAtATime?: boolean;
   /** 交给 Agent 的模型名，留空用 Agent 自己的默认值 */
   model?: string;
   /** Codex 沙箱级别 */

@@ -228,6 +228,20 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
               </div>
             );
           }
+          // 委派任务超过了等待时间：进展报告
+          const progress = text.match(/^【委派进度：(.+?)】([\s\S]*?)(?:\n*<!-- child:([^:]+):(\S+) -->)?\s*$/);
+          if (progress) {
+            lastSpeaker = null;
+            return (
+              <div key={m.id}>
+                {divider}
+                <SystemLine icon={<ClockIcon className="size-3.5" />}>
+                  {progress[1]} {progress[2].replace(/任务 ID：\S+。/, '').split('。')[0].trim()}
+                  {progress[3] && <Link className="ml-1.5 text-accent hover:underline" href={`/b/${progress[3]}?c=${progress[4]}`}>查看 →</Link>}
+                </SystemLine>
+              </div>
+            );
+          }
           // 委派结果：一个，或多个合并成一条（【委派结果汇总】）
           const parseCallback = (t: string) => t.match(/^【委派结果：(.+?)】(?:（(失败|已停止)）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
           const batch = text.startsWith('【委派结果汇总】') ? text.split('\n<!-- next -->\n') : null;
