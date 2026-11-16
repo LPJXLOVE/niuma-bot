@@ -16,8 +16,8 @@ export function ApprovalRules({ botId, rules, onChange }: { botId: string; rules
 
   return (
     <div className="mt-3 space-y-2">
-      <div className="label">规则（询问优先于允许；* 表示任意字符，例如 git status *、*.example.com*）</div>
-      {rules.length === 0 && <div className="text-xs text-muted">还没有规则。在审批卡片上点「始终允许」也会自动生成。</div>}
+      <div className="label" title="询问优先于允许；* 匹配任意字符，例如 git status *、*.example.com*">自定义规则</div>
+      {rules.length === 0 && <div className="text-xs text-muted">暂无；在审批卡片上点「始终允许」会自动添加</div>}
       {rules.map((r, i) => (
         <div key={i} className="flex items-center gap-2 rounded-lg bg-hover px-2.5 py-1.5 text-sm">
           <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${r.effect === 'allow' ? 'bg-ok/15 text-ok' : 'bg-warn-soft text-warn'}`}>{r.effect === 'allow' ? '允许' : '询问'}</span>
@@ -38,7 +38,7 @@ export function ApprovalRules({ botId, rules, onChange }: { botId: string; rules
         <button className="btn text-sm" onClick={() => { onChange([...rules, { ...draft, pattern: draft.pattern?.trim() || undefined }]); setDraft({ ...draft, pattern: '' }); }}>添加</button>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 pt-1">
-        <span className="text-xs text-muted">试一试（按已保存的设置）：</span>
+        <span className="text-xs text-muted" title="按已保存的设置判断">试一试：</span>
         <input className="input min-w-40 flex-1 py-1 font-mono text-xs" value={probe} onChange={(e) => setProbe(e.target.value)} />
         <button className="btn text-xs" onClick={test}>判断</button>
         {result && (

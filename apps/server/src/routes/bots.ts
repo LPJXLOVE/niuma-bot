@@ -5,6 +5,7 @@ import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
 import { removeRoutineSchedule } from '../queue/index.js';
+import { checkCron, nextRunTimes } from '../lib/cron.js';
 import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBody, routineHistory, routinePatch, updateRoutine, webhookKeyOf, type Routine } from '../lib/routines.js';
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
 import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
@@ -229,7 +230,23 @@ export async function botRoutes(app: FastifyInstance) {
   });
 
   // ---------- 定时任务 ----------
-  const withWebhook = (r: Routine) => ({ ...r, webhookKey: undefined, webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null });
+  const withWebhook = (r: Routine) => ({
+    ...r,
+    webhookKey: undefined,
+    webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null,
+    // 下次运行时间：列表里直接显示
+    nextRunAt: r.enabled ? (r.triggerType === 'cron' ? (nextRunTimes(r.cron, r.timezone, 1)[0] ?? null) : r.triggerType === 'once' ? (r.runAt?.toISOString() ?? null) : null) : null,
+  });
+  /** 编辑时实时检查：表达式对不对、间隔够不够，接下来几次什么时候跑 */
+  app.post('/api/routines/preview', async (req) => {
+    const b = z.object({ cron: z.string().max(200), timezone: z.string().max(64).default('Asia/Shanghai') }).parse(req.body);
+    try {
+      checkCron(b.cron, b.timezone);
+    } catch (e: any) {
+      return { ok: false, error: e.message as string, next: [] };
+    }
+    return { ok: true, next: nextRunTimes(b.cron, b.timezone, 3) };
+  });
   app.get<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
     const rows = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id)).orderBy(schema.routines.createdAt);

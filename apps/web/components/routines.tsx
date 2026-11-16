@@ -1,0 +1,440 @@
+'use client';
+import Link from 'next/link';
+import { useCallback, useEffect, useState } from 'react';
+import { API_URL, api, type Routine } from '@/lib/api';
+import { Field, Segmented, Switch } from '@/components/settings-ui';
+
+// ---------------- 时间规则：可视化选择 ↔ cron ----------------
+
+type Freq = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hours' | 'minutes' | 'custom';
+interface Schedule { freq: Freq; time: string; days: number[]; monthDay: number; every: number; custom: string }
+
+const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+const pad = (n: number) => String(n).padStart(2, '0');
+const DEFAULT: Schedule = { freq: 'daily', time: '09:00', days: [1], monthDay: 1, every: 2, custom: '' };
+
+export function toCron(s: Schedule): string {
+  const [h, m] = s.time.split(':').map((x) => Number(x) || 0);
+  switch (s.freq) {
+    case 'daily': return `${m} ${h} * * *`;
+    case 'weekdays': return `${m} ${h} * * 1-5`;
+    case 'weekly': return `${m} ${h} * * ${[...s.days].sort().join(',') || '1'}`;
+    case 'monthly': return `${m} ${h} ${s.monthDay} * *`;
+    case 'hours': return s.every === 1 ? `${m} * * * *` : `${m} */${s.every} * * *`;
+    case 'minutes': return `*/${s.every} * * * *`;
+    default: return s.custom.trim();
+  }
+}
+
+/** 常见的 cron 还原成可视化选择；认不出来的当作自定义 */
+export function fromCron(cron: string): Schedule {
+  const c = cron.trim().split(/\s+/);
+  const base = { ...DEFAULT, custom: cron.trim() };
+  if (c.length !== 5) return { ...base, freq: 'custom' };
+  const [mi, ho, dom, mon, dow] = c;
+  const num = (x: string) => /^\d+$/.test(x);
+  if (mon !== '*') return { ...base, freq: 'custom' };
+  if (num(mi) && num(ho) && Number(ho) < 24 && Number(mi) < 60) {
+    const time = `${pad(Number(ho))}:${pad(Number(mi))}`;
+    if (dom === '*' && dow === '*') return { ...base, freq: 'daily', time };
+    if (dom === '*' && dow === '1-5') return { ...base, freq: 'weekdays', time };
+    if (dom === '*' && /^[0-6](,[0-6])*$/.test(dow)) return { ...base, freq: 'weekly', time, days: dow.split(',').map(Number) };
+    if (num(dom) && dow === '*' && Number(dom) >= 1 && Number(dom) <= 31) return { ...base, freq: 'monthly', time, monthDay: Number(dom) };
+  }
+  if (num(mi) && dom === '*' && dow === '*') {
+    if (ho === '*') return { ...base, freq: 'hours', every: 1, time: `00:${pad(Number(mi))}` };
+    const e = /^\*\/(\d+)$/.exec(ho);
+    if (e) return { ...base, freq: 'hours', every: Number(e[1]), time: `00:${pad(Number(mi))}` };
+  }
+  const em = /^\*\/(\d+)$/.exec(mi);
+  if (em && ho === '*' && dom === '*' && dow === '*') return { ...base, freq: 'minutes', every: Number(em[1]) };
+  return { ...base, freq: 'custom' };
+}
+
+/** cron → 一句人话，例如「工作日 09:00」 */
+export function describeCron(cron: string): string {
+  const s = fromCron(cron);
+  switch (s.freq) {
+    case 'daily': return `每天 ${s.time}`;
+    case 'weekdays': return `工作日 ${s.time}`;
+    case 'weekly': return `每周${[...s.days].sort().map((d) => WEEK[d]).join('、')} ${s.time}`;
+    case 'monthly': return `每月 ${s.monthDay} 号 ${s.time}`;
+    case 'hours': return s.every === 1 ? `每小时第 ${Number(s.time.slice(3))} 分` : `每 ${s.every} 小时`;
+    case 'minutes': return `每 ${s.every} 分钟`;
+    default: return cron;
+  }
+}
+
+/** 时间按任务的时区显示（和设置的「09:00」对得上）；不传时区就按浏览器 */
+const fmt = (iso: string, timeZone?: string) => new Date(iso).toLocaleString('zh-CN', { timeZone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+
+const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC'];
+
+function ScheduleEditor({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
+  const [s, setS] = useState<Schedule>(() => fromCron(cron || '0 9 * * *'));
+  const [preview, setPreview] = useState<{ ok: boolean; error?: string; next: string[] } | null>(null);
+  const update = (patch: Partial<Schedule>) => {
+    const n = { ...s, ...patch };
+    // 切到自定义时，从当前规则开始改
+    if (patch.freq === 'custom' && s.freq !== 'custom') n.custom = toCron(s);
+    setS(n);
+    onChange(toCron(n), timezone);
+  };
+  const value = toCron(s);
+  useEffect(() => {
+    if (!value) return setPreview(null);
+    const t = setTimeout(() => {
+      api<{ ok: boolean; error?: string; next: string[] }>('/api/routines/preview', { method: 'POST', body: { cron: value, timezone } }).then(setPreview).catch(() => {});
+    }, 250);
+    return () => clearTimeout(t);
+  }, [value, timezone]);
+  const zones = [...new Set([...TIMEZONES, Intl.DateTimeFormat().resolvedOptions().timeZone, timezone])];
+  const showTime = ['daily', 'weekdays', 'weekly', 'monthly'].includes(s.freq);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <select className="input w-auto" value={s.freq} onChange={(e) => update({ freq: e.target.value as Freq })}>
+          <option value="daily">每天</option>
+          <option value="weekdays">工作日</option>
+          <option value="weekly">每周</option>
+          <option value="monthly">每月</option>
+          <option value="hours">每隔几小时</option>
+          <option value="minutes">每隔几分钟</option>
+          <option value="custom">自定义（cron）</option>
+        </select>
+        {s.freq === 'monthly' && (
+          <select className="input w-auto" value={s.monthDay} onChange={(e) => update({ monthDay: Number(e.target.value) })}>
+            {Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} 号</option>)}
+          </select>
+        )}
+        {s.freq === 'hours' && (
+          <select className="input w-auto" value={s.every} onChange={(e) => update({ every: Number(e.target.value) })}>
+            {[1, 2, 3, 4, 6, 8, 12].map((n) => <option key={n} value={n}>每 {n} 小时</option>)}
+          </select>
+        )}
+        {s.freq === 'minutes' && (
+          <select className="input w-auto" value={s.every} onChange={(e) => update({ every: Number(e.target.value) })}>
+            {[5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>每 {n} 分钟</option>)}
+          </select>
+        )}
+        {showTime && <input className="input w-auto" type="time" value={s.time} onChange={(e) => update({ time: e.target.value || '09:00' })} />}
+        {s.freq === 'custom' && (
+          <input className="input w-48 font-mono" placeholder="分 时 日 月 周" value={s.custom} onChange={(e) => update({ custom: e.target.value })} />
+        )}
+      </div>
+      {s.freq === 'weekly' && (
+        <div className="flex gap-1.5">
+          {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+            const on = s.days.includes(d);
+            return (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={on}
+                onClick={() => update({ days: on ? s.days.filter((x) => x !== d) : [...s.days, d] })}
+                className={`size-9 rounded-full border text-sm transition ${on ? 'border-accent bg-accent text-white' : 'border-line hover:bg-hover'}`}
+              >
+                {WEEK[d]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        {preview?.ok === false ? (
+          <span className="text-err">{preview.error}</span>
+        ) : preview?.next.length ? (
+          <span className="text-muted">接下来：{preview.next.map((x) => fmt(x, timezone)).join(' · ')}</span>
+        ) : null}
+        <select className="ml-auto rounded-md bg-transparent text-xs text-muted outline-none hover:text-fg" value={timezone} onChange={(e) => onChange(value, e.target.value)} aria-label="时区">
+          {zones.map((z) => <option key={z} value={z}>{z}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- 一次性：常用时间 ----------------
+
+/** ISO 时间 → datetime-local 输入框需要的本地时间字符串 */
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+function at(daysAhead: number, h: number, m = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + daysAhead);
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+function quickTimes(): { label: string; date: Date }[] {
+  const now = new Date();
+  const inHour = new Date(Math.ceil((now.getTime() + 3600_000) / 300_000) * 300_000);
+  const tonight = at(0, 20);
+  const nextMon = at(((8 - now.getDay()) % 7) || 7, 9);
+  return [
+    { label: '1 小时后', date: inHour },
+    ...(tonight > now ? [{ label: '今晚 20:00', date: tonight }] : []),
+    { label: '明天 9:00', date: at(1, 9) },
+    { label: '下周一 9:00', date: nextMon },
+  ];
+}
+
+// ---------------- 编辑表单 ----------------
+
+type Trigger = Routine['triggerType'];
+type Draft = Partial<Routine>;
+
+function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft: Draft; mailboxReady: boolean | null; onCancel: () => void; onSaved: () => void; botId: string }) {
+  const [e, setE] = useState<Draft>(draft);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const trigger: Trigger = e.triggerType ?? 'cron';
+
+  const ready = !!e.prompt?.trim() && (trigger !== 'cron' || !!e.cron?.trim()) && (trigger !== 'once' || !!e.runAt);
+
+  async function save() {
+    setError(null);
+    setSaving(true);
+    try {
+      const prompt = e.prompt!.trim();
+      const body = {
+        // 不填名字就取任务内容的开头
+        name: e.name?.trim() || prompt.replace(/\s+/g, ' ').slice(0, 20),
+        triggerType: trigger,
+        cron: trigger === 'cron' ? e.cron : '',
+        runAt: trigger === 'once' ? e.runAt : null,
+        emailFilter: trigger === 'email' ? { from: e.emailFilter?.from ?? '', subject: e.emailFilter?.subject ?? '' } : null,
+        prompt,
+        timezone: e.timezone ?? 'Asia/Shanghai',
+        enabled: e.enabled ?? true,
+      };
+      await api(e.id ? `/api/routines/${e.id}` : `/api/bots/${botId}/routines`, { method: e.id ? 'PATCH' : 'POST', body });
+      onSaved();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="card space-y-4 border-accent/40 p-4">
+      <Field label="要做什么">
+        <textarea
+          autoFocus
+          className="input"
+          rows={3}
+          placeholder="例如：看看 Hacker News 和 36氪 今天的科技新闻，挑 5 条最重要的写成摘要"
+          value={e.prompt ?? ''}
+          onChange={(x) => setE({ ...e, prompt: x.target.value })}
+        />
+      </Field>
+
+      <div>
+        <span className="label">什么时候</span>
+        <Segmented
+          value={trigger}
+          onChange={(t) => setE({ ...e, triggerType: t, ...(t === 'once' && !e.runAt ? { runAt: at(1, 9).toISOString() } : {}) })}
+          options={[
+            { value: 'cron', label: '重复' },
+            { value: 'once', label: '一次' },
+            { value: 'email', label: '收到邮件' },
+            { value: 'webhook', label: 'Webhook' },
+          ]}
+        />
+        <div className="mt-3">
+          {trigger === 'cron' && (
+            <ScheduleEditor cron={e.cron ?? '0 9 * * *'} timezone={e.timezone ?? 'Asia/Shanghai'} onChange={(cron, timezone) => setE((cur) => ({ ...cur, cron, timezone }))} />
+          )}
+          {trigger === 'once' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                className="input w-auto"
+                type="datetime-local"
+                value={e.runAt ? toLocalInput(e.runAt) : ''}
+                onChange={(x) => setE({ ...e, runAt: x.target.value ? new Date(x.target.value).toISOString() : null })}
+              />
+              {quickTimes().map((q) => (
+                <button key={q.label} type="button" className="btn py-1 text-xs" onClick={() => setE({ ...e, runAt: q.date.toISOString() })}>{q.label}</button>
+              ))}
+            </div>
+          )}
+          {trigger === 'email' && (
+            <div className="space-y-2">
+              {mailboxReady === false && (
+                <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
+                  还没有连接邮箱，先到 <Link className="underline" href="/account">账号</Link> 页面设置。
+                </p>
+              )}
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input className="input" placeholder="发件人包含（可选）" value={e.emailFilter?.from ?? ''} onChange={(x) => setE({ ...e, emailFilter: { ...e.emailFilter, from: x.target.value } })} />
+                <input className="input" placeholder="主题包含（可选）" value={e.emailFilter?.subject ?? ''} onChange={(x) => setE({ ...e, emailFilter: { ...e.emailFilter, subject: x.target.value } })} />
+              </div>
+            </div>
+          )}
+          {trigger === 'webhook' && <p className="text-xs text-muted">保存后生成调用地址和密钥。</p>}
+        </div>
+      </div>
+
+      <Field label="名称">
+        <input className="input" placeholder={e.prompt?.trim() ? e.prompt.trim().replace(/\s+/g, ' ').slice(0, 20) : '可选'} value={e.name ?? ''} onChange={(x) => setE({ ...e, name: x.target.value })} />
+      </Field>
+
+      {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
+      <div className="flex gap-2">
+        <button className="btn-primary" onClick={save} disabled={!ready || saving}>{saving ? '保存中…' : '保存'}</button>
+        <button className="btn" onClick={onCancel}>取消</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- 列表 ----------------
+
+function triggerText(r: Routine) {
+  switch (r.triggerType) {
+    case 'cron': return describeCron(r.cron) + (r.timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? `（${r.timezone}）` : '');
+    case 'once': return r.runAt ? `${fmt(r.runAt)} 一次` : '一次（未设置时间）';
+    case 'email': {
+      const f = r.emailFilter;
+      const cond = [f?.from && `来自 ${f.from}`, f?.subject && `主题含「${f.subject}」`].filter(Boolean).join('、');
+      return cond ? `收到邮件：${cond}` : '收到任意邮件';
+    }
+    default: return 'Webhook 调用时';
+  }
+}
+
+export function RoutinesTab({ botId }: { botId: string }) {
+  const [list, setList] = useState<Routine[]>([]);
+  // 正在编辑的：'new' 或任务 ID
+  const [editing, setEditing] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [mailboxReady, setMailboxReady] = useState<boolean | null>(null);
+  const load = useCallback(() => api<Routine[]>(`/api/bots/${botId}/routines`).then(setList), [botId]);
+  useEffect(() => { api<{ configured: boolean }>('/api/settings/mailbox').then((m) => setMailboxReady(m.configured)).catch(() => {}); }, []);
+  useEffect(() => { load(); }, [load]);
+  const flash = (ok: boolean, text: string) => {
+    setNotice({ ok, text });
+    setTimeout(() => setNotice(null), 4000);
+  };
+  const saved = () => {
+    setEditing(null);
+    load();
+  };
+
+  return (
+    <div className="space-y-3" data-tab="routines">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-muted">到点或收到事件时自动运行，也可以在对话里让 Bot 帮你建。</p>
+        {editing !== 'new' && <button className="btn-primary shrink-0" onClick={() => setEditing('new')}>＋ 新任务</button>}
+      </div>
+      {notice && <div className={`rounded-lg px-3 py-2 text-sm ${notice.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{notice.text}</div>}
+      {editing === 'new' && <RoutineForm botId={botId} draft={{ enabled: true, cron: '0 9 * * *', timezone: 'Asia/Shanghai' }} mailboxReady={mailboxReady} onCancel={() => setEditing(null)} onSaved={saved} />}
+
+      {list.map((r) =>
+        editing === r.id ? (
+          <RoutineForm key={r.id} botId={botId} draft={r} mailboxReady={mailboxReady} onCancel={() => setEditing(null)} onSaved={saved} />
+        ) : (
+          <div key={r.id} className={`card p-3.5 ${r.enabled ? '' : 'opacity-70'}`}>
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-medium">{r.name}</span>
+                  <span className="text-sm text-muted">{triggerText(r)}</span>
+                </div>
+                {r.prompt.trim() !== r.name.trim() && <div className="mt-0.5 line-clamp-2 text-sm text-muted">{r.prompt}</div>}
+              </div>
+              <Switch
+                checked={r.enabled}
+                label={r.enabled ? '暂停' : '启用'}
+                onChange={async (enabled) => {
+                  await api(`/api/routines/${r.id}`, { method: 'PATCH', body: { enabled } }).catch((x) => flash(false, x.message));
+                  load();
+                }}
+              />
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+              <span>
+                {r.enabled ? (r.nextRunAt ? `下次 ${fmt(r.nextRunAt, r.triggerType === 'cron' ? r.timezone : undefined)}` : r.triggerType === 'once' ? '已执行' : '等待触发') : r.triggerType === 'once' && r.lastRunAt ? '已执行' : '已暂停'}
+                {r.lastRunAt && ` · 上次 ${fmt(r.lastRunAt, r.triggerType === 'cron' ? r.timezone : undefined)}`}
+              </span>
+              <span className="ml-auto flex gap-3">
+                <button
+                  className="hover:text-fg"
+                  title="立即运行一次（会执行真实操作）"
+                  onClick={() => api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => flash(true, `「${r.name}」已开始运行，结果在它的对话里`)).catch((x) => flash(false, x.message)).finally(load)}
+                >
+                  立即运行
+                </button>
+                <button className="hover:text-fg" onClick={() => setEditing(r.id)}>编辑</button>
+                <button className="hover:text-err" onClick={async () => { if (confirm(`删除「${r.name}」？`)) { await api(`/api/routines/${r.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
+              </span>
+            </div>
+            <RoutineDetails r={r} />
+          </div>
+        ),
+      )}
+      {list.length === 0 && editing !== 'new' && (
+        <div className="card p-6 text-center text-sm text-muted">
+          还没有定时任务。
+          <div className="mt-1">比如「工作日早上 9 点汇总昨天的新闻」「每周五下午整理本周进展」</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- 运行记录、Webhook ----------------
+
+type RoutineRun = { id: string; conversationId: string; status: string; error: string | null; createdAt: string; finishedAt: string | null };
+const RUN_STATUS: Record<string, [string, string]> = {
+  queued: ['排队中', 'text-muted'], running: ['运行中', 'text-accent'], waiting_approval: ['等待确认', 'text-warn'],
+  succeeded: ['成功', 'text-ok'], failed: ['失败', 'text-err'], cancelled: ['已停止', 'text-muted'],
+};
+
+function RoutineDetails({ r }: { r: Routine }) {
+  const [runs, setRuns] = useState<RoutineRun[] | null>(null);
+  const [hook, setHook] = useState<{ path: string; key: string } | null>(null);
+  const [copied, setCopied] = useState('');
+  const url = hook ? `${API_URL || window.location.origin}${hook.path}` : '';
+  const copy = (label: string, text: string) => navigator.clipboard.writeText(text).then(() => { setCopied(label); setTimeout(() => setCopied(''), 1500); });
+  return (
+    <div className="space-y-2 text-xs text-muted">
+      <div className="mt-1 flex flex-wrap items-center gap-3">
+        <button className="hover:text-fg" onClick={() => (runs ? setRuns(null) : api<RoutineRun[]>(`/api/routines/${r.id}/runs`).then(setRuns))}>{runs ? '收起运行记录' : '运行记录 ›'}</button>
+        {r.triggerType === 'webhook' && (
+          <button className="hover:text-fg" onClick={() => (hook ? setHook(null) : api<{ path: string; key: string }>(`/api/routines/${r.id}/webhook`).then(setHook))}>{hook ? '收起' : '调用地址和密钥 ›'}</button>
+        )}
+      </div>
+      {hook && (
+        <div className="space-y-1.5 rounded-xl bg-code p-2.5">
+          <div className="flex items-center gap-2"><span className="w-12 shrink-0">地址</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? '已复制' : '复制'}</button></div>
+          <div className="flex items-center gap-2"><span className="w-12 shrink-0">请求头</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn py-0.5 text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? '已复制' : '复制'}</button></div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex-1">请求内容会交给 Bot；返回 200 表示已开始运行。</span>
+            <button className="btn py-0.5 text-xs" onClick={async () => { if (confirm('换一个新密钥？旧密钥会立即失效。')) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>换密钥</button>
+          </div>
+        </div>
+      )}
+      {runs && (
+        <div className="divide-y divide-line rounded-xl border border-line">
+          {runs.length === 0 && <div className="p-2.5">还没有运行过</div>}
+          {runs.map((x) => {
+            const [label, cls] = RUN_STATUS[x.status] ?? [x.status, ''];
+            const secs = x.finishedAt ? Math.round((+new Date(x.finishedAt) - +new Date(x.createdAt)) / 1000) : null;
+            return (
+              <Link key={x.id} href={`/b/${r.botId}?c=${x.conversationId}`} className="flex items-center gap-3 p-2.5 hover:bg-code">
+                <span className="w-32 shrink-0">{fmt(x.createdAt)}</span>
+                <span className={`w-14 shrink-0 ${cls}`}>{label}</span>
+                <span className="w-12 shrink-0">{secs !== null ? `${secs}s` : ''}</span>
+                <span className="min-w-0 flex-1 truncate text-err">{x.error ?? ''}</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -71,7 +71,7 @@ export interface ConversationDetail extends Conversation {
 }
 export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null }
 export interface Skill { id: string; name: string; description: string; content: string }
-export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once'; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; conversationId: string | null }
+export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once'; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null }
 
 export const TOOL_LABELS: Record<string, string> = {
   bash: '执行命令', read_file: '读取文件', write_file: '写入文件', list_files: '列出文件',

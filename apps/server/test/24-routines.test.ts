@@ -42,6 +42,29 @@ describe('定时任务：接口、Webhook、运行记录', () => {
     assert.match(r.json.error, /5 分钟/);
   });
 
+  it('编辑时预览：检查表达式，给出接下来几次的时间；列表带下次运行时间', async () => {
+    const ok = await c.ok<any>('POST', '/api/routines/preview', { cron: '0 9 * * 1-5', timezone: 'Asia/Shanghai' });
+    assert.equal(ok.ok, true);
+    assert.equal(ok.next.length, 3);
+    for (const t of ok.next) {
+      // 上海 9:00 = UTC 1:00，而且是工作日
+      const d = new Date(t);
+      assert.equal(d.getUTCHours(), 1);
+      assert.ok(d.getUTCDay() >= 1 && d.getUTCDay() <= 5);
+    }
+    const tooFast = await c.ok<any>('POST', '/api/routines/preview', { cron: '* * * * *' });
+    assert.equal(tooFast.ok, false);
+    assert.match(tooFast.error, /5 分钟/);
+    assert.equal((await c.ok<any>('POST', '/api/routines/preview', { cron: '0 9 * *' })).ok, false);
+
+    const r = await c.ok<any>('POST', `/api/bots/${bot}/routines`, { name: '早报', cron: '30 8 * * *', prompt: 'x' });
+    const listed = (await c.ok<any[]>('GET', `/api/bots/${bot}/routines`)).find((x) => x.id === r.id);
+    assert.ok(listed.nextRunAt && new Date(listed.nextRunAt) > new Date());
+    await c.ok('PATCH', `/api/routines/${r.id}`, { enabled: false });
+    assert.equal((await c.ok<any[]>('GET', `/api/bots/${bot}/routines`)).find((x) => x.id === r.id).nextRunAt, null, '暂停后没有下次');
+    await c.ok('DELETE', `/api/routines/${r.id}`);
+  });
+
   it('Webhook：密钥正确才运行，请求内容交给 Bot，运行记录可查', async () => {
     const rt = await c.ok('POST', `/api/bots/${bot}/routines`, { name: '告警处理', triggerType: 'webhook', prompt: '看一下告警内容' });
     assert.equal(rt.webhookKey, undefined, '列表里不返回密钥');

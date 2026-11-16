@@ -32,6 +32,16 @@ export function nextRuns(cron: string, timezone: string, n = 3): string[] {
 }
 
 
+/** 接下来几次执行时刻（ISO），给前端按用户自己的时区显示；表达式无效时返回空数组 */
+export function nextRunTimes(cron: string, timezone: string, n = 3): string[] {
+  try {
+    const it = CronExpressionParser.parse(cron.trim(), { tz: timezone });
+    return Array.from({ length: n }, () => it.next().toDate().toISOString());
+  } catch {
+    return [];
+  }
+}
+
 /** 时区里的本地时间 "2026-11-15 10:00" → UTC 时刻 */
 export function zonedToUtc(local: string, timezone: string): Date {
   const m = local.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
