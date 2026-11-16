@@ -85,17 +85,18 @@ export async function copyText(text: string) {
   if (!ok) throw new Error('复制失败');
 }
 
+/** 复制按钮：只有图标，悬停提示「复制」，复制后短暂变成对勾 */
 export function CopyButton({ text, label = '复制', className = '' }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
-      title={label}
-      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted transition hover:bg-hover hover:text-fg ${className}`}
+      title={done ? '已复制' : label}
+      aria-label={done ? '已复制' : label}
+      className={`inline-flex items-center rounded-md p-1 text-muted transition hover:bg-hover hover:text-fg ${done ? 'text-ok hover:text-ok' : ''} ${className}`}
       onClick={() => copyText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }).catch(() => {})}
     >
       {done ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-      {done ? '已复制' : label}
     </button>
   );
 }
