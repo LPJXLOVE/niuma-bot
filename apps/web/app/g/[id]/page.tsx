@@ -5,13 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { Composer } from '@/components/composer';
 import { BackIcon, GearIcon } from '@/components/icons';
-import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble, type Speaker } from '@/components/messages';
-import { ToolCard } from '@/components/tool-card';
+import { MessageList, TypingDots, UserBubble, type Speaker } from '@/components/messages';
+import { JumpToLatest, liveSteps, Turn, useStickToBottom, type LiveSeg } from '@/components/turn';
 import { api, eventsUrl, openEvents, refreshSidebar, toolLabel, type Approval, type Attachment, type Bot, type ConversationDetail } from '@/lib/api';
 import { BotContext } from '@/components/media';
 import { GroupBoard } from '@/components/group-board';
 
-type LiveSeg = { kind: 'text'; text: string } | { kind: 'reasoning'; text: string } | { kind: 'tool'; id: string; name: string; input: unknown; output?: unknown; isError?: boolean; done: boolean };
 
 /** 群聊：多个 Bot 和你在同一个对话里 */
 export default function GroupChatPage() {
@@ -73,9 +72,7 @@ export default function GroupChatPage() {
     return () => es.close();
   }, [id, load]);
 
-  useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
-  }, [d, live, approvals, pending]);
+  const { hasNew, toBottom } = useStickToBottom(scroller, [d, live, approvals, pending], id);
 
   const members = d?.groupMembers ?? [];
   const speakers = useMemo(() => new Map<string, Speaker>(members.map((m) => [m.id, m])), [members]);
@@ -85,6 +82,7 @@ export default function GroupChatPage() {
     setError(null);
     // Bot 发言中：消息会排队，服务器会立即把它写进群里
     if (!runId) setPending({ text, attachments, previews });
+    toBottom();
     try {
       await api('/api/chat', { method: 'POST', body: { conversationId: id, text, attachments, interrupt: !!opts.interrupt } });
       await load();
@@ -139,9 +137,7 @@ export default function GroupChatPage() {
             <BotContext.Provider value={liveBot}>
               <div className="space-y-1.5">
                 {lb && <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted"><Avatar id={lb.id} emoji={lb.avatar} size={20} /> {lb.name}</div>}
-                {live.map((s, i) =>
-                  s.kind === 'text' ? <BotBubble key={i} text={s.text} streaming={i === live.length - 1 && !!runId} /> : s.kind === 'reasoning' ? <Reasoning key={i} text={s.text} /> : <ToolCard key={i} name={s.name} input={s.input} output={s.output} isError={s.isError} pending={!s.done} />,
-                )}
+                <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />
               </div>
             </BotContext.Provider>
           )}
@@ -161,6 +157,7 @@ export default function GroupChatPage() {
             <div className="flex items-end gap-2">{lb && <Avatar id={lb.id} emoji={lb.avatar} size={22} />}<TypingDots /></div>
           )}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
+          <JumpToLatest show={hasNew} onClick={toBottom} />
         </div>
       </div>
 

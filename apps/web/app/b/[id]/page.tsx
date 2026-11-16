@@ -7,15 +7,11 @@ import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, Plu
 import { LiveView } from '@/components/live-view';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
-import { BotBubble, MessageList, Reasoning, TypingDots, UserBubble } from '@/components/messages';
-import { ToolCard } from '@/components/tool-card';
+import { MessageList, TypingDots, UserBubble } from '@/components/messages';
+import { JumpToLatest, liveSteps, Turn, useStickToBottom, type LiveSeg } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
 import { api, botReady, ENGINE_LABEL, eventsUrl, openEvents, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
 
-type LiveSeg =
-  | { kind: 'text'; text: string }
-  | { kind: 'reasoning'; text: string }
-  | { kind: 'tool'; id: string; name: string; input: unknown; output?: unknown; isError?: boolean; done: boolean };
 
 export default function Page() {
   return (
@@ -149,13 +145,13 @@ function BotChatPage() {
     return () => es.close();
   }, [convId, loadDetail, loadConvs]);
 
-  useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
-  }, [detail, live, approvals, pendingUser]);
+  // 在底部时跟着新内容走；翻上去看的时候不拽回来，显示「有新内容」
+  const { hasNew, toBottom } = useStickToBottom(scroller, [detail, live, approvals, pendingUser], convId);
 
   async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}) {
     setError(null);
     setPendingUser({ text, attachments, previews });
+    toBottom();
     try {
       const r = await api<{ conversationId: string; runId: string }>('/api/chat', { method: 'POST', body: { botId, conversationId: convId, text, attachments } });
       setRunId(r.runId);
@@ -267,19 +263,7 @@ function BotChatPage() {
           {detail && <MessageList messages={detail.messages} authors={detail.authors} feedback={feedback} />}
           {detail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
           {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
-          {live.length > 0 && (
-            <div className="space-y-1.5">
-              {live.map((s, i) =>
-                s.kind === 'text' ? (
-                  <BotBubble key={i} text={s.text} streaming={i === live.length - 1 && !!runId} />
-                ) : s.kind === 'reasoning' ? (
-                  <Reasoning key={i} text={s.text} />
-                ) : (
-                  <ToolCard key={i} name={s.name} input={s.input} output={s.output} isError={s.isError} pending={!s.done} />
-                ),
-              )}
-            </div>
-          )}
+          {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />}
           {approvals.map((a) =>
             a.toolName === 'request_human_takeover' ? (
               <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-accent/40 bg-accent-soft p-3.5">
@@ -306,6 +290,7 @@ function BotChatPage() {
           )}
           {runId && approvals.length === 0 && (live.length === 0 || live[live.length - 1].kind === 'tool') && <TypingDots />}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
+          <JumpToLatest show={hasNew} onClick={toBottom} />
         </div>
       </div>
 

@@ -6,9 +6,9 @@ import { Avatar } from './avatar';
 export interface Speaker { id: string; name: string; avatar: string }
 import { ClockIcon, BoltIcon, CheckIcon } from './icons';
 import { Markdown } from './markdown';
-import { ToolCard } from './tool-card';
 import { useMe } from './me';
 import { FeedbackBar, type Feedback } from './learning';
+import { Turn, type Step } from './turn';
 
 function unwrapOutput(o: any): { value: unknown; isError: boolean } {
   if (!o || typeof o !== 'object' || !('type' in o)) return { value: o, isError: false };
@@ -54,10 +54,10 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
 
 export function MessageList({ messages, speakers, authors, feedback }: { messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback> }) {
   const me = useMe();
-  const results = new Map<string, { value: unknown; isError: boolean }>();
+  const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
   for (const m of messages) {
     if (m.role !== 'tool') continue;
-    for (const p of m.content.content ?? []) if (p.type === 'tool-result') results.set(p.toolCallId, unwrapOutput(p.output));
+    for (const p of m.content.content ?? []) if (p.type === 'tool-result') results.set(p.toolCallId, { ...unwrapOutput(p.output), msgId: m.id, truncated: !!p.truncated });
   }
 
   // 每轮回复的最后一条（下一条不是助理消息）显示 👍/👎
@@ -66,14 +66,75 @@ export function MessageList({ messages, speakers, authors, feedback }: { message
 
   let lastTime = 0;
   let lastSpeaker: string | null = null;
-  return (
-    <>
-      {messages.map((m) => {
-        if (m.role === 'tool') return null;
+  let lastUserTime = 0;
+  const out: React.ReactNode[] = [];
+  // 连续的助理消息（同一个说话的 Bot）合成一轮
+  let group: StoredMessage[] = [];
+
+  const flush = () => {
+    if (!group.length) return;
+    const msgs = group;
+    group = [];
+    const first = msgs[0];
+    const t = new Date(first.createdAt).getTime();
+    const divider = t - lastTime > 15 * 60 * 1000 ? <TimeDivider iso={first.createdAt} /> : null;
+    lastTime = new Date(msgs[msgs.length - 1].createdAt).getTime();
+    const who = speakers && first.authorBotId ? speakers.get(first.authorBotId) : undefined;
+    const showWho = !!who && who.id !== lastSpeaker;
+    if (who) lastSpeaker = who.id;
+    const steps: Step[] = [];
+    for (const m of msgs) {
+      const c = m.content.content;
+      const parts: any[] = typeof c === 'string' ? [{ type: 'text', text: c }] : (c ?? []);
+      for (const p of parts) {
+        if (p.type === 'text' && p.text?.trim()) steps.push({ kind: 'text', text: p.text });
+        else if (p.type === 'reasoning' && p.text) steps.push({ kind: 'reasoning', text: p.text });
+        else if (p.type === 'tool-call') {
+          const r = results.get(p.toolCallId);
+          const truncated = !!p.truncated || !!r?.truncated;
+          steps.push({
+            kind: 'tool',
+            id: p.toolCallId,
+            name: p.toolName,
+            input: p.input,
+            output: r?.value,
+            isError: r?.isError,
+            full: truncated ? { toolCallId: p.toolCallId, callMsg: p.truncated ? m.id : undefined, resultMsg: r?.truncated ? r.msgId : undefined } : undefined,
+          });
+        }
+      }
+    }
+    const end = msgs.find((m) => turnEnd.has(m.id));
+    const durationMs = lastUserTime ? lastTime - lastUserTime : null;
+    const body = (
+      <div key={first.id} className="space-y-1.5">
+        {divider}
+        {showWho && (
+          <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted">
+            <Avatar id={who!.id} emoji={who!.avatar} size={20} /> {who!.name}
+          </div>
+        )}
+        <Turn steps={steps} durationMs={durationMs} />
+        {feedback && end && <FeedbackBar messageId={end.id} initial={feedback[end.id]} />}
+      </div>
+    );
+    // 群聊里每个 Bot 的文件在它自己的工作区
+    out.push(who ? <BotContext.Provider key={first.id} value={who.id}>{body}</BotContext.Provider> : body);
+  };
+
+  for (const m of messages) {
+    if (m.role === 'tool') continue;
+    if (m.role === 'assistant') {
+      if (group.length && group[0].authorBotId !== m.authorBotId) flush();
+      group.push(m);
+      continue;
+    }
+    flush();
+    const el = (() => {
         const t = new Date(m.createdAt).getTime();
         const divider = t - lastTime > 15 * 60 * 1000 ? <TimeDivider iso={m.createdAt} /> : null;
         lastTime = t;
-
+        lastUserTime = t;
         if (m.role === 'user') {
           const text = userText(m.content.content);
           // 群聊：并行任务的汇总结果
@@ -187,36 +248,12 @@ export function MessageList({ messages, speakers, authors, feedback }: { message
           );
         }
 
-        const c = m.content.content;
-        const parts: any[] = typeof c === 'string' ? [{ type: 'text', text: c }] : (c ?? []);
-        const who = speakers && m.authorBotId ? speakers.get(m.authorBotId) : undefined;
-        const showWho = !!who && who.id !== lastSpeaker;
-        if (who) lastSpeaker = who.id;
-        const body = (
-          <div key={m.id} className="space-y-1.5">
-            {divider}
-            {showWho && (
-              <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted">
-                <Avatar id={who!.id} emoji={who!.avatar} size={20} /> {who!.name}
-              </div>
-            )}
-            {parts.map((p, i) => {
-              if (p.type === 'text' && p.text?.trim()) return <BotBubble key={i} text={p.text} />;
-              if (p.type === 'reasoning' && p.text) return <Reasoning key={i} text={p.text} />;
-              if (p.type === 'tool-call') {
-                const r = results.get(p.toolCallId);
-                return <ToolCard key={i} name={p.toolName} input={p.input} output={r?.value} isError={r?.isError} />;
-              }
-              return null;
-            })}
-            {feedback && turnEnd.has(m.id) && <FeedbackBar messageId={m.id} initial={feedback[m.id]} />}
-          </div>
-        );
-        // 群聊里每个 Bot 的文件在它自己的工作区
-        return who ? <BotContext.Provider key={m.id} value={who.id}>{body}</BotContext.Provider> : body;
-      })}
-    </>
-  );
+        return null;
+    })();
+    if (el) out.push(el);
+  }
+  flush();
+  return <>{out}</>;
 }
 
 export function UserBubble({ text, attachments = [], localPreviews }: { text: string; attachments?: Attachment[]; localPreviews?: Record<string, string> }) {

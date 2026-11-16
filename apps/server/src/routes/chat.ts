@@ -13,6 +13,7 @@ import { cancelKey, nextSeq, startRun } from '../queue/index.js';
 import { newId } from '../lib/id.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.js';
+import { forDisplay } from '../lib/display.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_approval'] as const;
 
@@ -46,7 +47,15 @@ export async function chatRoutes(app: FastifyInstance) {
     const authorIds = [...new Set(messages.map((m) => m.authorUserId).filter((x): x is string => !!x))];
     const authorRows = authorIds.length ? await db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, authorIds)) : [];
     const authors = Object.fromEntries(authorRows.map((u) => [u.id, u.email.split('@')[0]]));
-    return { ...conv, messages, activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors };
+    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors };
+  });
+
+  /** 展开被截断的工具输入输出：返回这条消息的完整内容（仍然去掉截图的 base64） */
+  app.get<{ Params: { id: string } }>('/api/messages/:id/full', async (req, reply) => {
+    const [m] = await db.select().from(schema.messages).where(eq(schema.messages.id, req.params.id));
+    if (!m) return reply.code(404).send({ error: '消息不存在' });
+    await conversationOf(req, m.conversationId);
+    return forDisplay(m, null);
   });
 
   app.patch<{ Params: { id: string } }>('/api/conversations/:id', async (req) => {
