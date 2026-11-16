@@ -4,6 +4,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { dynamicTool, jsonSchema, type ToolSet } from 'ai';
 import type { McpServerConfig } from '../../db/schema.js';
 import type { Connector } from '../../lib/connectors.js';
+import { mcpEnv } from '../../lib/safe-env.js';
+import { mcpToolKey } from '../../lib/mcp-keys.js';
+import { resolveSecretRefs } from '../../lib/secret-refs.js';
 
 export interface McpHandle {
   tools: ToolSet;
@@ -11,17 +14,28 @@ export interface McpHandle {
   errors: string[];
 }
 
-const sanitize = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
-
 /** 连接 Bot 配置的所有 MCP 服务，把它们的工具转换成 AI SDK 工具（名字为 mcp__<服务>__<工具>） */
-export async function connectMcpServers(servers: McpServerConfig[], connectors: { teamId: string; connector: Connector }[] = []): Promise<McpHandle> {
+export async function connectMcpServers(teamId: string, servers: McpServerConfig[], connectors: { teamId: string; connector: Connector }[] = []): Promise<McpHandle> {
   const clients: Client[] = [];
   const tools: ToolSet = {};
   const errors: string[] = [];
   // 团队连接器（Notion、Linear……）：OAuth 令牌由 SDK 自动带上、过期自动刷新
   const { connectorTransport } = await import('../../lib/connectors.js');
   const all: (McpServerConfig & { authProvider?: any; connector?: boolean })[] = [
-    ...servers,
+    // 停用的（比如从模板导入、还没确认的本地命令）不连接
+    ...(await Promise.all(
+      servers
+        .filter((s) => !s.disabled)
+        .map(async (s) => {
+          // 把 {{secret:NAME}} 换成保险箱里的值
+          try {
+            return s.type === 'stdio' ? { ...s, env: await resolveSecretRefs(teamId, s.env) } : { ...s, headers: await resolveSecretRefs(teamId, s.headers) };
+          } catch (e: any) {
+            errors.push(`MCP 服务 ${s.name}：${e?.message ?? e}`);
+            return null;
+          }
+        }),
+    )).filter((x): x is NonNullable<typeof x> => !!x),
     ...(await Promise.all(
       connectors.map(async ({ teamId, connector: c }) => {
         try {
@@ -41,13 +55,14 @@ export async function connectMcpServers(servers: McpServerConfig[], connectors: 
         const client = new Client({ name: 'openbot', version: '0.1.0' });
         const transport =
           cfg.type === 'stdio'
-            ? new StdioClientTransport({ command: cfg.command, args: cfg.args ?? [], env: { ...(process.env as Record<string, string>), ...cfg.env }, stderr: 'ignore' })
+            // 不继承服务器的环境变量（里面有加密密钥、数据库地址等），只给最小的一组
+            ? new StdioClientTransport({ command: cfg.command, args: cfg.args ?? [], env: mcpEnv(cfg.env), stderr: 'ignore' })
             : new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers ?? {} }, ...(cfg.authProvider ? { authProvider: cfg.authProvider } : {}) });
         await client.connect(transport, { timeout: 20_000 });
         clients.push(client);
         const { tools: list } = await client.listTools();
         for (const t of list) {
-          const name = `mcp__${sanitize(cfg.name)}__${sanitize(t.name)}`;
+          const name = mcpToolKey(cfg.name, t.name);
           tools[name] = dynamicTool({
             description: `[MCP:${cfg.name}] ${t.description ?? t.name}`,
             inputSchema: jsonSchema(t.inputSchema as any),
@@ -67,4 +82,34 @@ export async function connectMcpServers(servers: McpServerConfig[], connectors: 
   );
 
   return { tools, errors, close: async () => void (await Promise.allSettled(clients.map((c) => c.close()))) };
+}
+
+/** 测试一个 MCP 服务：连上、列出工具、断开（设置页的「测试连接」） */
+export async function probeMcpServer(teamId: string, input: McpServerConfig): Promise<{ ok: boolean; tools: { name: string; description: string; key: string }[]; error?: string; ms: number }> {
+  const started = Date.now();
+  let cfg: McpServerConfig;
+  try {
+    cfg = input.type === 'stdio' ? { ...input, env: await resolveSecretRefs(teamId, input.env) } : { ...input, headers: await resolveSecretRefs(teamId, input.headers) };
+  } catch (e: any) {
+    return { ok: false, tools: [], error: String(e?.message ?? e), ms: Date.now() - started };
+  }
+  const client = new Client({ name: 'openbot', version: '0.1.0' });
+  try {
+    const transport =
+      cfg.type === 'stdio'
+        ? new StdioClientTransport({ command: cfg.command, args: cfg.args ?? [], env: mcpEnv(cfg.env), stderr: 'ignore' })
+        : new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers ?? {} } });
+    await client.connect(transport, { timeout: 20_000 });
+    const { tools } = await client.listTools(undefined, { timeout: 20_000 });
+    return { ok: true, tools: tools.map((t) => ({ name: t.name, description: (t.description ?? '').slice(0, 300), key: mcpToolKey(cfg.name, t.name) })), ms: Date.now() - started };
+  } catch (e: any) {
+    const msg = String(e?.message ?? e);
+    const hint = /ENOENT|not found|spawn/i.test(msg) ? '（找不到这个命令：确认这台机器上装了它，并且在 PATH 里）'
+      : /401|unauthori[sz]ed/i.test(msg) ? '（需要授权：检查请求头里的令牌，或改到「连接器」里用 OAuth 授权）'
+      : /timed? ?out|timeout/i.test(msg) ? '（20 秒内没有响应）'
+      : /fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|getaddrinfo/i.test(msg) ? '（访问不到这个地址：检查网址，以及这台机器能不能连上它）' : '';
+    return { ok: false, tools: [], error: `${msg.slice(0, 300)}${hint}`, ms: Date.now() - started };
+  } finally {
+    await client.close().catch(() => {});
+  }
 }

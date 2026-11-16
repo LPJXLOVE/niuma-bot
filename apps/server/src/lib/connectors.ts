@@ -175,7 +175,7 @@ export async function connectorTransport(teamId: string, c: Connector): Promise<
 /** 试连一次，记下能用的工具数量或错误 */
 export async function testConnector(teamId: string, c: Connector) {
   const { connectMcpServers } = await import('../agent/tools/mcp.js');
-  const h = await connectMcpServers([], [{ teamId, connector: c }]);
+  const h = await connectMcpServers(teamId, [], [{ teamId, connector: c }]);
   const ok = !h.errors.length;
   const tools = Object.keys(h.tools).length;
   await h.close();

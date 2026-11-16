@@ -1,4 +1,5 @@
 'use client';
+import { McpTab } from '@/components/mcp-tab';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -11,7 +12,7 @@ import { RoutinesTab } from '@/components/routines';
 import { CopyButton } from '@/components/tool-card';
 import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
-const TABS = ['基本设置', '记忆', '技能', '定时任务', 'MCP 工具'] as const;
+const TABS = ['基本设置', '记忆', '技能', '定时任务', '连接与工具'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function BotDetailPage() {
@@ -22,10 +23,12 @@ export default function BotDetailPage() {
   // ?tab=记忆 之类：从侧栏右键菜单直接跳到某个页签
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t && (TABS as readonly string[]).includes(t)) setTab(t as Tab);
+    const name = t === 'MCP 工具' ? '连接与工具' : t;
+    if (name && (TABS as readonly string[]).includes(name)) setTab(name as Tab);
   }, [id]);
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [connectorCount, setConnectorCount] = useState(0);
   const [counts, setCounts] = useState<Partial<Record<Tab, number>>>({});
 
   useEffect(() => {
@@ -69,7 +72,7 @@ export default function BotDetailPage() {
   }
 
   if (!bot) return <div className="p-6 text-muted">{error ?? '加载中…'}</div>;
-  const count = (t: Tab) => (t === 'MCP 工具' ? bot.mcpServers?.length : counts[t]);
+  const count = (t: Tab) => (t === '连接与工具' ? (bot.mcpServers?.length ?? 0) + (bot.agentConfig?.connectors?.length ?? connectorCount) : counts[t]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -110,7 +113,7 @@ export default function BotDetailPage() {
           {tab === '记忆' && <MemoryTab botId={bot.id} />}
           {tab === '技能' && <SkillsTab botId={bot.id} />}
           {tab === '定时任务' && <RoutinesTab botId={bot.id} />}
-          {tab === 'MCP 工具' && <McpTab bot={bot} patch={patch} />}
+          {tab === '连接与工具' && <McpTab bot={bot} patch={patch} onConnectorCount={setConnectorCount} />}
         </div>
       </div>
     </div>
@@ -168,12 +171,12 @@ function formPayload(f: Bot) {
     modelId: f.modelId,
     engine: f.engine,
     agentConfig: {
+      ...ac,
       cwd: ac.cwd?.trim() || undefined,
       model: ac.model?.trim() || undefined,
       sandbox: ac.sandbox,
       cloudComputer: ac.cloudComputer,
       cloudDelegate: ac.cloudDelegate ?? null,
-      connectors: ac.connectors ?? null,
     },
     temperature: f.temperature,
     maxSteps: f.maxSteps,
@@ -190,8 +193,6 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
   const [agents, setAgents] = useState<LocalAgent[]>([]);
   const [saving, setSaving] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
-  const [connectors, setConnectors] = useState<{ id: string; name: string; status: string }[] | null>(null);
-  useEffect(() => { api<{ connectors: { id: string; name: string; status: string }[] }>('/api/connectors').then((r) => setConnectors(r.connectors.filter((c) => c.status === 'connected'))).catch(() => setConnectors([])); }, []);
   useEffect(() => { api<{ address: string | null }>(`/api/bots/${bot.id}/email`).then((r) => setEmail(r.address)).catch(() => {}); }, [bot.id]);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
@@ -221,7 +222,11 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
     if (!dirty || saving) return;
     if (!f.name.trim()) return alert('名称不能为空');
     setSaving(true);
-    const ok = await patch(formPayload(f));
+    // 连接与工具页签里的设置会立即保存：以服务器上最新的为准，别被表单里的旧值盖掉
+    const body = formPayload(f);
+    const cur = bot.agentConfig ?? {};
+    body.agentConfig = { ...body.agentConfig, connectors: cur.connectors, mcpToolPolicy: cur.mcpToolPolicy, oneAtATime: cur.oneAtATime };
+    const ok = await patch(body);
     setSaving(false);
     if (ok) {
       setSaved(true);
@@ -415,29 +420,6 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
             </Field>
           )}
         </Section>
-      )}
-
-      {f.engine !== 'codex' && (
-      <Section title="连接器">
-        {!connectors?.length ? (
-          <p className="text-xs text-muted">团队还没有连接器。到 <Link className="underline" href="/connectors">连接器</Link> 页面接入 Notion、Linear、GitHub 等应用。</p>
-        ) : (
-          <>
-            <Toggle checked={ac.connectors == null} onChange={(all) => setAc({ connectors: all ? null : connectors.map((c) => c.id) })} title="使用团队的全部连接器" desc="包括以后新加的" />
-            {ac.connectors != null && (
-              <div className="flex flex-wrap gap-1.5">
-                {connectors.map((c) => {
-                  const on = ac.connectors!.includes(c.id);
-                  return (
-                    <button key={c.id} type="button" aria-pressed={on} onClick={() => setAc({ connectors: on ? ac.connectors!.filter((x) => x !== c.id) : [...ac.connectors!, c.id] })}
-                      className={`rounded-full border px-3 py-1 text-sm transition ${on ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{c.name}</button>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        )}
-      </Section>
       )}
 
       <Section
@@ -645,41 +627,3 @@ function SkillsTab({ botId }: { botId: string }) {
   );
 }
 
-const MCP_EXAMPLE = `[
-  {
-    "name": "fetch",
-    "type": "stdio",
-    "command": "uvx",
-    "args": ["mcp-server-fetch"]
-  },
-  {
-    "name": "notion",
-    "type": "http",
-    "url": "https://mcp.example.com/mcp",
-    "headers": { "Authorization": "Bearer xxx" }
-  }
-]`;
-
-function McpTab({ bot, patch }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean> }) {
-  const [text, setText] = useState(JSON.stringify(bot.mcpServers, null, 2));
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  async function save() {
-    setError(null);
-    let parsed;
-    try { parsed = JSON.parse(text); } catch (e: any) { setError(`JSON 格式错误：${e.message}`); return; }
-    if (await patch({ mcpServers: parsed })) { setSaved(true); setTimeout(() => setSaved(false), 1500); }
-  }
-  return (
-    <div className="space-y-3">
-      <p className="text-sm text-muted">接入 MCP 服务扩展工具，支持本地命令（stdio）和远程 HTTP。</p>
-      <textarea className="input font-mono text-xs" rows={14} value={text} onChange={(e) => setText(e.target.value)} />
-      {error && <div className="text-err">{error}</div>}
-      <div className="flex items-center gap-2">
-        <button className="btn-primary" onClick={save}>保存</button>
-        <button className="btn" onClick={() => setText(MCP_EXAMPLE)}>填入示例</button>
-        {saved && <span className="text-ok">已保存</span>}
-      </div>
-    </div>
-  );
-}

@@ -1,7 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
+import { mcpToolKey } from '../lib/mcp-keys.js';
 import { auditReq } from '../lib/audit.js';
-import { addConnector, CATALOG, finishOAuth, listConnectors, publicConnector, removeConnector, startOAuth, testConnector } from '../lib/connectors.js';
+import { addConnector, CATALOG, connectorTransport, finishOAuth, listConnectors, publicConnector, removeConnector, startOAuth, testConnector } from '../lib/connectors.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 
 /** 授权完成后跳回的地址：用浏览器访问 API 时的地址（经过网页代理时看 x-forwarded-*） */
@@ -54,6 +57,28 @@ export async function connectorRoutes(app: FastifyInstance) {
     const c = (await listConnectors(teamId)).find((x) => x.id === req.params.id);
     if (!c) return reply.code(404).send({ error: '连接器不存在' });
     return testConnector(teamId, c);
+  });
+
+  /** 列出连接器提供的工具（「连接与工具」里给每个工具设置处理方式） */
+  app.get<{ Params: { id: string } }>('/api/connectors/:id/tools', async (req, reply) => {
+    const { teamId } = tenant(req);
+    const c = (await listConnectors(teamId)).find((x) => x.id === req.params.id);
+    if (!c) return reply.code(404).send({ error: '连接器不存在' });
+    const started = Date.now();
+    const client = new Client({ name: 'openbot', version: '0.1.0' });
+    try {
+      const t = await connectorTransport(teamId, c);
+      const transport = new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: t.headers }, ...(t.authProvider ? { authProvider: t.authProvider } : {}) });
+      await client.connect(transport, { timeout: 20_000 });
+      const { tools } = await client.listTools(undefined, { timeout: 20_000 });
+      return { ok: true, tools: tools.map((x) => ({ name: x.name, description: (x.description ?? '').slice(0, 300), key: mcpToolKey(c.name, x.name) })), ms: Date.now() - started };
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      const error = /401|unauthori[sz]ed/i.test(msg) || e?.name === 'UnauthorizedError' ? `${c.name} 需要重新授权` : /timed? ?out|timeout/i.test(msg) ? '20 秒内没有响应' : `连接失败：${msg.slice(0, 200)}`;
+      return { ok: false, tools: [], error, ms: Date.now() - started };
+    } finally {
+      await client.close().catch(() => {});
+    }
   });
 
   app.delete<{ Params: { id: string } }>('/api/connectors/:id', async (req) => {

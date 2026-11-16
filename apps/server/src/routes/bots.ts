@@ -1,6 +1,7 @@
+import type { McpServerConfig } from '../db/schema.js';
 import { randomBytes } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
@@ -13,9 +14,22 @@ import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
 import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
 
 const mcpServer = z.union([
-  z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional() }),
-  z.object({ name: z.string().min(1), type: z.literal('http'), url: z.string().url(), headers: z.record(z.string(), z.string()).optional() }),
+  z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional(), disabled: z.boolean().optional() }),
+  z.object({ name: z.string().min(1), type: z.literal('http'), url: z.string().url(), headers: z.record(z.string(), z.string()).optional(), disabled: z.boolean().optional() }),
 ]);
+
+/**
+ * 本地命令型（stdio）MCP 会在服务器 / 本机上执行命令：新增或修改只有团队管理员能做（删除不限）。
+ */
+function guardStdio(req: FastifyRequest, before: McpServerConfig[] | null | undefined, after: McpServerConfig[] | undefined) {
+  if (!after) return;
+  const sig = (s: McpServerConfig) => (s.type === 'stdio' ? JSON.stringify([s.name, s.command, s.args ?? [], s.env ?? {}, !!s.disabled]) : '');
+  const prev = new Set((before ?? []).filter((s) => s.type === 'stdio').map(sig));
+  if (after.some((s) => s.type === 'stdio' && !prev.has(sig(s)))) {
+    const t = tenant(req);
+    if (t.teamRole !== 'owner' && t.teamRole !== 'admin') throw Object.assign(new Error('本地命令型 MCP 会在这台机器上执行命令，只有团队管理员可以添加、修改或启用'), { statusCode: 403 });
+  }
+}
 
 const botBody = z.object({
   name: z.string().min(1),
@@ -31,6 +45,7 @@ const botBody = z.object({
       cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
       connectors: z.array(z.string()).nullish(),
       oneAtATime: z.boolean().optional(),
+      mcpToolPolicy: z.record(z.string().max(120), z.enum(['allow', 'ask', 'block'])).refine((r) => Object.keys(r).length <= 500, '最多 500 个工具').nullish(),
     })
     .optional(),
   providerId: z.string().nullish(),
@@ -135,6 +150,7 @@ export async function botRoutes(app: FastifyInstance) {
   app.post('/api/bots', async (req) => {
     const b = botBody.parse(req.body);
     const { teamId } = tenant(req);
+    guardStdio(req, [], b.mcpServers as McpServerConfig[] | undefined);
     if (b.providerId) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     const id = newId('bot');
@@ -229,8 +245,9 @@ export async function botRoutes(app: FastifyInstance) {
   });
 
   app.patch<{ Params: { id: string } }>('/api/bots/:id', async (req) => {
-    await botOf(req, req.params.id);
+    const current = await botOf(req, req.params.id);
     const b = botBody.partial().parse(req.body);
+    guardStdio(req, current.mcpServers, b.mcpServers as McpServerConfig[] | undefined);
     if (b.providerId) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     const { isPrimary, ...rest } = b;
@@ -272,6 +289,16 @@ export async function botRoutes(app: FastifyInstance) {
     await childOf(req, schema.memories, req.params.mid, '记忆');
     await db.delete(schema.memories).where(eq(schema.memories.id, req.params.mid));
     return { ok: true };
+  });
+
+  // ---------- MCP：测试连接（列出工具） ----------
+  app.post<{ Params: { id: string } }>('/api/bots/:id/mcp/test', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const { server } = z.object({ server: mcpServer }).parse(req.body);
+    // 本地命令会在这台机器上执行：只有管理员能测
+    guardStdio(req, [], [{ ...server, disabled: false } as McpServerConfig]);
+    const { probeMcpServer } = await import('../agent/tools/mcp.js');
+    return probeMcpServer(bot.teamId, server as McpServerConfig);
   });
 
   // ---------- 技能 ----------
@@ -372,7 +399,8 @@ export async function botRoutes(app: FastifyInstance) {
       modelId: bot.modelId,
     });
     // 导出时去掉了 MCP 密钥，复制时原样保留；保留始终允许的工具
-    await db.update(schema.bots).set({ alwaysAllow: bot.alwaysAllow, agentConfig: bot.agentConfig }).where(eq(schema.bots.id, res.botId));
+    // 复制的是本团队已经在用的 MCP 配置：原样保留（导入模板时本地命令会先停用，这里不需要）
+    await db.update(schema.bots).set({ alwaysAllow: bot.alwaysAllow, agentConfig: bot.agentConfig, mcpServers: bot.mcpServers }).where(eq(schema.bots.id, res.botId));
     await auditReq(req, { action: 'bot.duplicate', target: { type: 'bot', id: res.botId }, summary: `复制 Bot「${bot.name}」` });
     return { ...res, notes: res.notes.filter((n) => !n.includes('MCP')) };
   });

@@ -27,8 +27,8 @@ export const providers = pgTable('providers', {
 });
 
 export type McpServerConfig =
-  | { name: string; type: 'stdio'; command: string; args?: string[]; env?: Record<string, string> }
-  | { name: string; type: 'http'; url: string; headers?: Record<string, string> };
+  | { name: string; type: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; disabled?: boolean }
+  | { name: string; type: 'http'; url: string; headers?: Record<string, string>; disabled?: boolean };
 
 /** 本机 Agent 引擎的配置 */
 export interface AgentConfig {
@@ -46,6 +46,8 @@ export interface AgentConfig {
   cloudDelegate?: { providerId: string; modelId: string } | null;
   /** 能用哪些团队连接器（ID）；不设置就是全部 */
   connectors?: string[] | null;
+  /** 每个 MCP 工具（mcp__服务__工具）的处理方式：自动执行 / 每次询问 / 禁用；没写的按审批模式 */
+  mcpToolPolicy?: Record<string, 'allow' | 'ask' | 'block'> | null;
 }
 
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }

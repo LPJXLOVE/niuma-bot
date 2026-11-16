@@ -155,7 +155,7 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
 }
 
 export function decide(
-  bot: { approvalMode: string; alwaysAllow: string[]; approvalRules?: ApprovalRule[] | null },
+  bot: { approvalMode: string; alwaysAllow: string[]; approvalRules?: ApprovalRule[] | null; agentConfig?: { mcpToolPolicy?: Record<string, 'allow' | 'ask' | 'block'> | null } | null },
   tool: string,
   input: unknown,
   labels?: Map<string, string>,
@@ -166,6 +166,10 @@ export function decide(
   const rules = bot.approvalRules ?? [];
   const ask = rules.find((r) => r.effect === 'ask' && ruleHits(r, tool, arg));
   if (ask) return { action: 'ask', reason: `命中询问规则「${ask.tool}${ask.pattern ? ` ${ask.pattern}` : ''}」`, rule: ask, basis: 'rule' };
+  const toolPolicy = tool.startsWith('mcp__') ? bot.agentConfig?.mcpToolPolicy?.[tool] : undefined;
+  if (toolPolicy === 'ask') return { action: 'ask', reason: '你在「连接与工具」里设为每次询问', basis: 'rule' };
+  if (toolPolicy === 'allow') return { action: 'allow', reason: '你在「连接与工具」里设为自动执行', basis: 'rule' };
+  if (toolPolicy === 'block') return { action: 'ask', reason: '这个工具已被禁用', basis: 'rule' };
   const allow = rules.find((r) => r.effect === 'allow' && ruleHits(r, tool, arg));
   if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow, basis: 'rule' };
   if (bot.alwaysAllow.includes(tool)) return { action: 'allow', reason: '已设为始终允许', basis: 'always' };

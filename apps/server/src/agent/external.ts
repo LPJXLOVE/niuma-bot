@@ -12,12 +12,15 @@ import { eq, sql } from 'drizzle-orm';
 import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
 import { relatedAgentRoots } from '../lib/bot-files.js';
+import { agentEnv, mcpEnv } from '../lib/safe-env.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { defaultAgentCwd } from '../lib/paths.js';
 import { toolTitle } from './tool-names.js';
 import { bringsExternalContent, markTainted } from '../lib/auto-review.js';
 import { connectorHeaders, connectorsForBot } from '../lib/connectors.js';
+import { sanitizeMcpName } from '../lib/mcp-keys.js';
+import { resolveSecretRefs } from '../lib/secret-refs.js';
 import type { RunContext } from './approval.js';
 import { copyToDir, type UploadRefPart } from './attachments.js';
 
@@ -122,6 +125,66 @@ function openbotBridge(runId: string, cwd: string, cloud: boolean, engine: strin
  * MCP 工具结果 → 界面上显示的值：文字拼起来，是 JSON 就解析成对象（和模型 Bot 的工具结果显示一致）；
  * 截图等图片不放进消息记录（太大），只留一个标记
  */
+/** TOML 内联表：{ "K" = "v", … }（JSON 字符串和 TOML 基本字符串的转义兼容） */
+const tomlTable = (o: Record<string, string>) => `{ ${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`).join(', ')} }`;
+
+/** Codex 的 -c mcp_servers.<名字>.… 参数：Bot 配置的 MCP（停用的不算）+ 团队连接器 */
+export async function codexMcpArgs(bot: RunContext['bot']): Promise<string[]> {
+  const out: string[] = [];
+  const used = new Set(['openbot']);
+  const key = (name: string) => {
+    let k = sanitizeMcpName(name) || 'mcp';
+    while (used.has(k)) k = `${k}_`;
+    used.add(k);
+    return k;
+  };
+  // Codex 后台运行时没人能点确认：Bot 设成自动批准时外部工具也直接放行，否则保持 Codex 默认（需要确认的调用会失败）
+  const approve = (k: string) => (bot.approvalMode === 'auto' ? ['-c', `mcp_servers.${k}.default_tools_approval_mode="approve"`] : []);
+  // 每个工具单独设置的处理方式：禁用的从 Codex 里拿掉，自动执行的免确认
+  const policy = bot.agentConfig?.mcpToolPolicy ?? {};
+  const perTool = (k: string) => {
+    const prefix = `mcp__${k}__`;
+    const blocked: string[] = [];
+    const extra: string[] = [];
+    for (const [full, v] of Object.entries(policy)) {
+      if (!full.startsWith(prefix)) continue;
+      const tool = full.slice(prefix.length);
+      if (v === 'block') blocked.push(tool);
+      else if (v === 'allow' && bot.approvalMode !== 'auto' && /^[A-Za-z0-9_-]+$/.test(tool)) extra.push('-c', `mcp_servers.${k}.tools.${tool}.approval_mode="approve"`);
+    }
+    return [...(blocked.length ? ['-c', `mcp_servers.${k}.disabled_tools=${JSON.stringify(blocked)}`] : []), ...extra];
+  };
+  for (const s of (bot.mcpServers ?? []).filter((x) => !x.disabled)) {
+    const k = key(s.name);
+    try {
+      const env = s.type === 'stdio' ? await resolveSecretRefs(bot.teamId, s.env) : undefined;
+      const headers = s.type === 'http' ? await resolveSecretRefs(bot.teamId, s.headers) : undefined;
+      out.push(...approve(k), ...perTool(k));
+      if (s.type === 'stdio') {
+        out.push('-c', `mcp_servers.${k}.command=${JSON.stringify(s.command)}`, '-c', `mcp_servers.${k}.args=${JSON.stringify(s.args ?? [])}`);
+        out.push('-c', `mcp_servers.${k}.env=${tomlTable(mcpEnv(env))}`);
+      } else {
+        out.push('-c', `mcp_servers.${k}.url=${JSON.stringify(s.url)}`);
+        if (headers && Object.keys(headers).length) out.push('-c', `mcp_servers.${k}.http_headers=${tomlTable(headers)}`);
+      }
+    } catch (e: any) {
+      console.warn('[mcp]', s.name, e?.message ?? e);
+    }
+  }
+  for (const c of await connectorsForBot(bot).catch(() => [])) {
+    try {
+      const headers = await connectorHeaders(bot.teamId, c);
+      const k = key(c.name);
+      out.push(...approve(k), ...perTool(k));
+      out.push('-c', `mcp_servers.${k}.url=${JSON.stringify(c.url)}`);
+      if (Object.keys(headers).length) out.push('-c', `mcp_servers.${k}.http_headers=${tomlTable(headers)}`);
+    } catch (e: any) {
+      console.warn('[connector]', c.name, e?.message ?? e);
+    }
+  }
+  return out;
+}
+
 function mcpValue(content: any[]): unknown {
   const text = content.map((c: any) => (c.type === 'text' ? c.text : `[${c.type === 'image' ? '截图' : c.type}]`)).join('\n');
   const images = content.filter((c: any) => c.type === 'image').length;
@@ -188,6 +251,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       // 云电脑工具可能要等用户审批、或者命令跑很久（Codex 默认 60 秒超时）
       '-c', 'mcp_servers.openbot.tool_timeout_sec=3600',
       '-c', 'mcp_servers.openbot.startup_timeout_sec=30',
+      // Bot 自己配置的 MCP 和团队连接器（之前 Codex 没有拿到，设置了也不生效）
+      ...(await codexMcpArgs(bot)),
     ];
     spec = {
       command: 'codex',
@@ -236,14 +301,19 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const args = ['-p', taskText, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--append-system-prompt', context];
     if (sessionId) args.push('--resume', sessionId);
     if (cfg.model) args.push('--model', cfg.model);
+    const policy = bot.agentConfig?.mcpToolPolicy ?? {};
     const mcpServers: Record<string, unknown> = {};
-    for (const s of bot.mcpServers ?? []) {
-      mcpServers[s.name] = s.type === 'stdio' ? { command: s.command, args: s.args ?? [], env: s.env ?? {} } : { type: 'http', url: s.url, headers: s.headers ?? {} };
+    for (const s of (bot.mcpServers ?? []).filter((x) => !x.disabled)) {
+      try {
+        mcpServers[sanitizeMcpName(s.name)] = s.type === 'stdio' ? { command: s.command, args: s.args ?? [], env: mcpEnv(await resolveSecretRefs(bot.teamId, s.env)) } : { type: 'http', url: s.url, headers: (await resolveSecretRefs(bot.teamId, s.headers)) ?? {} };
+      } catch (e: any) {
+        console.warn('[mcp]', s.name, e?.message ?? e);
+      }
     }
     // 团队连接器（Notion、Linear……）
     for (const c of await connectorsForBot(bot).catch(() => [])) {
       try {
-        mcpServers[c.name] = { type: 'http', url: c.url, headers: await connectorHeaders(bot.teamId, c) };
+        mcpServers[sanitizeMcpName(c.name)] = { type: 'http', url: c.url, headers: await connectorHeaders(bot.teamId, c) };
       } catch (e: any) {
         console.warn('[connector]', c.name, e?.message ?? e);
       }
@@ -258,12 +328,14 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     if (ctx.trigger === 'exchange') {
       // 回答别的 Bot 的问题：只读（plan 模式不改文件、不执行命令）
       args.push('--permission-mode', 'plan');
-    } else if (bot.approvalMode === 'auto') {
+    } else if (bot.approvalMode === 'auto' && !Object.values(policy).includes('ask')) {
       args.push('--permission-mode', 'bypassPermissions');
     } else {
       // 需要权限的操作交给 OpenBot 审批卡片
       args.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__openbot__approve');
     }
+    const blockedKeys = Object.entries(policy).filter(([, v]) => v === 'block').map(([k]) => k);
+    if (blockedKeys.length) args.push('--disallowedTools', blockedKeys.join(','));
     if (Object.keys(mcpServers).length) args.push('--mcp-config', JSON.stringify({ mcpServers }));
 
     spec = {
@@ -310,7 +382,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   }
 
   // ---------- 启动进程 ----------
-  const env = { ...process.env };
+  // 不把 OpenBot 服务器自己的密钥（加密密钥、数据库地址……）传给 Agent：它执行的命令读得到环境变量
+  const env: Record<string, string> = agentEnv();
   delete env.CLAUDECODE; // 避免被识别成嵌套在另一个 Claude Code 会话里
   env.MCP_TOOL_TIMEOUT = String(60 * 60 * 1000); // Claude Code：云电脑工具可能要等审批
   const child = spawn(spec.command, spec.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env });

@@ -11,8 +11,8 @@ import { newId } from './id.js';
 export const TEMPLATE_FORMAT = 'openbot-bot-template';
 
 const mcp = z.union([
-  z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional() }),
-  z.object({ name: z.string().min(1), type: z.literal('http'), url: z.string().url(), headers: z.record(z.string(), z.string()).optional() }),
+  z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional(), disabled: z.boolean().optional() }),
+  z.object({ name: z.string().min(1), type: z.literal('http'), url: z.string().url(), headers: z.record(z.string(), z.string()).optional(), disabled: z.boolean().optional() }),
 ]);
 
 export const templateSchema = z.object({
@@ -53,7 +53,9 @@ export type BotTemplate = z.infer<typeof templateSchema>;
 
 /** 清掉 MCP 配置里的值（可能是 token） */
 function stripMcp(list: any[]): BotTemplate['mcpServers'] {
-  const blank = (o?: Record<string, string>) => (o ? Object.fromEntries(Object.keys(o).map((k) => [k, ''])) : undefined);
+  // 只由保险箱引用组成的值（可带 Bearer 之类的前缀）没有明文，可以保留
+  const onlyRefs = (v: string) => /\{\{secret:[A-Z][A-Z0-9_]{1,63}\}\}/.test(v) && !/[A-Za-z0-9]/.test(v.replace(/\{\{secret:[A-Z][A-Z0-9_]{1,63}\}\}/g, '').replace(/^\s*(Bearer|Basic|Token)\s*/i, ''));
+  const blank = (o?: Record<string, string>) => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, onlyRefs(String(v)) ? v : ''])) : undefined);
   return list.map((m) => (m.type === 'stdio' ? { ...m, env: blank(m.env) } : { ...m, headers: blank(m.headers) }));
 }
 
@@ -124,13 +126,16 @@ export async function importTemplate(teamId: string, t: BotTemplate, opts: { nam
       approvalMode: t.approvalMode,
       approvalRules: t.approvalRules,
       enabledTools: t.enabledTools ?? null,
-      mcpServers: t.mcpServers as any,
+      // 模板里的本地命令（可能来自网上的分享链接）先停用：管理员看过命令后再启用
+      mcpServers: t.mcpServers.map((m) => (m.type === 'stdio' ? { ...m, disabled: true } : m)) as any,
     });
     if (t.skills.length) await tx.insert(schema.skills).values(t.skills.map((s) => ({ id: newId('skill'), botId, ...s })));
     if (t.routines.length) await tx.insert(schema.routines).values(t.routines.map((r) => ({ id: newId('rtn'), botId, ...r, emailFilter: r.emailFilter ?? null, githubFilter: r.githubFilter ?? null, enabled: false })));
     if (t.memories.length) await tx.insert(schema.memories).values(t.memories.map((content) => ({ id: newId('mem'), botId, content })));
   });
   if (t.routines.length) notes.push(`导入了 ${t.routines.length} 个定时任务，默认未开启，检查后在「定时任务」里打开`);
+  const stdio = t.mcpServers.filter((m) => m.type === 'stdio').map((m) => m.name);
+  if (stdio.length) notes.push(`本地命令型 MCP ${stdio.join('、')} 已停用：会在这台机器上执行命令，请管理员在「MCP 工具」里看过命令后再启用`);
   const needKeys = t.mcpServers.filter((m) => Object.values((m.type === 'stdio' ? m.env : m.headers) ?? {}).some((v) => !v)).map((m) => m.name);
   if (needKeys.length) notes.push(`MCP 工具 ${needKeys.join('、')} 需要填写密钥`);
   return { botId, skills: t.skills.length, routines: t.routines.length, memories: t.memories.length, notes };

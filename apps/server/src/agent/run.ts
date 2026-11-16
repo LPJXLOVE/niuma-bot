@@ -187,7 +187,7 @@ export async function executeRun(runId: string) {
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
   const connectors = bot && bot.engine === 'model' ? await connectorsForBot(bot).catch(() => []) : [];
-  const mcp = await connectMcpServers(bot && bot.engine === 'model' ? bot.mcpServers : [], connectors.map((c) => ({ teamId: bot!.teamId, connector: c })));
+  const mcp = await connectMcpServers(bot?.teamId ?? '', bot && bot.engine === 'model' ? bot.mcpServers : [], connectors.map((c) => ({ teamId: bot!.teamId, connector: c })));
   let status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded';
   let error: string | undefined;
   let persistedFollowups = false;
@@ -295,6 +295,8 @@ export async function executeRun(runId: string) {
       const allow = new Set(bot.enabledTools);
       tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__')));
     }
+    // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到
+    for (const [k, v] of Object.entries(bot.agentConfig?.mcpToolPolicy ?? {})) if (v === 'block') delete tools[k];
     // 按任务加载工具：浏览器、保险箱、团队协作按需加载（工具定义是每次请求最大的固定开销）
     const lastText = (() => {
       const c = (lastUser?.content as any)?.content;
