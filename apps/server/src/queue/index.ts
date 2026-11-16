@@ -92,7 +92,7 @@ export async function startRun(opts: {
   botId: string;
   conversationId?: string | null;
   text: string;
-  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group' | 'email' | 'exchange';
+  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group' | 'email' | 'exchange' | 'factory';
   /** 群聊里轮到下一个 Bot 发言：不新增用户消息 */
   noMessage?: boolean;
   /** 回流重试时复用同一条记录 */

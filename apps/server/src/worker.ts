@@ -66,7 +66,10 @@ const deliveryWorker = new Worker<Delivery>(
 
 // 邮件触发：每分钟检查一次邮箱（单并发，避免重复处理）
 // 邮件触发、GitHub 触发：每分钟检查一次（单并发，避免重复处理）
-const mailWorker = new Worker('mail', async () => { await Promise.allSettled([pollAllMailboxes(), pollGithubRoutines()]); }, { connection: createRedis(), concurrency: 1 });
+const mailWorker = new Worker('mail', async () => {
+  const { pollFactories } = await import('./lib/factories.js');
+  await Promise.allSettled([pollAllMailboxes(), pollGithubRoutines(), pollFactories()]);
+}, { connection: createRedis(), concurrency: 1 });
 await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
 
 // 每日简报

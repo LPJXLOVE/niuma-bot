@@ -131,7 +131,7 @@ export const runs = pgTable('runs', {
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
   /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange'] }).notNull(),
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange', 'factory'] }).notNull(),
   /** 属于哪次并行分派 */
   fanoutId: text('fanout_id'),
   /** 委派链：这个任务是谁委派的、委派深度 */

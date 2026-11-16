@@ -3,12 +3,13 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, TEAM_ROLE_LABEL, type AuthState, type SessionUser } from '@/lib/api';
-import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, FolderIcon, GridIcon, KeyIcon, ListIcon, LogoutIcon, PlugIcon, UserIcon, UsersIcon } from './icons';
+import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, FolderIcon, GridIcon, KeyIcon, ListIcon, LogoutIcon, PlugIcon, UserIcon, UsersIcon, FlowIcon } from './icons';
 
 interface Item { href: string; label: string; icon: ReactNode; match?: string[]; adminOnly?: boolean }
 const GROUPS: { title: string; items: Item[] }[] = [
   { title: '工作', items: [
     { href: '/results', label: '成果', icon: <GridIcon className="size-4" />, match: ['/results', '/pages'] },
+    { href: '/factories', label: '流水线', icon: <FlowIcon className="size-4" /> },
     { href: '/files', label: '云电脑文件', icon: <FolderIcon className="size-4" /> },
   ] },
   { title: '能力', items: [

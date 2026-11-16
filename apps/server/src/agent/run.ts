@@ -471,6 +471,8 @@ export async function executeRun(runId: string) {
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
     import('../lib/delegation.js').then((m) => m.promoteDeliveries(conversationId)).catch((e) => console.error('[deliver]', e));
+    // 流水线的一步：这一步做完了就走下一步
+    import('../lib/factories.js').then((m) => m.onConversationRunEnded(conversationId, status)).catch((e) => console.error('[factory]', e));
     // 还没交给 Bot 的追加消息：这一轮结束了，接着处理
     import('../lib/followups.js').then((m) => m.drainFollowups(conversationId)).catch((e) => console.error('[followup]', e));
     if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
@@ -492,7 +494,8 @@ export async function executeRun(runId: string) {
       const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
       // 并行分派的子任务不单独通知（结果会汇总回群里）；委派任务做完了也不单独通知，结果交给委派方汇报（失败照常通知）
       // 回答别的 Bot 的问题（exchange）也不单独通知
-      const quiet = !!run.fanoutId || run.trigger === 'exchange' || (run.trigger === 'delegate' && status === 'succeeded');
+      // 流水线的每一步也不单独通知（整条结束或停下时通知一次）
+      const quiet = !!run.fanoutId || run.trigger === 'exchange' || run.trigger === 'factory' || (run.trigger === 'delegate' && status === 'succeeded');
       if (!quiet) await notify({
         botId: bot.id,
         conversationId,

@@ -70,7 +70,7 @@ const fmt = (iso: string, timeZone?: string) => new Date(iso).toLocaleString('zh
 
 const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC'];
 
-function ScheduleEditor({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
+export function ScheduleEditor({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
   const [s, setS] = useState<Schedule>(() => fromCron(cron || '0 9 * * *'));
   const [preview, setPreview] = useState<{ ok: boolean; error?: string; next: string[] } | null>(null);
   const update = (patch: Partial<Schedule>) => {

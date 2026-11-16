@@ -32,6 +32,14 @@ export async function internalRoutes(app: FastifyInstance) {
       return { ok: true };
     });
     // 立即检查一次 GitHub 触发（不用等 worker 的一分钟）
+    // 立即检查一次到点的流水线
+    app.post('/api/internal/test/poll-factories', async (req) => {
+      const { pollFactories } = await import('../lib/factories.js');
+      // 可以假装现在是某个时间（测试定时，不用真的等到点）
+      const at = (req.body as any)?.at;
+      await pollFactories(at ? Date.parse(at) : Date.now());
+      return { ok: true };
+    });
     app.post('/api/internal/test/poll-github', async () => {
       const { pollGithubRoutines } = await import('../lib/github-watch.js');
       await pollGithubRoutines();
