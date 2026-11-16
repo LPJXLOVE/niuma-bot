@@ -49,3 +49,4 @@ export const PinIcon = base(<><path d="M9 4h6l-1 6 4 4H6l4-4z" /><path d="M12 14
 export const BellOffIcon = base(<><path d="M9.5 20a2.5 2.5 0 0 0 5 0" /><path d="M18 14V10a6 6 0 0 0-9.3-5" /><path d="M6 8.6V14l-2 3h13" /><path d="M3 3l18 18" /></>);
 export const ArchiveIcon = base(<><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" /></>);
 export const StarIcon = base(<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z" />);
+export const QuoteIcon = base(<><path d="M7 7h4v4c0 3-1.5 5-4 6" /><path d="M14 7h4v4c0 3-1.5 5-4 6" /></>);

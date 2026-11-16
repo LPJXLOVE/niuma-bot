@@ -1,4 +1,5 @@
 'use client';
+import { DelegationCard } from './delegation-card';
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
@@ -144,7 +145,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
     if (!open && full && !loaded) loadFull(full).then(setLoaded).catch(() => {});
     setOpen(!open);
   };
-  let delegation = name === 'delegate_task' ? output as { botId?: string; conversationId?: string; delegatedTo?: string } | null : null;
+  let delegation = name === 'delegate_task' ? output as { botId?: string; conversationId?: string; runId?: string; delegatedTo?: string } | null : null;
   if (typeof delegation === 'string') {
     try { delegation = JSON.parse(delegation); } catch { delegation = null; }
   }
@@ -169,9 +170,9 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       )}
       {name === 'request_review' && (output as any)?.reviewId && <ReviewCard id={(output as any).reviewId} />}
       {delegation?.botId && delegation.conversationId && (
-        <Link href={`/b/${delegation.botId}?c=${delegation.conversationId}`} className="ml-6 inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs text-accent hover:bg-hover">
-          已交给 {delegation.delegatedTo} <span aria-hidden="true">→</span>
-        </Link>
+        <div className="mt-1 mb-1 ml-6">
+          <DelegationCard runId={delegation.runId} botId={delegation.botId} conversationId={delegation.conversationId} name={delegation.delegatedTo} />
+        </div>
       )}
       {media.length > 0 && !extrasOnly && (
         <div className="mt-1 mb-1 ml-6">

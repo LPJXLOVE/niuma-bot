@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
-import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
+import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SearchIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
 import { LiveView } from '@/components/live-view';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
@@ -28,6 +28,13 @@ export default function Page() {
 function BotChatRoute() {
   const { id: botId } = useParams<{ id: string }>();
   return <BotChatPage key={botId} botId={botId} />;
+}
+
+/** 搜索结果里把关键词标出来 */
+function HitText({ text, q }: { text: string; q: string }) {
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0 || !q) return <>{text}</>;
+  return <>{text.slice(0, i)}<mark className="rounded bg-warn-soft px-0.5 text-fg">{text.slice(i, i + q.length)}</mark>{text.slice(i + q.length)}</>;
 }
 
 function BotChatPage({ botId }: { botId: string }) {
@@ -172,6 +179,23 @@ function BotChatPage({ botId }: { botId: string }) {
 
   async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}) {
     setError(null);
+    // 正在编辑之前的消息：改写那条，之后的内容重新生成
+    if (editing && convId) {
+      const target = editing;
+      setEditing(null);
+      setSubmitting(true);
+      try {
+        await api(`/api/conversations/${convId}/edit`, { method: 'POST', body: { messageId: target.id, text } });
+        await loadDetail(convId);
+        toBottom();
+      } catch (e: any) {
+        setError(e.message);
+      } finally {
+        setSubmitting(false);
+      }
+      if (attachments.length) setError('编辑消息时不能添加新附件，原来的附件已保留');
+      return;
+    }
     setSubmitting(true);
     setPendingUser({ text, attachments, previews });
     toBottom();
@@ -204,6 +228,25 @@ function BotChatPage({ botId }: { botId: string }) {
       setError(e.message);
     }
   }
+
+  // 历史对话搜索（按内容）
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [hits, setHits] = useState<{ conversationId: string; title: string; snippet: string; createdAt: string }[] | null>(null);
+  useEffect(() => {
+    const q = historyQuery.trim();
+    if (!q) return setHits(null);
+    setHits(null);
+    const t = setTimeout(() => {
+      api<typeof hits>(`/api/conversations/search?botId=${botId}&q=${encodeURIComponent(q)}`).then((r) => setHits((r ?? []).filter((h: any) => h.kind === 'direct'))).catch(() => setHits([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [historyQuery, botId]);
+  useEffect(() => { if (!showHistory) setHistoryQuery(''); }, [showHistory]);
+
+  const fillRef = useRef<((text: string, mode: 'replace' | 'quote') => void) | null>(null);
+  const [editing, setEditing] = useState<{ id: string } | null>(null);
+  useEffect(() => setEditing(null), [convId]);
+  const canRewrite = bot?.engine === 'model' && !runId;
 
   async function regenerate() {
     if (!convId) return;
@@ -281,6 +324,24 @@ function BotChatPage({ botId }: { botId: string }) {
             <>
               <div className="fixed inset-0" onClick={() => setShowHistory(false)} />
               <div className="absolute top-10 right-0 z-20 max-h-[60vh] w-72 overflow-y-auto rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
+                <label className="mb-1 flex items-center gap-2 rounded-xl bg-hover px-3 py-1.5">
+                  <SearchIcon className="size-4 shrink-0 text-muted" />
+                  <input autoFocus className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="搜索对话内容" value={historyQuery} onChange={(e) => setHistoryQuery(e.target.value)} />
+                </label>
+                {historyQuery.trim() ? (
+                  <>
+                    {hits === null && <div className="px-3 py-2 text-sm text-muted">搜索中…</div>}
+                    {hits?.length === 0 && <div className="px-3 py-2 text-sm text-muted">没有找到「{historyQuery.trim()}」</div>}
+                    {hits?.map((h) => (
+                      <button key={h.conversationId} className={`block w-full rounded-xl px-3 py-2 text-left ${h.conversationId === convId ? 'bg-active' : 'hover:bg-hover'}`}
+                        onClick={() => { setConvId(h.conversationId); setShowHistory(false); }}>
+                        <div className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate text-sm font-medium">{h.title}</span><span className="shrink-0 text-[11px] text-muted">{relTime(h.createdAt)}</span></div>
+                        <div className="line-clamp-2 text-xs text-muted"><HitText text={h.snippet} q={historyQuery.trim()} /></div>
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                <>
                 <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-accent hover:bg-hover" onClick={newChat}>
                   <PlusIcon className="size-4" /> 新对话
                 </button>
@@ -294,6 +355,8 @@ function BotChatPage({ botId }: { botId: string }) {
                     <button className="icon-btn mr-1 opacity-0 group-hover:opacity-100" onClick={() => removeConv(c.id)} aria-label="删除"><TrashIcon className="size-4" /></button>
                   </div>
                 ))}
+                </>
+                )}
               </div>
             </>
           )}
@@ -303,7 +366,11 @@ function BotChatPage({ botId }: { botId: string }) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
-          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} feedback={feedback} onRegenerate={bot?.engine === 'model' && !runId ? regenerate : undefined} />}
+          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} feedback={feedback}
+            onRegenerate={canRewrite ? regenerate : undefined}
+            onEdit={canRewrite ? (id, text) => { setEditing({ id }); fillRef.current?.(text, 'replace'); } : undefined}
+            onQuote={(text) => fillRef.current?.(text, 'quote')}
+            editingId={editing?.id} />}
           {currentDetail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
           {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
           {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />}
@@ -337,6 +404,8 @@ function BotChatPage({ botId }: { botId: string }) {
         onStop={stop}
         skills={skills}
         addFilesRef={addFilesRef}
+        fillRef={fillRef}
+        banner={editing ? { text: '编辑消息：发送后会从这条开始重新回答，后面的内容会被替换', onCancel: () => setEditing(null) } : null}
         mentions={mentions}
         mentionLabel="提及队友或连接器"
       />

@@ -11,7 +11,7 @@ import { useMe } from './me';
 import { FeedbackBar, type Feedback } from './learning';
 import { splitFinal, Turn, type Step } from './turn';
 import { CopyButton } from './tool-card';
-import { RefreshIcon } from './icons';
+import { EditIcon, QuoteIcon, RefreshIcon } from './icons';
 
 function unwrapOutput(o: any): { value: unknown; isError: boolean } {
   if (!o || typeof o !== 'object' || !('type' in o)) return { value: o, isError: false };
@@ -55,7 +55,12 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, delegatedFrom }: { delegatedFrom?: ConversationDetail['delegatedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void }) {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onEdit, onQuote, editingId, delegatedFrom }: {
+  delegatedFrom?: ConversationDetail['delegatedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
+  /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
+  /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
+  editingId?: string | null;
+}) {
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
   for (const m of messages) {
@@ -127,6 +132,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
           return (
             <div className="flex flex-wrap items-center gap-0.5 pl-0.5">
               {finalText && <CopyButton text={finalText} />}
+              {finalText && onQuote && <MsgAction title="引用到输入框" onClick={() => onQuote(finalText)}><QuoteIcon className="size-3.5" /></MsgAction>}
               {isLast && onRegenerate && (
                 <button type="button" title="重新生成这一轮回复" onClick={onRegenerate} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted transition hover:bg-hover hover:text-fg">
                   <RefreshIcon className="size-3.5" />重新生成
@@ -207,21 +213,33 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
               </div>
             );
           }
-          const callback = text.match(/^【委派结果：(.+?)】(?:（(失败|已停止)）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
-          if (callback) {
+          // 委派结果：一个，或多个合并成一条（【委派结果汇总】）
+          const parseCallback = (t: string) => t.match(/^【委派结果：(.+?)】(?:（(失败|已停止)）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
+          const batch = text.startsWith('【委派结果汇总】') ? text.split('\n<!-- next -->\n') : null;
+          const callbacks = (batch ? batch.slice(1) : [text]).map(parseCallback).filter((x): x is RegExpMatchArray => !!x);
+          if (callbacks.length && (batch || parseCallback(text))) {
+            lastSpeaker = null;
+            const failed = callbacks.filter((x) => x[2]).length;
             return (
               <div key={m.id}>
                 {divider}
                 <SystemLine icon={<BoltIcon className="size-3.5" />}>
-                  {callback[1]} {callback[2] ? `委派任务${callback[2]}` : '交回了委派结果'}
-                  {callback[4] && (
-                    <Link className="ml-1.5 text-accent hover:underline" href={`/b/${callback[4]}?c=${callback[5]}`}>查看对话 →</Link>
-                  )}
+                  {batch
+                    ? `${callbacks.length} 个委派任务都结束了${failed ? `（${failed} 个没完成）` : ''}`
+                    : `${callbacks[0][1]} ${callbacks[0][2] ? `委派任务${callbacks[0][2]}` : '交回了委派结果'}`}
                 </SystemLine>
-                <details className="mx-auto mt-1 max-w-[85%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
-                  <summary className="cursor-pointer select-none">结果内容</summary>
-                  <div className="mt-1 whitespace-pre-wrap">{callback[3]}</div>
-                </details>
+                <div className="mx-auto mt-1 max-w-[85%] space-y-1">
+                  {callbacks.map((cb, i) => (
+                    <details key={i} className="rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
+                      <summary className="cursor-pointer select-none">
+                        <span className="font-medium text-fg">{cb[1]}</span>
+                        <span className={`ml-1.5 text-xs ${cb[2] ? 'text-err' : 'text-ok'}`}>{cb[2] ?? '完成'}</span>
+                        {cb[4] && <Link className="ml-2 text-accent hover:underline" href={`/b/${cb[4]}?c=${cb[5]}`} onClick={(e) => e.stopPropagation()}>查看对话 →</Link>}
+                      </summary>
+                      <div className="mt-1 whitespace-pre-wrap">{cb[3]}</div>
+                    </details>
+                  ))}
+                </div>
               </div>
             );
           }
@@ -265,11 +283,21 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
             );
           }
           lastSpeaker = null;
+          const shown = text.replace(/^【用户调用了技能 \/(\S+)[^】]*】\n?(<skill[\s\S]*?<\/skill>\n*)?/, '/$1 ');
           return (
             <div key={m.id}>
               {divider}
               {m.authorUserId && m.authorUserId !== me && authors?.[m.authorUserId] && <div className="pt-1 pr-1 text-right text-xs font-medium text-muted">{authors[m.authorUserId]}</div>}
-              <UserBubble text={text.replace(/^【用户调用了技能 \/(\S+)[^】]*】\n?(<skill[\s\S]*?<\/skill>\n*)?/, '/$1 ')} attachments={userAttachments(m.content.content)} />
+              <div className={`group/msg ${editingId === m.id ? 'opacity-50' : ''}`}>
+                <UserBubble text={shown} attachments={userAttachments(m.content.content)} />
+                {shown.trim() && (
+                  <div className="flex justify-end gap-0.5 pt-0.5 opacity-0 transition group-hover/msg:opacity-100 focus-within:opacity-100">
+                    <CopyButton text={shown} />
+                    {onQuote && <MsgAction title="引用到输入框" onClick={() => onQuote(shown)}><QuoteIcon className="size-3.5" /></MsgAction>}
+                    {onEdit && !shown.startsWith('/') && <MsgAction title="编辑后重新发送" onClick={() => onEdit(m.id, shown)}><EditIcon className="size-3.5" /></MsgAction>}
+                  </div>
+                )}
+              </div>
             </div>
           );
         }
@@ -280,6 +308,14 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
   }
   flush();
   return <>{out}</>;
+}
+
+function MsgAction({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" title={title} aria-label={title} onClick={onClick} className="inline-flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg">
+      {children}
+    </button>
+  );
 }
 
 export function UserBubble({ text, attachments = [], localPreviews }: { text: string; attachments?: Attachment[]; localPreviews?: Record<string, string> }) {

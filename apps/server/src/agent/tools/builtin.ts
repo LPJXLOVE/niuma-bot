@@ -1,5 +1,5 @@
 import { tool, type ToolSet } from 'ai';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, inArray, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../../db/index.js';
 import { newId } from '../../lib/id.js';
@@ -311,8 +311,13 @@ export async function teamRoster(bot: RunContext['bot']) {
     id: schema.bots.id, name: schema.bots.name, role: schema.bots.role, engine: schema.bots.engine,
     providerId: schema.bots.providerId, modelId: schema.bots.modelId,
   }).from(schema.bots).where(and(ne(schema.bots.id, bot.id), eq(schema.bots.teamId, bot.teamId)));
+  // 正在忙的队友：派活前心里有数（任务会排队）
+  const busy = rows.length
+    ? new Set((await db.selectDistinct({ botId: schema.runs.botId }).from(schema.runs)
+        .where(and(inArray(schema.runs.botId, rows.map((r) => r.id)), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))).map((r) => r.botId))
+    : new Set<string>();
   return rows.map(({ id, name, role, engine, providerId, modelId }) => ({
-    id, name, role: role.replace(/\s+/g, ' ').slice(0, 300), ready: engine !== 'model' || !!(providerId && modelId),
+    id, name, role: role.replace(/\s+/g, ' ').slice(0, 300), ready: engine !== 'model' || !!(providerId && modelId), busy: busy.has(id),
   }));
 }
 
@@ -324,12 +329,17 @@ export function teamTools(ctx: RunContext): ToolSet {
       execute: () => teamRoster(ctx.bot),
     }),
     delegate_task: tool({
-      description: '将一项具体任务交给同团队其他 Bot。对方会立即排队执行，完成后自动把结果送回当前对话。返回成功后告诉用户谁已接手；收到结果后继续推进原任务。',
+      description:
+        '将一项具体任务交给同团队其他 Bot。对方会立即排队执行，完成后自动把结果送回当前对话。'
+        + '可以连续调用来并行派出多个任务，它们全部完成后结果会合并成一条一起送回。'
+        + '要让同一个队友在上次的基础上继续（补充要求、修改），传 continueConversationId（上次委派返回的 conversationId），对方会带着之前的上下文继续。'
+        + '返回成功后告诉用户谁已接手，然后结束本轮等待结果，不要轮询；收到结果后继续推进原任务。',
       inputSchema: z.object({
         botId: z.string().trim().min(1).describe('团队名单中的 Bot ID；也接受团队内唯一的完整名称'),
-        task: z.string().trim().min(1).describe('清楚完整的任务说明，包括背景、输入和期望产出'),
+        task: z.string().trim().min(1).describe('清楚完整的任务说明，包括背景、输入和期望产出。文件放在云电脑里，写清路径'),
+        continueConversationId: z.string().optional().describe('继续之前委派给同一个 Bot 的对话'),
       }),
-      execute: async ({ botId, task }) => {
+      execute: async ({ botId, task, continueConversationId }) => {
         if (botId === ctx.bot.id || botId === ctx.bot.name) return { error: '不能委派给自己' };
         const roster = await teamRoster(ctx.bot);
         const named = roster.filter((bot) => bot.name === botId);
@@ -338,15 +348,29 @@ export function teamTools(ctx: RunContext): ToolSet {
         if (!target.ready) return { error: `「${target.name}」尚未配置模型` };
         const depth = ctx.delegationDepth ?? 0;
         if (depth >= MAX_DELEGATION_DEPTH) return { error: `委派层级已达上限（${MAX_DELEGATION_DEPTH} 层），请自己完成或请用户处理` };
+        if (continueConversationId) {
+          // 只能接着「从这个对话委派给这个 Bot」的那条对话
+          const [prev] = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(
+            eq(schema.runs.conversationId, continueConversationId), eq(schema.runs.botId, target.id),
+            eq(schema.runs.parentConversationId, ctx.conversationId), eq(schema.runs.trigger, 'delegate'),
+          )).limit(1);
+          if (!prev) return { error: '找不到之前委派给这个 Bot 的对话，去掉 continueConversationId 重新委派' };
+        }
         const { startRun } = await import('../../queue/index.js');
-        const result = await startRun({
-          botId: target.id,
-          text: `【来自 ${ctx.bot.name} 的委派任务】\n${task}`,
-          trigger: 'delegate',
-          title: `委派：${task.slice(0, 24)}`,
-          parent: { runId: ctx.runId, conversationId: ctx.conversationId, botId: ctx.bot.id, depth },
-        });
-        return { ok: true, delegatedTo: target.name, botId: target.id, ...result, note: '已委派，结果会自动发回这个对话' };
+        try {
+          const result = await startRun({
+            botId: target.id,
+            conversationId: continueConversationId,
+            text: `【来自 ${ctx.bot.name} 的委派任务】\n${task}`,
+            trigger: 'delegate',
+            title: `委派：${task.slice(0, 24)}`,
+            parent: { runId: ctx.runId, conversationId: ctx.conversationId, botId: ctx.bot.id, depth },
+          });
+          return { ok: true, delegatedTo: target.name, botId: target.id, ...result, continued: !!continueConversationId, note: '已委派，结果会自动发回这个对话；现在结束本轮，不要等待或轮询' };
+        } catch (e: any) {
+          if (e?.statusCode === 409) return { error: `「${target.name}」还在做上一个任务，等结果回来后再继续，或不传 continueConversationId 另开一个任务` };
+          throw e;
+        }
       },
     }),
     get_current_time: tool({

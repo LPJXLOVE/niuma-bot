@@ -94,6 +94,13 @@ function decide(messages, tools) {
     const html = '<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body><h1>本周进展</h1><table><tr><th>项目</th><th>进度</th></tr><tr><td>OpenBot</td><td>90%</td></tr></table><script>document.body.dataset.cookie = String(document.cookie); fetch("/api/bots").then(r => document.title = "LEAK " + r.status).catch(() => document.title = "BLOCKED")</script></body></html>';
     return { tool: 'publish_page', args: { title: pg[1] ? '本周进展（修订）' : '本周进展', html, ...(pg[1] ? { pageId: pg[1] } : {}) } };
   }
+  // 一次派出多个：「委派多个 bot_a：任务一；bot_b：任务二」
+  const many = text.match(/^委派多个 ([\s\S]+)$/);
+  if (many && has('delegate_task')) {
+    const calls = many[1].split(/[；;]/).map((x) => x.trim()).filter(Boolean).map((x) => { const [botId, ...rest] = x.split(/[:：]/); return { tool: 'delegate_task', args: { botId: botId.trim(), task: rest.join('：').trim() || '帮我查一下' } }; });
+    return { calls };
+  }
+  if (/^【委派结果汇总】/.test(text)) return { text: `汇总：一起收到 ${(text.match(/【委派结果：/g) ?? []).length} 份结果` };
   const dg = text.match(/委派给 (bot_[a-z0-9]+)[:：]?\s*([\s\S]*)/);
   if (dg && has('delegate_task')) return { tool: 'delegate_task', args: { botId: dg[1], task: dg[2] || '帮我查一下' } };
   if (/^【委派结果：/.test(text)) return { text: `汇总：${text.split('\n')[1] ?? ''}` };
@@ -134,7 +141,12 @@ http
       return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: d.text ?? '' }, finish_reason: 'stop' }], usage }));
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    if (d.tool) {
+    if (d.calls) {
+      d.calls.forEach((c, i) => {
+        chunk(res, { ...base, choices: [{ index: 0, delta: { ...(i === 0 ? { role: 'assistant' } : {}), tool_calls: [{ index: i, id: `call_${Date.now()}_${i}`, type: 'function', function: { name: c.tool, arguments: JSON.stringify(c.args) } }] } }] });
+      });
+      chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    } else if (d.tool) {
       chunk(res, { ...base, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_' + Date.now(), type: 'function', function: { name: d.tool, arguments: '' } }] } }] });
       chunk(res, { ...base, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: JSON.stringify(d.args) } }] } }] });
       chunk(res, { ...base, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });

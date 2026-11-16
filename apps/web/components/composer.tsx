@@ -9,12 +9,16 @@ export interface Mentionable { id: string; name: string; avatar: string; descrip
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false }: {
+export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false }: {
   name: string; disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
   onSend: (t: string, atts: Attachment[], previews: Record<string, string>, opts?: { interrupt?: boolean }) => void;
   onStop: () => void; skills: Skill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
+  /** 从外面填入文字：编辑消息（替换）、引用（加在前面） */
+  fillRef?: React.RefObject<((text: string, mode: 'replace' | 'quote') => void) | null>;
+  /** 输入框上方的提示条（比如「正在编辑消息」），带取消 */
+  banner?: { text: string; onCancel: () => void } | null;
 }) {
   const [text, setText] = useState('');
   const [menu, setMenu] = useState(false);
@@ -53,6 +57,18 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
     }
   };
   addFilesRef.current = addFiles;
+  if (fillRef) {
+    fillRef.current = (t, mode) => {
+      const quoted = t.trim().split('\n').slice(0, 12).map((l) => `> ${l}`).join('\n');
+      setText((prev) => (mode === 'replace' ? t : `${quoted}\n\n${prev}`));
+      requestAnimationFrame(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+  }
 
   const uploading = files.some((f) => f.status === 'uploading');
   const ready = files.filter((f) => f.status === 'done' && f.att);
@@ -103,6 +119,12 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
           <div className="mb-1.5 px-3 text-xs text-muted">Bot 正在发言。现在发的消息会排队，在它说完后优先处理；点「打断」会立即停下当前发言。</div>
         )}
         <div className="rounded-[26px] border border-line bg-panel p-1.5 shadow-soft transition focus-within:border-accent/50">
+          {banner && (
+            <div className="mx-1.5 mt-0.5 mb-1 flex items-center gap-2 rounded-2xl bg-accent-soft px-3 py-1.5 text-xs text-accent">
+              <span className="min-w-0 flex-1 truncate">{banner.text}</span>
+              <button type="button" className="shrink-0 rounded-full p-0.5 hover:bg-panel" onClick={() => { banner.onCancel(); setText(''); }} aria-label="取消" title="取消（Esc）"><XIcon className="size-3.5" /></button>
+            </div>
+          )}
           {files.length > 0 && (
             <div className="flex gap-2 overflow-x-auto px-1.5 pt-1.5 pb-1">
               {files.map((f) => (
@@ -140,6 +162,12 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                 if (atList.length && (e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   pickMention(atList[0]);
+                  return;
+                }
+                if (e.key === 'Escape' && banner) {
+                  e.preventDefault();
+                  banner.onCancel();
+                  setText('');
                   return;
                 }
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

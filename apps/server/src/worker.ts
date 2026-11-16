@@ -10,7 +10,7 @@ process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e)
 import { db, schema } from './db/index.js';
 import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
-import { mailQueue, routineQueue, startRun, type Delivery } from './queue/index.js';
+import { mailQueue, routineQueue, type Delivery } from './queue/index.js';
 import { pollAllMailboxes } from './lib/mailbox.js';
 import { pollGithubRoutines } from './lib/github-watch.js';
 import { fireRoutine } from './lib/routines.js';
@@ -55,13 +55,8 @@ const routineWorker = new Worker<{ routineId: string }>(
 const deliveryWorker = new Worker<Delivery>(
   'deliveries',
   async (job) => {
-    const d = job.data;
-    await startRun({
-      botId: d.parentBotId,
-      conversationId: d.parentConversationId,
-      text: d.text ?? `【委派结果：${d.fromBotName}】${d.status === 'succeeded' ? '' : d.status === 'cancelled' ? '（已停止）' : '（失败）'}\n${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`,
-      trigger: 'callback',
-    });
+    const { handleDelivery } = await import('./lib/delegation.js');
+    await handleDelivery(job.data);
   },
   { connection: createRedis(), concurrency: 4 },
 );

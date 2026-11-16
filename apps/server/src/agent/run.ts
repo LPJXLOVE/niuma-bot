@@ -313,6 +313,7 @@ export async function executeRun(runId: string) {
     await mcp.close();
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
+    import('../lib/delegation.js').then((m) => m.promoteDeliveries(conversationId)).catch((e) => console.error('[deliver]', e));
     if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
     if (bot && status === 'cancelled') {
       if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));
@@ -330,8 +331,9 @@ export async function executeRun(runId: string) {
           .catch((e) => console.error('[deliver]', e));
       }
       const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
-      // 并行分派的子任务不单独通知（结果会汇总回群里）
-      if (!run.fanoutId) await notify({
+      // 并行分派的子任务不单独通知（结果会汇总回群里）；委派任务做完了也不单独通知，结果交给委派方汇报（失败照常通知）
+      const quiet = !!run.fanoutId || (run.trigger === 'delegate' && status === 'succeeded');
+      if (!quiet) await notify({
         botId: bot.id,
         conversationId,
         runId,

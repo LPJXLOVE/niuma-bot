@@ -11,16 +11,30 @@ export const connection = createRedis();
 export const runQueue = new Queue<{ runId: string }>('runs', { connection });
 export const routineQueue = new Queue<{ routineId: string }>('routines', { connection });
 /** 委派结果回流：把子任务的结果送回委派方的对话 */
-export interface Delivery { parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number; /** 直接用这段文字（审阅结果等） */ text?: string }
+export interface Delivery {
+  parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number;
+  /** 直接用这段文字（审阅结果等） */ text?: string;
+  /** 委派方那次运行、子任务这次运行：同一次运行派出的多个任务，全部完成后合并送回 */
+  parentRunId?: string; childRunId?: string;
+  /** 兜底：把已经完成、还在等兄弟任务的结果直接送回 */
+  flush?: boolean;
+}
 export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
 export async function deliverDelegation(
   run: typeof schema.runs.$inferSelect, botName: string, status: 'succeeded' | 'failed' | 'cancelled', result: string,
 ) {
   if (!run.parentConversationId || !run.parentBotId || run.fanoutId) return;
+  // 子任务产出的文件（团队共用一个云电脑，委派方可以直接读）
+  const files = await db.select({ kind: schema.artifacts.kind, title: schema.artifacts.title, path: schema.artifacts.path })
+    .from(schema.artifacts).where(eq(schema.artifacts.conversationId, run.conversationId)).limit(20);
+  const produced = files.length
+    ? `\n\n产出：\n${files.map((f) => (f.kind === 'page' ? `- 网页「${f.title}」` : `- ${f.path ?? f.title}`)).join('\n')}`
+    : '';
   await deliveryQueue.add('deliver', {
     parentBotId: run.parentBotId, parentConversationId: run.parentConversationId,
     fromBotId: run.botId, fromBotName: botName, childConversationId: run.conversationId,
-    status, result, depth: run.delegationDepth,
+    status, result: `${result}${produced}`, depth: run.delegationDepth,
+    parentRunId: run.parentRunId ?? undefined, childRunId: run.id,
   }, {
     jobId: `delegate-${run.id}`, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500,
   });

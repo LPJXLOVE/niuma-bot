@@ -159,6 +159,96 @@ export async function chatRoutes(app: FastifyInstance) {
     return startRun({ ...b, botId, trigger: 'user', authorUserId: userId });
   });
 
+  /** 委派出去的子任务现在怎么样：状态、正在做的步骤、是否在等批准（委派卡片轮询） */
+  app.get<{ Params: { id: string } }>('/api/runs/:id/brief', async (req) => {
+    const run = await runOf(req, req.params.id);
+    const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(eq(schema.bots.id, run.botId));
+    const [pending] = await db.select({ id: schema.approvals.id, toolName: schema.approvals.toolName }).from(schema.approvals)
+      .where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending'))).limit(1);
+    const recent = await db.select({ content: schema.messages.content }).from(schema.messages)
+      .where(and(eq(schema.messages.runId, run.id), eq(schema.messages.role, 'assistant'))).orderBy(desc(schema.messages.seq)).limit(5);
+    let lastTool: { name: string; input: unknown } | null = null;
+    for (const m of recent) {
+      const parts = Array.isArray((m.content as any)?.content) ? (m.content as any).content : [];
+      const call = [...parts].reverse().find((p: any) => p?.type === 'tool-call');
+      if (call) {
+        const input = JSON.stringify(call.input ?? {});
+        lastTool = { name: call.toolName, input: input.length > 300 ? `${input.slice(0, 300)}…` : call.input };
+        break;
+      }
+    }
+    return {
+      id: run.id, conversationId: run.conversationId, botId: run.botId, botName: bot?.name ?? '', avatar: bot?.avatar ?? '',
+      status: run.status, error: run.error, createdAt: run.createdAt, finishedAt: run.finishedAt,
+      waitingApproval: pending ? { id: pending.id, toolName: pending.toolName } : null, lastTool,
+    };
+  });
+
+  /** 编辑自己发的消息并重新发送：这条之后的内容删掉，用新内容重新回答（附件保留） */
+  app.post<{ Params: { id: string } }>('/api/conversations/:id/edit', async (req, reply) => {
+    const conv = await conversationOf(req, req.params.id);
+    const b = z.object({ messageId: z.string(), text: z.string().trim().min(1).max(100_000) }).parse(req.body);
+    if (conv.kind !== 'direct') return reply.code(400).send({ error: '群聊不支持编辑消息' });
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, conv.botId));
+    if (!bot || bot.engine !== 'model') return reply.code(400).send({ error: '本机 Agent 的会话保存在本机，不支持编辑；可以直接再发一条' });
+    const active = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE])));
+    if (active.length) return reply.code(409).send({ error: '这个对话还有任务在执行，请等待完成或先停止' });
+    const [msg] = await db.select().from(schema.messages).where(and(eq(schema.messages.id, b.messageId), eq(schema.messages.conversationId, conv.id)));
+    if (!msg || msg.role !== 'user') return reply.code(404).send({ error: '只能编辑你发的消息' });
+    const old = (msg.content as any).content;
+    const content = Array.isArray(old)
+      ? [{ type: 'text', text: b.text }, ...old.filter((p: any) => p?.type !== 'text')]
+      : b.text;
+    const after = and(eq(schema.messages.conversationId, conv.id), gt(schema.messages.seq, msg.seq));
+    const gone = (await db.select({ id: schema.messages.id }).from(schema.messages).where(after)).map((m) => m.id);
+    if (gone.length) await db.delete(schema.feedback).where(inArray(schema.feedback.messageId, gone));
+    await db.delete(schema.messages).where(after);
+    await db.update(schema.messages).set({ content: { ...(msg.content as any), content } }).where(eq(schema.messages.id, msg.id));
+    return startRun({ botId: conv.botId, conversationId: conv.id, text: '', trigger: 'user', noMessage: true, authorUserId: actorOf(req).id ?? null });
+  });
+
+  /** 搜索历史对话内容（单聊和群聊） */
+  app.get<{ Querystring: { q?: string; botId?: string } }>('/api/conversations/search', async (req) => {
+    const { teamId } = tenant(req);
+    const q = (req.query.q ?? '').trim();
+    if (q.length < 1) return [];
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = await db
+      .select({
+        conversationId: schema.conversations.id, title: schema.conversations.title, kind: schema.conversations.kind,
+        botId: schema.conversations.botId, seq: schema.messages.seq, role: schema.messages.role,
+        content: schema.messages.content, createdAt: schema.messages.createdAt,
+      })
+      .from(schema.messages)
+      .innerJoin(schema.conversations, eq(schema.conversations.id, schema.messages.conversationId))
+      .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
+      .where(and(
+        eq(schema.bots.teamId, teamId), inArray(schema.messages.role, ['user', 'assistant']),
+        req.query.botId ? eq(schema.conversations.botId, req.query.botId) : undefined,
+        sql`(${schema.messages.content}->'content')::text ilike ${like}`,
+      ))
+      .orderBy(desc(schema.messages.createdAt))
+      .limit(200);
+    const textOf = (c: any): string => typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p?.type === 'text').map((p) => p.text).join('\n') : '';
+    const seen = new Set<string>();
+    const out = [];
+    for (const r of rows) {
+      // 摘要去掉 Markdown 符号，读起来像正文
+      const text = textOf((r.content as any)?.content).replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/^\s*(?:#{1,6}\s|>\s?|[-*]\s|\d+\.\s|-{3,}\s*$|\|)/gm, '').replace(/\*\*|__|`+|\|/g, '').replace(/\s+/g, ' ').trim();
+      const i = text.toLowerCase().indexOf(q.toLowerCase());
+      if (i < 0) continue; // 只匹配到工具参数之类的，不算
+      if (seen.has(r.conversationId)) continue; // 每个对话只给最近一处
+      seen.add(r.conversationId);
+      out.push({
+        conversationId: r.conversationId, title: r.title, kind: r.kind, botId: r.botId, role: r.role, seq: r.seq, createdAt: r.createdAt,
+        snippet: `${i > 40 ? '…' : ''}${text.slice(Math.max(0, i - 40), i + q.length + 60)}${i + q.length + 60 < text.length ? '…' : ''}`,
+      });
+      if (out.length >= 30) break;
+    }
+    return out;
+  });
+
   app.post<{ Params: { id: string } }>('/api/runs/:id/cancel', async (req) => {
     const run = await runOf(req, req.params.id);
     await redis.set(cancelKey(run.id), '1', 'EX', 3600);
