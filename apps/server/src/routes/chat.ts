@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
@@ -48,6 +48,31 @@ export async function chatRoutes(app: FastifyInstance) {
     const authorRows = authorIds.length ? await db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, authorIds)) : [];
     const authors = Object.fromEntries(authorRows.map((u) => [u.id, u.email.split('@')[0]]));
     return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors };
+  });
+
+  /**
+   * 重新生成最后一轮回复：删掉最后一条用户消息之后的回复，用同一条消息再跑一次。
+   * 只支持模型引擎的单聊：Codex / Claude Code 的会话在本机，删掉界面上的回复它们仍然记得。
+   */
+  app.post<{ Params: { id: string } }>('/api/conversations/:id/regenerate', async (req, reply) => {
+    const conv = await conversationOf(req, req.params.id);
+    if (conv.kind !== 'direct') return reply.code(400).send({ error: '群聊不支持重新生成' });
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, conv.botId));
+    if (!bot || bot.engine !== 'model') return reply.code(400).send({ error: '本机 Agent 的会话保存在本机，不支持重新生成；可以直接再发一次' });
+    const active = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE])));
+    if (active.length) return reply.code(409).send({ error: '这个对话还有任务在执行，请等待完成或先停止' });
+    const [lastUser] = await db
+      .select({ seq: schema.messages.seq })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, conv.id), eq(schema.messages.role, 'user')))
+      .orderBy(desc(schema.messages.seq))
+      .limit(1);
+    if (!lastUser) return reply.code(400).send({ error: '没有可以重新生成的回复' });
+    const after = and(eq(schema.messages.conversationId, conv.id), gt(schema.messages.seq, lastUser.seq));
+    const gone = (await db.select({ id: schema.messages.id }).from(schema.messages).where(after)).map((m) => m.id);
+    if (gone.length) await db.delete(schema.feedback).where(inArray(schema.feedback.messageId, gone));
+    await db.delete(schema.messages).where(after);
+    return startRun({ botId: conv.botId, conversationId: conv.id, text: '', trigger: 'user', noMessage: true, authorUserId: actorOf(req).id ?? null });
   });
 
   /** 展开被截断的工具输入输出：返回这条消息的完整内容（仍然去掉截图的 base64） */

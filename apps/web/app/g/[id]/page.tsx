@@ -31,9 +31,11 @@ export default function GroupChatPage() {
   const scroller = useRef<HTMLDivElement>(null);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
 
-  const load = useCallback(async () => {
+  // clearLive：运行结束时，记录和实时内容在同一次渲染里替换
+  const load = useCallback(async (opts: { clearLive?: boolean } = {}) => {
     const x = await api<ConversationDetail>(`/api/conversations/${id}`);
     setD(x);
+    if (opts.clearLive) setLive([]);
     setApprovals(x.pendingApprovals);
     setRunId(x.activeRun?.id ?? null);
     // 打开页面时已经有人在发言：从任务信息里知道是谁
@@ -52,7 +54,7 @@ export default function GroupChatPage() {
         setRunId(e.runId);
         setLiveBot(e.botId ?? null);
         // 新的发言者开始前，把上一位的完整消息刷新出来
-        load().then(() => setLive([]));
+        load({ clearLive: true });
       } else if (e.type === 'text-delta' || e.type === 'reasoning-delta') {
         const kind = e.type === 'text-delta' ? 'text' : 'reasoning';
         setLive((s) => {
@@ -67,7 +69,7 @@ export default function GroupChatPage() {
       else if (e.type === 'run-end') {
         setRunId(null);
         setPending(null);
-        load().then(() => setLive([]));
+        load({ clearLive: true });
         refreshSidebar();
       }
     };

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
 import { MediaGallery } from './media';
 import { PageCard } from './page-card';
-import { CheckIcon, ChevronIcon, XIcon } from './icons';
+import { CheckIcon, ChevronIcon, CopyIcon, XIcon } from './icons';
 import { ReviewCard } from './review-card';
 
 export function summarize(name: string, input: any): string {
@@ -23,6 +23,81 @@ export function summarize(name: string, input: any): string {
   if (name === 'publish_page') return input.title;
   if (name === 'delegate_task') return input.task;
   return '';
+}
+
+/** 摘要里的长路径缩短：家目录写成 ~，本机 Agent 的工作目录写成 . */
+export function shortenPaths(s: string): string {
+  return s
+    .replace(/[^\s'"=]*\/data\/agents\/bot_[a-z0-9]+(\/|(?=[\s'"]|$))/g, './')
+    .replace(/(?:\/Users|\/home)\/[^/\s'"]+\//g, '~/');
+}
+
+const firstLine = (s: unknown) =>
+  String(s ?? '')
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** 这一步失败了吗、为什么：命令看退出码和最后的报错，其他看 error 字段 */
+export function failureOf(output: unknown, isError?: boolean): string | null {
+  // 本机 Agent 的工具结果存成 JSON 文字：先解析
+  let o = output as any;
+  if (typeof o === 'string' && o.trimStart().startsWith('{')) {
+    try {
+      o = JSON.parse(o);
+    } catch {
+      // 不是 JSON，按文字处理
+    }
+  }
+  if (o?.denied) return '未获批准';
+  if (o && typeof o === 'object') {
+    if (o.timedOut) return '超时';
+    if (typeof o.exitCode === 'number' && o.exitCode !== 0) {
+      const lines = firstLine(o.stderr || o.output || o.stdout);
+      const msg = lines.reverse().find((l) => /error|fail|denied|not found|no such|cannot|无法|错误|失败/i.test(l)) ?? lines[0];
+      return `退出码 ${o.exitCode}${msg ? ` · ${msg}` : ''}`;
+    }
+    if (typeof o.error === 'string') return firstLine(o.error)[0] ?? '失败';
+  }
+  if (isError) return firstLine(typeof o === 'string' ? o : JSON.stringify(o ?? ''))[0]?.slice(0, 200) ?? '失败';
+  return null;
+}
+
+/** 复制到剪贴板；用局域网 IP 打开（非 HTTPS）时没有 clipboard 接口，退回到旧办法 */
+export async function copyText(text: string) {
+  if (window.isSecureContext && navigator.clipboard) {
+    try {
+      // 有的环境里 writeText 既不成功也不报错：1 秒没结果就换旧办法
+      await Promise.race([navigator.clipboard.writeText(text), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 1000))]);
+      return;
+    } catch {
+      // 继续用旧办法
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  if (!ok) throw new Error('复制失败');
+}
+
+export function CopyButton({ text, label = '复制', className = '' }: { text: string; label?: string; className?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      title={label}
+      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted transition hover:bg-hover hover:text-fg ${className}`}
+      onClick={() => copyText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }).catch(() => {})}
+    >
+      {done ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      {done ? '已复制' : label}
+    </button>
+  );
 }
 
 const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
@@ -67,19 +142,20 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
     if (!open && full && !loaded) loadFull(full).then(setLoaded).catch(() => {});
     setOpen(!open);
   };
-  const denied = (output as any)?.denied;
-  const summary = summarize(name, input);
-  const media = pending ? [] : producedMedia(name, input as any, output, !isError && !denied);
+  const failure = pending ? null : failureOf(output, isError);
+  const summary = shortenPaths(summarize(name, input) ?? '');
+  const media = pending ? [] : producedMedia(name, input as any, output, !failure);
   return (
     <div className="max-w-[min(680px,85%)]">
       {!extrasOnly && <button onClick={toggle} className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 text-[13px] text-muted transition hover:bg-hover hover:text-fg">
-        <span className={`flex size-5 shrink-0 items-center justify-center rounded-full ${pending ? '' : isError || denied ? 'bg-err/10 text-err' : 'bg-accent-soft text-accent'}`}>
-          {pending ? <span className="size-3 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /> : isError || denied ? <XIcon className="size-3" /> : <CheckIcon className="size-3" />}
+        <span className={`flex size-5 shrink-0 items-center justify-center rounded-full ${pending ? '' : failure ? 'bg-err/10 text-err' : 'bg-accent-soft text-accent'}`}>
+          {pending ? <span className="size-3 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /> : failure ? <XIcon className="size-3" /> : <CheckIcon className="size-3" />}
         </span>
         <span className="shrink-0 font-medium">{toolLabel(name)}</span>
         {summary && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}
         <ChevronIcon className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} />
       </button>}
+      {failure && !extrasOnly && !open && <div className="-mt-0.5 mb-0.5 ml-7 truncate text-xs text-err/90" title={failure}>{shortenPaths(failure)}</div>}
       {name === 'publish_page' && (output as any)?.pageId && (
         <div className="mt-1 mb-1 ml-6">
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
@@ -99,12 +175,12 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       {open && !extrasOnly && (
         <div className="mt-1 mb-2 ml-6 space-y-2 rounded-2xl border border-line bg-panel p-3 text-xs">
           <div>
-            <div className="label">输入</div>
+            <div className="flex items-center justify-between"><span className="label">输入</span><CopyButton text={pretty(input)} /></div>
             <pre className="max-h-60 overflow-auto rounded-lg bg-code p-2 font-mono whitespace-pre-wrap">{pretty(input)}</pre>
           </div>
           {output !== undefined && (
             <div>
-              <div className="label">输出</div>
+              <div className="flex items-center justify-between"><span className="label">输出</span><CopyButton text={pretty(output)} /></div>
               <pre className="max-h-80 overflow-auto rounded-lg bg-code p-2 font-mono whitespace-pre-wrap">{pretty(output)}</pre>
             </div>
           )}

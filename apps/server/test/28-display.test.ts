@@ -71,3 +71,43 @@ describe('完整内容接口', () => {
     assert.equal((await other.req('GET', `/api/messages/${toolMsgId}/full`)).status, 404);
   });
 });
+
+describe('重新生成最后一轮回复', () => {
+  let c: Client, bot: string;
+  before(async () => {
+    ({ c } = await newTeam('重新生成'));
+    bot = (await mockBot(c, { approvalMode: 'auto' })).id;
+  });
+
+  it('删掉旧回复，用同一条消息再跑一次；用户消息不重复', async () => {
+    const r = await chat(c, bot, '你好');
+    const first = await waitRun(c, r.conversationId);
+    const oldReply = first.messages.find((m: any) => m.role === 'assistant').id;
+    await c.ok('POST', `/api/messages/${oldReply}/feedback`, { rating: 'down' }).catch(() => {});
+    const again = await c.ok<any>('POST', `/api/conversations/${r.conversationId}/regenerate`);
+    assert.equal(again.conversationId, r.conversationId);
+    const d = await waitRun(c, r.conversationId);
+    assert.equal(d.messages.filter((m: any) => m.role === 'user').length, 1);
+    const replies = d.messages.filter((m: any) => m.role === 'assistant');
+    assert.equal(replies.length, 1);
+    assert.notEqual(replies[0].id, oldReply);
+    assert.match(JSON.stringify(replies[0].content), /收到：你好/);
+    const fb = await c.ok<any[]>('GET', `/api/conversations/${r.conversationId}/feedback`);
+    assert.ok(!fb.some((f) => f.messageId === oldReply), '旧回复的反馈一起删掉');
+  });
+
+  it('本机 Agent 不支持；还在运行时不行', async () => {
+    const other = (await mockBot(c, { approvalMode: 'auto' })).id;
+    const r = await chat(c, other, '你好');
+    await waitRun(c, r.conversationId);
+    // 换成本机 Agent 引擎后：会话在本机，不能删界面上的回复
+    await c.ok('PATCH', `/api/bots/${other}`, { engine: 'codex' });
+    const res = await c.req('POST', `/api/conversations/${r.conversationId}/regenerate`);
+    assert.equal(res.status, 400);
+    assert.match(res.json.error, /本机/);
+    // 停在审批上的运行：409
+    const busy = await chat(c, (await mockBot(c)).id, '运行命令');
+    await waitRun(c, busy.conversationId, 'approval');
+    assert.equal((await c.req('POST', `/api/conversations/${busy.conversationId}/regenerate`)).status, 409);
+  });
+});

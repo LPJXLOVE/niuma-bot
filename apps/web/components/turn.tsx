@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { toolLabel } from '@/lib/api';
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
-import { ToolCard, type FullSource } from './tool-card';
+import { failureOf, ToolCard, type FullSource } from './tool-card';
 
 /**
  * 一轮回复 = 过程（中途的说明、思考、工具调用）+ 最终回复。
@@ -39,7 +39,7 @@ function summary(process: Step[]) {
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   const parts = top.slice(0, 3).map(([k, n]) => (n > 1 ? `${k} ${n}` : k));
   if (top.length > 3) parts.push('…');
-  const failed = tools.filter((t) => t.isError || (t.output as any)?.denied).length;
+  const failed = tools.filter((t) => !t.pending && failureOf(t.output, t.isError)).length;
   return { steps: tools.length, parts, failed };
 }
 

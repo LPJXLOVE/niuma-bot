@@ -84,7 +84,8 @@ function BotChatPage() {
 
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [learned, setLearned] = useState<LearnedMemory[]>([]);
-  const loadDetail = useCallback(async (id: string) => {
+  // clearLive：运行结束时，记录和实时内容在同一次渲染里替换，不会闪一下
+  const loadDetail = useCallback(async (id: string, opts: { clearLive?: boolean } = {}) => {
     const d = await api<ConversationDetail>(`/api/conversations/${id}`);
     // 群聊（比如从通知点进来）：去群聊页面
     if (d.kind === 'group') {
@@ -92,6 +93,7 @@ function BotChatPage() {
       return;
     }
     setDetail(d);
+    if (opts.clearLive) setLive([]);
     setApprovals(d.pendingApprovals);
     setRunId(d.activeRun?.id ?? null);
     // 反馈和学到的东西：不影响主流程，失败就不显示
@@ -138,7 +140,7 @@ function BotChatPage() {
         case 'run-end':
           setRunId(null);
           setPendingUser(null);
-          loadDetail(convId).then(() => setLive([]));
+          loadDetail(convId, { clearLive: true });
           loadConvs();
           refreshSidebar();
           break;
@@ -175,6 +177,19 @@ function BotChatPage() {
     try {
       await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } });
       setApprovals((list) => list.filter((x) => x.id !== a.id));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+
+  async function regenerate() {
+    if (!convId) return;
+    setError(null);
+    try {
+      const r = await api<{ runId: string }>(`/api/conversations/${convId}/regenerate`, { method: 'POST' });
+      setRunId(r.runId);
+      await loadDetail(convId);
+      toBottom();
     } catch (e: any) {
       setError(e.message);
     }
@@ -262,7 +277,7 @@ function BotChatPage() {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
-          {detail && <MessageList messages={detail.messages} authors={detail.authors} feedback={feedback} />}
+          {detail && <MessageList messages={detail.messages} authors={detail.authors} feedback={feedback} onRegenerate={bot?.engine === 'model' && !runId ? regenerate : undefined} />}
           {detail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
           {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
           {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />}

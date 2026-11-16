@@ -8,7 +8,9 @@ import { ClockIcon, BoltIcon, CheckIcon } from './icons';
 import { Markdown } from './markdown';
 import { useMe } from './me';
 import { FeedbackBar, type Feedback } from './learning';
-import { Turn, type Step } from './turn';
+import { splitFinal, Turn, type Step } from './turn';
+import { CopyButton } from './tool-card';
+import { RefreshIcon } from './icons';
 
 function unwrapOutput(o: any): { value: unknown; isError: boolean } {
   if (!o || typeof o !== 'object' || !('type' in o)) return { value: o, isError: false };
@@ -52,7 +54,7 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback }: { messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback> }) {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate }: { messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void }) {
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
   for (const m of messages) {
@@ -67,6 +69,8 @@ export function MessageList({ messages, speakers, authors, feedback }: { message
   let lastTime = 0;
   let lastSpeaker: string | null = null;
   let lastUserTime = 0;
+  // 最后一轮回复才能重新生成
+  const lastVisible = visible[visible.length - 1];
   const out: React.ReactNode[] = [];
   // 连续的助理消息（同一个说话的 Bot）合成一轮
   let group: StoredMessage[] = [];
@@ -115,7 +119,22 @@ export function MessageList({ messages, speakers, authors, feedback }: { message
           </div>
         )}
         <Turn steps={steps} durationMs={durationMs} />
-        {feedback && end && <FeedbackBar messageId={end.id} initial={feedback[end.id]} />}
+        {(() => {
+          const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();
+          const isLast = msgs.includes(lastVisible);
+          if (!finalText && !(isLast && onRegenerate) && !(feedback && end)) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-0.5 pl-0.5">
+              {finalText && <CopyButton text={finalText} />}
+              {isLast && onRegenerate && (
+                <button type="button" title="重新生成这一轮回复" onClick={onRegenerate} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted transition hover:bg-hover hover:text-fg">
+                  <RefreshIcon className="size-3.5" />重新生成
+                </button>
+              )}
+              {feedback && end && <FeedbackBar messageId={end.id} initial={feedback[end.id]} />}
+            </div>
+          );
+        })()}
       </div>
     );
     // 群聊里每个 Bot 的文件在它自己的工作区
