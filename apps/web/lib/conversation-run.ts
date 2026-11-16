@@ -12,7 +12,7 @@ type Progress =
 type RunChange<T extends string> = { type: T; runId: string; botId?: string; createdAt?: string; reason?: string };
 
 type Event = Progress
-  | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; pendingApprovals: Approval[]; events: Progress[] }
+  | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; pendingApprovals: Approval[]; events: Progress[]; followups?: Followup[] }
   | RunChange<'run-start'> | RunChange<'run-queued'>
   | { type: 'run-end'; runId: string }
   | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string }
@@ -61,7 +61,7 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
       const event: Event = JSON.parse(data);
       setState((current) => {
         if (event.type === 'run-snapshot') {
-          return { ...reset, followups: current.followups, synced: true, run: event.activeRun, live: event.events.reduce<LiveSeg[]>(append, []), approvals: event.pendingApprovals };
+          return { ...reset, followups: event.followups ?? current.followups, synced: true, run: event.activeRun, live: event.events.reduce<LiveSeg[]>(append, []), approvals: event.pendingApprovals };
         }
         if (event.type === 'run-start' || event.type === 'run-queued') {
           const run = { id: event.runId, botId: event.botId, createdAt: event.createdAt, status: event.type === 'run-queued' ? 'queued' : 'running', reason: event.type === 'run-queued' ? event.reason : undefined };

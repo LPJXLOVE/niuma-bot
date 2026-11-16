@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * 委派结果回流。
  * 一次运行里派出多个任务时，先完成的结果暂存，等全部完成后合并成一条消息送回，
@@ -18,15 +19,14 @@ export function resultText(d: Delivery) {
   return `【委派结果：${d.fromBotName}】${tag}\n${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`;
 }
 
-export function combinedText(list: Delivery[]) {
+export function combinedText(list: Delivery[], complete = true) {
   if (list.length === 1) return resultText(list[0]);
   const ok = list.filter((d) => d.status === 'succeeded').length;
-  return `【委派结果汇总】${list.length} 个任务都已结束（${ok} 个完成）${RESULT_SEPARATOR}${list.map(resultText).join(RESULT_SEPARATOR)}`;
+  return `【委派结果汇总】${complete ? `${list.length} 个任务都已结束` : `先回传已结束的 ${list.length} 个任务`}（${ok} 个完成）${RESULT_SEPARATOR}${list.map(resultText).join(RESULT_SEPARATOR)}`;
 }
 
-async function takeHeld(parentRunId: string): Promise<Delivery[]> {
-  const res = await redis.multi().hgetall(heldKey(parentRunId)).del(heldKey(parentRunId)).exec();
-  const all = (res?.[0]?.[1] ?? {}) as Record<string, string>;
+async function readHeld(parentRunId: string): Promise<Delivery[]> {
+  const all = await redis.hgetall(heldKey(parentRunId));
   return Object.values(all).map((x) => JSON.parse(x) as Delivery).sort((a, b) => a.fromBotName.localeCompare(b.fromBotName));
 }
 
@@ -36,9 +36,15 @@ async function putBack(parentRunId: string, list: Delivery[]) {
   await redis.expire(heldKey(parentRunId), 86_400);
 }
 
-async function send(d: Delivery, text: string) {
+async function send(d: Delivery, text: string, opts: { key?: string; relay?: typeof schema.runs.$inferSelect } = {}) {
   try {
-    await startRun({ botId: d.parentBotId, conversationId: d.parentConversationId, text, trigger: 'callback' });
+    const relay = opts.relay;
+    await startRun({
+      botId: d.parentBotId, conversationId: d.parentConversationId, text, trigger: 'callback', deliveryKey: opts.key,
+      parent: relay?.parentRunId && relay.parentConversationId && relay.parentBotId
+        ? { runId: relay.parentRunId, conversationId: relay.parentConversationId, botId: relay.parentBotId, depth: relay.delegationDepth - 1 }
+        : undefined,
+    });
   } catch (e: any) {
     // 原对话已经删掉了（或委派方 Bot 没了）：结果没地方送，丢弃，不再重试
     if (e?.statusCode === 404) return;
@@ -64,25 +70,35 @@ export async function handleDelivery(d: Delivery) {
   // 审阅结果等现成文字、旧格式的任务：直接送回
   if (d.text || !d.parentRunId) return send(d, d.text ?? resultText(d));
   const parentRunId = d.parentRunId;
-  if (!d.flush) {
-    await putBack(parentRunId, [d]);
+  const lock = `deleg:delivery-lock:${parentRunId}`;
+  const token = randomUUID();
+  if (!await redis.set(lock, token, 'PX', 60_000, 'NX')) throw new Error('委派结果正在汇总');
+  try {
+    const sentKey = `deleg:sent:${parentRunId}`;
+    const sent = new Set(await redis.smembers(sentKey));
+    const id = (item: Delivery) => item.childRunId ?? item.childConversationId;
+    if (!d.flush && !sent.has(id(d))) await putBack(parentRunId, [d]);
+    const list = (await readHeld(parentRunId)).filter((item) => !sent.has(id(item)));
+    if (!list.length) return;
     const siblings = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(
-      eq(schema.runs.parentRunId, parentRunId), eq(schema.runs.trigger, 'delegate'), isNull(schema.runs.fanoutId), inArray(schema.runs.status, [...ACTIVE]),
-    )).limit(1);
-    if (siblings.length) {
-      // 还有兄弟任务没完成：先暂存；兜底任务到时把已完成的送回
+      eq(schema.runs.parentRunId, parentRunId), eq(schema.runs.trigger, 'delegate'), isNull(schema.runs.fanoutId),
+    ));
+    const present = new Set([...sent, ...list.map(id)]);
+    const complete = siblings.every((sibling) => present.has(sibling.id));
+    if (!complete && !d.flush) {
       await deliveryQueue.add('deliver', { ...d, flush: true }, { jobId: `delegate-flush-${parentRunId}`, delay: HOLD_MS, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: true, removeOnFail: 100 });
       return;
     }
-  }
-  const list = await takeHeld(parentRunId);
-  if (!list.length) return;
-  try {
-    await send(list[0], combinedText(list));
-  } catch (e) {
-    // 委派方正忙：放回去，稍后重试
-    await putBack(parentRunId, list);
-    throw e;
+    const [parent] = await db.select().from(schema.runs).where(eq(schema.runs.id, parentRunId));
+    if (parent && (ACTIVE as readonly string[]).includes(parent.status)) {
+      throw Object.assign(new Error('委派方还在执行这一轮'), { statusCode: 409 });
+    }
+    const relay = complete && parent?.status === 'succeeded' && !parent.fanoutId ? parent : undefined;
+    const ids = list.map(id).sort();
+    await send(list[0], combinedText(list, complete), { key: JSON.stringify([parentRunId, ids]), relay });
+    await redis.multi().sadd(sentKey, ...ids).expire(sentKey, 86_400).hdel(heldKey(parentRunId), ...ids).exec();
+  } finally {
+    await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end", 1, lock, token);
   }
 }
 

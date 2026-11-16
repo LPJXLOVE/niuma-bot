@@ -18,8 +18,8 @@ export const MAX_RULES_PER_EFFECT = 20;
 /** 不需要审批的只读工具 */
 export const SAFE_TOOLS = new Set([
   'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
-  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'remember', 'forget', 'use_skill',
-  'list_bots', 'get_current_time', 'delegate_task', 'stop_delegation', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_routines', 'run_routine',
+  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'deliver_files', 'remember', 'forget', 'use_skill',
+  'list_bots', 'get_current_time', 'delegate_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_routines', 'run_routine',
 ]);
 
 /** 规则匹配的“主参数”：命令、网址、路径、元素名称 */

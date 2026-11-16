@@ -15,7 +15,7 @@ import { buildModel, supportsImagesInToolResults } from '../models/registry.js';
 import { cancelKey } from '../queue/index.js';
 import type { RunContext } from './approval.js';
 import { guardTools } from './guard.js';
-import { pageTools, sandboxTools, teamTools, vaultTools } from './tools/builtin.js';
+import { deliveryTools, pageTools, sandboxTools, teamTools, vaultTools } from './tools/builtin.js';
 
 /** 和本机 CLI 自带工具同名的，加 cloud_ 前缀，避免模型分不清是在 Mac 上还是在云电脑上执行 */
 const RENAME: Record<string, string> = { bash: 'cloud_bash', read_file: 'cloud_read_file', write_file: 'cloud_write_file', list_files: 'cloud_list_files' };
@@ -24,7 +24,7 @@ export const cloudToolName = (name: string) => RENAME[name] ?? name;
 export const originalToolName = (name: string) => ORIGINAL[name] ?? name;
 
 function rawTools(ctx: RunContext): ToolSet {
-  let tools: ToolSet = { ...sandboxTools(ctx), ...vaultTools(ctx), ...pageTools(ctx) };
+  let tools: ToolSet = { ...sandboxTools(ctx), ...vaultTools(ctx), ...pageTools(ctx), ...deliveryTools(ctx) };
   if (ctx.bot.enabledTools) {
     const allow = new Set(ctx.bot.enabledTools);
     tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n)));
@@ -140,7 +140,7 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
 }
 
 function bridgeTeamTools(ctx: RunContext) {
-  return Object.fromEntries(Object.entries(teamTools(ctx)).filter(([name]) =>
+  return Object.fromEntries(Object.entries({ ...teamTools(ctx), ...deliveryTools(ctx) }).filter(([name]) =>
     name !== 'get_current_time' && (!ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))));
 }
 
@@ -185,7 +185,7 @@ export async function runContextFor(runId: string): Promise<RunContext | null> {
   const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
   if (!bot) return null;
   // 本机 CLI 都能看图（MCP 支持图片结果）
-  return { runId, conversationId: run.conversationId, bot, userId: bot.teamId, delegationDepth: run.delegationDepth, imagesInToolResults: true };
+  return { runId, conversationId: run.conversationId, bot, userId: bot.teamId, delegationDepth: run.delegationDepth, trigger: run.trigger, imagesInToolResults: true };
 }
 
 /** 工具结果 → MCP content：截图单独作为图片，其余转成 JSON 文字 */

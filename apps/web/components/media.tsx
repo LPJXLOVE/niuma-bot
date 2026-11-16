@@ -92,8 +92,9 @@ export function FileChip({ name, href, note, size, onOpen }: { name: string; hre
 export const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
 /** Bot 提到的本地文件路径 → 预览 */
-export function BotFile({ path, compact }: { path: string; compact?: boolean }) {
-  const botId = useBotId();
+export function BotFile({ path, compact, ownerId }: { path: string; compact?: boolean; ownerId?: string }) {
+  const contextBotId = useBotId();
+  const botId = ownerId ?? contextBotId;
   if (!botId) return null;
   return <MediaPreview src={mediaUrl(botId, path)} downloadSrc={mediaUrl(botId, path, true)} name={fileName(path)} compact={compact} source={{ botId, path }} />;
 }

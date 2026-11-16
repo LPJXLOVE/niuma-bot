@@ -2,7 +2,7 @@ import { Worker } from 'bullmq';
 import { sendDigest } from './lib/digest.js';
 import { eq } from 'drizzle-orm';
 import { killAllAgents } from './agent/external.js';
-import { executeRun } from './agent/run.js';
+import { executeRun, recoverStalledRun } from './agent/run.js';
 import { config } from './config.js';
 
 // 兜底：单个请求/任务里漏掉的异步错误只记录，不让整个进程退出
@@ -23,7 +23,10 @@ import { pollImessage } from './lib/imessage.js';
 initSlots(config.workerConcurrency);
 
 // 队列层面多接一些任务（等待审批的不占真正的运行名额，由 slots 控制）
-const runWorker = new Worker<{ runId: string }>('runs', (job) => executeRun(job.data.runId), {
+const runWorker = new Worker<{ runId: string }>('runs', async (job) => {
+  if (job.stalledCounter > 0) await recoverStalledRun(job.data.runId);
+  await executeRun(job.data.runId);
+}, {
   connection: createRedis(),
   concurrency: Math.max(config.workerConcurrency * 8, 32),
   // 等待审批的任务可能挂起很久，锁时间放宽，避免被判定为卡死
@@ -74,8 +77,10 @@ for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWor
   w.on('failed', (job, err) => console.error(`[${w.name}] job ${job?.id} failed:`, err));
 }
 
-// 进程重启时，把上次中断的任务标记为失败
-await db.update(schema.runs).set({ status: 'failed', error: 'worker 重启，任务中断' }).where(eq(schema.runs.status, 'running'));
+// 多次失联的任务由 BullMQ 判为失败时，也要清理运行状态。
+runWorker.on('failed', (job) => {
+  if (job?.stalledCounter) void recoverStalledRun(job.data.runId).catch((e) => console.error('[runs] 清理中断运行失败', e));
+});
 
 const stopTelegram = startTelegramManager();
 // 测试环境用模拟的飞书接口，只测事件回调方式

@@ -54,7 +54,7 @@ export interface Bot {
   temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: 'ask' | 'smart' | 'auto'; approvalRules: ApprovalRule[];
   alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
-export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean }
+export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean; /** exchange：这个 Bot 回答别的 Bot 的问答 */ kind?: string }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null }
 export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
@@ -62,7 +62,7 @@ export interface GroupInfo { id: string; title: string; members: { id: string; n
 export interface Followup { id: string; text: string; attachments: { id: string; name: string; mediaType: string; size: number }[]; status: 'queued' | 'sending' | 'delivered'; step: number | null; createdAt: string }
 
 export interface ConversationDetail extends Conversation {
-  kind?: 'direct' | 'group';
+  kind?: 'direct' | 'group' | 'thread' | 'exchange';
   members?: string[] | null;
   groupMembers?: { id: string; name: string; avatar: string; engine: Engine }[];
   messages: StoredMessage[];
@@ -70,6 +70,8 @@ export interface ConversationDetail extends Conversation {
   /** 这个对话派出去、还在做的任务 */
   activeDelegations?: { runId: string; botId: string; botName: string; status: string; conversationId: string }[];
   delegatedFrom?: { botId: string; conversationId: string; kind?: string };
+  /** 问答对话（exchange）：提问方的对话 */
+  askedFrom?: { botId: string; conversationId: string; kind?: string };
   /** Bot 工作时你又发的消息：在等 / 正在交给 Bot / 已交给 Bot */
   followups?: Followup[];
   pendingApprovals: Approval[];
@@ -91,7 +93,7 @@ export const TOOL_LABELS: Record<string, string> = {
   Bash: '执行命令', Read: '读取文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件', NotebookEdit: '编辑笔记本',
   Glob: '查找文件', Grep: '搜索内容', LS: '列出文件', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
   TodoWrite: '更新待办', todo_list: '更新待办', Task: '子任务', Agent: '子任务', edit_files: '修改文件', Skill: '使用技能',
-  request_human_takeover: '请你接管', publish_page: '发布网页', handoff: '交给其他成员', ask_members: '并行分派', board_update: '更新看板', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', stop_delegation: '停止委派任务', get_current_time: '查看时间', cua_repl: '操作电脑',
+  request_human_takeover: '请你接管', publish_page: '发布网页', deliver_files: '交付文件', handoff: '交给其他成员', ask_members: '并行分派', board_update: '更新看板', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', stop_delegation: '停止委派任务', ask_bot: '问队友', get_current_time: '查看时间', cua_repl: '操作电脑',
   save_skill: '保存技能', list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务',
 };
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
@@ -154,10 +156,21 @@ export const kindOf = (nameOrType: string): MediaKind => {
 };
 export const isLocalRef = (href: string) => !/^(https?:|mailto:|data:|blob:|#)/i.test(href);
 
-const MEDIA_EXT = 'png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|m4v|mp3|wav|m4a|ogg|flac|pdf';
-/** 从 Bot 的回复里找出提到的本地媒体文件（不含已经写成 Markdown 链接/图片的） */
+const MEDIA_EXT = 'png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|m4v|mp3|wav|m4a|ogg|flac|pdf|zip';
+/**
+ * 从回复里找出可交付的本地文件。跟在 ZIP 路径后的表格通常列的是包内文件，
+ * 只有写出路径或显式链接的条目才能单独打开。
+ */
 export function findMediaPaths(text: string): string[] {
-  const stripped = text.replace(/!?\[[^\]]*\]\([^)]*\)/g, ' ');
+  let archiveTable = false;
+  const stripped = text.split('\n').map((line) => {
+    if (!line.trim()) return line;
+    if (archiveTable && line.trimStart().startsWith('|')) {
+      return line.replace(/`([^`/\n]+)`/g, ' ');
+    }
+    archiveTable = /(?:\/|\]\()[^\s`()]+\.zip(?=[`\s()（）：，。]|$)/i.test(line);
+    return line;
+  }).join('\n').replace(/!?\[[^\]]*\]\([^)]*\)/g, ' ');
   const re = new RegExp(`(?:\`([^\`\\n]+?\\.(?:${MEDIA_EXT}))\`)|((?:~|\\.{0,2})?/[^\\s\`'"()<>（）【】，。；、]+?\\.(?:${MEDIA_EXT}))(?=[\\s\`'"()<>（）【】，。；、:：]|$)`, 'gi');
   const out = new Set<string>();
   for (const m of stripped.matchAll(re)) {

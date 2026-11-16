@@ -47,6 +47,18 @@ function decide(messages, tools) {
   if (last.role === 'user' && slowRe.test(typeof last.content === 'string' ? last.content : '') && has('get_current_time')) return { delay: 2000, tool: 'get_current_time', args: {} };
   if (last.role === 'tool' && slowRe.test(firstUser)) return { delay: 1500, text: '慢慢做完了' };
   if (last.role === 'user' && /^【委派进度：/.test(typeof last.content === 'string' ? last.content : '')) return { text: '知道了，继续等它' };
+  // 别的 Bot 来问问题：回答；读到了原对话的背景就注明（「慢慢想」：故意拖 3 秒）
+  const lastText = typeof last.content === 'string' ? last.content : '';
+  const askedQ = last.role === 'user' && lastText.match(/^【来自 (.+?) 的问题】\n([^\n]*)/);
+  if (askedQ) {
+    const ctxNote = lastText.includes('## 你和用户在原对话里最近的内容') ? '；看过原对话' : '';
+    // 「你有哪些工具」：报告回答时能不能派活、能不能再问别人
+    if (/^你有哪些工具/.test(askedQ[2])) return { text: `回答：委派=${has('delegate_task')}，问答=${has('ask_bot')}，启用=${has('enable_tools')}` };
+    return { delay: /^慢慢想/.test(askedQ[2]) ? 3000 : 0, text: `回答：${askedQ[2]}${ctxNote}` };
+  }
+  // 「问 bot_x：问题」→ ask_bot（委派来的任务里也行）
+  const askQ = last.role === 'user' && lastText.match(/^(?:【来自 .+? 的委派任务】\n)?问 (bot_[a-z0-9]+)[:：]\s*([^\n]+)/);
+  if (askQ && has('ask_bot')) return { tool: 'ask_bot', args: { botId: askQ[1], question: askQ[2], ...(/^慢慢想/.test(askQ[2]) ? { waitMinutes: 1 } : {}) } };
   if (last.role === 'tool') {
     const shot = /"path":"([^"]+\.png)"/.exec(String(last.content)) ?? /(\/workspace\/screenshots\/[^\s"）]+\.png)/.exec(String(last.content));
     if (shot) return { text: `截好了，保存在 \`${shot[1]}\`` };

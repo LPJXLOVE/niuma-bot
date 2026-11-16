@@ -28,6 +28,25 @@ describe('委派与结果回流', () => {
     assert.deepEqual(child.delegatedFrom, { botId: boss.id, conversationId: r.conversationId, kind: 'direct' });
   });
 
+  it('多级委派只在末级有结果后回流，原对话收到一条汇总', async () => {
+    const { c } = await newTeam('多级委派');
+    const root = await mockBot(c, { name: '主管' });
+    const middle = await mockBot(c, { name: '协调员' });
+    const leaf = await mockBot(c, { name: '执行员' });
+    const run = await chat(c, root.id, `委派给 ${middle.id}：委派给 ${leaf.id}：慢慢做`);
+    let returned: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      const detail = await waitRun(c, run.conversationId);
+      returned = detail.messages.filter((m: any) => m.role === 'user').map((m: any) => m.content.content)
+        .filter((message: string) => message.startsWith('【委派结果：协调员】'));
+      if (returned.length) break;
+      await sleep(500);
+    }
+    assert.equal(returned.length, 1);
+    assert.match(returned[0], /慢慢做完了/);
+    assert.doesNotMatch(returned[0], /已经安排给/);
+  });
+
   it('委派这一步本身不需要审批', async () => {
     const { c } = await newTeam('委派审批');
     const boss = await mockBot(c, { approvalMode: 'ask' });

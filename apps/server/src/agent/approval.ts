@@ -14,6 +14,8 @@ export interface RunContext {
   bot: typeof schema.bots.$inferSelect;
   userId: string;
   delegationDepth?: number;
+  /** 这次运行是怎么触发的（exchange：在回答别的 Bot 的问题，不能再去问别人或派活） */
+  trigger?: string;
   abortSignal?: AbortSignal;
   /** 立即中止本次运行 */
   abort?: () => void;

@@ -19,7 +19,7 @@ export const TOOL_GROUPS = {
     ],
   },
   vault: { label: '保险箱：查看保存的账号和密钥，把凭据填进网页（需要同时加载 browser）', tools: ['list_secrets', 'browser_fill_secret'] },
-  team: { label: '团队：查看团队里的其他 Bot，把任务委派给更专业的 Bot', tools: ['list_bots', 'delegate_task', 'stop_delegation'] },
+  team: { label: '团队：查看团队里的其他 Bot，把任务委派给更专业的 Bot', tools: ['list_bots', 'delegate_task', 'stop_delegation', 'ask_bot'] },
   email: { label: '邮件：用团队邮箱发信或回复收到的邮件（发出前用户会确认）', tools: ['send_email'] },
   routines: { label: '定时任务和提醒：一次性提醒 / 稍后跟进、按时间重复、Webhook 触发；创建、修改、暂停、删除、测试', tools: ['list_routines', 'create_routine', 'update_routine', 'delete_routine', 'run_routine'] },
 } as const;

@@ -56,8 +56,8 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onEdit, onQuote, editingId, delegatedFrom }: {
-  delegatedFrom?: ConversationDetail['delegatedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onEdit, onQuote, editingId, delegatedFrom, askedFrom }: {
+  delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
   /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
   editingId?: string | null;
@@ -225,6 +225,23 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                 <SystemLine icon={<BoltIcon className="size-3.5" />}>
                   {handoff ? `${handoff[1]} 把话头交给了 ${handoff[2]}：${handoff[3].slice(0, 80)}` : text.replace('【群聊提示】', '')}
                 </SystemLine>
+              </div>
+            );
+          }
+          // 别的 Bot 来问问题（问答对话）：只显示问题本身，背景说明不摆出来
+          const asked = text.match(/^【来自 (.+?) 的问题】\n?([\s\S]*)$/);
+          if (asked) {
+            lastSpeaker = null;
+            const question = asked[2].split(/\n\n（/)[0].trim();
+            const src = askedFrom ? (askedFrom.kind === 'group' ? `/g/${askedFrom.conversationId}` : `/b/${askedFrom.botId}?c=${askedFrom.conversationId}`) : null;
+            return (
+              <div key={m.id}>
+                {divider}
+                <SystemLine icon={<BoltIcon className="size-3.5" />}>
+                  {asked[1]} 问
+                  {src && <Link className="ml-1.5 text-accent hover:underline" href={src}>查看来源 →</Link>}
+                </SystemLine>
+                <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted"><Markdown text={question} /></div>
               </div>
             );
           }

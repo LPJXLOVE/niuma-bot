@@ -13,6 +13,7 @@ const PAGE = new Set(['browser_navigate', 'WebFetch']);
 const BROWSE = new Set(['browser_snapshot', 'browser_click', 'browser_type', 'browser_press', 'browser_scroll', 'browser_back', 'browser_screenshot', 'browser_fill_secret']);
 const SEARCH = new Set(['web_search', 'WebSearch']);
 const TEAM = new Set(['delegate_task', 'handoff', 'ask_members', 'cloud_task', 'Task', 'Agent']);
+const ASK = new Set(['ask_bot']);
 const COMPUTER = new Set(['cua_repl', 'computer', 'computer_use']);
 const QUIET = new Set(['list_bots', 'get_current_time', 'TodoWrite', 'todo_list', 'use_skill', 'Skill', 'list_secrets', 'list_routines']);
 
@@ -59,6 +60,18 @@ export function activityParts(tools: ToolStep[]): string[] {
     const who = [...new Set(team.map(nameOf).filter(Boolean))];
     parts.push(who.length ? `请 ${who.slice(0, 2).join('、')} 帮忙` : `派出 ${team.length} 个任务`);
   }
+  // 问了谁（ask_bot）
+  const asks = tools.filter((t) => ASK.has(t.name));
+  if (asks.length) {
+    const names = [...new Set(asks.map((t) => {
+      let o: any = t.output;
+      if (o && typeof o === 'object' && o.type === 'text' && typeof o.value === 'string') o = o.value;
+      if (typeof o === 'string') { try { o = JSON.parse(o); } catch { o = null; } }
+      const i = (t.input ?? {}) as any;
+      return o?.from ?? (i.botId && !String(i.botId).startsWith('bot_') ? i.botId : '');
+    }).filter(Boolean))];
+    parts.push(names.length ? `问了 ${names.slice(0, 2).join('、')}` : `问了队友 ${asks.length} 次`);
+  }
   if (n(COMPUTER)) parts.push('操作了电脑');
   const mails = n(new Set(['send_email']));
   if (mails) parts.push(`发了 ${mails} 封邮件`);
@@ -69,7 +82,7 @@ export function activityParts(tools: ToolStep[]): string[] {
   const apps = [...new Set(tools.filter((t) => t.name.startsWith('mcp__') && !isComputer(t.name)).map((t) => t.name.split('__')[1]))];
   if (apps.length) parts.push(`用了 ${apps.slice(0, 2).join('、')}${apps.length > 2 ? ' 等' : ''}`);
   // 其余没归类的
-  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'remember', 'forget'].includes(name);
+  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'remember', 'forget'].includes(name);
   const other = [...new Set(tools.filter((t) => !known(t.name)).map((t) => toolLabel(t.name)))];
   if (other.length) parts.push(other.slice(0, 2).join('、'));
   return parts;

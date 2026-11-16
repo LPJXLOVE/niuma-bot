@@ -114,6 +114,8 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('all');
   const [selected, setSelected] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
+  const [reconciling, setReconciling] = useState(false);
+  const [reconcileMessage, setReconcileMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
   const load = useCallback(async () => {
@@ -150,6 +152,20 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
     { title: '更早', entries: shown.filter((e) => !e.pinned && new Date(e.updatedAt) < weekStart) },
   ];
 
+  async function reconcile() {
+    setReconciling(true);
+    setReconcileMessage('');
+    try {
+      const { added } = await api<{ added: number }>(`/api/conversations/${conversationId}/artifacts/reconcile`, { method: 'POST' });
+      setReconcileMessage(added ? `已补登 ${added} 个可打开的文件` : '没有发现可补登的文件');
+      await load();
+    } catch {
+      setReconcileMessage('补登失败，请重试');
+    } finally {
+      setReconciling(false);
+    }
+  }
+
   async function togglePin(entry: Entry) {
     setSaving(entry.id);
     try {
@@ -168,6 +184,9 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
       <aside aria-label="对话资料库" className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[380px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:shadow-none">
         <div className="flex items-center justify-between px-4 py-3">
           <h2 className="text-base font-semibold">资料库</h2>
+          <button type="button" className="ml-auto mr-2 text-xs text-muted hover:text-fg" onClick={() => void reconcile()} disabled={reconciling}>
+            {reconciling ? '检查中…' : '补登旧文件'}
+          </button>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭资料库"><XIcon /></button>
         </div>
         <div className="flex gap-1.5 border-b border-line px-4 pb-3" aria-label="产物类型">
@@ -177,6 +196,7 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
           ))}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          {reconcileMessage && <p role="status" className="px-1 pb-3 text-xs text-muted">{reconcileMessage}</p>}
           {error && <div role="alert" className="px-1 pb-3 text-sm text-err">{error} <button type="button" className="underline" onClick={() => void load()}>重试</button></div>}
           {!items && !error && <div role="status" className="px-1 text-sm text-muted">加载中…</div>}
           {items && !shown.length && <p className="px-1 py-3 text-sm text-muted">{items.length ? '这个分类还没有产物' : '这段对话还没有产物'}</p>}

@@ -84,7 +84,8 @@ export const conversations = pgTable(
     botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
     title: text('title').notNull().default('新对话'),
     /** direct：和一个 Bot 的对话；group：群聊（botId 为协调者）；thread：群聊里并行子任务的子线程 */
-    kind: text('kind', { enum: ['direct', 'group', 'thread'] }).notNull().default('direct'),
+    /** exchange：两个 Bot 之间的问答（ask_bot），parentConversationId 是提问方的对话 */
+    kind: text('kind', { enum: ['direct', 'group', 'thread', 'exchange'] }).notNull().default('direct'),
     /** 子线程所属的群聊 */
     parentConversationId: text('parent_conversation_id'),
     /** 群聊看板：目标、任务、备注 */
@@ -130,7 +131,7 @@ export const runs = pgTable('runs', {
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
   /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email'] }).notNull(),
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange'] }).notNull(),
   /** 属于哪次并行分派 */
   fanoutId: text('fanout_id'),
   /** 委派链：这个任务是谁委派的、委派深度 */

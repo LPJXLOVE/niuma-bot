@@ -3,7 +3,7 @@ import { DelegationCard } from './delegation-card';
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
-import { MediaGallery } from './media';
+import { BotFile, MediaGallery } from './media';
 import { PageCard } from './page-card';
 import { CheckIcon, ChevronIcon, CopyIcon, XIcon } from './icons';
 import { ReviewCard } from './review-card';
@@ -24,6 +24,7 @@ export function summarize(name: string, input: any): string {
   if (name === 'use_skill' || name === 'save_skill' || name === 'create_routine') return input.name;
   if (name === 'publish_page') return input.title;
   if (name === 'delegate_task') return input.task;
+  if (name === 'ask_bot') return input.question;
   return '';
 }
 
@@ -149,6 +150,14 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
   if (typeof delegation === 'string') {
     try { delegation = JSON.parse(delegation); } catch { delegation = null; }
   }
+  let asked = name === 'ask_bot' ? output as { from?: string; answer?: string; exchangeConversationId?: string; botId?: string } | null : null;
+  if (typeof asked === 'string') {
+    try { asked = JSON.parse(asked); } catch { asked = null; }
+  }
+  let delivered = name === 'deliver_files' ? output as { files?: { id: string; botId: string; path: string }[]; unavailable?: string[] } | null : null;
+  if (typeof delivered === 'string') {
+    try { delivered = JSON.parse(delivered); } catch { delivered = null; }
+  }
   const failure = pending ? null : failureOf(output, isError);
   const summary = shortenPaths(summarize(name, input) ?? '');
   const media = pending ? [] : producedMedia(name, input as any, output, !failure);
@@ -168,7 +177,21 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
         </div>
       )}
+      {Array.isArray(delivered?.files) && delivered.files.length > 0 && (
+        <div className="mt-1 mb-1 ml-6 space-y-1">
+          <div className="text-xs text-muted">已交付 {delivered.files.length} 个文件</div>
+          <div className="flex flex-wrap gap-2">
+            {delivered.files.map((file) => <BotFile key={file.id} path={file.path} ownerId={file.botId} compact />)}
+          </div>
+          {!!delivered.unavailable?.length && <div className="text-xs text-err">{delivered.unavailable.length} 个文件无法读取</div>}
+        </div>
+      )}
       {name === 'request_review' && (output as any)?.reviewId && <ReviewCard id={(output as any).reviewId} />}
+      {asked?.answer && (
+        <div className="mt-1 mb-1 ml-6">
+          <AskAnswer from={asked.from ?? '队友'} answer={asked.answer} href={asked.botId && asked.exchangeConversationId ? `/b/${asked.botId}?c=${asked.exchangeConversationId}` : undefined} />
+        </div>
+      )}
       {delegation?.botId && delegation.conversationId && (
         <div className="mt-1 mb-1 ml-6">
           <DelegationCard runId={delegation.runId} botId={delegation.botId} conversationId={delegation.conversationId} name={delegation.delegatedTo} />
@@ -193,6 +216,22 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** 问队友（ask_bot）得到的回答：直接显示在提问方的对话里 */
+function AskAnswer({ from, answer, href }: { from: string; answer: string; href?: string }) {
+  const [all, setAll] = useState(false);
+  const long = answer.length > 280;
+  return (
+    <div className="max-w-md rounded-2xl border border-line bg-panel px-3 py-2 text-[13px]">
+      <div className="mb-0.5 flex items-center gap-2 text-xs text-muted">
+        <span><span className="font-medium text-fg">{from}</span> 回答</span>
+        {href && <Link href={href} className="ml-auto text-accent hover:underline">查看问答 →</Link>}
+      </div>
+      <div className="whitespace-pre-wrap">{long && !all ? `${answer.slice(0, 280)}…` : answer}</div>
+      {long && <button type="button" className="mt-0.5 text-xs text-muted hover:text-fg" onClick={() => setAll(!all)}>{all ? '收起' : '展开全部'}</button>}
     </div>
   );
 }

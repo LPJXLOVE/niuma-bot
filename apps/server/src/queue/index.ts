@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Queue } from 'bullmq';
 import { and, eq, inArray, max } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
@@ -26,8 +27,24 @@ export async function deliverDelegation(
   run: typeof schema.runs.$inferSelect, botName: string, status: 'succeeded' | 'failed' | 'cancelled', result: string,
 ) {
   if (!run.parentConversationId || !run.parentBotId || run.fanoutId) return;
+  if (status === 'succeeded') {
+    const [nested] = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(
+      eq(schema.runs.parentRunId, run.id), eq(schema.runs.trigger, 'delegate'),
+    )).limit(1);
+    // 还有下一层委派，由收到最后一批结果的 callback 汇总给上级。
+    if (nested) return;
+  }
+  let childRunId = run.id;
+  if (run.trigger === 'callback' && run.parentRunId) {
+    const [original] = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(
+      eq(schema.runs.conversationId, run.conversationId), eq(schema.runs.parentRunId, run.parentRunId), eq(schema.runs.trigger, 'delegate'),
+    )).limit(1);
+    childRunId = original?.id ?? run.id;
+  }
+  const jobId = `delegate-${childRunId}`;
+  if (await deliveryQueue.getJob(jobId)) return;
   // 被连带停止的（委派方已经被你停掉了）：不再送回，免得把它唤醒
-  if (await connection.get(`run:quiet:${run.id}`)) return;
+  if ((await connection.mget(`run:quiet:${run.id}`, `run:quiet:${childRunId}`)).some(Boolean)) return;
   // 子任务产出的文件：委派方读不到的（比如本机 Agent 的文件交给模型 Bot），复制一份到它读得到的地方
   const files = await db.select({ kind: schema.artifacts.kind, title: schema.artifacts.title, path: schema.artifacts.path })
     .from(schema.artifacts).where(eq(schema.artifacts.conversationId, run.conversationId)).limit(20);
@@ -47,9 +64,9 @@ export async function deliverDelegation(
     parentBotId: run.parentBotId, parentConversationId: run.parentConversationId,
     fromBotId: run.botId, fromBotName: botName, childConversationId: run.conversationId,
     status, result: `${result}${produced}`, depth: run.delegationDepth,
-    parentRunId: run.parentRunId ?? undefined, childRunId: run.id,
+    parentRunId: run.parentRunId ?? undefined, childRunId,
   }, {
-    jobId: `delegate-${run.id}`, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500,
+    jobId, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500,
   });
 }
 
@@ -75,9 +92,11 @@ export async function startRun(opts: {
   botId: string;
   conversationId?: string | null;
   text: string;
-  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group' | 'email';
+  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group' | 'email' | 'exchange';
   /** 群聊里轮到下一个 Bot 发言：不新增用户消息 */
   noMessage?: boolean;
+  /** 回流重试时复用同一条记录 */
+  deliveryKey?: string;
   routineId?: string;
   parent?: { runId: string; conversationId: string; botId: string; depth: number };
   /** 群聊并行分派的子任务 */
@@ -93,7 +112,7 @@ export async function startRun(opts: {
   const atts = opts.attachments ?? [];
   const titleText = opts.text || (atts.length ? `附件：${atts.map((a) => a.name).join('、')}` : '');
   const conversationId = opts.conversationId ?? newId('conv');
-  const runId = newId('run');
+  const runId = opts.deliveryKey ? `run_${createHash('sha256').update(opts.deliveryKey).digest('hex').slice(0, 32)}` : newId('run');
   const text = await expandSlashSkill(opts.botId, opts.text);
   // 有附件时用多段内容；附件用 openbot-upload:// 引用，运行时再换成真实内容
   const content = atts.length
@@ -107,12 +126,17 @@ export async function startRun(opts: {
       ]
     : text;
   const createdAt = new Date();
-  await db.transaction(async (tx) => {
+  const existing = await db.transaction(async (tx) => {
     if (opts.conversationId) {
       // 用户消息和多个委派结果可能同时到达同一个对话。
       const [conversation] = await tx.select({ id: schema.conversations.id }).from(schema.conversations)
         .where(eq(schema.conversations.id, conversationId)).for('update');
       if (!conversation) throw Object.assign(new Error('对话不存在'), { statusCode: 404 });
+      if (opts.deliveryKey) {
+        const [previous] = await tx.select({ status: schema.runs.status }).from(schema.runs)
+          .where(and(eq(schema.runs.id, runId), eq(schema.runs.conversationId, conversationId))).limit(1);
+        if (previous) return previous;
+      }
       const [active] = await tx.select({ id: schema.runs.id }).from(schema.runs)
         .where(and(eq(schema.runs.conversationId, conversationId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']))).limit(1);
       if (active) throw Object.assign(new Error('这个对话还有任务在执行，请等待完成或先停止'), { statusCode: 409 });
@@ -135,10 +159,15 @@ export async function startRun(opts: {
     }
     await tx.update(schema.conversations).set({ updatedAt: createdAt }).where(eq(schema.conversations.id, conversationId));
   });
+  if (existing) {
+    if (existing.status === 'queued') await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });
+    return { conversationId, runId };
+  }
   try {
     await publish(conversationId, { type: 'run-queued', runId, botId: opts.botId, createdAt: createdAt.toISOString() });
     await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });
   } catch (error) {
+    if (opts.deliveryKey) throw error;
     await db.update(schema.runs).set({ status: 'failed', error: '任务未能加入队列', finishedAt: new Date() })
       .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'queued')));
     await publish(conversationId, { type: 'run-end', runId, status: 'failed' }).catch(() => {});

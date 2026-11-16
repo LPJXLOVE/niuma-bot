@@ -1,5 +1,5 @@
 import { stepCountIs, streamText, type ModelMessage, type ToolSet, experimental_createSteering as createSteering } from 'ai';
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
@@ -9,7 +9,7 @@ import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { emailTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
+import { deliveryTools, emailTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -44,22 +44,79 @@ function slim(value: unknown): unknown {
   );
 }
 
+/** BullMQ 已确认工作进程丢失。保留已写入的结果，结束旧审批，不重放可能有副作用的工具。 */
+export async function interruptStalledRun(runId: string) {
+  const error = '执行进程中断，请检查已完成的工作后重试';
+  const [original] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
+  if (!original || !['running', 'waiting_approval'].includes(original.status)) return false;
+  const { listFollowups, removeFollowups, drainFollowups } = await import('../lib/followups.js');
+  const alreadySent = (await listFollowups(original.conversationId)).filter((f) =>
+    f.runId === runId && ['sending', 'delivered'].includes(f.status));
+  const interrupted = await db.transaction(async (tx) => {
+    const [run] = await tx.update(schema.runs).set({ status: 'failed', error, finishedAt: new Date() })
+      .where(and(eq(schema.runs.id, runId), inArray(schema.runs.status, ['running', 'waiting_approval']))).returning();
+    if (!run) return null;
+    await tx.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() })
+      .where(and(eq(schema.approvals.runId, runId), eq(schema.approvals.status, 'pending')));
+    const [last] = await tx.select({ seq: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, run.conversationId));
+    let seq = (last?.seq ?? 0) + 1;
+    if (alreadySent.length) await tx.insert(schema.messages).values(alreadySent.map((f) => ({
+      id: newId('msg'), runId, conversationId: run.conversationId, authorUserId: f.authorUserId, role: 'user' as const,
+      content: { role: 'user', content: f.text }, seq: seq++,
+    })));
+    await tx.insert(schema.messages).values({
+      id: newId('msg'), runId, conversationId: run.conversationId, authorBotId: run.botId, role: 'assistant',
+      content: { role: 'assistant', content: `⚠️ 任务失败：${error}` }, seq,
+    });
+    return run;
+  });
+  if (!interrupted) return false;
+  const run = interrupted;
+  const { releaseBotLock } = await import('../lib/run-control.js');
+  const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
+  await releaseBotLock(run.botId, runId);
+  await publish(run.conversationId, { type: 'run-end', runId, status: 'failed', error });
+  if (alreadySent.length) await removeFollowups(run.conversationId, alreadySent.map((f) => f.id));
+  await drainFollowups(run.conversationId).catch((e) => console.error('[followup]', e));
+  if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
+  if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, error, startRun);
+  else if (bot) await deliverDelegation(run, bot.name, 'failed', error);
+  return true;
+}
+
+/** 当进程在写入最终状态后退出，只补发已持久化的委派结果。 */
+export async function recoverStalledRun(runId: string) {
+  if (await interruptStalledRun(runId)) return;
+  const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
+  if (!run?.parentConversationId || !run.parentBotId || run.fanoutId) return;
+  const status = run.status;
+  if (status !== 'succeeded' && status !== 'failed' && status !== 'cancelled') return;
+  const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
+  if (!bot) return;
+  const saved = status === 'succeeded'
+    ? await db.select({ content: schema.messages.content }).from(schema.messages)
+      .where(and(eq(schema.messages.runId, runId), eq(schema.messages.role, 'assistant'))).orderBy(asc(schema.messages.seq))
+    : [];
+  await deliverDelegation(run, bot.name, status, status === 'succeeded' ? fullReply(saved.map((m) => m.content)) : (run.error ?? '任务中断'));
+}
+
 export async function executeRun(runId: string) {
   const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
-  if (!run || run.status === 'cancelled') return;
+  if (!run || run.status !== 'queued') return;
   const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
   const conversationId = run.conversationId;
 
   const abort = new AbortController();
   // 云电脑按团队隔离：sandbox 的 key 就是团队 ID
   const userId = bot?.teamId ?? 'default';
-  const ctx: RunContext = { runId, conversationId, bot, userId, delegationDepth: run.delegationDepth, abortSignal: abort.signal, abort: () => abort.abort() };
+  const ctx: RunContext = { runId, conversationId, bot, userId, delegationDepth: run.delegationDepth, trigger: run.trigger, abortSignal: abort.signal, abort: () => abort.abort() };
   // 停止时把这次运行在云电脑上启动的命令（包括后台进程）一起结束；本机 Agent 通过 MCP 发的命令也在内
   abort.signal.addEventListener('abort', () => {
     sandboxCall(userId, '/exec/kill', { tag: runId }, 10_000).catch(() => {});
   });
   // 本机 Agent（Codex / Claude Code）同一时间只做一件事：同一个 Bot 共用一个工作目录，同时做会互相覆盖文件
-  const local = !!bot && (bot.engine !== 'model' || bot.agentConfig?.oneAtATime === true);
+  // 回答别的 Bot 的问题（exchange）不排队：提问方在等，本机 Agent 回答时只读，不会和手头的任务冲突
+  const local = !!bot && run.trigger !== 'exchange' && (bot.engine !== 'model' || bot.agentConfig?.oneAtATime === true);
   if (local) {
     const { tryLockBot } = await import('../lib/run-control.js');
     const lock = await tryLockBot(run);
@@ -111,11 +168,12 @@ export async function executeRun(runId: string) {
   }, 1000);
 
   const [claimed] = await db.update(schema.runs).set({ status: 'running' })
-    .where(and(eq(schema.runs.id, runId), ne(schema.runs.status, 'cancelled'))).returning({ id: schema.runs.id });
+    .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'queued'))).returning({ id: schema.runs.id });
   if (!claimed) {
     clearInterval(cancelPoll);
     if (slots && holding) slots.release();
-    await releaseLock();
+    const [current] = await db.select({ status: schema.runs.status }).from(schema.runs).where(eq(schema.runs.id, runId));
+    if (!current || !['running', 'waiting_approval'].includes(current.status)) await releaseLock();
     return;
   }
   await publish(conversationId, { type: 'run-start', runId, botId: run.botId, createdAt: run.createdAt.toISOString() });
@@ -221,6 +279,7 @@ export async function executeRun(runId: string) {
       ...sandboxTools(ctx),
       ...vaultTools(ctx),
       ...pageTools(ctx),
+      ...deliveryTools(ctx),
       ...reviewTools(ctx),
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
@@ -432,7 +491,8 @@ export async function executeRun(runId: string) {
       }
       const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
       // 并行分派的子任务不单独通知（结果会汇总回群里）；委派任务做完了也不单独通知，结果交给委派方汇报（失败照常通知）
-      const quiet = !!run.fanoutId || (run.trigger === 'delegate' && status === 'succeeded');
+      // 回答别的 Bot 的问题（exchange）也不单独通知
+      const quiet = !!run.fanoutId || run.trigger === 'exchange' || (run.trigger === 'delegate' && status === 'succeeded');
       if (!quiet) await notify({
         botId: bot.id,
         conversationId,

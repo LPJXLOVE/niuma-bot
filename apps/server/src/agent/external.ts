@@ -77,6 +77,7 @@ class Transcript {
 function buildContext(bot: RunContext['bot'], memories: { content: string }[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate') {
   return [
     `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
+    '交付生成的文件时先调用 OpenBot 的 deliver_files，提交已生成且可读取的文件路径。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
     memories.length ? `## 关于用户的长期记忆\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',
     skills.length ? `## 用户为你准备的技能（用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
@@ -173,7 +174,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     // Codex 没有“追加系统提示词”的参数：首轮把上下文放在任务前面，续接时会话里已经有了
     const prompt = sessionId ? taskText : `${context}\n\n---\n\n## 任务\n${taskText}`;
     const common = ['--json', '--skip-git-repo-check', ...(cfg.model ? ['-m', cfg.model] : []), ...imagePaths.flatMap((p) => ['-i', p])];
-    const sandbox = cfg.sandbox ?? 'workspace-write';
+    // 回答别的 Bot 的问题：只读，不改文件（不会和它手头的任务冲突）
+    const sandbox = ctx.trigger === 'exchange' ? 'read-only' : (cfg.sandbox ?? 'workspace-write');
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
     // OpenBot 的工具（remember）通过 MCP 提供给 Codex
     const bridge = openbotBridge(runId, cwd, cloud, bot.engine, sandbox === 'read-only');
@@ -253,7 +255,10 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     // 委派关系里其他本机 Agent 的工作目录：读得到对方交回 / 交来的文件
     const [self] = await db.select({ parentBotId: schema.runs.parentBotId }).from(schema.runs).where(eq(schema.runs.id, runId));
     for (const dir of await relatedAgentRoots(bot, conversationId, self?.parentBotId).catch(() => [])) args.push('--add-dir', dir);
-    if (bot.approvalMode === 'auto') {
+    if (ctx.trigger === 'exchange') {
+      // 回答别的 Bot 的问题：只读（plan 模式不改文件、不执行命令）
+      args.push('--permission-mode', 'plan');
+    } else if (bot.approvalMode === 'auto') {
       args.push('--permission-mode', 'bypassPermissions');
     } else {
       // 需要权限的操作交给 OpenBot 审批卡片

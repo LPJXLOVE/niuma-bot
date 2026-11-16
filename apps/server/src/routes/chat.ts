@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
 import { hostUploadPath } from '../agent/attachments.js';
 import { z } from 'zod';
+import { listFollowups, view } from '../lib/followups.js';
 import { db, schema } from '../db/index.js';
 import { actorOf } from '../lib/audit.js';
 import { decideApproval } from '../lib/approvals.js';
@@ -28,7 +29,8 @@ export async function chatRoutes(app: FastifyInstance) {
       )` })
       .from(schema.conversations)
       .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
-      .where(and(eq(schema.bots.teamId, teamId), eq(schema.conversations.kind, 'direct'), req.query.botId ? eq(schema.conversations.botId, req.query.botId) : undefined))
+      // 单聊，以及这个 Bot 回答过的问答（exchange）
+      .where(and(eq(schema.bots.teamId, teamId), inArray(schema.conversations.kind, ['direct', 'exchange']), req.query.botId ? eq(schema.conversations.botId, req.query.botId) : undefined))
       .orderBy(desc(schema.conversations.updatedAt))
       .limit(200);
     return rows.map(({ c, active }) => ({ ...c, active }));
@@ -56,14 +58,29 @@ export async function chatRoutes(app: FastifyInstance) {
       .innerJoin(schema.conversations, eq(schema.conversations.id, schema.runs.parentConversationId))
       .where(and(eq(schema.runs.conversationId, conv.id), eq(schema.runs.trigger, 'delegate')))
       .limit(1);
-    const { listFollowups, view } = await import('../lib/followups.js');
     const followups = conv.kind === 'group' ? [] : (await listFollowups(conv.id)).map(view);
     // 这个对话派出去、还在做的任务
+    const { teamId } = tenant(req);
+    const descendants = sql`(
+      with recursive descendant(id) as (
+        select ${conv.id}::text
+        union
+        select r.conversation_id from runs r join descendant d on d.id = r.parent_conversation_id
+          join bots b on b.id = r.bot_id and b.team_id = ${teamId}
+        where r.trigger in ('delegate', 'callback')
+      )
+      select id from descendant
+    )`;
     const delegations = await db.select({ runId: schema.runs.id, botId: schema.runs.botId, botName: schema.bots.name, status: schema.runs.status, conversationId: schema.runs.conversationId })
       .from(schema.runs).innerJoin(schema.bots, eq(schema.bots.id, schema.runs.botId))
-      .where(and(eq(schema.runs.parentConversationId, conv.id), eq(schema.runs.trigger, 'delegate'), inArray(schema.runs.status, [...ACTIVE])));
+      .where(and(eq(schema.bots.teamId, teamId), inArray(schema.runs.parentConversationId, descendants),
+        inArray(schema.runs.trigger, ['delegate', 'callback']), inArray(schema.runs.status, [...ACTIVE])));
     const activeRun = activeRuns[0] ? { ...activeRuns[0], reason: activeRuns[0].status === 'queued' ? (await redis.get(`run:waitreason:${activeRuns[0].id}`)) ?? undefined : undefined } : null;
-    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
+    // 问答对话（exchange）：提问方的对话在哪
+    const [askedFrom] = conv.kind === 'exchange' && conv.parentConversationId
+      ? await db.select({ botId: schema.conversations.botId, conversationId: schema.conversations.id, kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, conv.parentConversationId))
+      : [];
+    return { ...conv, askedFrom, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
   });
 
   /**
@@ -333,10 +350,11 @@ export async function chatRoutes(app: FastifyInstance) {
     try {
       // 在读数据库前固定游标，此后发生的事件都会有机会被读取。
       const [latest] = await redis.xrevrange(key, '+', '-', 'COUNT', 1);
-      const [[activeRun], pending] = await Promise.all([
+      const [[activeRun], pending, followups] = await Promise.all([
         db.select({ id: schema.runs.id, botId: schema.runs.botId, status: schema.runs.status, createdAt: schema.runs.createdAt })
           .from(schema.runs).where(and(eq(schema.runs.conversationId, req.params.id), inArray(schema.runs.status, [...ACTIVE]))).limit(1),
         db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, req.params.id), eq(schema.approvals.status, 'pending'))),
+        listFollowups(req.params.id),
       ]);
       const pendingApprovals = pending.filter((approval) => approval.runId === activeRun?.id);
       let cursor = latest?.[0] ?? '0-0';
@@ -345,7 +363,7 @@ export async function chatRoutes(app: FastifyInstance) {
         'runId' in e && e.runId === activeRun?.id && ['text-delta', 'reasoning-delta', 'tool-call', 'tool-result'].includes(e.type),
       );
       const reason = activeRun?.status === 'queued' ? (await redis.get(`run:waitreason:${activeRun.id}`)) ?? undefined : undefined;
-      await write(`data: ${JSON.stringify({ type: 'run-snapshot', activeRun: activeRun ? { ...activeRun, reason } : null, pendingApprovals, events })}\n\n`);
+      await write(`data: ${JSON.stringify({ type: 'run-snapshot', activeRun: activeRun ? { ...activeRun, reason } : null, pendingApprovals, events, followups: followups.map(view) })}\n\n`);
       while (!abort.signal.aborted) {
         const batches = await reader.xread('COUNT', 128, 'BLOCK', 15_000, 'STREAMS', key, cursor);
         if (!batches) await write(': ping\n\n');

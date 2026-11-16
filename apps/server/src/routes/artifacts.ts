@@ -2,7 +2,7 @@ import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
-import { newShareToken, PAGE_HEADERS, publishPage } from '../lib/artifacts.js';
+import { historicalFilePaths, newShareToken, PAGE_HEADERS, publishPage, registerFile, verifyDeliverable } from '../lib/artifacts.js';
 import { auditReq } from '../lib/audit.js';
 import { botOf, conversationOf, tenant } from '../lib/tenant.js';
 import { deleteSetting, setSetting } from '../lib/settings.js';
@@ -60,6 +60,41 @@ export async function artifactRoutes(app: FastifyInstance) {
       .where(and(eq(schema.artifacts.teamId, teamId), inArray(schema.artifacts.conversationId, sql`(${scope})`)))
       .orderBy(desc(pinned), desc(schema.artifacts.updatedAt), desc(schema.artifacts.id));
     return rows.map(({ artifact, ...context }) => ({ ...present(artifact), ...context }));
+  });
+
+  app.post<{ Params: { id: string } }>('/api/conversations/:id/artifacts/reconcile', async (req) => {
+    const { id } = await conversationOf(req, req.params.id);
+    const rows = await db.select({ botId: schema.messages.authorBotId, content: schema.messages.content })
+      .from(schema.messages).where(and(eq(schema.messages.conversationId, id), eq(schema.messages.role, 'assistant')))
+      .orderBy(desc(schema.messages.seq)).limit(100);
+    const candidates = new Map<string, { botId: string; path: string }>();
+    for (const row of rows) {
+      if (!row.botId) continue;
+      const content = (row.content as { content?: unknown }).content;
+      const text = typeof content === 'string' ? content : Array.isArray(content)
+        ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('\n') : '';
+      for (const path of historicalFilePaths(text)) candidates.set(JSON.stringify([row.botId, path]), { botId: row.botId, path });
+      if (candidates.size >= 24) break;
+    }
+    const reviews = await db.select({ botId: schema.reviews.botId, summary: schema.reviews.summary, path: schema.reviews.path })
+      .from(schema.reviews).where(and(eq(schema.reviews.conversationId, id), eq(schema.reviews.teamId, tenant(req).teamId)))
+      .orderBy(desc(schema.reviews.createdAt)).limit(20);
+    for (const review of reviews) {
+      for (const path of [...historicalFilePaths(review.summary), ...(review.path ? [review.path] : [])]) {
+        candidates.set(JSON.stringify([review.botId, path]), { botId: review.botId, path });
+      }
+    }
+    const selected = [...candidates.values()].slice(0, 24);
+    const bots = new Map(await Promise.all([...new Set(selected.map((item) => item.botId))].map(async (botId) =>
+      [botId, await botOf(req, botId).catch(() => null)] as const)));
+    let added = 0;
+    for (const { botId, path } of selected) {
+      const bot = bots.get(botId);
+      if (!bot) continue;
+      const file = await verifyDeliverable(bot, path);
+      if (file && await registerFile(bot, id, file.path, file.size, true)) added++;
+    }
+    return { added };
   });
 
   app.get<{ Querystring: { kind?: string; botId?: string; conversationId?: string; limit?: string } }>('/api/artifacts', async (req) => {

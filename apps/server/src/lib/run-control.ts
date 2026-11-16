@@ -45,11 +45,11 @@ export async function cancelDelegations(conversationId: string, seen = new Set<s
   if (seen.has(conversationId)) return 0;
   seen.add(conversationId);
   const children = await db.select().from(schema.runs).where(and(
-    eq(schema.runs.parentConversationId, conversationId), eq(schema.runs.trigger, 'delegate'), inArray(schema.runs.status, [...ACTIVE]),
+    eq(schema.runs.parentConversationId, conversationId), inArray(schema.runs.trigger, ['delegate', 'callback']),
   ));
   let n = 0;
   for (const c of children) {
-    n += 1 + (await cancelRun(c, { quiet: true }));
+    if ((ACTIVE as readonly string[]).includes(c.status)) n += 1 + await cancelRun(c, { quiet: true });
     n += await cancelDelegations(c.conversationId, seen);
   }
   // 已经做完、在等兄弟任务一起送回的结果：委派方已经停了，不再送

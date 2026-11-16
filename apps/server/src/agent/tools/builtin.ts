@@ -242,6 +242,30 @@ export function pageTools(ctx: RunContext): ToolSet {
   };
 }
 
+export function deliveryTools(ctx: RunContext): ToolSet {
+  return {
+    deliver_files: tool({
+      description: '把已经生成的文件交付到聊天和资料库。请在回复完成前调用，视频、截图、ZIP 和用脚本生成的文件也一样。只填实际独立文件的路径；ZIP 内部的名称不需要单列。',
+      inputSchema: z.object({ paths: z.array(z.string().trim().min(1).max(2000)).min(1).max(12) }),
+      execute: async ({ paths }) => {
+        const { registerFile, verifyDeliverable } = await import('../../lib/artifacts.js');
+        const files = [];
+        const unavailable: string[] = [];
+        const checked = new Set<string>();
+        for (const input of new Set(paths)) {
+          const verified = await verifyDeliverable(ctx.bot, input);
+          if (!verified) { unavailable.push(input); continue; }
+          if (checked.has(verified.path)) continue;
+          checked.add(verified.path);
+          const file = await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size);
+          if (file) files.push({ id: file.id, botId: ctx.bot.id, path: verified.path, title: file.title, size: file.size });
+        }
+        return { files, unavailable, ...(!files.length ? { error: '这些文件无法读取，请检查路径后重新交付' } : {}) };
+      },
+    }),
+  };
+}
+
 /** 审阅：把成果交给用户确认，不阻塞；用户的结论会作为新消息发回来 */
 export function reviewTools(ctx: RunContext): ToolSet {
   return {
@@ -322,7 +346,36 @@ export async function teamRoster(bot: RunContext['bot']) {
 }
 
 export function teamTools(ctx: RunContext): ToolSet {
+  // 正在回答别的 Bot 的问题：只答不做，不能再问别人、派活
+  if (ctx.trigger === 'exchange') return {
+    get_current_time: tool({
+      description: '获取当前日期时间',
+      inputSchema: z.object({ timezone: z.string().optional() }),
+      execute: async ({ timezone = 'Asia/Shanghai' }) => ({ iso: new Date().toISOString(), local: new Date().toLocaleString('zh-CN', { timeZone: timezone }), timezone }),
+    }),
+  };
   return {
+    ask_bot: tool({
+      description:
+        '做事中途遇到要确认的问题（要求不清楚、需要对方的信息或判断），问团队里的另一个 Bot，等它回答后接着做。'
+        + '通常问把任务派给你的上游：它知道用户的原始要求，回答时会参考它和用户的对话。'
+        + '也可以问懂某方面的队友。派活用 delegate_task，不要用这个。',
+      inputSchema: z.object({
+        botId: z.string().trim().min(1).describe('团队名单中的 Bot ID，或团队内唯一的完整名称'),
+        question: z.string().trim().min(1).describe('具体的问题，带上必要的背景；尽量能让对方直接回答'),
+        waitMinutes: z.number().int().min(1).max(30).optional().describe('最多等多少分钟（默认 10）'),
+      }),
+      execute: async ({ botId, question, waitMinutes = 10 }) => {
+        if (botId === ctx.bot.id || botId === ctx.bot.name) return { error: '不能问自己' };
+        const roster = await teamRoster(ctx.bot);
+        const named = roster.filter((b) => b.name === botId);
+        const target = roster.find((b) => b.id === botId) ?? (named.length === 1 ? named[0] : undefined);
+        if (!target) return { error: named.length > 1 ? '有多个同名 Bot，请使用团队名单中的 ID' : 'Bot 不存在，请先调用 list_bots' };
+        if (!target.ready) return { error: `「${target.name}」尚未配置模型` };
+        const { askBot } = await import('../../lib/exchange.js');
+        return askBot(ctx, target, question, waitMinutes);
+      },
+    }),
     list_bots: tool({
       description: '查看当前团队其他 Bot 的名字、角色、ID 和是否已配置。用角色判断谁适合接手任务。',
       inputSchema: z.object({}),
@@ -381,7 +434,7 @@ export function teamTools(ctx: RunContext): ToolSet {
           const result = await startRun({
             botId: target.id,
             conversationId: continueConversationId,
-            text: `【来自 ${ctx.bot.name} 的委派任务】\n${task}${attached}`,
+            text: `【来自 ${ctx.bot.name} 的委派任务】\n${task}${attached}\n\n（有不清楚、需要确认的地方，可以用 ask_bot 问 ${ctx.bot.name}，不要瞎猜）`,
             trigger: 'delegate',
             title: `委派：${task.slice(0, 24)}`,
             parent: { runId: ctx.runId, conversationId: ctx.conversationId, botId: ctx.bot.id, depth },

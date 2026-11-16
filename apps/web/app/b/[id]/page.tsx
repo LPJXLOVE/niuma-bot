@@ -91,7 +91,9 @@ function BotChatPage({ botId }: { botId: string }) {
           router.replace(`/b/${botId}`, { scroll: false });
         } else {
           const last = sessionStorage.getItem(lastConversationKey);
-          setConvId(wantConv ?? list.find((c) => c.id === last)?.id ?? list.find((c) => c.active)?.id ?? list[0]?.id ?? null);
+          // 默认进普通对话（问答对话要从链接或历史里点进去）
+          const direct = list.filter((c) => c.kind !== 'exchange');
+          setConvId(wantConv ?? list.find((c) => c.id === last)?.id ?? direct.find((c) => c.active)?.id ?? direct[0]?.id ?? null);
         }
       })
       .catch((e) => setError(e.message))
@@ -250,7 +252,9 @@ function BotChatPage({ botId }: { botId: string }) {
   const fillRef = useRef<((text: string, mode: 'replace' | 'quote') => void) | null>(null);
   const [editing, setEditing] = useState<{ id: string } | null>(null);
   useEffect(() => setEditing(null), [convId]);
-  const canRewrite = bot?.engine === 'model' && !runId;
+  // 两个 Bot 之间的问答记录：只读（不能重新生成、编辑、往里发消息）
+  const isExchange = currentDetail?.kind === 'exchange';
+  const canRewrite = bot?.engine === 'model' && !runId && !isExchange;
 
   async function regenerate() {
     if (!convId) return;
@@ -390,7 +394,7 @@ function BotChatPage({ botId }: { botId: string }) {
                 {convs.map((c) => (
                   <div key={c.id} className={`group flex items-center rounded-xl ${c.id === convId ? 'bg-active' : 'hover:bg-hover'}`}>
                     <button className="min-w-0 flex-1 px-3 py-2 text-left" onClick={() => { setConvId(c.id); setShowHistory(false); }}>
-                      <div className="truncate">{c.title}</div>
+                      <div className="flex items-center gap-1.5"><span className="truncate">{c.title}</span>{c.kind === 'exchange' && <span className="shrink-0 rounded-full bg-hover px-1.5 text-[10px] text-muted">问答</span>}</div>
                       <div className="text-xs text-muted">{relTime(c.updatedAt)}</div>
                     </button>
                     <button className="icon-btn mr-1 opacity-0 group-hover:opacity-100" onClick={() => removeConv(c.id)} aria-label="删除"><TrashIcon className="size-4" /></button>
@@ -407,7 +411,7 @@ function BotChatPage({ botId }: { botId: string }) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
-          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} feedback={feedback}
+          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
             onRetry={!runId ? () => {
               // 本机 Agent：把上一条消息再发一次
@@ -473,26 +477,34 @@ function BotChatPage({ botId }: { botId: string }) {
         </div>
       )}
       <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} queueReason={(run as any)?.reason} live={live} stopping={stopping} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
-      <Composer
-        name={bot?.name ?? ''}
-        disabled={!bot || !ready}
-        sending={submitting}
-        running={!!runId}
-        stopping={stopping}
-        queueWhileRunning
-        queueLabel="发送"
-        runningHint={bot?.engine === 'model'
-          ? `${bot.name} 还在做。现在发的消息会在它下一步时交给它，不用等它做完；点「打断」会停下当前任务，马上处理这条。`
-          : `${bot?.name ?? 'Bot'} 还在做。本机 Agent 中途接不了新消息，这条会在它做完后马上处理；点「打断」会停下当前任务。`}
-        onSend={send}
-        onStop={stop}
-        skills={skills}
-        addFilesRef={addFilesRef}
-        fillRef={fillRef}
-        banner={editing ? { text: '编辑消息：发送后会从这条开始重新回答，后面的内容会被替换', onCancel: () => setEditing(null) } : null}
-        mentions={mentions}
-        mentionLabel="提及队友或连接器"
-      />
+      {isExchange ? (
+        <div className="px-4 pb-5 text-center text-[13px] text-muted">
+          这是两个 Bot 之间的问答记录，只能查看
+          {currentDetail?.askedFrom && <> · <Link className="text-accent hover:underline" href={currentDetail.askedFrom.kind === 'group' ? `/g/${currentDetail.askedFrom.conversationId}` : `/b/${currentDetail.askedFrom.botId}?c=${currentDetail.askedFrom.conversationId}`}>回到提问的对话</Link></>}
+          {' · '}<button type="button" className="text-accent hover:underline" onClick={newChat}>和 {bot?.name} 开新对话</button>
+        </div>
+      ) : (
+        <Composer
+          name={bot?.name ?? ''}
+          disabled={!bot || !ready}
+          sending={submitting}
+          running={!!runId}
+          stopping={stopping}
+          queueWhileRunning
+          queueLabel="发送"
+          runningHint={bot?.engine === 'model'
+            ? `${bot.name} 还在做。现在发的消息会在它下一步时交给它，不用等它做完；点「打断」会停下当前任务，马上处理这条。`
+            : `${bot?.name ?? 'Bot'} 还在做。本机 Agent 中途接不了新消息，这条会在它做完后马上处理；点「打断」会停下当前任务。`}
+          onSend={send}
+          onStop={stop}
+          skills={skills}
+          addFilesRef={addFilesRef}
+          fillRef={fillRef}
+          banner={editing ? { text: '编辑消息：发送后会从这条开始重新回答，后面的内容会被替换', onCancel: () => setEditing(null) } : null}
+          mentions={mentions}
+          mentionLabel="提及队友或连接器"
+        />
+      )}
     </div>
     {libraryOpen && currentDetail && !screen.open && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}
     {screen.open && (
