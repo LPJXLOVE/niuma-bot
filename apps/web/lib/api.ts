@@ -59,6 +59,8 @@ export interface StoredMessage { id: string; runId: string | null; role: 'user' 
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null }
 export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
 
+export interface Followup { id: string; text: string; attachments: { id: string; name: string; mediaType: string; size: number }[]; status: 'queued' | 'sending' | 'delivered'; step: number | null; createdAt: string }
+
 export interface ConversationDetail extends Conversation {
   kind?: 'direct' | 'group';
   members?: string[] | null;
@@ -66,6 +68,8 @@ export interface ConversationDetail extends Conversation {
   messages: StoredMessage[];
   activeRun: { id: string; botId?: string; status: string; createdAt?: string } | null;
   delegatedFrom?: { botId: string; conversationId: string; kind?: string };
+  /** Bot 工作时你又发的消息：在等 / 正在交给 Bot / 已交给 Bot */
+  followups?: Followup[];
   pendingApprovals: Approval[];
   /** 发消息的成员：账号 ID → 名字 */
   authors?: Record<string, string>;

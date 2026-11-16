@@ -11,6 +11,7 @@ import { ConversationLibrary } from '@/components/conversation-library';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { MessageList, TypingDots, UserBubble } from '@/components/messages';
 import { RunStatus } from '@/components/run-status';
+import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
@@ -46,7 +47,8 @@ function BotChatPage({ botId }: { botId: string }) {
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
-  const [pendingUser, setPendingUser] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
+  // 刚发出、服务器还没确认的消息；发送失败时留在原处（error），可以重试
+  const [pendingUser, setPendingUser] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string>; error?: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
@@ -158,7 +160,7 @@ function BotChatPage({ botId }: { botId: string }) {
     return () => { viewing.current = null; };
   }, [convId, loadDetail]);
 
-  const { run: streamedRun, synced, live, approvals, dismissApproval } = useConversationRun(convId, (event) => {
+  const { run: streamedRun, synced, live, approvals, dismissApproval, followups: streamedFollowups } = useConversationRun(convId, (event) => {
     if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') setScreen({ open: true, control: true });
     if (convId && ['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) {
       loadDetail(convId).catch((e) => { if (viewing.current === convId) setError(e.message); });
@@ -166,6 +168,7 @@ function BotChatPage({ botId }: { botId: string }) {
     if (event.type === 'run-queued' || event.type === 'run-start' || event.type === 'run-end') refreshSidebar();
   });
   const currentDetail = detail?.id === convId ? detail : null;
+  const followups = streamedFollowups ?? currentDetail?.followups ?? [];
   const run = synced ? streamedRun : currentDetail?.activeRun;
   const runId = run?.id ?? null;
   const canDelegate = bot && (!bot.enabledTools || bot.enabledTools.includes('delegate_task'));
@@ -175,9 +178,9 @@ function BotChatPage({ botId }: { botId: string }) {
   ];
 
   // 在底部时跟着新内容走；翻上去看的时候不拽回来，显示「有新内容」
-  const { hasNew, toBottom } = useStickToBottom(scroller, [detail, live, approvals, pendingUser], convId);
+  const { hasNew, toBottom } = useStickToBottom(scroller, [detail, live, approvals, pendingUser, followups], convId);
 
-  async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}) {
+  async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}, opts: { interrupt?: boolean } = {}) {
     setError(null);
     // 正在编辑之前的消息：改写那条，之后的内容重新生成
     if (editing && convId) {
@@ -200,21 +203,21 @@ function BotChatPage({ botId }: { botId: string }) {
     setPendingUser({ text, attachments, previews });
     toBottom();
     try {
-      const r = await api<{ conversationId: string; runId: string }>('/api/chat', { method: 'POST', body: { botId, conversationId: convId, text, attachments } });
+      const r = await api<{ conversationId: string; runId: string; queued?: boolean }>('/api/chat', { method: 'POST', body: { botId, conversationId: convId, text, attachments, interrupt: !!opts.interrupt } });
       refreshSidebar();
       if (viewing.current !== convId) return;
       if (r.conversationId !== convId) {
         setConvId(r.conversationId);
         loadConvs().catch(() => {});
-      } else {
+      } else if (!r.queued) {
         await loadDetail(r.conversationId);
       }
+      // 追加消息：由事件流里的列表显示
       setPendingUser(null);
     } catch (e: any) {
-      if (viewing.current === convId) {
-        setPendingUser(null);
-        setError(e.message);
-      }
+      // 没发出去：消息留在原处，标「未发送」，可以重试或改了再发
+      const reason = /failed to fetch|networkerror|load failed|network request failed/i.test(e?.message ?? '') ? '连不上服务器' : (e?.message || '网络错误');
+      if (viewing.current === convId) setPendingUser({ text, attachments, previews, error: reason });
     } finally {
       if (viewing.current === convId) setSubmitting(false);
     }
@@ -260,8 +263,37 @@ function BotChatPage({ botId }: { botId: string }) {
     }
   }
 
+  // 不在这个标签页时，标签标题告诉你 Bot 的情况：正在做 / 等你批准 / 做完了
+  const titleBase = useRef<string | null>(null);
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (!bot) return;
+    if (titleBase.current === null) titleBase.current = document.title;
+    const set = () => {
+      if (!document.hidden) {
+        document.title = titleBase.current ?? document.title;
+        wasRunning.current = !!runId;
+        return;
+      }
+      if (approvals.length) document.title = `🛡️ ${bot.name} 等你批准`;
+      else if (runId) document.title = `⏳ ${bot.name} 正在做…`;
+      else if (wasRunning.current) document.title = `✅ ${bot.name} 做完了`;
+    };
+    set();
+    if (runId) wasRunning.current = true;
+    document.addEventListener('visibilitychange', set);
+    return () => document.removeEventListener('visibilitychange', set);
+  }, [bot, runId, approvals.length]);
+  useEffect(() => () => { if (titleBase.current) document.title = titleBase.current; }, []);
+
+  // 停止：点了之后显示「正在停止…」，10 秒还没停下就恢复按钮，可以再点
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => setStopping(false), [runId]);
   async function stop() {
-    if (runId) await api(`/api/runs/${runId}/cancel`, { method: 'POST' }).catch((e) => setError(e.message));
+    if (!runId) return;
+    setStopping(true);
+    await api(`/api/runs/${runId}/cancel`, { method: 'POST' }).catch((e) => { setError(e.message); setStopping(false); });
+    setTimeout(() => setStopping(false), 10_000);
   }
 
   function newChat() {
@@ -372,7 +404,12 @@ function BotChatPage({ botId }: { botId: string }) {
             onQuote={(text) => fillRef.current?.(text, 'quote')}
             editingId={editing?.id} />}
           {currentDetail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
-          {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
+          {pendingUser && !runId && (pendingUser.error
+            ? <FailedSend {...pendingUser} error={pendingUser.error}
+                onRetry={() => { const p = pendingUser; setPendingUser(null); send(p.text, p.attachments, p.previews); }}
+                onEdit={() => { fillRef.current?.(pendingUser.text, 'replace'); setPendingUser(null); }}
+                onDiscard={() => setPendingUser(null)} />
+            : <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />)}
           {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />}
           {approvals.map((a) =>
             a.toolName === 'request_human_takeover' ? (
@@ -390,16 +427,30 @@ function BotChatPage({ botId }: { botId: string }) {
             ),
           )}
           {runId && approvals.length === 0 && live.length === 0 && <TypingDots />}
+          {convId && <FollowupList conversationId={convId} items={followups} steerable={bot?.engine === 'model'} />}
+          {pendingUser && runId && (pendingUser.error
+            ? <FailedSend {...pendingUser} error={pendingUser.error}
+                onRetry={() => { const p = pendingUser; setPendingUser(null); send(p.text, p.attachments, p.previews); }}
+                onEdit={() => { fillRef.current?.(pendingUser.text, 'replace'); setPendingUser(null); }}
+                onDiscard={() => setPendingUser(null)} />
+            : <div className="opacity-70"><UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} /></div>)}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
           <JumpToLatest show={hasNew} onClick={toBottom} />
         </div>
       </div>
 
-      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} live={live} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
+      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} live={live} stopping={stopping} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
       <Composer
         name={bot?.name ?? ''}
-        disabled={!bot || !ready || submitting}
+        disabled={!bot || !ready}
+        sending={submitting}
         running={!!runId}
+        stopping={stopping}
+        queueWhileRunning
+        queueLabel="发送"
+        runningHint={bot?.engine === 'model'
+          ? `${bot.name} 还在做。现在发的消息会在它下一步时交给它，不用等它做完；点「打断」会停下当前任务，马上处理这条。`
+          : `${bot?.name ?? 'Bot'} 还在做。本机 Agent 中途接不了新消息，这条会在它做完后马上处理；点「打断」会停下当前任务。`}
         onSend={send}
         onStop={stop}
         skills={skills}

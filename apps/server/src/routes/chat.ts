@@ -56,7 +56,9 @@ export async function chatRoutes(app: FastifyInstance) {
       .innerJoin(schema.conversations, eq(schema.conversations.id, schema.runs.parentConversationId))
       .where(and(eq(schema.runs.conversationId, conv.id), eq(schema.runs.trigger, 'delegate')))
       .limit(1);
-    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source };
+    const { listFollowups, view } = await import('../lib/followups.js');
+    const followups = conv.kind === 'group' ? [] : (await listFollowups(conv.id)).map(view);
+    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups };
   });
 
   /**
@@ -149,6 +151,22 @@ export async function chatRoutes(app: FastifyInstance) {
         throw Object.assign(new Error('对话不属于这个 Bot'), { statusCode: 400 });
       } else botId = conv.botId;
     }
+    const asFollowup = async (conversationId: string, active: string[]) => {
+      // Bot 正在工作：变成追加消息（下一步交给它，或这一轮结束后接着处理）；打断 = 先停下当前任务
+      const { addFollowup } = await import('../lib/followups.js');
+      const f = await addFollowup(conversationId, { text: b.text, attachments: b.attachments as any, authorUserId: userId ?? null });
+      if (b.interrupt) {
+        for (const id of active) {
+          await redis.set(cancelKey(id), '1', 'EX', 3600);
+          const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, id), eq(schema.approvals.status, 'pending')));
+          for (const a of pend) {
+            await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+            await redis.rpush(approvalChannel(a.id), 'denied');
+          }
+        }
+      }
+      return { conversationId, runId: active[0] ?? null, queued: true, followupId: f.id, interrupted: b.interrupt };
+    };
     if (!botId) throw Object.assign(new Error('请指定 Bot'), { statusCode: 400 });
     await botOf(req, botId);
     for (const a of b.attachments) {
@@ -156,7 +174,30 @@ export async function chatRoutes(app: FastifyInstance) {
       if (!u || !existsSync(hostUploadPath({ id: u.id, name: u.name }))) throw Object.assign(new Error(`附件 ${a.name} 不存在，请重新上传`), { statusCode: 400 });
       Object.assign(a, { name: u.name, mediaType: u.mediaType, size: u.size });
     }
-    return startRun({ ...b, botId, trigger: 'user', authorUserId: userId });
+    if (b.conversationId) {
+      const active = (await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, b.conversationId), inArray(schema.runs.status, [...ACTIVE])))).map((r) => r.id);
+      if (active.length) return asFollowup(b.conversationId, active);
+    }
+    try {
+      return await startRun({ ...b, botId, trigger: 'user', authorUserId: userId });
+    } catch (e: any) {
+      // 刚好有任务开始了（比如委派结果送回来）：也当作追加消息
+      if (e?.statusCode === 409 && b.conversationId) {
+        const active = (await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, b.conversationId), inArray(schema.runs.status, [...ACTIVE])))).map((r) => r.id);
+        return asFollowup(b.conversationId, active);
+      }
+      throw e;
+    }
+  });
+
+  /** 撤回还没交给 Bot 的追加消息 */
+  app.delete<{ Params: { id: string; fid: string } }>('/api/conversations/:id/followups/:fid', async (req, reply) => {
+    await conversationOf(req, req.params.id);
+    const { cancelFollowup } = await import('../lib/followups.js');
+    const r = await cancelFollowup(req.params.id, req.params.fid);
+    if (r === 'sending') return reply.code(409).send({ error: '这条已经在交给 Bot，不能撤回了' });
+    if (r === 'missing') return reply.code(404).send({ error: '这条消息已经处理了' });
+    return { ok: true };
   });
 
   /** 委派出去的子任务现在怎么样：状态、正在做的步骤、是否在等批准（委派卡片轮询） */

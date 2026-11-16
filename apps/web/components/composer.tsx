@@ -9,7 +9,7 @@ export interface Mentionable { id: string; name: string; avatar: string; descrip
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false }: {
+export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false, runningHint, queueLabel = '排队', sending = false, stopping = false }: {
   name: string; disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
@@ -19,10 +19,25 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   fillRef?: React.RefObject<((text: string, mode: 'replace' | 'quote') => void) | null>;
   /** 输入框上方的提示条（比如「正在编辑消息」），带取消 */
   banner?: { text: string; onCancel: () => void } | null;
+  /** Bot 工作时，输入框上方的说明；「排队」按钮的文字 */
+  runningHint?: string; queueLabel?: string;
+  /** 正在发送：可以继续打字，但先不能再发 */
+  sending?: boolean;
+  /** 已经点了停止，在等它停下 */
+  stopping?: boolean;
 }) {
   const [text, setText] = useState('');
   const [menu, setMenu] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
+  // 断网时不让发（发了也会失败），恢复后自动可以发
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const slash = text.startsWith('/') && !text.includes(' ') ? skills.filter((s) => s.name.startsWith(text.slice(1))) : [];
@@ -72,7 +87,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
 
   const uploading = files.some((f) => f.status === 'uploading');
   const ready = files.filter((f) => f.status === 'done' && f.att);
-  const canSend = !disabled && (!running || queueWhileRunning) && !uploading && (!!text.trim() || ready.length > 0);
+  const canSend = !disabled && !sending && online && (!running || queueWhileRunning) && !uploading && (!!text.trim() || ready.length > 0);
 
   const submit = (interrupt = false) => {
     if (!canSend) return;
@@ -115,9 +130,11 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
           </>
         )}
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) addFiles([...e.target.files]); e.target.value = ''; }} />
-        {running && queueWhileRunning && (
-          <div className="mb-1.5 px-3 text-xs text-muted">Bot 正在发言。现在发的消息会排队，在它说完后优先处理；点「打断」会立即停下当前发言。</div>
-        )}
+        {!online ? (
+          <div className="mb-1.5 px-3 text-xs text-warn">网络已断开。恢复连接后就能发送，Bot 那边的任务不受影响。</div>
+        ) : running && queueWhileRunning && text.trim() ? (
+          <div className="mb-1.5 px-3 text-xs text-muted">{runningHint ?? 'Bot 正在发言。现在发的消息会排队，在它说完后优先处理；点「打断」会立即停下当前发言。'}</div>
+        ) : null}
         <div className="rounded-[26px] border border-line bg-panel p-1.5 shadow-soft transition focus-within:border-accent/50">
           {banner && (
             <div className="mx-1.5 mt-0.5 mb-1 flex items-center gap-2 rounded-2xl bg-accent-soft px-3 py-1.5 text-xs text-accent">
@@ -178,11 +195,13 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
             />
             {running && queueWhileRunning && text.trim() ? (
               <>
-                <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover" onClick={() => submit(true)} title="停止当前发言，马上处理这条消息">打断</button>
-                <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95" onClick={() => submit(false)} title="等当前发言结束后处理">排队 <SendIcon className="size-4" /></button>
+                <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover disabled:cursor-default disabled:opacity-50" disabled={!canSend} onClick={() => submit(true)} title="停下当前任务，马上处理这条消息">打断</button>
+                <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" disabled={!canSend} onClick={() => submit(false)} title="不打断当前任务">{queueLabel} <SendIcon className="size-4" /></button>
               </>
             ) : running ? (
-              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80" onClick={onStop} title="停止"><StopIcon /></button>
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80 disabled:cursor-default disabled:opacity-60" onClick={onStop} disabled={stopping} title={stopping ? '正在停止…' : '停止'} aria-label={stopping ? '正在停止' : '停止'}>
+                {stopping ? <span className="size-4 animate-spin rounded-full border-2 border-bg/40 border-t-bg" /> : <StopIcon />}
+              </button>
             ) : (
               <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" onClick={() => submit()} disabled={!canSend} title={uploading ? '附件上传中…' : '发送'}><SendIcon /></button>
             )}

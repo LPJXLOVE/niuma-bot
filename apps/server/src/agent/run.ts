@@ -1,9 +1,9 @@
-import { stepCountIs, streamText, type ModelMessage, type ToolSet } from 'ai';
+import { stepCountIs, streamText, type ModelMessage, type ToolSet, experimental_createSteering as createSteering } from 'ai';
 import { and, asc, desc, eq, ne } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
-import { redis } from '../lib/redis.js';
+import { redis, createRedis } from '../lib/redis.js';
 import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
@@ -99,6 +99,8 @@ export async function executeRun(runId: string) {
   const mcp = await connectMcpServers(bot && bot.engine === 'model' ? bot.mcpServers : [], connectors.map((c) => ({ teamId: bot!.teamId, connector: c })));
   let status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded';
   let error: string | undefined;
+  let persistedFollowups = false;
+  let stopFollowing: () => void = () => {};
 
   try {
     if (!bot) throw new Error('Bot 已被删除');
@@ -211,7 +213,35 @@ export async function executeRun(runId: string) {
     const loading = withToolLoading(tools, groups);
     tools = loading.tools;
 
+    // 追加消息：Bot 工作时你又发的话，下一步开始前交给它（只有模型 API 的单聊支持）
+    const fu = await import('../lib/followups.js');
+    const steering = group ? undefined : createSteering();
+    const outcomes: Promise<void>[] = [];
+    const deliveredByStep = new Map<number, string[]>();
+    let steerChain = Promise.resolve();
+    const steerPending = () => {
+      steerChain = steerChain.then(async () => {
+        if (!steering) return;
+        for (const f of await fu.listFollowups(conversationId)) {
+          if (f.status !== 'queued') continue;
+          // 带附件的等这一轮结束后再处理；为了保持顺序，它后面的也一起等
+          if (f.attachments.length) break;
+          await fu.updateFollowup(conversationId, f.id, { status: 'sending', runId });
+          outcomes.push(steering.steer(f.text, { id: f.id }).then(async (o) => {
+            await fu.updateFollowup(conversationId, f.id, o.type === 'delivered' ? { status: 'delivered', step: o.stepNumber, runId } : { status: 'queued', runId: undefined });
+          }));
+        }
+      }).catch((e) => console.error('[followup]', e));
+    };
+    const followSub = steering ? createRedis() : null;
+    stopFollowing = () => followSub?.disconnect();
+    if (followSub) {
+      await followSub.subscribe(fu.followupChannel(conversationId));
+      followSub.on('message', steerPending);
+    }
+
     const result = streamText({
+      experimental_steering: steering,
       model,
       // 固定的提示词在前、每次不同的背景作为第二条系统消息：让工具定义能命中服务商的提示词缓存（见 prompt.ts）
       system: STABLE_PROMPT,
@@ -243,8 +273,14 @@ export async function executeRun(runId: string) {
       maxRetries: 2,
     });
 
+    steerPending();
     for await (const part of result.fullStream) {
       switch (part.type) {
+        case 'steering-message': {
+          const p = part as any;
+          deliveredByStep.set(p.stepNumber, [...(deliveredByStep.get(p.stepNumber) ?? []), p.id]);
+          break;
+        }
         case 'text-delta':
           await publish(conversationId, { type: 'text-delta', runId, text: part.text });
           break;
@@ -272,9 +308,27 @@ export async function executeRun(runId: string) {
       }
     }
 
+    // 等追加消息都有了结果（交给 Bot / 没来得及），再写记录
+    followSub?.disconnect();
+    await steerChain;
+    await Promise.all(outcomes);
     const responseMessages = await result.responseMessages;
     let seq = await nextSeq(conversationId);
-    if (responseMessages.length) {
+    if (deliveredByStep.size) {
+      // 追加消息按交给 Bot 的位置插进这一轮的记录：第 N 步之前
+      const items = new Map((await fu.listFollowups(conversationId)).map((f) => [f.id, f]));
+      const rows: (typeof schema.messages.$inferInsert)[] = [];
+      (await result.steps).forEach((st, i) => {
+        for (const id of deliveredByStep.get(i) ?? []) {
+          const f = items.get(id);
+          if (f) rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: seq++ });
+        }
+        for (const m of st.response.messages) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: m as any, seq: seq++ });
+      });
+      if (rows.length) await db.insert(schema.messages).values(rows);
+      await fu.removeFollowups(conversationId, [...deliveredByStep.values()].flat());
+      persistedFollowups = true;
+    } else if (responseMessages.length) {
       await db.insert(schema.messages).values(
         responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: m as any, seq: seq++ })),
       );
@@ -297,6 +351,15 @@ export async function executeRun(runId: string) {
       status = 'failed';
       error = e?.responseBody ? `${e.message}: ${String(e.responseBody).slice(0, 500)}` : (e?.message ?? String(e));
     }
+    // 已经交给 Bot 的追加消息：这一轮失败 / 停止也要留在记录里
+    if (!persistedFollowups) {
+      const { listFollowups, removeFollowups } = await import('../lib/followups.js');
+      const delivered = (await listFollowups(conversationId)).filter((f) => f.status === 'delivered' && f.runId === runId);
+      for (const f of delivered) {
+        await db.insert(schema.messages).values({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: await nextSeq(conversationId) });
+      }
+      await removeFollowups(conversationId, delivered.map((f) => f.id));
+    }
     // 把失败信息作为助手消息记下来，保证对话可以继续
     await db.insert(schema.messages).values({
       id: newId('msg'),
@@ -308,12 +371,15 @@ export async function executeRun(runId: string) {
       seq: await nextSeq(conversationId),
     });
   } finally {
+    stopFollowing();
     clearInterval(cancelPoll);
     if (slots && holding) slots.release();
     await mcp.close();
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
     import('../lib/delegation.js').then((m) => m.promoteDeliveries(conversationId)).catch((e) => console.error('[deliver]', e));
+    // 还没交给 Bot 的追加消息：这一轮结束了，接着处理
+    import('../lib/followups.js').then((m) => m.drainFollowups(conversationId)).catch((e) => console.error('[followup]', e));
     if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
     if (bot && status === 'cancelled') {
       if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));

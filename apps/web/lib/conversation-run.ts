@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from 'react';
 import type { LiveSeg } from '@/components/turn';
-import { eventsUrl, openEvents, type Approval, type ConversationDetail } from './api';
+import { eventsUrl, openEvents, type Approval, type ConversationDetail, type Followup } from './api';
 
 type Progress =
   | { type: 'text-delta' | 'reasoning-delta'; runId: string; text: string }
@@ -17,7 +17,8 @@ type Event = Progress
   | { type: 'run-end'; runId: string }
   | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string }
   | { type: 'approval-resolved'; runId: string; approvalId: string }
-  | { type: 'conversation-updated' };
+  | { type: 'conversation-updated' }
+  | { type: 'followups'; items: Followup[] };
 
 function append(live: LiveSeg[], event: Progress): LiveSeg[] {
   if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
@@ -39,8 +40,9 @@ function append(live: LiveSeg[], event: Progress): LiveSeg[] {
   return live;
 }
 
-const empty = { run: null, live: [], approvals: [], conversationId: null, synced: false } as {
+const empty = { run: null, live: [], approvals: [], conversationId: null, synced: false, followups: null } as {
   run: ConversationDetail['activeRun']; live: LiveSeg[]; approvals: Approval[]; conversationId: string | null; synced: boolean;
+  /** 追加消息（收到事件后才有；之前用对话详情里的） */ followups: Followup[] | null;
 };
 
 /** 运行状态只由同一条事件流更新，历史消息请求不会覆盖新事件。 */
@@ -59,17 +61,18 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
       const event: Event = JSON.parse(data);
       setState((current) => {
         if (event.type === 'run-snapshot') {
-          return { ...reset, synced: true, run: event.activeRun, live: event.events.reduce<LiveSeg[]>(append, []), approvals: event.pendingApprovals };
+          return { ...reset, followups: current.followups, synced: true, run: event.activeRun, live: event.events.reduce<LiveSeg[]>(append, []), approvals: event.pendingApprovals };
         }
         if (event.type === 'run-start' || event.type === 'run-queued') {
           const run = { id: event.runId, botId: event.botId, createdAt: event.createdAt, status: event.type === 'run-queued' ? 'queued' : 'running' };
-          if (current.run?.id !== event.runId) return { ...reset, synced: true, run };
+          if (current.run?.id !== event.runId) return { ...reset, followups: current.followups, synced: true, run };
           return event.type === 'run-start' ? { ...current, run } : current;
         }
         if (event.type === 'conversation-updated') return current;
-        if (event.type === 'run-end') return current.run?.id === event.runId ? { ...reset, synced: true } : current;
+        if (event.type === 'followups') return { ...current, followups: event.items };
+        if (event.type === 'run-end') return current.run?.id === event.runId ? { ...reset, followups: current.followups, synced: true } : current;
         if (event.type === 'approval-resolved') return { ...current, approvals: current.approvals.filter((a) => a.id !== event.approvalId) };
-        if (current.run?.id !== event.runId) return current;
+        if (!('runId' in event) || current.run?.id !== event.runId) return current;
         if (event.type === 'approval-request') {
           if (current.approvals.some((a) => a.id === event.approvalId)) return current;
           const { approvalId: id, runId, toolName, input, reason } = event;

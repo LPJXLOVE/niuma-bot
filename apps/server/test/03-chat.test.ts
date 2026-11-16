@@ -106,10 +106,16 @@ describe('对话、审批与运行', () => {
     assert.match(lastText(d), /已停止/);
   });
 
-  it('同一对话有任务在跑时，再发消息返回 409', async () => {
+  it('同一对话有任务在跑时，再发消息变成追加消息（不另开一轮、不报错）', async () => {
     const r = await chat(c, bot, '运行命令');
     await waitRun(c, r.conversationId, 'approval');
-    assert.equal((await c.post('/api/chat', { botId: bot, conversationId: r.conversationId, text: 'x' })).status, 409);
+    const f = await c.ok<any>('POST', '/api/chat', { botId: bot, conversationId: r.conversationId, text: 'x' });
+    assert.equal(f.queued, true);
+    assert.equal(f.runId, r.runId);
+    const d = await c.ok<any>('GET', `/api/conversations/${r.conversationId}`);
+    assert.equal(d.activeRun.id, r.runId);
+    assert.equal(d.followups.length, 1);
+    await c.ok('DELETE', `/api/conversations/${r.conversationId}/followups/${f.followupId}`).catch(() => {});
     await c.ok('POST', `/api/runs/${r.runId}/cancel`);
     await waitRun(c, r.conversationId);
   });

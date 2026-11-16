@@ -41,6 +41,10 @@ function decide(messages, tools) {
   }
   const last = messages[messages.length - 1];
   const has = (n) => tools.some((t) => t.function?.name === n);
+  // 「慢慢做」：先停 2 秒再调用一次工具（测试执行中追加消息）
+  const firstUser = String([...messages].reverse().find((m) => m.role === 'user')?.content ?? '');
+  if (last.role === 'user' && /^慢慢做/.test(typeof last.content === 'string' ? last.content : '') && has('get_current_time')) return { delay: 2000, tool: 'get_current_time', args: {} };
+  if (last.role === 'tool' && /^慢慢做/.test(firstUser)) return { delay: 1500, text: '慢慢做完了' };
   if (last.role === 'tool') {
     const shot = /"path":"([^"]+\.png)"/.exec(String(last.content)) ?? /(\/workspace\/screenshots\/[^\s"）]+\.png)/.exec(String(last.content));
     if (shot) return { text: `截好了，保存在 \`${shot[1]}\`` };
@@ -133,6 +137,7 @@ http
       writeFileSync(`${process.env.MOCK_DUMP_DIR}/req-${Date.now()}.json`, raw);
     }
     const d = decide(body.messages ?? [], body.tools ?? []);
+    if (d.delay) await new Promise((r) => setTimeout(r, d.delay));
     const base = { id: 'mock-' + Date.now(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: body.model };
     const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
 

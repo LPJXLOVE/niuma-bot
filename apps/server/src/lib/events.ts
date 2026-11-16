@@ -10,7 +10,9 @@ export type RunEvent =
   | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string }
   | { type: 'approval-resolved'; runId: string; approvalId: string; status: string }
   | { type: 'run-end'; runId: string; status: string; error?: string }
-  | { type: 'conversation-updated'; conversationId: string };
+  | { type: 'conversation-updated'; conversationId: string }
+  /** 追加消息有变化（新增、交给 Bot、撤回） */
+  | { type: 'followups'; items: unknown[] };
 
 export const conversationStream = (id: string) => `events:stream:${id}`;
 
