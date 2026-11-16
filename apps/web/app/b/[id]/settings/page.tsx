@@ -1,5 +1,6 @@
 'use client';
 import { McpTab } from '@/components/mcp-tab';
+import { SkillsTab } from '@/components/skills-tab';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -576,53 +577,6 @@ function MemoryImport({ botId, onDone }: { botId: string; onDone: () => void }) 
         <button className="btn-primary" disabled={!items.length || items.length === skip.size} onClick={save}>导入</button>
         <button className="btn" onClick={onDone}>取消</button>
       </div>
-    </div>
-  );
-}
-
-function SkillsTab({ botId }: { botId: string }) {
-  const [list, setList] = useState<Skill[]>([]);
-  const [edit, setEdit] = useState<Partial<Skill> | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setList), [botId]);
-  useEffect(() => { load(); }, [load]);
-
-  async function save() {
-    if (!edit) return;
-    setError(null);
-    try {
-      const body = { name: edit.name, description: edit.description ?? '', content: edit.content };
-      await api(edit.id ? `/api/skills/${edit.id}` : `/api/bots/${botId}/skills`, { method: edit.id ? 'PATCH' : 'POST', body });
-      setEdit(null);
-      load();
-    } catch (e: any) { setError(e.message); }
-  }
-
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted">可复用的操作说明，对话里输入 <code className="rounded bg-code px-1">/技能名</code> 调用。</p>
-        <button className="btn-primary shrink-0" onClick={() => setEdit({ content: '## 输入\n\n## 步骤\n1. \n\n## 产出\n\n## 需要用户确认的操作\n' })}>＋ 新技能</button>
-      </div>
-      {edit && (
-        <div className="card space-y-3 p-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label><span className="label">名称</span><input className="input font-mono" value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
-            <label><span className="label">什么时候用</span><input className="input" value={edit.description ?? ''} onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></label>
-          </div>
-          <label className="block"><span className="label">操作说明</span><textarea className="input font-mono text-xs" rows={12} value={edit.content ?? ''} onChange={(e) => setEdit({ ...edit, content: e.target.value })} /></label>
-          {error && <div className="text-err">{error}</div>}
-          <div className="flex gap-2"><button className="btn-primary" onClick={save} disabled={!edit.name || !edit.content}>保存</button><button className="btn" onClick={() => setEdit(null)}>取消</button></div>
-        </div>
-      )}
-      {list.map((s) => (
-        <div key={s.id} className="card flex items-center gap-2 p-3">
-          <div className="min-w-0 flex-1"><span className="font-mono font-medium">/{s.name}</span> <span className="text-muted">{s.description}</span></div>
-          <button className="btn text-xs" onClick={() => setEdit(s)}>编辑</button>
-          <button className="btn-danger text-xs" onClick={async () => { if (confirm('删除技能？')) { await api(`/api/skills/${s.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
-        </div>
-      ))}
-      {list.length === 0 && !edit && <div className="card p-4 text-center text-muted">暂无技能</div>}
     </div>
   );
 }

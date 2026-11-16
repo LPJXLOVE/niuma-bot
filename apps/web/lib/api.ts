@@ -81,7 +81,19 @@ export interface ConversationDetail extends Conversation {
   authors?: Record<string, string>;
 }
 export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null }
-export interface Skill { id: string; name: string; description: string; content: string }
+export interface SkillFile { path: string; size: number }
+export interface Skill {
+  id: string; name: string; description: string; content: string; botId?: string; createdAt?: string;
+  files?: SkillFile[];
+  source?: { teamSkillId: string; version: number; latestVersion: number } | null;
+  usage?: { count: number; lastUsedAt: string | null } | null;
+}
+export interface TeamSkill {
+  id: string; name: string; description: string; content: string; files: SkillFile[]; version: number;
+  publishedBy: { userId: string; botId: string; botName: string }; updatedAt: string;
+}
+export interface SkillHistoryItem { index: number; content: string; description: string; at: string; by: string }
+export interface SkillImportPreview { token: string; name: string; description: string; content: string; files: SkillFile[]; warnings: string[] }
 export type GithubEvent = 'pull_request' | 'issues' | 'comment' | 'review' | 'push' | 'ci';
 export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once' | 'github'; githubFilter?: { repo: string; events: GithubEvent[]; secret: string; includeSelf?: boolean } | null; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null }
 

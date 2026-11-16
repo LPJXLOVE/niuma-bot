@@ -1,3 +1,4 @@
+import { listFiles, skillDir } from '../lib/skill-files.js';
 import { createHash } from 'node:crypto';
 import { Queue } from 'bullmq';
 import { and, eq, inArray, max } from 'drizzle-orm';
@@ -84,7 +85,9 @@ async function expandSlashSkill(botId: string, text: string): Promise<string> {
   if (!m) return text;
   const [s] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, botId), eq(schema.skills.name, m[1])));
   if (!s) return text;
-  return `【用户调用了技能 /${s.name}】\n<skill name="${s.name}">\n${s.content}\n</skill>\n\n${m[2] || '（无额外输入）'}`;
+  const hasFiles = (await listFiles(skillDir(s.id))).length > 0;
+  const fileNote = hasFiles ? '\n（这个技能附带文件，需要时调用 use_skill 获取。）' : '';
+  return `【用户调用了技能 /${s.name}】\n<skill name="${s.name}">\n${s.content}\n</skill>${fileNote}\n\n${m[2] || '（无额外输入）'}`;
 }
 
 /** 新建一次运行：写入用户消息 → 创建 run → 投递到队列 */

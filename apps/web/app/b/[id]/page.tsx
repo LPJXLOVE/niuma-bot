@@ -42,6 +42,7 @@ function BotChatPage({ botId }: { botId: string }) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const wantConv = searchParams.get('c');
+  const draftRef = useRef<string | null>(null);
   const lastConversationKey = `openbot:conversation:${botId}`;
   const [bot, setBot] = useState<Bot | null>(null);
   const [convs, setConvs] = useState<Conversation[]>([]);
@@ -83,6 +84,8 @@ function BotChatPage({ botId }: { botId: string }) {
     api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => setSkills([]));
     // ?new=1：直接开新对话（侧栏右键菜单、⌘⇧O）；?screen=1：打开云电脑画面
     const wantNew = searchParams.get('new') === '1';
+    const draft = searchParams.get('draft');
+    if (draft) draftRef.current = draft;
     if (searchParams.get('screen') === '1') setScreen({ open: true, control: false });
     loadConvs()
       .then((list) => {
@@ -101,11 +104,27 @@ function BotChatPage({ botId }: { botId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botId, loadConvs]);
 
+  // ?draft=：试运行技能时预填输入框（只用一次）
+  useEffect(() => {
+    if (!ready || !draftRef.current) return;
+    const t = setTimeout(() => {
+      const d = draftRef.current;
+      draftRef.current = null;
+      if (d) fillRef.current?.(d, 'replace');
+    }, 100);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
   // 已经在这个 Bot 的页面上，又从菜单 / 快捷键要新对话或实时画面
   useEffect(() => {
     if (!ready) return;
+    if (searchParams.get('draft') && !draftRef.current) draftRef.current = searchParams.get('draft');
     if (searchParams.get('new') === '1') {
       newChat();
+    }
+    if (searchParams.get('draft')) {
+      router.replace(searchParams.get('new') === '1' ? `/b/${botId}` : convId ? `/b/${botId}?c=${convId}` : `/b/${botId}`, { scroll: false });
     }
     if (searchParams.get('screen') === '1') {
       setScreen({ open: true, control: false });

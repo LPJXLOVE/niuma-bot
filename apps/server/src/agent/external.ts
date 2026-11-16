@@ -2,6 +2,7 @@
  * 直接驱动本机的 Agent CLI（Codex / Claude Code）完成任务。
  * 把它们的 JSON 事件流翻译成 OpenBot 的实时事件，并存成 ModelMessage 格式，前端无需区分来源。
  */
+import { syncNativeSkills } from '../lib/skill-native.js';
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -83,7 +84,7 @@ function buildContext(bot: RunContext['bot'], memories: { content: string }[], s
     '交付生成的文件时先调用 OpenBot 的 deliver_files，提交已生成且可读取的文件路径。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
     memories.length ? `## 关于用户的长期记忆\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',
-    skills.length ? `## 用户为你准备的技能（用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
+    skills.length ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     cloud === 'delegate'
       ? [
           '## 云电脑',
@@ -206,11 +207,13 @@ interface AgentSpec {
   onEvent: (e: any) => Promise<void>;
 }
 
-export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: { content: string }[]; skills: { name: string; description: string }[] }) {
+export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: { content: string }[]; skills: { id: string; name: string; description: string; content: string }[] }) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
   const cwd = cfg.cwd || defaultAgentCwd(bot.id);
   mkdirSync(cwd, { recursive: true });
+  // 技能同步成本机 Agent 原生的技能文件夹；失败不影响运行
+  await syncNativeSkills(cwd, bot.engine, opts.skills).catch((e) => console.error('[skills] 同步失败', e?.message ?? e));
 
   const t = new Transcript();
   let sessionId = opts.sessionId;

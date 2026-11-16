@@ -11,6 +11,8 @@ import { removeRoutineSchedule } from '../queue/index.js';
 import { checkCron, nextRunTimes } from '../lib/cron.js';
 import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBody, routineHistory, routinePatch, updateRoutine, webhookKeyOf, type Routine } from '../lib/routines.js';
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
+import { listFiles, replaceDir, skillDir } from '../lib/skill-files.js';
+import { purgeSkill } from '../lib/skills.js';
 import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
 
 const mcpServer = z.union([
@@ -63,12 +65,15 @@ const botBody = z.object({
   enabledTools: z.array(z.string()).nullish(),
 });
 
-const skillBody = z.object({
-  name: z.string().regex(/^[a-zA-Z0-9_\-一-龥]+$/, '技能名只能包含字母、数字、下划线、短横线或中文'),
-  description: z.string().default(''),
-  content: z.string().min(1),
-});
 
+
+/** 有附带文件的技能名（模板不含这些文件） */
+async function skillsWithFiles(botId: string) {
+  const rows = await db.select().from(schema.skills).where(eq(schema.skills.botId, botId));
+  const out: string[] = [];
+  for (const s of rows) if ((await listFiles(skillDir(s.id))).length) out.push(s.name);
+  return out;
+}
 
 async function clearOtherPrimary(id: string, teamId: string) {
   await db.update(schema.bots).set({ isPrimary: false }).where(and(eq(schema.bots.isPrimary, true), eq(schema.bots.teamId, teamId)));
@@ -170,6 +175,9 @@ export async function botRoutes(app: FastifyInstance) {
     const t = await exportBot(bot.id, { memories: req.query.memories === '1' });
     await auditReq(req, { action: 'bot.export', target: { type: 'bot', id: bot.id }, summary: `导出 Bot「${bot.name}」为模板${req.query.memories === '1' ? '（含记忆）' : ''}` });
     reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${bot.name}.openbot.json`)}`);
+    // 模板只含技能文字，附带的文件不会导出
+    const withFiles = await skillsWithFiles(bot.id);
+    if (withFiles.length) reply.header('x-openbot-note', encodeURIComponent(`技能 ${withFiles.join('、')} 的附带文件不包含在模板里`));
     return t;
   });
 
@@ -184,7 +192,8 @@ export async function botRoutes(app: FastifyInstance) {
     await setSetting(`tpl_share:${token}`, { template: t, botId: bot.id, teamId: bot.teamId, updatedAt: new Date().toISOString() });
     await setSetting(`tpl_share_bot:${bot.id}`, { token, memories: b.memories });
     await auditReq(req, { action: 'bot.share', target: { type: 'bot', id: bot.id }, summary: `${old ? '更新' : '生成'} Bot「${bot.name}」的模板分享链接${b.memories ? '（含记忆）' : ''}` });
-    return { token, path: `/api/share/templates/${token}`, memories: b.memories };
+    const withFiles = await skillsWithFiles(bot.id);
+    return { token, path: `/api/share/templates/${token}`, memories: b.memories, ...(withFiles.length ? { note: `技能 ${withFiles.join('、')} 的附带文件不包含在模板里` } : {}) };
   });
   /** 公开：任何拿到链接的人都能读（不需要登录；模板里没有密钥） */
   app.get<{ Params: { token: string } }>('/api/share/templates/:token', async (req, reply) => {
@@ -262,6 +271,8 @@ export async function botRoutes(app: FastifyInstance) {
     await auditReq(req, { action: 'bot.delete', target: { type: 'bot', id: gone.id }, summary: `删除 Bot「${gone.name}」` });
     const rs = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id));
     await Promise.all(rs.map((r) => removeRoutineSchedule(r.id)));
+    const sk = await db.select({ id: schema.skills.id }).from(schema.skills).where(eq(schema.skills.botId, req.params.id));
+    await Promise.all(sk.map((x) => purgeSkill(x.id).catch(() => {})));
     await db.delete(schema.bots).where(eq(schema.bots.id, req.params.id));
     return { ok: true };
   });
@@ -299,29 +310,6 @@ export async function botRoutes(app: FastifyInstance) {
     guardStdio(req, [], [{ ...server, disabled: false } as McpServerConfig]);
     const { probeMcpServer } = await import('../agent/tools/mcp.js');
     return probeMcpServer(bot.teamId, server as McpServerConfig);
-  });
-
-  // ---------- 技能 ----------
-  app.get<{ Params: { id: string } }>('/api/bots/:id/skills', async (req) => {
-    await botOf(req, req.params.id);
-    return db.select().from(schema.skills).where(eq(schema.skills.botId, req.params.id)).orderBy(schema.skills.name);
-  });
-  app.post<{ Params: { id: string } }>('/api/bots/:id/skills', async (req) => {
-    await botOf(req, req.params.id);
-    const b = skillBody.parse(req.body);
-    const [s] = await db.insert(schema.skills).values({ id: newId('skill'), botId: req.params.id, ...b }).returning();
-    return s;
-  });
-  app.patch<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {
-    await childOf(req, schema.skills, req.params.sid, '技能');
-    const b = skillBody.extend({ description: z.string() }).partial().parse(req.body);
-    const [s] = await db.update(schema.skills).set(b).where(eq(schema.skills.id, req.params.sid)).returning();
-    return s;
-  });
-  app.delete<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {
-    await childOf(req, schema.skills, req.params.sid, '技能');
-    await db.delete(schema.skills).where(eq(schema.skills.id, req.params.sid));
-    return { ok: true };
   });
 
   /** Bot 的专属邮箱地址（团队连了邮箱才有） */
@@ -401,6 +389,15 @@ export async function botRoutes(app: FastifyInstance) {
     // 导出时去掉了 MCP 密钥，复制时原样保留；保留始终允许的工具
     // 复制的是本团队已经在用的 MCP 配置：原样保留（导入模板时本地命令会先停用，这里不需要）
     await db.update(schema.bots).set({ alwaysAllow: bot.alwaysAllow, agentConfig: bot.agentConfig, mcpServers: bot.mcpServers }).where(eq(schema.bots.id, res.botId));
+    // 技能附带的文件：按技能名对应复制
+    const [from, to] = await Promise.all([
+      db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
+      db.select().from(schema.skills).where(eq(schema.skills.botId, res.botId)),
+    ]);
+    for (const f of from) {
+      const t = to.find((x) => x.name === f.name);
+      if (t) await replaceDir(skillDir(f.id), skillDir(t.id)).catch(() => {});
+    }
     await auditReq(req, { action: 'bot.duplicate', target: { type: 'bot', id: res.botId }, summary: `复制 Bot「${bot.name}」` });
     return { ...res, notes: res.notes.filter((n) => !n.includes('MCP')) };
   });

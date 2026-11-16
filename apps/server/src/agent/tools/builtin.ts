@@ -6,6 +6,8 @@ import { newId } from '../../lib/id.js';
 import { sandboxCall } from '../../sandbox/index.js';
 import { getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
+import { listFiles, readSkillFile, skillDir } from '../../lib/skill-files.js';
+import { recordHistory } from '../../lib/skills.js';
 import type { RunContext } from '../approval.js';
 
 /**
@@ -316,13 +318,31 @@ export function memoryTools(ctx: RunContext): ToolSet {
 
 export function skillTools(ctx: RunContext, skillNames: string[]): ToolSet {
   if (!skillNames.length) return {};
+  const copied = new Set<string>();
   return {
     use_skill: tool({
       description: '加载一个技能的完整操作说明。当任务与某个技能匹配时，先调用它再按说明执行。',
       inputSchema: z.object({ name: z.enum(skillNames as [string, ...string[]]) }),
       execute: async ({ name }) => {
         const [s] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, ctx.bot.id), eq(schema.skills.name, name)));
-        return s ? { name: s.name, instructions: s.content } : { error: '技能不存在' };
+        if (!s) return { error: '技能不存在' };
+        const files = await listFiles(skillDir(s.id));
+        if (!files.length) return { name: s.name, instructions: s.content };
+        // 附带文件放进云电脑（每次运行只放一次）
+        const dir = `/workspace/skills/${s.name}`;
+        let note = `这个技能附带 ${files.length} 个文件，放在云电脑 ${dir}/ 下，可以用工具读取或运行。`;
+        if (!copied.has(s.id)) {
+          try {
+            for (const f of files) {
+              const data = await readSkillFile(skillDir(s.id), f.path);
+              if (data) await sandboxCall(ctx.userId, '/fs/write', { path: `${dir}/${f.path}`, content: data.toString('base64'), encoding: 'base64' }, 120_000);
+            }
+            copied.add(s.id);
+          } catch (e: any) {
+            note = `这个技能附带 ${files.length} 个文件，但复制到云电脑失败了（${e?.message ?? e}）。`;
+          }
+        }
+        return { name: s.name, instructions: s.content, files, note };
       },
     }),
   };
@@ -493,7 +513,10 @@ export function skillSaveTools(ctx: RunContext): ToolSet {
         const name = raw.trim().replace(/[^a-zA-Z0-9_\-一-龥]+/g, '-').replace(/^-+|-+$/g, '');
         if (!name) return { error: '技能名只能包含字母、数字、下划线、短横线或中文' };
         const [old] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, ctx.bot.id), eq(schema.skills.name, name.trim())));
-        if (old) await db.update(schema.skills).set({ description, content }).where(eq(schema.skills.id, old.id));
+        if (old) {
+          await recordHistory(old.id, old, { content, description }, ctx.bot.name);
+          await db.update(schema.skills).set({ description, content }).where(eq(schema.skills.id, old.id));
+        }
         else await db.insert(schema.skills).values({ id: newId('skill'), botId: ctx.bot.id, name: name.trim(), description, content });
         await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: old ? 'skill.update' : 'skill.create', target: { type: 'skill', id: old?.id ?? name }, summary: `${old ? '更新' : '保存'}技能「${name}」`, detail: { runId: ctx.runId } });
         return { ok: true, updated: !!old, note: `技能「${name}」已${old ? '更新' : '保存'}，以后可以用 /${name.trim()} 调用` };
