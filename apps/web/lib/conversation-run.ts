@@ -1,0 +1,88 @@
+'use client';
+
+import { useEffect, useEffectEvent, useState } from 'react';
+import type { LiveSeg } from '@/components/turn';
+import { eventsUrl, openEvents, type Approval, type ConversationDetail } from './api';
+
+type Progress =
+  | { type: 'text-delta' | 'reasoning-delta'; runId: string; text: string }
+  | { type: 'tool-call'; runId: string; toolCallId: string; toolName: string; input: unknown }
+  | { type: 'tool-result'; runId: string; toolCallId: string; output: unknown; isError?: boolean };
+
+type RunChange<T extends string> = { type: T; runId: string; botId?: string; createdAt?: string };
+
+type Event = Progress
+  | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; pendingApprovals: Approval[]; events: Progress[] }
+  | RunChange<'run-start'> | RunChange<'run-queued'>
+  | { type: 'run-end'; runId: string }
+  | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string }
+  | { type: 'approval-resolved'; runId: string; approvalId: string }
+  | { type: 'conversation-updated' };
+
+function append(live: LiveSeg[], event: Progress): LiveSeg[] {
+  if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
+    const kind = event.type === 'text-delta' ? 'text' : 'reasoning';
+    const last = live.at(-1);
+    return last?.kind === kind
+      ? [...live.slice(0, -1), { kind, text: last.text + event.text }]
+      : [...live, { kind, text: event.text }];
+  }
+  if (event.type === 'tool-call') {
+    return live.some((step) => step.kind === 'tool' && step.id === event.toolCallId)
+      ? live.map((step) => step.kind === 'tool' && step.id === event.toolCallId ? { ...step, input: event.input } : step)
+      : [...live, { kind: 'tool', id: event.toolCallId, name: event.toolName, input: event.input, done: false }];
+  }
+  if (event.type === 'tool-result') {
+    return live.map((step) => step.kind === 'tool' && step.id === event.toolCallId
+      ? { ...step, output: event.output, isError: event.isError, done: true } : step);
+  }
+  return live;
+}
+
+const empty = { run: null, live: [], approvals: [], conversationId: null, synced: false } as {
+  run: ConversationDetail['activeRun']; live: LiveSeg[]; approvals: Approval[]; conversationId: string | null; synced: boolean;
+};
+
+/** 运行状态只由同一条事件流更新，历史消息请求不会覆盖新事件。 */
+export function useConversationRun(id: string | null, onEvent: (event: Event) => void) {
+  const [state, setState] = useState(empty);
+  const notify = useEffectEvent((sourceId: string, event: Event) => {
+    if (sourceId === id) onEvent(event);
+  });
+
+  useEffect(() => {
+    if (!id) return;
+    const source = openEvents(eventsUrl(id));
+    const reset = { ...empty, conversationId: id };
+    setState(reset);
+    source.onmessage = ({ data }) => {
+      const event: Event = JSON.parse(data);
+      setState((current) => {
+        if (event.type === 'run-snapshot') {
+          return { ...reset, synced: true, run: event.activeRun, live: event.events.reduce<LiveSeg[]>(append, []), approvals: event.pendingApprovals };
+        }
+        if (event.type === 'run-start' || event.type === 'run-queued') {
+          const run = { id: event.runId, botId: event.botId, createdAt: event.createdAt, status: event.type === 'run-queued' ? 'queued' : 'running' };
+          if (current.run?.id !== event.runId) return { ...reset, synced: true, run };
+          return event.type === 'run-start' ? { ...current, run } : current;
+        }
+        if (event.type === 'conversation-updated') return current;
+        if (event.type === 'run-end') return current.run?.id === event.runId ? { ...reset, synced: true } : current;
+        if (event.type === 'approval-resolved') return { ...current, approvals: current.approvals.filter((a) => a.id !== event.approvalId) };
+        if (current.run?.id !== event.runId) return current;
+        if (event.type === 'approval-request') {
+          if (current.approvals.some((a) => a.id === event.approvalId)) return current;
+          const { approvalId: id, runId, toolName, input, reason } = event;
+          return { ...current, approvals: [...current.approvals, { id, runId, toolName, input, reason, status: 'pending' }] };
+        }
+        return { ...current, live: append(current.live, event) };
+      });
+      notify(id, event);
+    };
+    return () => { source.onmessage = null; source.close(); };
+  }, [id]);
+
+  const visible = id === state.conversationId ? state : empty;
+  return { ...visible, dismissApproval: (approvalId: string) => setState((current) => current.conversationId === id
+    ? { ...current, approvals: current.approvals.filter((approval) => approval.id !== approvalId) } : current) };
+}

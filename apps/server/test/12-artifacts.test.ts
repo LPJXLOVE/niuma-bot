@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
 import { API } from './env.js';
-import { chat, Client, lastToolOutput, mockBot, newTeam, waitRun } from './helpers.js';
+import { addMember, chat, Client, lastToolOutput, mockBot, newTeam, waitRun } from './helpers.js';
 
 describe('成果：网页报告与文件', () => {
   let c: Client, bot: string, pageId: string;
@@ -23,6 +23,39 @@ describe('成果：网页报告与文件', () => {
     assert.equal(p.bot.id, bot);
     assert.equal(p.shared, false);
     assert.equal('html' in p, false, '列表不返回 HTML 内容');
+  });
+
+  it('原对话的资料库汇总自己与委派 Bot 的产物，置顶只对自己生效', async () => {
+    const { c: owner, teamId } = await newTeam('委派资料库');
+    const primary = await mockBot(owner, { name: '小助理', approvalMode: 'auto' });
+    const worker = await mockBot(owner, { name: '报告员', approvalMode: 'auto' });
+    const parent = await chat(owner, primary.id, '发布页面');
+    const ownPage = lastToolOutput(await waitRun(owner, parent.conversationId)).pageId;
+    const unrelated = await chat(owner, worker.id, '发布页面');
+    const unrelatedPage = lastToolOutput(await waitRun(owner, unrelated.conversationId)).pageId;
+
+    await chat(owner, primary.id, `调用工具 delegate_task ${JSON.stringify({ botId: worker.id, task: '整理周报并发布页面' })}`, parent.conversationId);
+    const parentDetail = await waitRun(owner, parent.conversationId);
+    const delegated = parentDetail.messages.flatMap((message: any) => message.role === 'tool' ? message.content.content : [])
+      .find((part: any) => part.toolName === 'delegate_task').output.value;
+    const childPage = lastToolOutput(await waitRun(owner, delegated.conversationId)).pageId;
+    const path = `/api/conversations/${parent.conversationId}/artifacts`;
+    const visible = await owner.ok('GET', path);
+    assert.deepEqual(new Set(visible.map((item: any) => item.id)), new Set([ownPage, childPage]));
+    assert.ok(!visible.some((item: any) => item.id === unrelatedPage));
+    assert.equal(visible.find((item: any) => item.id === childPage).bot.name, '报告员');
+    const pin = `/api/artifacts/${ownPage}/pin`;
+    await owner.ok('PATCH', pin, { pinned: true });
+    const pinned = await owner.ok('GET', path);
+    assert.equal(pinned[0].id, ownPage);
+    assert.equal(pinned[0].pinned, true);
+    const member = await addMember(owner, teamId, 'artifact-pins@test.local', 'member');
+    assert.ok((await member.ok('GET', path)).every((item: any) => !item.pinned));
+    await owner.ok('PATCH', pin, { pinned: false });
+    assert.ok((await owner.ok('GET', path)).every((item: any) => !item.pinned));
+    const { c: outsider } = await newTeam('资料库隔离');
+    assert.equal((await outsider.get(path)).status, 404);
+    assert.equal((await outsider.patch(pin, { pinned: true })).status, 404);
   });
 
   it('查看网页时带沙箱安全头（不同源、拿不到登录状态）', async () => {

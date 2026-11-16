@@ -45,7 +45,7 @@ export function initialGroups(opts: { text: string; usedTools: string[]; isPrima
   }
   if (on.has('vault')) on.add('browser');
   // 委派结果回来时，可能还要继续委派
-  if (opts.trigger === 'callback') on.add('team');
+  if (opts.isPrimary || opts.trigger === 'callback' || opts.trigger === 'delegate') on.add('team');
   return on;
 }
 

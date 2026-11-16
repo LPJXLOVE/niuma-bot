@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { isLocalRef, kindOf, mediaUrl } from '@/lib/api';
 import { BotFile, MediaPreview, useBotId } from './media';
+import { MarkdownFileLink } from './markdown-preview';
 
 /** Markdown 渲染：本地路径的图片/链接会换成 Bot 文件的地址并直接预览 */
 export function Markdown({ text }: { text: string }) {
@@ -26,6 +27,7 @@ export function Markdown({ text }: { text: string }) {
             if (/^\/(b|g|pages|results|audit|usage)(\/|\?|$)/.test(h)) return <Link href={h}>{children}</Link>;
             if (h && isLocalRef(h) && botId) {
               const k = kindOf(h);
+              if (k === 'markdown') return <MarkdownFileLink botId={botId} path={h}>{children}</MarkdownFileLink>;
               if (k !== 'file')
                 return (
                   <span className="my-1 block">

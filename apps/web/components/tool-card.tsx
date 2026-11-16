@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
 import { MediaGallery } from './media';
@@ -143,6 +144,10 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
     if (!open && full && !loaded) loadFull(full).then(setLoaded).catch(() => {});
     setOpen(!open);
   };
+  let delegation = name === 'delegate_task' ? output as { botId?: string; conversationId?: string; delegatedTo?: string } | null : null;
+  if (typeof delegation === 'string') {
+    try { delegation = JSON.parse(delegation); } catch { delegation = null; }
+  }
   const failure = pending ? null : failureOf(output, isError);
   const summary = shortenPaths(summarize(name, input) ?? '');
   const media = pending ? [] : producedMedia(name, input as any, output, !failure);
@@ -163,10 +168,10 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
         </div>
       )}
       {name === 'request_review' && (output as any)?.reviewId && <ReviewCard id={(output as any).reviewId} />}
-      {name === 'delegate_task' && (output as any)?.conversationId && (
-        <a href={`/b/${(output as any).botId}?c=${(output as any).conversationId}`} className="mt-0.5 ml-7 inline-block text-xs text-accent hover:underline">
-          查看 {(output as any).delegatedTo} 的进展 →
-        </a>
+      {delegation?.botId && delegation.conversationId && (
+        <Link href={`/b/${delegation.botId}?c=${delegation.conversationId}`} className="ml-6 inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs text-accent hover:bg-hover">
+          已交给 {delegation.delegatedTo} <span aria-hidden="true">→</span>
+        </Link>
       )}
       {media.length > 0 && !extrasOnly && (
         <div className="mt-1 mb-1 ml-6">

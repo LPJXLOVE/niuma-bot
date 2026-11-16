@@ -1,15 +1,15 @@
 import { stepCountIs, streamText, type ModelMessage, type ToolSet } from 'ai';
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { redis } from '../lib/redis.js';
 import { getModelForBot } from '../models/registry.js';
-import { cancelKey, deliveryQueue, nextSeq, startRun } from '../queue/index.js';
+import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
-import { STABLE_PROMPT, buildTaskContext } from './prompt.js';
+import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { emailTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamTools, vaultTools } from './tools/builtin.js';
+import { emailTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -53,7 +53,7 @@ export async function executeRun(runId: string) {
   const abort = new AbortController();
   // 云电脑按团队隔离：sandbox 的 key 就是团队 ID
   const userId = bot?.teamId ?? 'default';
-  const ctx: RunContext = { runId, conversationId, bot, userId, abortSignal: abort.signal, abort: () => abort.abort() };
+  const ctx: RunContext = { runId, conversationId, bot, userId, delegationDepth: run.delegationDepth, abortSignal: abort.signal, abort: () => abort.abort() };
   // 停止时把这次运行在云电脑上启动的命令（包括后台进程）一起结束；本机 Agent 通过 MCP 发的命令也在内
   abort.signal.addEventListener('abort', () => {
     sandboxCall(userId, '/exec/kill', { tag: runId }, 10_000).catch(() => {});
@@ -78,8 +78,14 @@ export async function executeRun(runId: string) {
     }
   }, 1000);
 
-  await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, runId));
-  await publish(conversationId, { type: 'run-start', runId, botId: run.botId });
+  const [claimed] = await db.update(schema.runs).set({ status: 'running' })
+    .where(and(eq(schema.runs.id, runId), ne(schema.runs.status, 'cancelled'))).returning({ id: schema.runs.id });
+  if (!claimed) {
+    clearInterval(cancelPoll);
+    if (slots && holding) slots.release();
+    return;
+  }
+  await publish(conversationId, { type: 'run-start', runId, botId: run.botId, createdAt: run.createdAt.toISOString() });
   const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
   const group = conv?.kind === 'group';
   const members = group ? await groupMembers(conv) : [];
@@ -99,11 +105,12 @@ export async function executeRun(runId: string) {
 
     // 上次在别的对话里学到的东西，这次就要用上：先把还没复盘的对话复盘完
     if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
-    const [history, memories, skills] = await Promise.all([
+    const [history, memories, skills, roster] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
       // 最近更新的在前，最多 60 条（太多会让每次请求都变贵，也更容易互相矛盾）
       db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(desc(schema.memories.updatedAt)).limit(60),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
+      teamRoster(bot),
     ]);
     // 邮件、Webhook 触发的定时任务：一开始就带着外部内容
     {
@@ -113,6 +120,9 @@ export async function executeRun(runId: string) {
       if (run.trigger === 'email') await markTainted(runId, '邮件');
       else if (run.trigger === 'routine' && t.includes('\n\n---\n')) await markTainted(runId, t.includes('（收到邮件）') ? '邮件' : t.includes('（GitHub 事件）') ? 'GitHub' : 'Webhook');
     }
+
+    const delegationEnabled = !bot.enabledTools || bot.enabledTools.includes('delegate_task');
+    const team = teamContext(roster, run.trigger, group, bot.isPrimary, delegationEnabled);
 
     // ---------- 本机 Agent 引擎（Codex / Claude Code） ----------
     if (bot.engine !== 'model') {
@@ -125,7 +135,7 @@ export async function executeRun(runId: string) {
           ? c
           : (c ?? []).map((p: any) => p.text ?? '').join('');
       const r = await runExternalAgent(ctx, {
-        prompt,
+        prompt: `${team}\n\n## 当前请求\n${prompt}`,
         attachments: attachmentsOf(c),
         sessionId: group ? (conv!.agentSessions?.[bot.id] ?? null) : (conv?.agentSessionId ?? null),
         sessionKey: group ? bot.id : undefined,
@@ -183,15 +193,7 @@ export async function executeRun(runId: string) {
       // 定时任务自己触发的运行里不给：避免定时任务再去创建定时任务
       ...(run.trigger === 'routine' ? {} : routineTools(ctx)),
       ...emailTools(ctx),
-      ...teamTools(ctx, run.delegationDepth, (botId, task, fromBot) =>
-        startRun({
-          botId,
-          text: `【来自 ${fromBot} 的委派任务】\n${task}`,
-          trigger: 'delegate',
-          title: `委派：${task.slice(0, 24)}`,
-          parent: { runId, conversationId, botId: bot.id, depth: run.delegationDepth },
-        }),
-      ),
+      ...teamTools(ctx),
       ...mcp.tools,
       ...(group ? groupTools(ctx, conv!, members, run) : {}),
     };
@@ -204,10 +206,9 @@ export async function executeRun(runId: string) {
       const c = (lastUser?.content as any)?.content;
       return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
     })();
-    const loading = withToolLoading(
-      tools,
-      initialGroups({ text: lastText, usedTools: toolsUsedIn(history as any), isPrimary: bot.isPrimary, trigger: run.trigger }),
-    );
+    const groups = initialGroups({ text: lastText, usedTools: toolsUsedIn(history), isPrimary: bot.isPrimary, trigger: run.trigger });
+    if (roster.some((member) => lastText.toLowerCase().includes(`@${member.name.toLowerCase()}`))) groups.add('team');
+    const loading = withToolLoading(tools, groups);
     tools = loading.tools;
 
     const result = streamText({
@@ -226,6 +227,7 @@ export async function executeRun(runId: string) {
             trigger: run.trigger,
             extra: [
               group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '',
+              team,
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
               mentionHint(lastText, connectors),
             ],
@@ -312,8 +314,9 @@ export async function executeRun(runId: string) {
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
     if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
-    if (bot && status === 'cancelled' && run.fanoutId) {
-      await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));
+    if (bot && status === 'cancelled') {
+      if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));
+      else await deliverDelegation(run, bot.name, status, '任务已停止').catch((e) => console.error('[deliver]', e));
     }
     if (bot && status !== 'cancelled') {
       const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
@@ -323,21 +326,7 @@ export async function executeRun(runId: string) {
         await completeFanoutTask(run.fanoutId, runId, status === 'succeeded', status === 'succeeded' ? result : (error ?? '未知错误'), startRun).catch((e) => console.error('[fanout]', e));
       } else if (run.parentConversationId && run.parentBotId) {
         const result = fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content));
-        await deliveryQueue
-          .add(
-            'deliver',
-            {
-              parentBotId: run.parentBotId,
-              parentConversationId: run.parentConversationId,
-              fromBotId: bot.id,
-              fromBotName: bot.name,
-              childConversationId: conversationId,
-              status,
-              result: status === 'succeeded' ? result : `任务失败：${error ?? '未知错误'}`,
-              depth: run.delegationDepth,
-            },
-            { attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500 },
-          )
+        await deliverDelegation(run, bot.name, status, status === 'succeeded' ? result : (error ?? '未知错误'))
           .catch((e) => console.error('[deliver]', e));
       }
       const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';

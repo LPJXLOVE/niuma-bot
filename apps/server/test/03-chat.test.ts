@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
+import { API } from './env.js';
 import { chat, Client, lastText, lastToolOutput, mockBot, newTeam, sleep, waitRun } from './helpers.js';
 
 describe('对话、审批与运行', () => {
@@ -27,6 +28,50 @@ describe('对话、审批与运行', () => {
     await c.ok('POST', `/api/approvals/${d.pendingApprovals[0].id}`, { decision: 'approve' });
     const done = await waitRun(c, r.conversationId);
     assert.match(lastToolOutput(done).stdout, /hello from sandbox/);
+  });
+
+  it('重新打开对话时回放步骤和待审批项，并接收运行结束事件', async () => {
+    const { conversationId, runId } = await chat(c, bot, '运行命令');
+    const detail = await waitRun(c, conversationId, 'approval');
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), 15_000);
+    try {
+      const res = await fetch(`${API}/api/conversations/${conversationId}/events`, {
+        headers: { cookie: c.cookie }, signal: abort.signal,
+      });
+      assert.equal(res.status, 200);
+      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      async function nextEvent() {
+        for (;;) {
+          const newline = buffer.indexOf('\n\n');
+          if (newline !== -1) {
+            const frame = buffer.slice(0, newline);
+            buffer = buffer.slice(newline + 2);
+            if (frame.startsWith('data: ')) return JSON.parse(frame.slice(6));
+            continue;
+          }
+          const chunk = await reader.read();
+          assert.ok(!chunk.done, 'SSE 在预期事件之前关闭');
+          buffer += chunk.value;
+        }
+      }
+      const snapshot = await nextEvent();
+      assert.equal(snapshot.type, 'run-snapshot');
+      assert.equal(snapshot.activeRun.id, runId);
+      assert.equal(snapshot.pendingApprovals[0].id, detail.pendingApprovals[0].id);
+      assert.ok(snapshot.events.some((event: any) => event.type === 'tool-call' && event.toolName === 'bash'));
+      await c.ok('POST', `/api/approvals/${detail.pendingApprovals[0].id}`, { decision: 'deny' });
+
+      let event = await nextEvent();
+      while (event.type !== 'run-end') event = await nextEvent();
+      assert.equal(event.runId, runId);
+    } finally {
+      clearTimeout(timeout);
+      abort.abort();
+      await c.post(`/api/approvals/${detail.pendingApprovals[0].id}`, { decision: 'deny' });
+      await waitRun(c, conversationId);
+    }
   });
 
   it('拒绝后不执行，模型收到拒绝说明', async () => {

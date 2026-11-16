@@ -24,6 +24,8 @@ describe('委派与结果回流', () => {
     const convs = await c.ok('GET', `/api/conversations?botId=${worker.id}`);
     assert.equal(convs.length, 1);
     assert.match(convs[0].title, /^委派：/);
+    const child = await c.ok('GET', `/api/conversations/${convs[0].id}`);
+    assert.deepEqual(child.delegatedFrom, { botId: boss.id, conversationId: r.conversationId, kind: 'direct' });
   });
 
   it('委派这一步本身不需要审批', async () => {
@@ -33,6 +35,26 @@ describe('委派与结果回流', () => {
     const r = await chat(c, boss.id, `委派给 ${worker.id}：x`);
     const d = await waitRun(c, r.conversationId);
     assert.equal(d.pendingApprovals.length, 0);
+  });
+
+  it('主 Bot 能发现同团队角色，并按队友名称派活', async () => {
+    const { c } = await newTeam('角色识别');
+    const boss = await mockBot(c);
+    const worker = await mockBot(c, { name: '上线官', role: '负责上线与验收' });
+    const { c: other } = await newTeam('其他团队');
+    const outsider = await mockBot(other, { name: '另一团队的上线官' });
+    const lookup = await chat(c, boss.id, '调用工具 list_bots');
+    const detail = await waitRun(c, lookup.conversationId);
+    const roster = detail.messages.find((m: any) => m.role === 'tool').content.content[0].output.value;
+    assert.equal(roster.find((bot: any) => bot.id === worker.id)?.role, '负责上线与验收');
+    assert.ok(!roster.some((bot: any) => bot.id === outsider.id));
+
+    const delegated = await chat(c, boss.id, '调用工具 delegate_task {"botId":"上线官","task":"整理上线检查项"}');
+    const done = await waitRun(c, delegated.conversationId);
+    const result = done.messages.find((m: any) => m.role === 'tool').content.content[0].output.value;
+    assert.equal(result.botId, worker.id);
+    const child = await waitRun(c, result.conversationId);
+    assert.match(child.messages[0].content.content, /整理上线检查项/);
   });
 
   it('不能委派给自己', async () => {

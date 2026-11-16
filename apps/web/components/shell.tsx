@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { registerSW } from '@/lib/push';
 import { MeContext } from './me';
@@ -9,6 +9,8 @@ import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
 import { QuickChat } from './quick-chat';
+import { ContextMenu, type MenuState } from './context-menu';
+import { BotRow, botMenu, GroupRow, groupMenu, type SidebarPrefs } from './sidebar-rows';
 import { AppMenu } from './app-menu';
 import { PlusIcon, SearchIcon, XIcon } from './icons';
 
@@ -56,6 +58,14 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   const [query, setQuery] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [incoming, setIncoming] = useState<AppNotification | null>(null);
+  const router = useRouter();
+  // 置顶、免打扰、归档（按人保存）
+  const [prefs, setPrefs] = useState<SidebarPrefs>({ pinned: [], muted: [], archived: [] });
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => { api<SidebarPrefs>('/api/sidebar-prefs').then(setPrefs).catch(() => {}); }, []);
+  const notice = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(null), 2500); }, []);
 
   const load = useCallback(() => {
     api<BotOverview[]>('/api/bots/overview')
@@ -80,7 +90,46 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
 
   const activeBot = path.match(/^\/b\/([^/]+)/)?.[1];
   const activeGroup = path.match(/^\/g\/([^/]+)/)?.[1];
-  const filtered = bots?.filter((b) => !query || b.name.toLowerCase().includes(query.toLowerCase()) || b.preview.toLowerCase().includes(query.toLowerCase()));
+  const q = query?.toLowerCase() ?? '';
+  // 置顶的在前（按置顶的先后），其余保持原来的顺序（最近活动）；归档的收到最下面
+  const order = (id: string) => { const i = prefs.pinned.indexOf(id); return i < 0 ? Infinity : i; };
+  const sortPinned = <T extends { id: string }>(l: T[]) => [...l].sort((a, b) => order(a.id) - order(b.id));
+  const matchedBots = (bots ?? []).filter((b) => !q || b.name.toLowerCase().includes(q) || b.preview.toLowerCase().includes(q));
+  const filtered = bots ? sortPinned(matchedBots.filter((b) => !prefs.archived.includes(b.id))) : undefined;
+  const matchedGroups = groups.filter((g) => !q || g.title.toLowerCase().includes(q));
+  const shownGroups = sortPinned(matchedGroups.filter((g) => !prefs.archived.includes(g.id)));
+  const archivedBots = matchedBots.filter((b) => prefs.archived.includes(b.id));
+  const archivedGroups = matchedGroups.filter((g) => prefs.archived.includes(g.id));
+  const setPref = useCallback(async (id: string, patch: Partial<Record<'pinned' | 'muted' | 'archived', boolean>>) => {
+    try {
+      setPrefs(await api<SidebarPrefs>('/api/sidebar-prefs', { method: 'POST', body: { id, ...patch } }));
+      if (patch.archived) notice('已归档，可以在侧栏最下面找回');
+    } catch (e: any) {
+      notice(e.message);
+    }
+  }, [notice]);
+  const ctx = { prefs, setPref, router, reload: load, notice };
+
+  // 快捷键：Ctrl+1～9 切换到侧栏里的第几个 Bot；⌘⇧O（Ctrl+Shift+O）给当前 Bot 开新对话
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (e.ctrlKey && !e.metaKey && !e.altKey && /^Digit[1-9]$/.test(e.code)) {
+        const b = filtered?.[Number(e.code.slice(5)) - 1];
+        if (b) {
+          e.preventDefault();
+          router.push(`/b/${b.id}`);
+        }
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o' && !target?.closest?.('[role=dialog]')) {
+        e.preventDefault();
+        const current = path.match(/^\/b\/([^/]+)/)?.[1] ?? filtered?.[0]?.id;
+        if (current) router.push(`/b/${current}?new=1`);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filtered, path, router]);
   // 手机上：首页只显示侧栏，其他页面只显示内容
   const isHome = path === '/';
 
@@ -124,53 +173,32 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
               <div className="text-2xl">＋</div>创建你的第一个 Bot
             </Link>
           )}
-          {groups.filter((g) => !query || g.title.toLowerCase().includes(query.toLowerCase())).length > 0 && (
+          {shownGroups.length > 0 && (
             <>
               <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted">群聊</div>
-              {groups
-                .filter((g) => !query || g.title.toLowerCase().includes(query.toLowerCase()))
-                .map((g) => (
-                  <Link key={g.id} href={`/g/${g.id}`} className={`flex items-center gap-3 rounded-xl px-2.5 py-2 transition ${g.id === activeGroup ? 'bg-active' : 'hover:bg-hover'}`}>
-                    <span className="relative size-11 shrink-0">
-                      {g.members.slice(0, 3).map((m, i) => (
-                        <span key={m.id} className="absolute rounded-full ring-2 ring-sidebar" style={{ left: [0, 18, 9][i], top: [0, 4, 20][i] }}>
-                          <Avatar id={m.id} emoji={m.avatar} size={24} />
-                        </span>
-                      ))}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-baseline gap-2">
-                        <span className="truncate font-medium">{g.title}</span>
-                        <span className="ml-auto shrink-0 text-[11px] text-muted">{relTime(g.updatedAt)}</span>
-                      </span>
-                      <span className="block truncate text-[13px] text-muted">{g.busy ? '正在讨论…' : g.preview || `${g.members.length} 个 Bot`}</span>
-                    </span>
-                  </Link>
-                ))}
+              {shownGroups.map((g) => (
+                <GroupRow key={g.id} g={g} active={g.id === activeGroup} prefs={prefs} openMenu={(x, y) => setMenu({ x, y, items: groupMenu(g, ctx) })} />
+              ))}
               <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted">Bot</div>
             </>
           )}
-          {filtered?.map((b) => {
-            const active = b.id === activeBot;
-            return (
-              <Link key={b.id} href={`/b/${b.id}`} className={`flex items-center gap-3 rounded-xl px-2.5 py-2 transition ${active ? 'bg-active' : 'hover:bg-hover'}`}>
-                <Avatar id={b.id} emoji={b.avatar} size={44} busy={b.busy} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2">
-                    <span className="truncate font-medium">{b.name}</span>
-                    {b.isPrimary && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 text-[10px] font-medium text-accent">主</span>}
-                    <span className="ml-auto shrink-0 text-[11px] text-muted">{b.lastConversationId ? relTime(b.lastActivityAt) : ''}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`min-w-0 flex-1 truncate text-[13px] ${b.waiting ? 'font-medium text-warn' : 'text-muted'}`}>
-                      {b.waiting ? '🛡️ 等待你批准' : b.busy ? '正在工作…' : b.preview || (botReady(b) ? '还没有消息' : '⚠️ 未配置模型')}
-                    </span>
-                    {b.unread > 0 && !active && <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-white">{b.unread}</span>}
-                  </div>
+          {filtered?.map((b) => (
+            <BotRow key={b.id} b={b} active={b.id === activeBot} prefs={prefs} openMenu={(x, y) => setMenu({ x, y, items: botMenu(b, ctx) })} />
+          ))}
+          {archivedBots.length + archivedGroups.length > 0 && (
+            <div className="pt-2">
+              <button className="flex w-full items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-muted hover:text-fg" onClick={() => setShowArchived(!showArchived)}>
+                <span className={`transition ${showArchived ? 'rotate-90' : ''}`}>›</span>
+                已归档 {archivedBots.length + archivedGroups.length}
+              </button>
+              {showArchived && (
+                <div className="opacity-80">
+                  {archivedGroups.map((g) => <GroupRow key={g.id} g={g} active={g.id === activeGroup} prefs={prefs} openMenu={(x, y) => setMenu({ x, y, items: groupMenu(g, ctx) })} />)}
+                  {archivedBots.map((b) => <BotRow key={b.id} b={b} active={b.id === activeBot} prefs={prefs} openMenu={(x, y) => setMenu({ x, y, items: botMenu(b, ctx) })} />)}
                 </div>
-              </Link>
-            );
-          })}
+              )}
+            </div>
+          )}
         </div>
 
         <AppMenu me={me} auth={auth} />
@@ -178,6 +206,8 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
 
       <main className={`${isHome ? 'hidden md:flex' : 'flex'} min-w-0 flex-1 flex-col`}><MeContext.Provider value={me.id}>{children}</MeContext.Provider></main>
       <QuickChat bots={bots} />
+      <ContextMenu menu={menu} onClose={() => setMenu(null)} />
+      {toast && <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-fg px-4 py-2 text-sm text-bg shadow-soft">{toast}</div>}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { Queue } from 'bullmq';
-import { and, eq, max } from 'drizzle-orm';
+import { and, eq, inArray, max } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { newId } from '../lib/id.js';
 import { publish } from '../lib/events.js';
@@ -13,6 +13,19 @@ export const routineQueue = new Queue<{ routineId: string }>('routines', { conne
 /** 委派结果回流：把子任务的结果送回委派方的对话 */
 export interface Delivery { parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number; /** 直接用这段文字（审阅结果等） */ text?: string }
 export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
+export async function deliverDelegation(
+  run: typeof schema.runs.$inferSelect, botName: string, status: 'succeeded' | 'failed' | 'cancelled', result: string,
+) {
+  if (!run.parentConversationId || !run.parentBotId || run.fanoutId) return;
+  await deliveryQueue.add('deliver', {
+    parentBotId: run.parentBotId, parentConversationId: run.parentConversationId,
+    fromBotId: run.botId, fromBotName: botName, childConversationId: run.conversationId,
+    status, result, depth: run.delegationDepth,
+  }, {
+    jobId: `delegate-${run.id}`, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500,
+  });
+}
+
 /** 邮件触发：定期检查邮箱 */
 export const mailQueue = new Queue('mail', { connection });
 
@@ -52,23 +65,7 @@ export async function startRun(opts: {
   await assertWithinLimit(owner.teamId);
   const atts = opts.attachments ?? [];
   const titleText = opts.text || (atts.length ? `附件：${atts.map((a) => a.name).join('、')}` : '');
-  let conversationId = opts.conversationId ?? null;
-  if (!conversationId) {
-    conversationId = newId('conv');
-    await db.insert(schema.conversations).values({
-      id: conversationId,
-      botId: opts.botId,
-      title: opts.title ?? (titleText.replace(/\s+/g, ' ').slice(0, 30) || '新对话'),
-    });
-  } else {
-    const active = await db
-      .select({ id: schema.runs.id, status: schema.runs.status })
-      .from(schema.runs)
-      .where(eq(schema.runs.conversationId, conversationId));
-    if (active.some((r) => ['queued', 'running', 'waiting_approval'].includes(r.status))) {
-      throw Object.assign(new Error('这个对话还有任务在执行，请等待完成或先停止'), { statusCode: 409 });
-    }
-  }
+  const conversationId = opts.conversationId ?? newId('conv');
   const runId = newId('run');
   const text = await expandSlashSkill(opts.botId, opts.text);
   // 有附件时用多段内容；附件用 openbot-upload:// 引用，运行时再换成真实内容
@@ -82,33 +79,44 @@ export async function startRun(opts: {
         ),
       ]
     : text;
-  // 先建任务、再写消息：任何时刻看到新消息时，对话都已经处于“进行中”
-  await db.insert(schema.runs).values({
-    id: runId,
-    conversationId,
-    botId: opts.botId,
-    trigger: opts.trigger,
-    routineId: opts.routineId,
-    parentRunId: opts.parent?.runId,
-    parentConversationId: opts.parent?.conversationId,
-    parentBotId: opts.parent?.botId,
-    delegationDepth: opts.parent ? opts.parent.depth + 1 : 0,
-    fanoutId: opts.fanoutId ?? null,
-  });
-  if (!opts.noMessage) {
-    await db.insert(schema.messages).values({
-      id: newId('msg'),
-      conversationId,
-      runId,
-      role: 'user',
-      authorUserId: opts.authorUserId ?? null,
-      content: { role: 'user', content } as any,
-      seq: await nextSeq(conversationId),
+  const createdAt = new Date();
+  await db.transaction(async (tx) => {
+    if (opts.conversationId) {
+      // 用户消息和多个委派结果可能同时到达同一个对话。
+      const [conversation] = await tx.select({ id: schema.conversations.id }).from(schema.conversations)
+        .where(eq(schema.conversations.id, conversationId)).for('update');
+      if (!conversation) throw Object.assign(new Error('对话不存在'), { statusCode: 404 });
+      const [active] = await tx.select({ id: schema.runs.id }).from(schema.runs)
+        .where(and(eq(schema.runs.conversationId, conversationId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']))).limit(1);
+      if (active) throw Object.assign(new Error('这个对话还有任务在执行，请等待完成或先停止'), { statusCode: 409 });
+    } else {
+      await tx.insert(schema.conversations).values({
+        id: conversationId, botId: opts.botId, title: opts.title ?? (titleText.replace(/\s+/g, ' ').slice(0, 30) || '新对话'),
+      });
+    }
+    await tx.insert(schema.runs).values({
+      id: runId, conversationId, botId: opts.botId, trigger: opts.trigger, routineId: opts.routineId,
+      parentRunId: opts.parent?.runId, parentConversationId: opts.parent?.conversationId, parentBotId: opts.parent?.botId,
+      delegationDepth: opts.parent ? opts.parent.depth + 1 : 0, fanoutId: opts.fanoutId ?? null, createdAt,
     });
+    if (!opts.noMessage) {
+      const [last] = await tx.select({ seq: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, conversationId));
+      await tx.insert(schema.messages).values({
+        id: newId('msg'), conversationId, runId, role: 'user', authorUserId: opts.authorUserId ?? null,
+        content: { role: 'user', content } as any, seq: (last?.seq ?? 0) + 1,
+      });
+    }
+    await tx.update(schema.conversations).set({ updatedAt: createdAt }).where(eq(schema.conversations.id, conversationId));
+  });
+  try {
+    await publish(conversationId, { type: 'run-queued', runId, botId: opts.botId, createdAt: createdAt.toISOString() });
+    await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });
+  } catch (error) {
+    await db.update(schema.runs).set({ status: 'failed', error: '任务未能加入队列', finishedAt: new Date() })
+      .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'queued')));
+    await publish(conversationId, { type: 'run-end', runId, status: 'failed' }).catch(() => {});
+    throw error;
   }
-  await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, conversationId));
-  await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });
-  await publish(conversationId, { type: 'conversation-updated', conversationId });
   return { conversationId, runId };
 }
 

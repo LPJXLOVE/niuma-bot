@@ -41,8 +41,14 @@ async function sendOne(sub: typeof schema.pushSubscriptions.$inferSelect, payloa
 }
 
 /** 推送给团队里所有开启了系统通知的成员 */
-export async function pushToTeam(teamId: string, payload: Omit<PushPayload, 'teamId'>) {
-  const members = await db.select({ userId: schema.memberships.userId }).from(schema.memberships).where(eq(schema.memberships.teamId, teamId));
+export async function pushToTeam(teamId: string, payload: Omit<PushPayload, 'teamId'>, from: { botId?: string; conversationId?: string | null } = {}) {
+  let members = await db.select({ userId: schema.memberships.userId }).from(schema.memberships).where(eq(schema.memberships.teamId, teamId));
+  // 设了免打扰的人不推送（收件箱里照样有）
+  if (from.botId || from.conversationId) {
+    const { isMuted } = await import('./sidebar-prefs.js');
+    const muted = await Promise.all(members.map((m) => isMuted(m.userId, teamId, [from.botId, from.conversationId])));
+    members = members.filter((_, i) => !muted[i]);
+  }
   if (!members.length) return 0;
   const subs = await db.select().from(schema.pushSubscriptions).where(inArray(schema.pushSubscriptions.userId, members.map((m) => m.userId)));
   const results = await Promise.allSettled(subs.map((s) => sendOne(s, { ...payload, teamId })));

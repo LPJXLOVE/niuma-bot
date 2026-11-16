@@ -13,6 +13,7 @@ export interface RunContext {
   conversationId: string;
   bot: typeof schema.bots.$inferSelect;
   userId: string;
+  delegationDepth?: number;
   abortSignal?: AbortSignal;
   /** 立即中止本次运行 */
   abort?: () => void;

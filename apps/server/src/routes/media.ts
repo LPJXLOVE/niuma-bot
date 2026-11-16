@@ -108,9 +108,9 @@ export async function mediaRoutes(app: FastifyInstance) {
     return out;
   });
 
-  app.get<{ Params: { id: string; name: string } }>('/api/uploads/:id/:name', async (req, reply) => {
+  app.get<{ Params: { id: string; name: string }; Querystring: { download?: string } }>('/api/uploads/:id/:name', async (req, reply) => {
     const abs = await resolveInside(uploadsDir, path.join(req.params.id, req.params.name));
     if (!abs || !(await uploadBelongs(abs, tenant(req).teamId))) return reply.code(404).send({ error: '文件不存在' });
-    return sendHostFile(req, reply, abs);
+    return sendHostFile(req, reply, abs, req.query.download ? path.basename(abs) : undefined);
   });
 }

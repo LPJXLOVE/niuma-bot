@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
@@ -7,9 +8,9 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { actorOf } from '../lib/audit.js';
 import { decideApproval } from '../lib/approvals.js';
-import { approvalChannel, publish, subscribe } from '../lib/events.js';
-import { redis } from '../lib/redis.js';
-import { cancelKey, nextSeq, startRun } from '../queue/index.js';
+import { approvalChannel, conversationStream, publish, streamEvent } from '../lib/events.js';
+import { createRedis, redis } from '../lib/redis.js';
+import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
 import { newId } from '../lib/id.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.js';
@@ -21,13 +22,16 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { botId?: string } }>('/api/conversations', async (req) => {
     const { teamId } = tenant(req);
     const rows = await db
-      .select({ c: schema.conversations })
+      .select({ c: schema.conversations, active: sql<boolean>`exists (
+        select 1 from runs where conversation_id = ${schema.conversations.id}
+        and status in ('queued', 'running', 'waiting_approval')
+      )` })
       .from(schema.conversations)
       .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
       .where(and(eq(schema.bots.teamId, teamId), eq(schema.conversations.kind, 'direct'), req.query.botId ? eq(schema.conversations.botId, req.query.botId) : undefined))
       .orderBy(desc(schema.conversations.updatedAt))
       .limit(200);
-    return rows.map((r) => r.c);
+    return rows.map(({ c, active }) => ({ ...c, active }));
   });
 
   app.get<{ Params: { id: string } }>('/api/conversations/:id', async (req) => {
@@ -47,7 +51,12 @@ export async function chatRoutes(app: FastifyInstance) {
     const authorIds = [...new Set(messages.map((m) => m.authorUserId).filter((x): x is string => !!x))];
     const authorRows = authorIds.length ? await db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, authorIds)) : [];
     const authors = Object.fromEntries(authorRows.map((u) => [u.id, u.email.split('@')[0]]));
-    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors };
+    const [source] = await db.select({ botId: schema.conversations.botId, conversationId: schema.conversations.id, kind: schema.conversations.kind })
+      .from(schema.runs)
+      .innerJoin(schema.conversations, eq(schema.conversations.id, schema.runs.parentConversationId))
+      .where(and(eq(schema.runs.conversationId, conv.id), eq(schema.runs.trigger, 'delegate')))
+      .limit(1);
+    return { ...conv, messages: messages.map((m) => forDisplay(m)), activeRun: activeRuns[0] ?? null, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source };
   });
 
   /**
@@ -153,7 +162,17 @@ export async function chatRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/runs/:id/cancel', async (req) => {
     const run = await runOf(req, req.params.id);
     await redis.set(cancelKey(run.id), '1', 'EX', 3600);
-    if (run.status === 'queued') await db.update(schema.runs).set({ status: 'cancelled', finishedAt: new Date() }).where(eq(schema.runs.id, run.id));
+    if (run.status === 'queued') {
+      const [cancelled] = await db.update(schema.runs).set({ status: 'cancelled', finishedAt: new Date() })
+        .where(and(eq(schema.runs.id, run.id), eq(schema.runs.status, 'queued'))).returning();
+      if (cancelled) {
+        await publish(run.conversationId, { type: 'run-end', runId: run.id, status: 'cancelled' });
+        if (run.parentConversationId && run.parentBotId && !run.fanoutId) {
+          const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
+          if (bot) await deliverDelegation(run, bot.name, 'cancelled', '任务在排队时已停止').catch((error) => req.log.warn({ err: error }, 'delegation cancellation delivery failed'));
+        }
+      }
+    }
     // 正在等审批的，直接拒绝掉以便尽快退出
     const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending')));
     for (const a of pend) {
@@ -170,16 +189,51 @@ export async function chatRoutes(app: FastifyInstance) {
     return { ok: true, status };
   });
 
-  /** SSE：实时推送某个对话的运行事件 */
+  /** SSE：先恢复当前运行，再从同一游标继续读取实时进度。 */
   app.get<{ Params: { id: string } }>('/api/conversations/:id/events', async (req, reply) => {
     await conversationOf(req, req.params.id);
     const res = startSse(req, reply);
-    const unsub = subscribe(req.params.id, (e) => res.write(`data: ${JSON.stringify(e)}\n\n`));
-    const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
-    req.raw.on('close', () => {
-      clearInterval(ping);
-      unsub();
+    const reader = createRedis();
+    const abort = new AbortController();
+    res.on('close', () => {
+      abort.abort();
+      reader.disconnect();
     });
+    const write = async (data: string) => {
+      if (!abort.signal.aborted && !res.write(data)) await once(res, 'drain', { signal: abort.signal });
+    };
+    const key = conversationStream(req.params.id);
+    try {
+      // 在读数据库前固定游标，此后发生的事件都会有机会被读取。
+      const [latest] = await redis.xrevrange(key, '+', '-', 'COUNT', 1);
+      const [[activeRun], pending] = await Promise.all([
+        db.select({ id: schema.runs.id, botId: schema.runs.botId, status: schema.runs.status, createdAt: schema.runs.createdAt })
+          .from(schema.runs).where(and(eq(schema.runs.conversationId, req.params.id), inArray(schema.runs.status, [...ACTIVE]))).limit(1),
+        db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, req.params.id), eq(schema.approvals.status, 'pending'))),
+      ]);
+      const pendingApprovals = pending.filter((approval) => approval.runId === activeRun?.id);
+      let cursor = latest?.[0] ?? '0-0';
+      const entries = activeRun && latest ? await redis.xrange(key, '-', cursor) : [];
+      const events = entries.map(([, fields]) => streamEvent(fields)).filter((e) =>
+        'runId' in e && e.runId === activeRun?.id && ['text-delta', 'reasoning-delta', 'tool-call', 'tool-result'].includes(e.type),
+      );
+      await write(`data: ${JSON.stringify({ type: 'run-snapshot', activeRun: activeRun ?? null, pendingApprovals, events })}\n\n`);
+      while (!abort.signal.aborted) {
+        const batches = await reader.xread('COUNT', 128, 'BLOCK', 15_000, 'STREAMS', key, cursor);
+        if (!batches) await write(': ping\n\n');
+        for (const [, batch] of batches ?? []) {
+          for (const [id, fields] of batch) {
+            await write(`data: ${fields[1]}\n\n`);
+            cursor = id;
+          }
+        }
+      }
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        req.log.warn({ err: error }, 'conversation event stream interrupted');
+        res.end();
+      }
+    }
   });
 
   // ---------- 云电脑文件 ----------

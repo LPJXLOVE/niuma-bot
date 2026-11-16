@@ -306,31 +306,47 @@ export function skillTools(ctx: RunContext, skillNames: string[]): ToolSet {
 
 export const MAX_DELEGATION_DEPTH = 3;
 
-export function teamTools(ctx: RunContext, depth: number, enqueueDelegation: (botId: string, task: string, fromBot: string) => Promise<{ conversationId: string; runId: string }>): ToolSet {
+export async function teamRoster(bot: RunContext['bot']) {
+  const rows = await db.select({
+    id: schema.bots.id, name: schema.bots.name, role: schema.bots.role, engine: schema.bots.engine,
+    providerId: schema.bots.providerId, modelId: schema.bots.modelId,
+  }).from(schema.bots).where(and(ne(schema.bots.id, bot.id), eq(schema.bots.teamId, bot.teamId)));
+  return rows.map(({ id, name, role, engine, providerId, modelId }) => ({
+    id, name, role: role.replace(/\s+/g, ' ').slice(0, 300), ready: engine !== 'model' || !!(providerId && modelId),
+  }));
+}
+
+export function teamTools(ctx: RunContext): ToolSet {
   return {
     list_bots: tool({
-      description: '列出团队里的其他 Bot 及其角色',
+      description: '查看当前团队其他 Bot 的名字、角色、ID 和是否已配置。用角色判断谁适合接手任务。',
       inputSchema: z.object({}),
-      execute: async () => {
-        const rows = await db
-          .select({ id: schema.bots.id, name: schema.bots.name, role: schema.bots.role })
-          .from(schema.bots)
-          .where(and(ne(schema.bots.id, ctx.bot.id), eq(schema.bots.teamId, ctx.bot.teamId)));
-        return rows.map((r) => ({ ...r, role: r.role.slice(0, 300) }));
-      },
+      execute: () => teamRoster(ctx.bot),
     }),
     delegate_task: tool({
-      description:
-        '把任务交给另一个更专业的 Bot 异步处理。对方在自己的对话里执行，完成后结果会自动发回这个对话（以「【委派结果：…】」开头的消息），届时你再继续汇总给用户。委派后不要空等，告诉用户已经安排即可。',
-      inputSchema: z.object({ botId: z.string(), task: z.string().describe('清楚完整的任务说明，包括背景和期望产出') }),
+      description: '将一项具体任务交给同团队其他 Bot。对方会立即排队执行，完成后自动把结果送回当前对话。返回成功后告诉用户谁已接手；收到结果后继续推进原任务。',
+      inputSchema: z.object({
+        botId: z.string().trim().min(1).describe('团队名单中的 Bot ID；也接受团队内唯一的完整名称'),
+        task: z.string().trim().min(1).describe('清楚完整的任务说明，包括背景、输入和期望产出'),
+      }),
       execute: async ({ botId, task }) => {
-        // 只能委派给同一个团队的 Bot
-        const [target] = await db.select().from(schema.bots).where(and(eq(schema.bots.id, botId), eq(schema.bots.teamId, ctx.bot.teamId)));
-        if (!target) return { error: 'Bot 不存在，请先调用 list_bots' };
-        if (botId === ctx.bot.id) return { error: '不能委派给自己' };
+        if (botId === ctx.bot.id || botId === ctx.bot.name) return { error: '不能委派给自己' };
+        const roster = await teamRoster(ctx.bot);
+        const named = roster.filter((bot) => bot.name === botId);
+        const target = roster.find((bot) => bot.id === botId) ?? (named.length === 1 ? named[0] : undefined);
+        if (!target) return { error: named.length > 1 ? '有多个同名 Bot，请使用团队名单中的 ID' : 'Bot 不存在，请先调用 list_bots' };
+        if (!target.ready) return { error: `「${target.name}」尚未配置模型` };
+        const depth = ctx.delegationDepth ?? 0;
         if (depth >= MAX_DELEGATION_DEPTH) return { error: `委派层级已达上限（${MAX_DELEGATION_DEPTH} 层），请自己完成或请用户处理` };
-        const r = await enqueueDelegation(botId, task, ctx.bot.name);
-        return { ok: true, delegatedTo: target.name, botId, ...r, note: '已委派，结果会自动发回这个对话' };
+        const { startRun } = await import('../../queue/index.js');
+        const result = await startRun({
+          botId: target.id,
+          text: `【来自 ${ctx.bot.name} 的委派任务】\n${task}`,
+          trigger: 'delegate',
+          title: `委派：${task.slice(0, 24)}`,
+          parent: { runId: ctx.runId, conversationId: ctx.conversationId, botId: ctx.bot.id, depth },
+        });
+        return { ok: true, delegatedTo: target.name, botId: target.id, ...result, note: '已委派，结果会自动发回这个对话' };
       },
     }),
     get_current_time: tool({

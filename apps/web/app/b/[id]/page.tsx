@@ -7,48 +7,56 @@ import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, Plu
 import { LiveView } from '@/components/live-view';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
+import { ConversationLibrary } from '@/components/conversation-library';
+import { PreviewConversationContext } from '@/components/markdown-preview';
 import { MessageList, TypingDots, UserBubble } from '@/components/messages';
 import { RunStatus } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
-import { JumpToLatest, liveSteps, Turn, useStickToBottom, type LiveSeg } from '@/components/turn';
+import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
-import { api, botReady, ENGINE_LABEL, eventsUrl, openEvents, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
-
+import { api, botReady, ENGINE_LABEL, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
+import { useConversationRun } from '@/lib/conversation-run';
 
 export default function Page() {
   return (
     <Suspense>
-      <BotChatPage />
+      <BotChatRoute />
     </Suspense>
   );
 }
 
-function BotChatPage() {
+function BotChatRoute() {
   const { id: botId } = useParams<{ id: string }>();
+  return <BotChatPage key={botId} botId={botId} />;
+}
+
+function BotChatPage({ botId }: { botId: string }) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const wantConv = searchParams.get('c');
+  const lastConversationKey = `openbot:conversation:${botId}`;
   const [bot, setBot] = useState<Bot | null>(null);
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
-  const [live, setLive] = useState<LiveSeg[]>([]);
   const [pendingUser, setPendingUser] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
-  const [approvals, setApprovals] = useState<Approval[]>([]);
-  const [runId, setRunId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  // 消息里 @连接器（Notion、Linear……）
+  // 单聊里可以 @队友 或连接器
+  const [teammates, setTeammates] = useState<Bot[]>([]);
   const [connectorNames, setConnectorNames] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
     api<{ connectors: { id: string; name: string; status: string }[] }>('/api/connectors').then((r) => setConnectorNames(r.connectors.filter((c) => c.status === 'connected'))).catch(() => {});
-  }, []);
+    api<Bot[]>('/api/bots').then((rows) => setTeammates(rows.filter((row) => row.id !== botId && botReady(row)))).catch(() => {});
+  }, [botId]);
 
   const loadConvs = useCallback(async () => {
     const list = await api<Conversation[]>(`/api/conversations?botId=${botId}`);
@@ -56,22 +64,44 @@ function BotChatPage() {
     return list;
   }, [botId]);
 
-  // 打开 Bot：默认进入它最近的对话（像聊天软件一样一个 Bot 一条主线）
+  // 打开 Bot：恢复上次查看的对话，首次打开优先显示进行中的任务
   useEffect(() => {
     setReady(false);
     setDetail(null);
     setConvId(null);
-    setLive([]);
-    setApprovals([]);
-    setRunId(null);
     setError(null);
     api<Bot>(`/api/bots/${botId}`).then(setBot).catch((e) => setError(e.message));
     api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => setSkills([]));
+    // ?new=1：直接开新对话（侧栏右键菜单、⌘⇧O）；?screen=1：打开云电脑画面
+    const wantNew = searchParams.get('new') === '1';
+    if (searchParams.get('screen') === '1') setScreen({ open: true, control: false });
     loadConvs()
-      .then((list) => setConvId(wantConv && list.some((c) => c.id === wantConv) ? wantConv : (list[0]?.id ?? null)))
+      .then((list) => {
+        if (wantNew) {
+          setConvId(null);
+          router.replace(`/b/${botId}`, { scroll: false });
+        } else {
+          const last = sessionStorage.getItem(lastConversationKey);
+          setConvId(wantConv ?? list.find((c) => c.id === last)?.id ?? list.find((c) => c.active)?.id ?? list[0]?.id ?? null);
+        }
+      })
+      .catch((e) => setError(e.message))
       .finally(() => setReady(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botId, loadConvs]);
+
+  // 已经在这个 Bot 的页面上，又从菜单 / 快捷键要新对话或实时画面
+  useEffect(() => {
+    if (!ready) return;
+    if (searchParams.get('new') === '1') {
+      newChat();
+    }
+    if (searchParams.get('screen') === '1') {
+      setScreen({ open: true, control: false });
+      router.replace(convId ? `/b/${botId}?c=${convId}` : `/b/${botId}`, { scroll: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   // 从通知点进来：切到对应对话
   useEffect(() => {
@@ -79,109 +109,97 @@ function BotChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantConv]);
 
-  // 正在看的对话：把它的通知标记为已读；地址栏同步 ?c=
+  // 记住当前对话并同步地址栏。
+  useEffect(() => {
+    if (convId) sessionStorage.setItem(lastConversationKey, convId);
+    if (convId && searchParams.get('c') !== convId) router.replace(`/b/${botId}?c=${convId}`, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [convId]);
+
   useEffect(() => {
     if (!convId) return;
     api('/api/notifications/read', { method: 'POST', body: { conversationId: convId } }).then(refreshSidebar).catch(() => {});
-    if (searchParams.get('c') !== convId) router.replace(`/b/${botId}?c=${convId}`, { scroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId, detail?.messages.length]);
 
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [learned, setLearned] = useState<LearnedMemory[]>([]);
-  // clearLive：运行结束时，记录和实时内容在同一次渲染里替换，不会闪一下
-  const loadDetail = useCallback(async (id: string, opts: { clearLive?: boolean } = {}) => {
+  const viewing = useRef<string | null>(null);
+  const detailRequest = useRef(0);
+  const loadDetail = useCallback(async (id: string) => {
+    const request = ++detailRequest.current;
     const d = await api<ConversationDetail>(`/api/conversations/${id}`);
+    if (viewing.current !== id || detailRequest.current !== request) return;
     // 群聊（比如从通知点进来）：去群聊页面
     if (d.kind === 'group') {
       window.location.replace(`/g/${id}`);
       return;
     }
+    if (d.botId !== botId) throw new Error('对话不属于这个 Bot');
     setDetail(d);
-    if (opts.clearLive) setLive([]);
-    setApprovals(d.pendingApprovals);
-    setRunId(d.activeRun?.id ?? null);
     // 反馈和学到的东西：不影响主流程，失败就不显示
-    api<Feedback[]>(`/api/conversations/${id}/feedback`).then((fb) => setFeedback(Object.fromEntries(fb.map((f) => [f.messageId, f])))).catch(() => {});
-    api<LearnedMemory[]>(`/api/conversations/${id}/learned`).then(setLearned).catch(() => {});
-  }, []);
+    api<Feedback[]>(`/api/conversations/${id}/feedback`).then((fb) => { if (viewing.current === id && detailRequest.current === request) setFeedback(Object.fromEntries(fb.map((f) => [f.messageId, f]))); }).catch(() => {});
+    api<LearnedMemory[]>(`/api/conversations/${id}/learned`).then((items) => { if (viewing.current === id && detailRequest.current === request) setLearned(items); }).catch(() => {});
+  }, [botId]);
 
   useEffect(() => {
-    if (!convId) return;
-    setLive([]);
-    loadDetail(convId);
-    const es = openEvents(eventsUrl(convId));
-    es.onmessage = (msg) => {
-      const e = JSON.parse(msg.data);
-      switch (e.type) {
-        case 'run-start':
-          setRunId(e.runId);
-          setLive([]);
-          refreshSidebar();
-          break;
-        case 'text-delta':
-        case 'reasoning-delta': {
-          const kind = e.type === 'text-delta' ? 'text' : 'reasoning';
-          setLive((s) => {
-            const last = s[s.length - 1];
-            if (last && last.kind === kind) return [...s.slice(0, -1), { ...last, text: last.text + e.text }];
-            return [...s, { kind, text: e.text } as LiveSeg];
-          });
-          break;
-        }
-        case 'tool-call':
-          setLive((s) => (s.some((x) => x.kind === 'tool' && x.id === e.toolCallId) ? s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, input: e.input } : x)) : [...s, { kind: 'tool', id: e.toolCallId, name: e.toolName, input: e.input, done: false }]));
-          break;
-        case 'tool-result':
-          setLive((s) => s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, output: e.output, isError: e.isError, done: true } : x)));
-          break;
-        case 'approval-request':
-          if (e.toolName === 'request_human_takeover') setScreen({ open: true, control: true });
-          setApprovals((a) => (a.some((x) => x.id === e.approvalId) ? a : [...a, { id: e.approvalId, runId: e.runId, toolName: e.toolName, input: e.input, status: 'pending', reason: e.reason }]));
-          break;
-        case 'approval-resolved':
-          setApprovals((a) => a.filter((x) => x.id !== e.approvalId));
-          break;
-        case 'run-end':
-          setRunId(null);
-          setPendingUser(null);
-          loadDetail(convId, { clearLive: true });
-          loadConvs();
-          refreshSidebar();
-          break;
-      }
-    };
-    return () => es.close();
-  }, [convId, loadDetail, loadConvs]);
+    viewing.current = convId;
+    setPendingUser(null);
+    setSubmitting(false);
+    setLearned([]);
+    if (convId) loadDetail(convId).catch((e) => { if (viewing.current === convId) setError(e.message); });
+    return () => { viewing.current = null; };
+  }, [convId, loadDetail]);
+
+  const { run: streamedRun, synced, live, approvals, dismissApproval } = useConversationRun(convId, (event) => {
+    if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') setScreen({ open: true, control: true });
+    if (convId && ['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) {
+      loadDetail(convId).catch((e) => { if (viewing.current === convId) setError(e.message); });
+    }
+    if (event.type === 'run-queued' || event.type === 'run-start' || event.type === 'run-end') refreshSidebar();
+  });
+  const currentDetail = detail?.id === convId ? detail : null;
+  const run = synced ? streamedRun : currentDetail?.activeRun;
+  const runId = run?.id ?? null;
+  const canDelegate = bot && (!bot.enabledTools || bot.enabledTools.includes('delegate_task'));
+  const mentions = [
+    ...(canDelegate ? teammates.map(({ id, name, avatar, role }) => ({ id, name, avatar, description: role })) : []),
+    ...(bot && bot.engine !== 'codex' ? connectorNames.filter((c) => !bot.agentConfig?.connectors || bot.agentConfig.connectors.includes(c.id)).map((c) => ({ id: c.id, name: c.name, avatar: '🔌', description: '连接器' })) : []),
+  ];
 
   // 在底部时跟着新内容走；翻上去看的时候不拽回来，显示「有新内容」
   const { hasNew, toBottom } = useStickToBottom(scroller, [detail, live, approvals, pendingUser], convId);
 
   async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}) {
     setError(null);
+    setSubmitting(true);
     setPendingUser({ text, attachments, previews });
     toBottom();
     try {
       const r = await api<{ conversationId: string; runId: string }>('/api/chat', { method: 'POST', body: { botId, conversationId: convId, text, attachments } });
-      setRunId(r.runId);
+      refreshSidebar();
+      if (viewing.current !== convId) return;
       if (r.conversationId !== convId) {
         setConvId(r.conversationId);
-        loadConvs();
+        loadConvs().catch(() => {});
       } else {
         await loadDetail(r.conversationId);
       }
       setPendingUser(null);
-      refreshSidebar();
     } catch (e: any) {
-      setPendingUser(null);
-      setError(e.message);
+      if (viewing.current === convId) {
+        setPendingUser(null);
+        setError(e.message);
+      }
+    } finally {
+      if (viewing.current === convId) setSubmitting(false);
     }
   }
 
   async function decide(a: Approval, decision: 'approve' | 'deny' | 'always') {
     try {
       await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } });
-      setApprovals((list) => list.filter((x) => x.id !== a.id));
+      dismissApproval(a.id);
     } catch (e: any) {
       setError(e.message);
     }
@@ -191,8 +209,7 @@ function BotChatPage() {
     if (!convId) return;
     setError(null);
     try {
-      const r = await api<{ runId: string }>(`/api/conversations/${convId}/regenerate`, { method: 'POST' });
-      setRunId(r.runId);
+      await api<{ runId: string }>(`/api/conversations/${convId}/regenerate`, { method: 'POST' });
       await loadDetail(convId);
       toBottom();
     } catch (e: any) {
@@ -205,13 +222,12 @@ function BotChatPage() {
   }
 
   function newChat() {
+    sessionStorage.removeItem(lastConversationKey);
     router.replace(`/b/${botId}`, { scroll: false });
     setConvId(null);
     setDetail(null);
-    setLive([]);
-    setApprovals([]);
-    setRunId(null);
     setShowHistory(false);
+    setLibraryOpen(false);
   }
 
   async function removeConv(id: string) {
@@ -225,6 +241,7 @@ function BotChatPage() {
   const empty = ready && !convId && !pendingUser;
 
   return (
+    <PreviewConversationContext.Provider value={convId}>
     <BotContext.Provider value={botId}>
     <div className="flex h-full min-h-0">
     <div
@@ -242,16 +259,20 @@ function BotChatPage() {
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
         <Link href="/" className="icon-btn pointer-events-auto md:invisible" aria-label="返回"><BackIcon /></Link>
         {bot && (
-          <Link href={`/b/${botId}/settings`} className="pointer-events-auto absolute left-1/2 flex max-w-[55%] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3.5 pl-1 shadow-soft transition hover:bg-hover">
+          <Link href={`/b/${botId}/settings`} className="pointer-events-auto mx-auto flex min-w-0 max-w-[55%] items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3.5 pl-1 shadow-soft transition hover:bg-hover">
             <Avatar id={bot.id} emoji={bot.avatar} size={28} />
             <span className="truncate font-medium">{bot.name}</span>
             {bot.engine !== 'model' && <span className="shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{ENGINE_LABEL[bot.engine]}</span>}
           </Link>
         )}
-        <div className="pointer-events-auto relative flex gap-0.5">
+        <div className="pointer-events-auto relative flex shrink-0 gap-0.5">
           {/* 本机 Codex / Claude Code 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
           {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
             <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => setScreen((x) => ({ open: !x.open, control: false }))}><MonitorIcon /></button>
+          )}
+          {currentDetail && !screen.open && (
+            <button type="button" className={`icon-btn ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
+              onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); }}><FolderIcon /></button>
           )}
           <button className="icon-btn" title="历史对话" onClick={() => setShowHistory(!showHistory)}><HistoryIcon /></button>
           <button className="icon-btn" title="新对话" onClick={newChat}><EditIcon /></button>
@@ -282,8 +303,8 @@ function BotChatPage() {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
-          {detail && <MessageList messages={detail.messages} authors={detail.authors} feedback={feedback} onRegenerate={bot?.engine === 'model' && !runId ? regenerate : undefined} />}
-          {detail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
+          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} feedback={feedback} onRegenerate={bot?.engine === 'model' && !runId ? regenerate : undefined} />}
+          {currentDetail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
           {pendingUser && <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />}
           {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />}
           {approvals.map((a) =>
@@ -307,18 +328,20 @@ function BotChatPage() {
         </div>
       </div>
 
-      <RunStatus runId={runId} startedAt={detail?.activeRun?.id === runId ? detail?.activeRun?.createdAt : undefined} live={live} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
+      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} live={live} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
       <Composer
         name={bot?.name ?? ''}
-        disabled={!bot}
+        disabled={!bot || !ready || submitting}
         running={!!runId}
         onSend={send}
         onStop={stop}
         skills={skills}
         addFilesRef={addFilesRef}
-        mentions={bot && bot.engine !== 'codex' ? connectorNames.filter((c) => !bot.agentConfig?.connectors || bot.agentConfig.connectors.includes(c.id)).map((c) => ({ id: c.id, name: c.name, avatar: '🔌' })) : []}
+        mentions={mentions}
+        mentionLabel="提及队友或连接器"
       />
     </div>
+    {libraryOpen && currentDetail && !screen.open && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}
     {screen.open && (
       <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,720px)] md:shrink-0 md:border-l md:border-line">
         <LiveView
@@ -340,6 +363,7 @@ function BotChatPage() {
     )}
     </div>
     </BotContext.Provider>
+    </PreviewConversationContext.Provider>
   );
 }
 

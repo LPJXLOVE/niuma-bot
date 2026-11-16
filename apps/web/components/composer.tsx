@@ -5,12 +5,12 @@ import { Avatar } from './avatar';
 import { FolderIcon, PlusIcon, SendIcon, StopIcon, XIcon } from './icons';
 import { FileChip } from './media';
 
-export interface Mentionable { id: string; name: string; avatar: string }
+export interface Mentionable { id: string; name: string; avatar: string; description?: string }
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, mentions = [], queueWhileRunning = false }: {
-  name: string; disabled: boolean; running: boolean; mentions?: Mentionable[];
+export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false }: {
+  name: string; disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
   onSend: (t: string, atts: Attachment[], previews: Record<string, string>, opts?: { interrupt?: boolean }) => void;
@@ -24,7 +24,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   const slash = text.startsWith('/') && !text.includes(' ') ? skills.filter((s) => s.name.startsWith(text.slice(1))) : [];
   // 群聊：输入 @ 时提示成员
   const at = mentions.length ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
-  const atList = at ? mentions.filter((m) => m.name.includes(at[1])) : [];
+  const atList = at ? mentions.filter((m) => m.name.toLowerCase().includes(at[1].toLowerCase())) : [];
   const pickMention = (m: Mentionable) => {
     setText(text.replace(/@([^\s@]*)$/, `@${m.name} `));
     ref.current?.focus();
@@ -71,10 +71,11 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
       <div className="relative mx-auto max-w-3xl">
         {atList.length > 0 && (
           <div className="absolute bottom-full z-20 mb-2 w-full max-w-xs overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
-            <div className="px-3 py-1 text-xs text-muted">点名谁来回答</div>
+            <div className="px-3 py-1 text-xs text-muted">{mentionLabel}</div>
             {atList.map((m) => (
               <button key={m.id} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => pickMention(m)}>
-                <Avatar id={m.id} emoji={m.avatar} size={22} /> {m.name}
+                <Avatar id={m.id} emoji={m.avatar} size={22} />
+                <span className="min-w-0"><span className="block truncate">{m.name}</span>{m.description && <span className="block truncate text-xs text-muted">{m.description}</span>}</span>
               </button>
             ))}
           </div>

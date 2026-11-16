@@ -50,7 +50,6 @@ export function buildTaskContext(opts: {
   const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
   return [
     `# 本次任务的背景\n你是「${bot.name}」。当前时间：${now}（Asia/Shanghai）。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
-    bot.isPrimary ? '你是主 Bot：负责处理日常请求，遇到更适合其他专业 Bot 的任务时，用 list_bots / delegate_task 分派。' : '',
     bot.role ? `## 你的角色\n${bot.role}` : '',
     memories.length ? `## 你的长期记忆（可用 forget 删除过时的条目）\n${memories.map((m) => `- (${m.id}) ${m.content}`).join('\n')}` : '',
     skills.length ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
@@ -59,4 +58,18 @@ export function buildTaskContext(opts: {
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+/** 每次运行重新读取，团队里改名和新增的角色会立即生效。 */
+export function teamContext(roster: { id: string; name: string; role: string; ready: boolean }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean) {
+  const list = roster.map(({ id, name, role, ready }) => `- ${name}（${id}）｜${role || '未填写职责'}${ready ? '' : '｜待配置'}`).join('\n');
+  return [
+    '## 团队成员',
+    list || '当前没有其他团队成员。',
+    isPrimary && (group || canDelegate) ? '你负责协调分工。简单请求自己回答；遇到明确适合某个专业角色的实际任务，主动交给该成员并跟进。' : '你负责自己擅长的工作，优先完成交到你手上的任务。',
+    group ? '群内交接优先使用群聊提供的分派工具。' : '',
+    canDelegate ? '用户 @某位队友并请其做事时，优先用 delegate_task 交给该队友。成员已配置且职责匹配时，直接交接，带上目标、必要背景和期望产出。工具返回成功后告诉用户由谁接手。' : '',
+    trigger === 'delegate' ? '你已接到一项任务，请直接执行所属部分，完成后用最终回复交回可核对的结果。' : '',
+    trigger === 'callback' ? '请接着前文处理返回的结果。等待同一批任务的其余结果时，说明当前进度；已收到的任务不要重复分派。' : '',
+  ].filter(Boolean).join('\n');
 }

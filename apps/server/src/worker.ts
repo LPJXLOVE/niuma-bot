@@ -59,7 +59,7 @@ const deliveryWorker = new Worker<Delivery>(
     await startRun({
       botId: d.parentBotId,
       conversationId: d.parentConversationId,
-      text: d.text ?? `【委派结果：${d.fromBotName}】${d.status === 'succeeded' ? '' : '（失败）'}\n${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`,
+      text: d.text ?? `【委派结果：${d.fromBotName}】${d.status === 'succeeded' ? '' : d.status === 'cancelled' ? '（已停止）' : '（失败）'}\n${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`,
       trigger: 'callback',
     });
   },

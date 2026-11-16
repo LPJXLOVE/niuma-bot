@@ -54,7 +54,7 @@ export interface Bot {
   temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: 'ask' | 'smart' | 'auto'; approvalRules: ApprovalRule[];
   alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
-export interface Conversation { id: string; botId: string; title: string; updatedAt: string }
+export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null }
 export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
@@ -64,7 +64,8 @@ export interface ConversationDetail extends Conversation {
   members?: string[] | null;
   groupMembers?: { id: string; name: string; avatar: string; engine: Engine }[];
   messages: StoredMessage[];
-  activeRun: { id: string; status: string; createdAt?: string } | null;
+  activeRun: { id: string; botId?: string; status: string; createdAt?: string } | null;
+  delegatedFrom?: { botId: string; conversationId: string; kind?: string };
   pendingApprovals: Approval[];
   /** 发消息的成员：账号 ID → 名字 */
   authors?: Record<string, string>;
@@ -118,7 +119,7 @@ const withToken = (url: string) => url;
 /** Bot 产出的文件（云电脑 / 本机 Agent 工作目录） */
 export const mediaUrl = (botId: string, path: string, download = false) =>
   withToken(`${API_URL}/api/bots/${botId}/media?path=${encodeURIComponent(path)}${download ? '&download=1' : ''}`);
-export const uploadUrl = (id: string, name: string) => withToken(`${API_URL}/api/uploads/${id}/${encodeURIComponent(name)}`);
+export const uploadUrl = (id: string, name: string, download = false) => withToken(`${API_URL}/api/uploads/${id}/${encodeURIComponent(name)}${download ? '?download=1' : ''}`);
 
 export async function uploadFiles(files: File[]): Promise<Attachment[]> {
   const fd = new FormData();
@@ -129,18 +130,19 @@ export async function uploadFiles(files: File[]): Promise<Attachment[]> {
   return json;
 }
 
-export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'file';
+export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'file';
 const EXT_KIND: Record<string, MediaKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', avif: 'image',
   mp4: 'video', webm: 'video', mov: 'video', m4v: 'video',
   mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', flac: 'audio',
-  pdf: 'pdf',
+  pdf: 'pdf', md: 'markdown', markdown: 'markdown',
 };
 export const kindOf = (nameOrType: string): MediaKind => {
   if (nameOrType.includes('/')) {
     const [t, sub] = nameOrType.split('/');
     if (t === 'image' || t === 'video' || t === 'audio') return t;
     if (sub === 'pdf') return 'pdf';
+    if (t === 'text' && /^(?:x-)?markdown(?:;|$)/i.test(sub)) return 'markdown';
   }
   return EXT_KIND[nameOrType.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? ''] ?? 'file';
 };
@@ -155,6 +157,12 @@ export function findMediaPaths(text: string): string[] {
   for (const m of stripped.matchAll(re)) {
     const p = (m[1] ?? m[2] ?? '').trim();
     if (p && !/^https?:/i.test(p)) out.add(p);
+  }
+  // Markdown 还常用相对路径或单独的文件名交付。
+  const markdown = /(?:`([^`\n]+?\.(?:md|markdown))`)|(?:^|[\s（(【：])((?![a-z]+:\/\/|\/\/)[^\s`'"()<>（）【】，。；、:：]+?\.(?:md|markdown))(?=[\s`'"()<>（）【】，。；、:：]|$)/gi;
+  for (const match of stripped.matchAll(markdown)) {
+    const p = (match[1] ?? match[2]).trim();
+    if (p && !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(p)) out.add(p);
   }
   return [...out];
 }

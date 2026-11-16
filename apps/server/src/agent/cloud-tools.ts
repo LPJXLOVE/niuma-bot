@@ -15,7 +15,7 @@ import { buildModel, supportsImagesInToolResults } from '../models/registry.js';
 import { cancelKey } from '../queue/index.js';
 import type { RunContext } from './approval.js';
 import { guardTools } from './guard.js';
-import { pageTools, sandboxTools, vaultTools } from './tools/builtin.js';
+import { pageTools, sandboxTools, teamTools, vaultTools } from './tools/builtin.js';
 
 /** 和本机 CLI 自带工具同名的，加 cloud_ 前缀，避免模型分不清是在 Mac 上还是在云电脑上执行 */
 const RENAME: Record<string, string> = { bash: 'cloud_bash', read_file: 'cloud_read_file', write_file: 'cloud_write_file', list_files: 'cloud_list_files' };
@@ -139,34 +139,40 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
   return { result: text || '（助手没有给出文字结果）', model: label, seconds, steps: used.length, toolsUsed: [...new Set(used)] };
 }
 
-/** 本次运行可用的云电脑工具（名字、说明、JSON Schema），给 MCP 桥注册用 */
-export async function listCloudTools(ctx: RunContext) {
-  // 交给另一个模型时，本机 Agent 只拿到 cloud_task，看不到网页原文
-  if (await cloudDelegate(ctx.bot)) return [CLOUD_TASK];
-  return Promise.all(
-    Object.entries(rawTools(ctx)).map(async ([name, t]) => ({
-      name: cloudToolName(name),
-      description: `【云电脑】${(t as any).description ?? ''}`,
-      inputSchema: await asSchema((t as any).inputSchema).jsonSchema,
-    })),
-  );
+function bridgeTeamTools(ctx: RunContext) {
+  return Object.fromEntries(Object.entries(teamTools(ctx)).filter(([name]) =>
+    name !== 'get_current_time' && (!ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))));
 }
 
-/** 执行一个云电脑工具：审批、审计、脱敏和模型引擎完全一样 */
+/** 本次运行可用的团队与云电脑工具，给本机 MCP 桥注册用。 */
+export async function listCloudTools(ctx: RunContext) {
+  const cloud = ctx.bot.agentConfig?.cloudComputer !== false;
+  const delegate = cloud && await cloudDelegate(ctx.bot);
+  const team = bridgeTeamTools(ctx);
+  const tools = { ...team, ...(cloud && !delegate ? rawTools(ctx) : {}) };
+  const definitions = await Promise.all(Object.entries(tools).map(async ([name, t]) => ({
+    name: cloudToolName(name),
+    description: `${Object.hasOwn(team, name) ? '【团队】' : '【云电脑】'}${t.description ?? ''}`,
+    inputSchema: await asSchema((t as any).inputSchema).jsonSchema,
+  })));
+  return delegate ? [...definitions, CLOUD_TASK] : definitions;
+}
+
+/** 执行桥接工具，与模型引擎共用审批、审计和脱敏规则。 */
 export async function callCloudTool(ctx: RunContext, name: string, input: unknown): Promise<unknown> {
-  const d = await cloudDelegate(ctx.bot);
-  if (d) {
-    if (name !== CLOUD_TASK.name) throw Object.assign(new Error(`云电脑操作已交给 ${d.provider.name} · ${d.modelId}，请用 cloud_task`), { statusCode: 404 });
+  const team = bridgeTeamTools(ctx);
+  const cloud = ctx.bot.agentConfig?.cloudComputer !== false;
+  const d = cloud && !(Object.hasOwn(team, name)) ? await cloudDelegate(ctx.bot) : null;
+  if (d && name === CLOUD_TASK.name) {
     const task = typeof (input as any)?.task === 'string' ? (input as any).task.trim() : '';
     if (!task) throw Object.assign(new Error('参数不对：task 不能为空'), { statusCode: 400 });
     return runCloudTask(ctx, d, task);
   }
-  // 只认对外的名字：bash 这种和本机同名的原名不接受
-  if (cloudToolName(name) !== name) throw Object.assign(new Error(`没有这个云电脑工具：${name}`), { statusCode: 404 });
-  const original = originalToolName(name);
-  const tools = guardTools(ctx, rawTools(ctx), await sensitiveStrings(ctx.bot.teamId));
-  const t = tools[original] as any;
-  if (!t?.execute) throw Object.assign(new Error(`没有这个云电脑工具：${name}`), { statusCode: 404 });
+  const raw = Object.hasOwn(team, name) ? team : cloud && !d && cloudToolName(name) === name ? rawTools(ctx) : {};
+  const tools = guardTools(ctx, raw, await sensitiveStrings(ctx.bot.teamId));
+  const t = tools[originalToolName(name)] as any;
+  if (typeof t?.execute !== 'function') throw Object.assign(new Error(`没有这个工具：${name}`), { statusCode: 404 });
+  if (await redis.get(cancelKey(ctx.runId))) throw Object.assign(new Error('任务已被用户停止'), { statusCode: 409 });
   const parsed = await asSchema(t.inputSchema).validate?.(input);
   if (parsed && !parsed.success) throw Object.assign(new Error(`参数不对：${parsed.error.message}`), { statusCode: 400 });
   return t.execute(parsed ? parsed.value : input, { toolCallId: `mcp-${Date.now()}`, messages: [] });
@@ -179,7 +185,7 @@ export async function runContextFor(runId: string): Promise<RunContext | null> {
   const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
   if (!bot) return null;
   // 本机 CLI 都能看图（MCP 支持图片结果）
-  return { runId, conversationId: run.conversationId, bot, userId: bot.teamId, imagesInToolResults: true };
+  return { runId, conversationId: run.conversationId, bot, userId: bot.teamId, delegationDepth: run.delegationDepth, imagesInToolResults: true };
 }
 
 /** 工具结果 → MCP content：截图单独作为图片，其余转成 JSON 文字 */

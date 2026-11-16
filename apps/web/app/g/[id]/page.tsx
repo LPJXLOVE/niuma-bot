@@ -4,77 +4,57 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { Composer } from '@/components/composer';
-import { BackIcon, GearIcon } from '@/components/icons';
+import { ConversationLibrary } from '@/components/conversation-library';
+import { PreviewConversationContext } from '@/components/markdown-preview';
+import { BackIcon, FolderIcon, GearIcon } from '@/components/icons';
 import { MessageList, TypingDots, UserBubble, type Speaker } from '@/components/messages';
 import { RunStatus } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
-import { JumpToLatest, liveSteps, Turn, useStickToBottom, type LiveSeg } from '@/components/turn';
-import { api, eventsUrl, openEvents, refreshSidebar, toolLabel, type Approval, type Attachment, type Bot, type ConversationDetail } from '@/lib/api';
+import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
+import { api, refreshSidebar, toolLabel, type Approval, type Attachment, type Bot, type ConversationDetail } from '@/lib/api';
 import { BotContext } from '@/components/media';
 import { GroupBoard } from '@/components/group-board';
+import { useConversationRun } from '@/lib/conversation-run';
 
 
 /** 群聊：多个 Bot 和你在同一个对话里 */
 export default function GroupChatPage() {
   const { id } = useParams<{ id: string }>();
+  return <GroupChat key={id} id={id} />;
+}
+
+function GroupChat({ id }: { id: string }) {
   const router = useRouter();
   const [d, setD] = useState<ConversationDetail | null>(null);
-  const [live, setLive] = useState<LiveSeg[]>([]);
-  const [liveBot, setLiveBot] = useState<string | null>(null);
-  const [runId, setRunId] = useState<string | null>(null);
-  const [approvals, setApprovals] = useState<Approval[]>([]);
   const [pending, setPending] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
   const [boardOpen, setBoardOpen] = useState(true);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [boardKey, setBoardKey] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
 
-  // clearLive：运行结束时，记录和实时内容在同一次渲染里替换
-  const load = useCallback(async (opts: { clearLive?: boolean } = {}) => {
-    const x = await api<ConversationDetail>(`/api/conversations/${id}`);
-    setD(x);
-    if (opts.clearLive) setLive([]);
-    setApprovals(x.pendingApprovals);
-    setRunId(x.activeRun?.id ?? null);
-    // 打开页面时已经有人在发言：从任务信息里知道是谁
-    if ((x.activeRun as any)?.botId) setLiveBot((x.activeRun as any).botId);
+  const detailRequest = useRef(0);
+  const load = useCallback(async () => {
+    const request = ++detailRequest.current;
+    const detail = await api<ConversationDetail>(`/api/conversations/${id}`);
+    if (request === detailRequest.current) setD(detail);
   }, [id]);
 
   useEffect(() => {
     load().catch((e) => setError(e.message));
     api('/api/notifications/read', { method: 'POST', body: { conversationId: id } }).then(refreshSidebar).catch(() => {});
-    const es = openEvents(eventsUrl(id));
-    es.onmessage = (msg) => {
-      const e = JSON.parse(msg.data);
-      if (e.type === 'run-start' || e.type === 'run-end' || e.type === 'tool-result') setBoardKey((k) => k + 1);
-      if (e.type === 'conversation-updated') load();
-      if (e.type === 'run-start') {
-        setRunId(e.runId);
-        setLiveBot(e.botId ?? null);
-        // 新的发言者开始前，把上一位的完整消息刷新出来
-        load({ clearLive: true });
-      } else if (e.type === 'text-delta' || e.type === 'reasoning-delta') {
-        const kind = e.type === 'text-delta' ? 'text' : 'reasoning';
-        setLive((s) => {
-          const last = s.at(-1);
-          if (last && last.kind === kind) return [...s.slice(0, -1), { ...last, text: (last as any).text + e.text }];
-          return [...s, { kind, text: e.text } as LiveSeg];
-        });
-      } else if (e.type === 'tool-call') setLive((s) => (s.some((x) => x.kind === 'tool' && x.id === e.toolCallId) ? s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, input: e.input } : x)) : [...s, { kind: 'tool', id: e.toolCallId, name: e.toolName, input: e.input, done: false }]));
-      else if (e.type === 'tool-result') setLive((s) => s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, output: e.output, isError: e.isError, done: true } : x)));
-      else if (e.type === 'approval-request') setApprovals((a) => (a.some((x) => x.id === e.approvalId) ? a : [...a, { id: e.approvalId, runId: e.runId, toolName: e.toolName, input: e.input, status: 'pending', reason: e.reason }]));
-      else if (e.type === 'approval-resolved') setApprovals((a) => a.filter((x) => x.id !== e.approvalId));
-      else if (e.type === 'run-end') {
-        setRunId(null);
-        setPending(null);
-        load({ clearLive: true });
-        refreshSidebar();
-      }
-    };
-    return () => es.close();
   }, [id, load]);
+
+  const { run: streamedRun, synced, live, approvals, dismissApproval } = useConversationRun(id, (event) => {
+    if (['run-snapshot', 'run-start', 'run-end', 'tool-result'].includes(event.type)) setBoardKey((key) => key + 1);
+    if (['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) load().catch((e) => setError(e.message));
+    if (event.type === 'run-end') refreshSidebar();
+  });
+  const run = synced ? streamedRun : d?.activeRun;
+  const runId = run?.id ?? null;
+  const liveBot = run?.botId ?? null;
 
   const { hasNew, toBottom } = useStickToBottom(scroller, [d, live, approvals, pending], id);
 
@@ -99,11 +79,12 @@ export default function GroupChatPage() {
 
   async function decide(a: Approval, decision: 'approve' | 'deny' | 'always') {
     await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } }).catch((e) => setError(e.message));
-    setApprovals((list) => list.filter((x) => x.id !== a.id));
+    dismissApproval(a.id);
   }
 
   if (error && !d) return <div className="p-6 text-err">{error}</div>;
   return (
+    <PreviewConversationContext.Provider value={id}>
     <div className="flex h-full min-h-0">
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
@@ -118,7 +99,10 @@ export default function GroupChatPage() {
           </button>
         )}
         <div className="pointer-events-auto flex gap-0.5">
-          <button className={`icon-btn hidden md:inline-flex ${boardOpen ? 'bg-active' : ''}`} title="群聊看板" onClick={() => setBoardOpen(!boardOpen)}>📋</button>
+          {d && <button type="button" className={`icon-btn ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
+            onClick={() => { setLibraryOpen((open) => !open); setSettings(false); }}><FolderIcon /></button>}
+          <button className={`icon-btn hidden md:inline-flex ${boardOpen && !libraryOpen ? 'bg-active' : ''}`} title="群聊看板"
+            onClick={() => { setBoardOpen(libraryOpen || !boardOpen); setLibraryOpen(false); }}>📋</button>
           <button className="icon-btn" title="群聊设置" onClick={() => setSettings(!settings)}><GearIcon /></button>
         </div>
         {settings && d && <GroupSettings detail={d} onClose={() => setSettings(false)} onChanged={() => { load(); refreshSidebar(); }} onDeleted={() => { refreshSidebar(); router.push('/'); }} />}
@@ -135,7 +119,7 @@ export default function GroupChatPage() {
               </p>
             </div>
           )}
-          {d && <MessageList messages={d.messages} speakers={speakers} authors={d.authors} />}
+          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} speakers={speakers} authors={d.authors} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
           {live.length > 0 && (
             <BotContext.Provider value={liveBot}>
@@ -154,7 +138,7 @@ export default function GroupChatPage() {
         </div>
       </div>
 
-      <RunStatus runId={runId} startedAt={d?.activeRun?.id === runId ? d?.activeRun?.createdAt : undefined} live={live} who={lb?.name} waiting={approvals[0] ? toolLabel(approvals[0].toolName) : null} />
+      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} live={live} who={lb?.name} waiting={approvals[0] ? toolLabel(approvals[0].toolName) : null} />
       <Composer
         name={d ? `${d.title}（@ 点名成员）` : ''}
         disabled={!d}
@@ -167,12 +151,14 @@ export default function GroupChatPage() {
         queueWhileRunning
       />
     </div>
-    {boardOpen && d && (
+    {libraryOpen && d && <ConversationLibrary conversationId={id} onClose={() => setLibraryOpen(false)} />}
+    {boardOpen && !libraryOpen && d && (
       <div className="hidden w-[340px] shrink-0 border-l border-line md:block">
         <GroupBoard groupId={id} members={members} refreshKey={boardKey} onClose={() => setBoardOpen(false)} />
       </div>
     )}
     </div>
+    </PreviewConversationContext.Provider>
   );
 }
 

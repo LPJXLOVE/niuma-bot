@@ -19,6 +19,11 @@ export default function BotDetailPage() {
   const router = useRouter();
   const [bot, setBot] = useState<Bot | null>(null);
   const [tab, setTab] = useState<Tab>('基本设置');
+  // ?tab=记忆 之类：从侧栏右键菜单直接跳到某个页签
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t && (TABS as readonly string[]).includes(t)) setTab(t as Tab);
+  }, [id]);
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [counts, setCounts] = useState<Partial<Record<Tab, number>>>({});

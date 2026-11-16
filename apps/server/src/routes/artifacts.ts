@@ -1,16 +1,19 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { newShareToken, PAGE_HEADERS, publishPage } from '../lib/artifacts.js';
 import { auditReq } from '../lib/audit.js';
-import { botOf, tenant } from '../lib/tenant.js';
+import { botOf, conversationOf, tenant } from '../lib/tenant.js';
+import { deleteSetting, setSetting } from '../lib/settings.js';
 import { sandboxCall } from '../sandbox/index.js';
 
-const present = (a: typeof schema.artifacts.$inferSelect) => {
+type ArtifactRow = typeof schema.artifacts.$inferSelect;
+const present = (a: Omit<ArtifactRow, 'html'> & { html?: string | null }) => {
   const { html, shareToken, ...rest } = a;
   return { ...rest, shared: !!shareToken, shareUrl: shareToken ? `/api/share/${shareToken}` : null };
 };
+const pinPrefix = (teamId: string, userId: string | null) => `artifact-pin:${teamId}:${userId ?? 'system'}:`;
 
 async function artifactOf(teamId: string, id: string) {
   const [a] = await db.select().from(schema.artifacts).where(and(eq(schema.artifacts.id, id), eq(schema.artifacts.teamId, teamId)));
@@ -24,6 +27,41 @@ const sendPage = (reply: FastifyReply, html: string) => {
 };
 
 export async function artifactRoutes(app: FastifyInstance) {
+  app.get<{ Params: { id: string } }>('/api/conversations/:id/artifacts', async (req) => {
+    const { teamId, userId } = tenant(req);
+    const { id } = await conversationOf(req, req.params.id);
+    const { html, ...metadata } = getTableColumns(schema.artifacts);
+    // 委派和群聊子任务都有真实的关联 ID，回溯多级交接时也不依赖消息文案。
+    const scope = sql`
+      with recursive scope(id) as (
+        select ${id}::text
+        union
+        select child.id from scope
+        join (
+          select parent_conversation_id, id from conversations where parent_conversation_id is not null
+          union all
+          select parent_conversation_id, conversation_id from runs where parent_conversation_id is not null and trigger = 'delegate'
+        ) as child on child.parent_conversation_id = scope.id
+        join conversations c on c.id = child.id
+        join bots b on b.id = c.bot_id and b.team_id = ${teamId}
+      )
+      select id from scope`;
+    const pinned = sql<boolean>`${schema.settings.key} is not null`;
+    const rows = await db.select({
+      artifact: metadata,
+      bot: { id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar },
+      conversationKind: schema.conversations.kind,
+      conversationBotId: schema.conversations.botId,
+      pinned,
+    }).from(schema.artifacts)
+      .leftJoin(schema.bots, eq(schema.bots.id, schema.artifacts.botId))
+      .innerJoin(schema.conversations, eq(schema.conversations.id, schema.artifacts.conversationId))
+      .leftJoin(schema.settings, eq(schema.settings.key, sql`${pinPrefix(teamId, userId)} || ${schema.artifacts.id}`))
+      .where(and(eq(schema.artifacts.teamId, teamId), inArray(schema.artifacts.conversationId, sql`(${scope})`)))
+      .orderBy(desc(pinned), desc(schema.artifacts.updatedAt), desc(schema.artifacts.id));
+    return rows.map(({ artifact, ...context }) => ({ ...present(artifact), ...context }));
+  });
+
   app.get<{ Querystring: { kind?: string; botId?: string; conversationId?: string; limit?: string } }>('/api/artifacts', async (req) => {
     const { teamId } = tenant(req);
     const q = req.query;
@@ -48,6 +86,16 @@ export async function artifactRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: { id: string } }>('/api/artifacts/:id', async (req) => present(await artifactOf(tenant(req).teamId, req.params.id)));
+
+  app.patch<{ Params: { id: string } }>('/api/artifacts/:id/pin', async (req) => {
+    const { teamId, userId } = tenant(req);
+    const a = await artifactOf(teamId, req.params.id);
+    const { pinned } = z.object({ pinned: z.boolean() }).parse(req.body);
+    const key = pinPrefix(teamId, userId) + a.id;
+    if (pinned) await setSetting(key, true);
+    else await deleteSetting(key);
+    return { pinned };
+  });
 
   /** 在沙箱里查看网页（需要登录） */
   app.get<{ Params: { id: string } }>('/api/artifacts/:id/view', async (req, reply) => {

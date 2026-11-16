@@ -37,7 +37,7 @@ export async function notify(n: { botId: string; conversationId?: string | null;
 
   const { pushToTeam } = await import('./push.js');
   const path = `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
-  await pushToTeam(bot.teamId, { title: `${bot.name}：${n.title}`, body: (n.body ?? '').slice(0, 180), url: path, tag: n.approvalId ?? n.runId ?? row.id }).catch((e) => console.error('[push]', e));
+  await pushToTeam(bot.teamId, { title: `${bot.name}：${n.title}`, body: (n.body ?? '').slice(0, 180), url: path, tag: n.approvalId ?? n.runId ?? row.id }, { botId: n.botId, conversationId: n.conversationId }).catch((e) => console.error('[push]', e));
 
   const link = `${config.webUrl}/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
   const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' }[n.kind];

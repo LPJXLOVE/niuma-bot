@@ -150,27 +150,25 @@ const TRANSFER = [
   },
 ];
 
-// 云电脑工具的定义从 OpenBot 拿（和这个 Bot 的工具开关一致）
-let cloud = [];
-if (OPENBOT_CLOUD === '1') {
-  try {
-    const res = await post('/api/internal/tools', {});
-    if (res.ok) cloud = (await res.json()).tools ?? [];
-  } catch {
-    // OpenBot 暂时连不上：只提供基础工具
-  }
+// 团队和云电脑工具的定义从 OpenBot 拿（遵循 Bot 的工具开关）
+let remoteTools = [];
+try {
+  const res = await post('/api/internal/tools', {});
+  if (res.ok) remoteTools = (await res.json()).tools ?? [];
+} catch {
+  // OpenBot 暂时连不上：只提供基础工具
 }
-const cloudNames = new Set(cloud.map((t) => t.name));
+const remoteNames = new Set(remoteTools.map((t) => t.name));
 // approve 只给 Claude Code 当权限确认工具用，Codex 看不到
 // Codex 设成「只读」时不提供 copy_from_cloud：这个进程不受 Codex 沙箱限制，不能让它替只读的 Agent 写文件
 const transfer = TRANSFER.filter((t) => t.name !== 'copy_from_cloud' || OPENBOT_READONLY !== '1');
-const local = [...STATIC.filter((t) => t.name !== 'approve' || OPENBOT_ENGINE !== 'codex'), ...(cloud.length ? transfer : [])];
+const local = [...STATIC.filter((t) => t.name !== 'approve' || OPENBOT_ENGINE !== 'codex'), ...(OPENBOT_CLOUD === '1' && remoteTools.some((t) => t.name.startsWith('cloud_') || t.description.startsWith('【云电脑】')) ? transfer : [])];
 const byName = new Map(local.map((t) => [t.name, t]));
 
 const server = new Server({ name: 'openbot', version: '0.2.0' }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [...local.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })), ...cloud],
+  tools: [...local.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })), ...remoteTools],
 }));
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
@@ -178,7 +176,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   try {
     const t = byName.get(name);
     if (t) return await t.call(args);
-    if (!cloudNames.has(name)) return text(`没有这个工具：${name}`, true);
+    if (!remoteNames.has(name)) return text(`没有这个工具：${name}`, true);
     const res = await post('/api/internal/tools/call', { name, input: args }, LONG);
     const j = await res.json().catch(() => ({}));
     if (!res.ok) return text(j.error ?? `HTTP ${res.status}`, true);

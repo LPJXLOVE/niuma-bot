@@ -1,5 +1,6 @@
 'use client';
-import { findMediaPaths, kindOf, uploadUrl, type Attachment, type StoredMessage } from '@/lib/api';
+import Link from 'next/link';
+import { findMediaPaths, kindOf, uploadUrl, type Attachment, type ConversationDetail, type StoredMessage } from '@/lib/api';
 import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
 
@@ -54,7 +55,7 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate }: { messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void }) {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, delegatedFrom }: { delegatedFrom?: ConversationDetail['delegatedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void }) {
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
   for (const m of messages) {
@@ -206,15 +207,15 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
               </div>
             );
           }
-          const callback = text.match(/^【委派结果：(.+?)】(（失败）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
+          const callback = text.match(/^【委派结果：(.+?)】(?:（(失败|已停止)）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
           if (callback) {
             return (
               <div key={m.id}>
                 {divider}
                 <SystemLine icon={<BoltIcon className="size-3.5" />}>
-                  {callback[1]} {callback[2] ? '委派任务失败' : '交回了委派结果'}
+                  {callback[1]} {callback[2] ? `委派任务${callback[2]}` : '交回了委派结果'}
                   {callback[4] && (
-                    <a className="ml-1.5 text-accent hover:underline" href={`/b/${callback[4]}?c=${callback[5]}`}>查看对话 →</a>
+                    <Link className="ml-1.5 text-accent hover:underline" href={`/b/${callback[4]}?c=${callback[5]}`}>查看对话 →</Link>
                   )}
                 </SystemLine>
                 <details className="mx-auto mt-1 max-w-[85%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
@@ -243,14 +244,20 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                 {divider}
                 <SystemLine icon={routine ? <ClockIcon className="size-3.5" /> : <BoltIcon className="size-3.5" />}>
                   {routine ? `${routine[2].startsWith('（收到邮件）') ? '📧 邮件触发' : routine[2].startsWith('（到了你约定的时间）') ? '⏰ 约定的时间到了' : routine[2].startsWith('（Webhook 触发）') ? '🔗 Webhook 触发' : '定时任务'} · ${routine[1]}` : `${delegated![1]} 委派了一个任务`}
+                  {delegated && delegatedFrom && (
+                    <Link className="ml-1.5 text-accent hover:underline" href={delegatedFrom.kind === 'group'
+                      ? `/g/${delegatedFrom.conversationId}` : `/b/${delegatedFrom.botId}?c=${delegatedFrom.conversationId}`}>
+                      查看来源 →
+                    </Link>
+                  )}
                 </SystemLine>
                 <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{(routine ?? delegated)![2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '').trim()}</div>
                 {userAttachments(m.content.content).length > 0 && (
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
                     {userAttachments(m.content.content).map((a) => {
                       const src = uploadUrl(a.id, a.name);
-                      const k = kindOf(a.mediaType || a.name);
-                      return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} compact />;
+                      const k = kindOf(a.name) === 'markdown' ? 'markdown' : kindOf(a.mediaType || a.name);
+                      return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} downloadSrc={k === 'markdown' ? uploadUrl(a.id, a.name, true) : undefined} compact />;
                     })}
                   </div>
                 )}
@@ -282,8 +289,8 @@ export function UserBubble({ text, attachments = [], localPreviews }: { text: st
         <div className="flex max-w-[80%] flex-wrap justify-end gap-2">
           {attachments.map((a) => {
             const src = localPreviews?.[a.id] ?? uploadUrl(a.id, a.name);
-            const k = kindOf(a.mediaType || a.name);
-            return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} size={a.size || undefined} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} compact />;
+            const k = kindOf(a.name) === 'markdown' ? 'markdown' : kindOf(a.mediaType || a.name);
+            return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} size={a.size || undefined} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} downloadSrc={k === 'markdown' ? uploadUrl(a.id, a.name, true) : undefined} compact />;
           })}
         </div>
       )}

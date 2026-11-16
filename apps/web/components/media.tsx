@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { kindOf, mediaUrl, type MediaKind } from '@/lib/api';
 import { XIcon } from './icons';
+import { MarkdownPreview } from './markdown-preview';
 
 /** 当前对话的 Bot，用来把本地路径换成可访问的地址 */
 export const BotContext = createContext<string | null>(null);
@@ -27,11 +28,17 @@ export function Lightbox({ src, onClose }: { src: string; onClose: () => void })
 }
 
 /** 一个媒体文件的预览：图片 / 视频 / 音频 / PDF / 其他文件 */
-export function MediaPreview({ src, name, kind, downloadSrc, compact }: { src: string; name: string; kind?: MediaKind; downloadSrc?: string; compact?: boolean }) {
+export function MediaPreview({ src, name, kind, downloadSrc, compact, source }: { src: string; name: string; kind?: MediaKind; downloadSrc?: string; compact?: boolean; source?: { botId: string; path: string } }) {
   const k = kind ?? kindOf(name);
   const [zoom, setZoom] = useState(false);
   const [broken, setBroken] = useState(false);
 
+  if (k === 'markdown') return (
+    <>
+      <FileChip name={name} onOpen={() => setZoom(true)} note="预览 Markdown" />
+      {zoom && <MarkdownPreview name={name} src={src} downloadSrc={downloadSrc ?? src} source={source} onClose={() => setZoom(false)} />}
+    </>
+  );
   if (broken) return <FileChip name={name} href={downloadSrc ?? src} note="无法预览" />;
   if (k === 'image')
     return (
@@ -66,7 +73,7 @@ export function MediaPreview({ src, name, kind, downloadSrc, compact }: { src: s
   return <FileChip name={name} href={downloadSrc ?? src} />;
 }
 
-export function FileChip({ name, href, note, size }: { name: string; href?: string; note?: string; size?: number }) {
+export function FileChip({ name, href, note, size, onOpen }: { name: string; href?: string; note?: string; size?: number; onOpen?: () => void }) {
   const ext = name.split('.').pop()?.toUpperCase().slice(0, 4) ?? 'FILE';
   const body = (
     <>
@@ -78,6 +85,7 @@ export function FileChip({ name, href, note, size }: { name: string; href?: stri
     </>
   );
   const cls = 'flex max-w-xs items-center gap-2.5 rounded-2xl border border-line bg-panel px-2.5 py-2 transition hover:bg-hover';
+  if (onOpen) return <button type="button" className={`${cls} cursor-pointer text-left`} onClick={onOpen}>{body}</button>;
   return href ? <a href={href} target="_blank" rel="noreferrer" className={cls}>{body}</a> : <div className={cls}>{body}</div>;
 }
 
@@ -87,7 +95,7 @@ export const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${
 export function BotFile({ path, compact }: { path: string; compact?: boolean }) {
   const botId = useBotId();
   if (!botId) return null;
-  return <MediaPreview src={mediaUrl(botId, path)} downloadSrc={mediaUrl(botId, path, true)} name={fileName(path)} compact={compact} />;
+  return <MediaPreview src={mediaUrl(botId, path)} downloadSrc={mediaUrl(botId, path, true)} name={fileName(path)} compact={compact} source={{ botId, path }} />;
 }
 
 export function MediaGallery({ paths, compact }: { paths: string[]; compact?: boolean }) {
