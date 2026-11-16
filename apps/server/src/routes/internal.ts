@@ -7,6 +7,20 @@ import { decide, requestApproval } from '../agent/approval.js';
 import { approvalToken } from '../agent/external.js';
 import { resetLoginFailures } from '../lib/auth.js';
 import { db, schema } from '../db/index.js';
+import { callCloudTool, listCloudTools, runContextFor, toMcpContent } from '../agent/cloud-tools.js';
+import { registerFile } from '../lib/artifacts.js';
+import { audit } from '../lib/audit.js';
+import { getSandbox, sandboxCall } from '../sandbox/index.js';
+
+/** 本机 Agent 每次运行有独立的 token（runId 的 HMAC） */
+function tokenOk(runId: string, token: string) {
+  const expected = Buffer.from(approvalToken(runId));
+  const got = Buffer.from(token);
+  return expected.length === got.length && timingSafeEqual(expected, got);
+}
+const auth = z.object({ runId: z.string(), token: z.string() });
+/** 本机和云电脑之间传文件的上限 */
+const MAX_TRANSFER = 50 * 1024 * 1024;
 
 /** 给本机 Agent 用的内部接口（不走 ADMIN_TOKEN，用每次运行独立的 token 鉴权） */
 export async function internalRoutes(app: FastifyInstance) {
@@ -47,5 +61,56 @@ export async function internalRoutes(app: FastifyInstance) {
     req.raw.setTimeout?.(0);
     const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: bot.teamId }, b.toolName, b.input, decision.reason);
     return { status };
+  });
+
+  // ---------- 云电脑工具（给本机 Codex / Claude Code） ----------
+  app.post('/api/internal/tools', async (req, reply) => {
+    const b = auth.parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const ctx = await runContextFor(b.runId);
+    if (!ctx) return reply.code(409).send({ error: '任务已结束' });
+    return { tools: await listCloudTools(ctx) };
+  });
+
+  app.post('/api/internal/tools/call', async (req, reply) => {
+    const b = auth.extend({ name: z.string(), input: z.unknown() }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const ctx = await runContextFor(b.runId);
+    if (!ctx) return reply.code(409).send({ error: '任务已结束' });
+    // 可能要等用户审批、或者命令跑很久
+    req.raw.setTimeout?.(0);
+    try {
+      return toMcpContent(await callCloudTool(ctx, b.name, b.input ?? {}));
+    } catch (e: any) {
+      if (e?.statusCode) return reply.code(e.statusCode).send({ error: e.message });
+      return { content: [{ type: 'text', text: String(e?.message ?? e) }], isError: true };
+    }
+  });
+
+  /** 本机 → 云电脑：MCP 桥读本机文件，传 base64 过来 */
+  app.post('/api/internal/files/put', { bodyLimit: Math.ceil(MAX_TRANSFER * 1.4) }, async (req, reply) => {
+    const b = auth.extend({ path: z.string().min(1), base64: z.string(), localPath: z.string().optional() }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const ctx = await runContextFor(b.runId);
+    if (!ctx) return reply.code(409).send({ error: '任务已结束' });
+    const r = await sandboxCall(ctx.userId, '/fs/write', { path: b.path, content: b.base64, encoding: 'base64' });
+    await registerFile(ctx.bot, ctx.conversationId, r.path, r.bytes).catch(() => {});
+    await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'tool.call', target: { type: 'conversation', id: ctx.conversationId }, summary: '把本机文件传到云电脑', detail: { tool: 'copy_to_cloud', runId: ctx.runId, input: { from: b.localPath, to: r.path, bytes: r.bytes } }, status: 'ok' });
+    return r;
+  });
+
+  /** 云电脑 → 本机：返回文件原始字节，由 MCP 桥写到本机工作目录 */
+  app.post('/api/internal/files/get', async (req, reply) => {
+    const b = auth.extend({ path: z.string().min(1) }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const ctx = await runContextFor(b.runId);
+    if (!ctx) return reply.code(409).send({ error: '任务已结束' });
+    const res = await (await getSandbox(ctx.userId)).raw(b.path);
+    if (!res.ok) return reply.code(404).send({ error: `云电脑上没有这个文件：${b.path}` });
+    const size = Number(res.headers.get('content-length') ?? 0);
+    if (size > MAX_TRANSFER) return reply.code(413).send({ error: `文件太大（${Math.round(size / 1048576)} MB），上限 50 MB` });
+    const buf = Buffer.from(await res.arrayBuffer());
+    await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'tool.call', target: { type: 'conversation', id: ctx.conversationId }, summary: '把云电脑文件传回本机', detail: { tool: 'copy_from_cloud', runId: ctx.runId, input: { from: b.path, bytes: buf.length } }, status: 'ok' });
+    return reply.header('content-type', 'application/octet-stream').send(buf);
   });
 }

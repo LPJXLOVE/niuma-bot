@@ -86,7 +86,8 @@ export async function artifactRoutes(app: FastifyInstance) {
     if (f.kind !== 'file' || !f.path || !/\.html?$/i.test(f.path) || !f.botId) throw Object.assign(new Error('只能发布 .html 文件'), { statusCode: 400 });
     const bot = await botOf(req, f.botId);
     let html: string;
-    if (bot.engine === 'model') {
+    const { onCloud } = await import('../lib/bot-files.js');
+    if (onCloud(bot, f.path)) {
       html = (await sandboxCall(bot.teamId, '/fs/read', { path: f.path, limit: 1_000_000 })).content;
     } else {
       const { readFile, realpath } = await import('node:fs/promises');

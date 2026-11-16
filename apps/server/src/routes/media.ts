@@ -9,6 +9,7 @@ import { db, schema } from '../db/index.js';
 import { newId } from '../lib/id.js';
 import { mimeOf } from '../lib/media.js';
 import { defaultAgentCwd, uploadsDir } from '../lib/paths.js';
+import { onCloud } from '../lib/bot-files.js';
 import { getSandbox } from '../sandbox/index.js';
 import { botOf, tenant } from '../lib/tenant.js';
 import { and } from 'drizzle-orm';
@@ -66,7 +67,7 @@ export async function mediaRoutes(app: FastifyInstance) {
       return sendHostFile(req, reply, up, name);
     }
 
-    if (bot.engine !== 'model') {
+    if (!onCloud(bot, p)) {
       const root = bot.agentConfig?.cwd || defaultAgentCwd(bot.id);
       const abs = await resolveInside(root, p);
       if (!abs) return reply.code(403).send({ error: '只能访问这个 Bot 工作目录里的文件' });

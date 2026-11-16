@@ -3,10 +3,14 @@ import path from 'node:path';
 import type { schema } from '../db/index.js';
 import { defaultAgentCwd } from './paths.js';
 
+/** 这个路径在云电脑上：模型 Bot 的所有文件；本机 Agent 通过云电脑工具产出的 /workspace/… 文件 */
+export const onCloud = (bot: typeof schema.bots.$inferSelect, p: string) =>
+  bot.engine === 'model' || (bot.agentConfig?.cloudComputer !== false && p.startsWith('/workspace/'));
+
 /** 读取 Bot 产出的文件（云电脑或本机 Agent 工作目录），用于发图片 */
 export async function readBotFile(bot: typeof schema.bots.$inferSelect, p: string): Promise<Buffer | null> {
   try {
-    if (bot.engine === 'model') {
+    if (onCloud(bot, p)) {
       const norm = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
       if (!norm.startsWith('/workspace/')) return null;
       const { getSandbox } = await import('../sandbox/index.js');

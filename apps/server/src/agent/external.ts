@@ -64,12 +64,24 @@ class Transcript {
 }
 
 /** 提供给 Agent 的团队上下文：角色、长期记忆、技能清单 */
-function buildContext(bot: RunContext['bot'], memories: { content: string }[], skills: { name: string; description: string }[]) {
+function buildContext(bot: RunContext['bot'], memories: { content: string }[], skills: { name: string; description: string }[], cloud: boolean) {
   return [
     `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     bot.role ? `## 你的角色\n${bot.role}` : '',
     memories.length ? `## 关于用户的长期记忆\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',
     skills.length ? `## 用户为你准备的技能（用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
+    cloud
+      ? [
+          '## 云电脑',
+          '你在用户的 Mac 上运行，工作目录就是本机目录。另外团队有一台云电脑（Linux 容器，文件在 /workspace，浏览器保持各网站的登录状态，用户能在 OpenBot 网页上实时看到画面），通过 MCP 服务 openbot 的工具使用：',
+          '- 上网、操作网站：用 browser_* 工具（在云电脑的浏览器里），不要在本机打开浏览器',
+          '- 需要账号密码或密钥：先 list_secrets，再用 browser_fill_secret 填进网页，或者在 cloud_bash 里用 secrets 参数注入环境变量；你看不到明文',
+          '- 遇到登录、验证码、付款确认：调用 request_human_takeover 请用户接管',
+          '- cloud_bash / cloud_read_file / cloud_write_file / cloud_list_files 在云电脑上执行；你自己的命令和文件工具在本机执行',
+          '- 本机和云电脑的文件不共享：用 copy_to_cloud / copy_from_cloud 互传',
+          '- 要给用户看的报告可以用 publish_page 发布成网页',
+        ].join('\n')
+      : '',
     '## 记忆\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 OpenBot 的 remember 工具（MCP 服务 openbot）存下来；工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。',
   ]
     .filter(Boolean)
@@ -77,13 +89,31 @@ function buildContext(bot: RunContext['bot'], memories: { content: string }[], s
 }
 
 /** OpenBot 的 MCP 桥（审批、记忆），只对本次运行有效 */
-function openbotBridge(runId: string) {
+function openbotBridge(runId: string, cwd: string, cloud: boolean, engine: string) {
   return {
     command: process.execPath,
     args: [path.resolve(here, '../../agent-bridge/approval-mcp.mjs')],
-    env: { OPENBOT_API: `http://127.0.0.1:${config.apiPort}`, OPENBOT_RUN_ID: runId, OPENBOT_TOKEN: approvalToken(runId) },
+    env: { OPENBOT_API: `http://127.0.0.1:${config.apiPort}`, OPENBOT_RUN_ID: runId, OPENBOT_TOKEN: approvalToken(runId), OPENBOT_CWD: cwd, OPENBOT_CLOUD: cloud ? '1' : '0', OPENBOT_ENGINE: engine },
   };
 }
+
+/**
+ * MCP 工具结果 → 界面上显示的值：文字拼起来，是 JSON 就解析成对象（和模型 Bot 的工具结果显示一致）；
+ * 截图等图片不放进消息记录（太大），只留一个标记
+ */
+function mcpValue(content: any[]): unknown {
+  const text = content.map((c: any) => (c.type === 'text' ? c.text : `[${c.type === 'image' ? '截图' : c.type}]`)).join('\n');
+  const images = content.filter((c: any) => c.type === 'image').length;
+  try {
+    const v = JSON.parse(content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join(''));
+    return images && v && typeof v === 'object' && !Array.isArray(v) ? { ...v, image: '[截图]' } : v;
+  } catch {
+    return text;
+  }
+}
+
+/** OpenBot 自己的 MCP 工具在界面上用原名显示（cloud_bash、browser_navigate…） */
+const displayName = (n: string) => (n.startsWith('mcp__openbot__') ? n.slice('mcp__openbot__'.length) : n);
 
 interface AgentSpec {
   command: string;
@@ -105,7 +135,9 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   let streamedText = false;
   const toolNames = new Map<string, string>();
   const emit = (e: Parameters<typeof publish>[1]) => publish(conversationId, e);
-  const context = buildContext(bot, opts.memories, opts.skills);
+  // Agent 一直在本机运行；云电脑只是通过 MCP 提供的一组工具
+  const cloud = cfg.cloudComputer !== false;
+  const context = buildContext(bot, opts.memories, opts.skills, cloud);
 
   // 附件复制到工作目录，并在任务里写明路径
   const attPaths = opts.attachments.length ? await copyToDir(cwd, opts.attachments) : [];
@@ -122,13 +154,16 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const sandbox = cfg.sandbox ?? 'workspace-write';
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
     // OpenBot 的工具（remember）通过 MCP 提供给 Codex
-    const bridge = openbotBridge(runId);
+    const bridge = openbotBridge(runId, cwd, cloud, bot.engine);
     const mcpArgs = [
       '-c', `mcp_servers.openbot.command=${JSON.stringify(bridge.command)}`,
       '-c', `mcp_servers.openbot.args=${JSON.stringify(bridge.args)}`,
       ...Object.entries(bridge.env).flatMap(([k, v]) => ['-c', `mcp_servers.openbot.env.${k}=${JSON.stringify(v)}`]),
       // OpenBot 自己的工具不需要 Codex 再确认（exec 模式下没人能确认，会直接失败）
       '-c', 'mcp_servers.openbot.default_tools_approval_mode="approve"',
+      // 云电脑工具可能要等用户审批、或者命令跑很久（Codex 默认 60 秒超时）
+      '-c', 'mcp_servers.openbot.tool_timeout_sec=3600',
+      '-c', 'mcp_servers.openbot.startup_timeout_sec=30',
     ];
     spec = {
       command: 'codex',
@@ -174,7 +209,9 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       mcpServers[s.name] = s.type === 'stdio' ? { command: s.command, args: s.args ?? [], env: s.env ?? {} } : { type: 'http', url: s.url, headers: s.headers ?? {} };
     }
     // OpenBot 的工具（remember，以及非全自动时的审批）
-    mcpServers.openbot = openbotBridge(runId);
+    mcpServers.openbot = openbotBridge(runId, cwd, cloud, bot.engine);
+    // OpenBot 的工具自己会按规则审批，Claude Code 不用再问一遍
+    args.push('--allowedTools', 'mcp__openbot');
     if (bot.approvalMode === 'auto') {
       args.push('--permission-mode', 'bypassPermissions');
     } else {
@@ -203,16 +240,17 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
               if (!streamedText) await emit({ type: 'text-delta', runId, text: p.text });
               streamedText = false;
             } else if (p.type === 'tool_use' && p.name !== 'mcp__openbot__approve') {
-              toolNames.set(p.id, p.name);
-              t.toolCall(p.id, p.name, p.input);
-              await emit({ type: 'tool-call', runId, toolCallId: p.id, toolName: p.name, input: p.input });
+              const name = displayName(p.name);
+              toolNames.set(p.id, name);
+              t.toolCall(p.id, name, p.input);
+              await emit({ type: 'tool-call', runId, toolCallId: p.id, toolName: name, input: p.input });
             }
           }
         } else if (e.type === 'user' && !e.parent_tool_use_id) {
           for (const p of e.message?.content ?? []) {
             if (p.type !== 'tool_result' || !toolNames.has(p.tool_use_id)) continue;
             const name = toolNames.get(p.tool_use_id)!;
-            const value = Array.isArray(p.content) ? p.content.map((c: any) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n') : String(p.content ?? '');
+            const value = Array.isArray(p.content) ? mcpValue(p.content) : String(p.content ?? '');
             t.toolResult(p.tool_use_id, name, value, !!p.is_error);
             await emit({ type: 'tool-result', runId, toolCallId: p.tool_use_id, toolName: name, output: value, isError: !!p.is_error });
           }
@@ -227,6 +265,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   // ---------- 启动进程 ----------
   const env = { ...process.env };
   delete env.CLAUDECODE; // 避免被识别成嵌套在另一个 Claude Code 会话里
+  env.MCP_TOOL_TIMEOUT = String(60 * 60 * 1000); // Claude Code：云电脑工具可能要等审批
   const child = spawn(spec.command, spec.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env });
   children.add(child);
   child.on('close', () => children.delete(child));
@@ -299,7 +338,7 @@ function codexToolCall(it: any): { name: string; input: unknown } | null {
     case 'file_change':
       return { name: 'edit_files', input: { changes: it.changes } };
     case 'mcp_tool_call':
-      return { name: `mcp__${it.server}__${it.tool}`, input: it.arguments ?? {} };
+      return { name: displayName(`mcp__${it.server}__${it.tool}`), input: it.arguments ?? {} };
     case 'web_search':
       return { name: 'web_search', input: { query: it.query } };
     case 'todo_list':
@@ -316,7 +355,10 @@ function codexToolOutput(it: any): { value: unknown; isError: boolean } {
     case 'file_change':
       return { value: { status: it.status, changes: it.changes }, isError: it.status === 'failed' };
     case 'mcp_tool_call':
-      return { value: it.result ?? it.error ?? null, isError: !!it.error || it.status === 'failed' };
+      return {
+        value: Array.isArray(it.result?.content) ? mcpValue(it.result.content) : (it.result ?? it.error ?? null),
+        isError: !!it.error || it.status === 'failed' || !!it.result?.isError,
+      };
     default:
       return { value: { status: it.status ?? 'completed' }, isError: it.status === 'failed' };
   }

@@ -38,6 +38,8 @@ export interface AgentConfig {
   model?: string;
   /** Codex 沙箱级别 */
   sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
+  /** 让 Agent 通过 MCP 使用云电脑（终端、浏览器、保险箱）；默认开启。Agent 本身始终在本机运行 */
+  cloudComputer?: boolean;
 }
 
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }

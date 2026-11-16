@@ -92,7 +92,7 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
   async function save() {
     const ok = await patch({
       name: f.name, avatar: f.avatar, role: f.role, providerId: f.providerId, modelId: f.modelId, engine: f.engine,
-      agentConfig: { cwd: ac.cwd?.trim() || undefined, model: ac.model?.trim() || undefined, sandbox: ac.sandbox },
+      agentConfig: { cwd: ac.cwd?.trim() || undefined, model: ac.model?.trim() || undefined, sandbox: ac.sandbox, cloudComputer: ac.cloudComputer },
       temperature: f.temperature, maxSteps: f.maxSteps, isPrimary: f.isPrimary, approvalMode: f.approvalMode,
     });
     if (ok) { setSaved(true); setTimeout(() => setSaved(false), 1500); }
@@ -175,6 +175,15 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
                 </select>
               </label>
             )}
+            <label className="flex items-start gap-2 text-sm sm:col-span-2">
+              <input type="checkbox" className="mt-1" checked={ac.cloudComputer !== false} onChange={(e) => setAc({ cloudComputer: e.target.checked })} />
+              <span>
+                可以使用云电脑
+                <span className="block text-xs text-muted">
+                  {ENGINE_LABEL[f.engine]} 仍然只在这台 Mac 上运行；通过 OpenBot 的工具操作云电脑的浏览器、终端和保险箱，可以和本机互传文件。云电脑上的操作按下面「审批」里的设置处理，你能在实时画面里看到。
+                </span>
+              </span>
+            </label>
             <p className="text-xs text-muted sm:col-span-2">
               使用你本机已登录的 {ENGINE_LABEL[f.engine]} 账号和配置运行，费用计入该账号。每个对话对应一个 {ENGINE_LABEL[f.engine]} 会话，可以连续追问。
             </p>
@@ -184,13 +193,17 @@ function BasicTab({ bot, patch, onRemove }: { bot: Bot; patch: (b: Partial<Bot>)
 
       <div className="rounded-xl border border-line p-3">
         <div className="mb-2 font-medium">🛡️ 审批</div>
-        {f.engine === 'codex' ? (
-          <p className="text-sm text-muted">Codex 以非交互模式运行，权限由上面的「沙箱级别」控制，不会弹出审批卡片。</p>
-        ) : (
+        {f.engine === 'codex' && (
+          <p className="text-sm text-muted">
+            Codex 以非交互模式运行，本机上的操作由上面的「沙箱级别」控制，不会弹出审批卡片。
+            {ac.cloudComputer !== false ? '下面的设置管它在云电脑上的操作（打开网页、点击、跑命令、填凭据等）：' : ''}
+          </p>
+        )}
+        {(f.engine !== 'codex' || ac.cloudComputer !== false) && (
           <>
             {([
               ['smart', '智能（推荐）', f.engine === 'claude-code' ? '只读和普通操作直接执行；联网发数据、删除、推送等先问我' : '云电脑里跑命令和脚本、写工作区、普通点击直接执行；删除、推送、向外发数据、付款/提交类按钮、上传、填凭据先问我'],
-              ['ask', '每次都问', '执行命令、点击、写文件、外部工具前都先征求我同意'],
+              ['ask', '每次都问', '执行命令、点击、写文件、外部工具前都先征求我同意（打开网页、读取页面这类只读操作除外）'],
               ['auto', '全部自动', f.engine === 'claude-code' ? '等同于 --permission-mode bypassPermissions，谨慎' : '无人值守的定时任务可用；规则里的「询问」仍然生效'],
             ] as const).map(([mode, title, desc]) => (
               <label key={mode} className="mt-1 flex items-start gap-2">

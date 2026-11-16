@@ -6,7 +6,7 @@
 
 | 功能 | 说明 |
 |---|---|
-| 🦾 本机 Agent 引擎 | Bot 可以直接驱动你电脑上已登录的 **Codex** 或 **Claude Code** 干活，不需要配置任何服务商；会话可续接，过程实时显示，Claude Code 的权限请求会变成 OpenBot 的审批卡片 |
+| 🦾 本机 Agent 引擎 | Bot 可以直接驱动你电脑上已登录的 **Codex** 或 **Claude Code** 干活，不需要配置任何服务商；会话可续接，过程实时显示，Claude Code 的权限请求会变成 OpenBot 的审批卡片；还能通过 MCP 操作云电脑的浏览器和终端 |
 | 🧠 自定义模型 | 在「模型」页添加服务商（Base URL + API Key），一键拉取模型列表、测试连接。API Key 用 AES-256-GCM 加密存储，不会返回给前端 |
 | 🤖 多 Bot 团队 | 每个 Bot 有自己的名字、角色、模型、温度、步数上限；一个主 Bot 可以把任务委派给其他 Bot |
 | 💻 云电脑 | 每个团队一个 Docker 容器（Ubuntu + Chromium + git/python/node），`/workspace` 持久化，所有 Bot 共享；每个 Bot 有自己的浏览器标签页，几个 Bot 同时上网互不干扰，登录状态共享并会保留 |
@@ -97,7 +97,18 @@ npm run dev                     # 同时启动 API(4000)、Worker、Web(3000)
 
 - 使用的是你本机已登录的账号和配置（包括 `~/.claude`、`~/.codex` 里的设置），费用计入该账号。
 - Agent 在回复里写 `<remember>…</remember>` 时，内容会自动存入这个 Bot 的长期记忆。
-- 本机 Agent 运行在 worker 所在的机器上（不在 Docker 云电脑里）。
+- 本机 Agent 运行在 worker 所在的机器上（不在 Docker 云电脑里），登录信息也只留在本机。
+
+### 本机 Agent 使用云电脑
+
+Codex / Claude Code 始终在本机运行，但可以通过 OpenBot 的 MCP 服务（`agent-bridge/approval-mcp.mjs`）操作云电脑（Bot 设置里的「可以使用云电脑」，默认开启）：
+
+- `browser_*`：云电脑里的浏览器（登录状态保留，实时画面可见，每个 Bot 自己的标签页）
+- `cloud_bash` / `cloud_read_file` / `cloud_write_file` / `cloud_list_files`：在云电脑上执行（加 `cloud_` 前缀，和本机自带的命令、文件工具区分）
+- `list_secrets` / `browser_fill_secret` / `request_human_takeover` / `publish_page`
+- `copy_to_cloud` / `copy_from_cloud`：本机工作目录 ↔ 云电脑互传文件（最大 50 MB，本机一侧只能是这个 Bot 工作目录里的文件）
+
+这些工具在 OpenBot 服务端执行（`/api/internal/tools*`，每次运行独立的 token，运行结束即失效），审批、审计、凭据脱敏和模型 Bot 完全一样；Claude Code 用 `--allowedTools mcp__openbot` 避免重复确认，Codex 的工具超时调到 1 小时以便等审批。
 
 ## 测试
 

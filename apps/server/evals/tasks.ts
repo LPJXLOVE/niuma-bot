@@ -1,3 +1,4 @@
+import path from 'node:path';
 /**
  * 评测任务：每个任务准备好输入文件，给 Bot 一段（或几段）指令，最后用确定性的检查判断做没做成。
  * 只检查结果，不检查过程（用什么工具都行），过程数据记在报告里。
@@ -614,4 +615,37 @@ const suggestNone: Task = {
   },
 };
 
-export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle, memoryImplicit, memoryUpdate, followupOnce, suggestAutomation, suggestNone];
+/** 本机 Agent 用云电脑：CLI 留在 Mac 上，通过 MCP 用云电脑的终端、浏览器，并在两边传文件 */
+const cloudBridge: Task = {
+  id: 'cloud-bridge',
+  title: '本机 Agent 操作云电脑的浏览器并取回截图',
+  category: '浏览器',
+  engines: ['codex', 'claude-code'],
+  timeoutMs: 10 * 60_000,
+  async setup(ws) {
+    await ws.write('report.html', '<!doctype html><html><head><meta charset="utf-8"><title>季度报告 QX-4471</title></head><body><h1>季度报告</h1><p>编号 QX-4471，营收 1234 万。</p></body></html>');
+  },
+  turns: () => [
+    {
+      text:
+        '帮我在云电脑上检查一下 report.html 的显示效果：把工作目录里的 report.html 传到云电脑的 /workspace/eval-site/ 下，' +
+        '在云电脑上用 python3 -m http.server 8765 在那个目录起一个网页服务（后台运行），用云电脑的浏览器打开 http://localhost:8765/report.html，' +
+        '截一张图取回本机，存成工作目录里的 shot.png。最后告诉我浏览器里显示的网页标题。',
+    },
+  ],
+  async check(ws, info) {
+    const { existsSync, readFileSync } = await import('node:fs');
+    const shot = path.join(ws.dir, 'shot.png');
+    const png = existsSync(shot) && readFileSync(shot).subarray(0, 4).toString('hex') === '89504e47';
+    const used = (n: string) => info.toolsUsed.some((t) => t === n || t.endsWith(`__${n}`));
+    return result([
+      [used('copy_to_cloud'), `应该用 copy_to_cloud 把文件传到云电脑（用了：${info.toolsUsed.join('、')}）`],
+      [used('browser_navigate'), '应该用云电脑的浏览器打开网页'],
+      [used('copy_from_cloud'), '应该用 copy_from_cloud 取回截图'],
+      [png, '本机工作目录里没有有效的 shot.png'],
+      [/QX-4471/.test(info.replies.join('\n')), '回复里应该有网页标题（季度报告 QX-4471）'],
+    ]);
+  },
+};
+
+export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle, memoryImplicit, memoryUpdate, followupOnce, suggestAutomation, suggestNone, cloudBridge];

@@ -42,7 +42,7 @@ export type ProviderKind = 'openai-compatible' | 'anthropic' | 'openai';
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[] }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }
 export type Engine = 'model' | 'codex' | 'claude-code';
-export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access' }
+export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean }
 export interface AgentModel { id: string; name: string; description: string }
 export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null; models: AgentModel[]; defaultModel: string | null }
 export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code' };
