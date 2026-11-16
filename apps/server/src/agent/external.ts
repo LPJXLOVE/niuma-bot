@@ -45,6 +45,12 @@ class Transcript {
   toolCall(toolCallId: string, toolName: string, input: unknown) {
     this.parts.push({ type: 'tool-call', toolCallId, toolName, input: input ?? {} });
   }
+  /** 工具调用的参数在结束时才完整（比如 Codex 的网页搜索，开始时还没有搜索词） */
+  updateCall(toolCallId: string, input: unknown) {
+    const all = [...this.parts, ...this.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : []))];
+    const p = all.find((x: any) => x?.type === 'tool-call' && x.toolCallId === toolCallId);
+    if (p) p.input = input ?? {};
+  }
   toolResult(toolCallId: string, toolName: string, output: unknown, isError = false) {
     this.flush();
     const value = typeof output === 'string' ? output : JSON.stringify(output ?? null);
@@ -144,6 +150,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   let usage: unknown = null;
   let streamedText = false;
   const toolNames = new Map<string, string>();
+  // 工具调用最初记录的参数（JSON），结束时有变化就更新
+  const callInputs = new Map<string, string>();
   const emit = (e: Parameters<typeof publish>[1]) => publish(conversationId, e);
   // Agent 一直在本机运行；云电脑只是通过 MCP 提供的一组工具
   const cloud = cfg.cloudComputer !== false;
@@ -196,9 +204,16 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
           } else if (call) {
             if (!toolNames.has(it.id)) {
               toolNames.set(it.id, call.name);
+              callInputs.set(it.id, JSON.stringify(call.input));
               t.toolCall(it.id, call.name, call.input);
               await emit({ type: 'tool-call', runId, toolCallId: it.id, toolName: call.name, input: call.input });
               streamedText = false;
+            }
+            else if (done && callInputs.get(it.id) !== JSON.stringify(call.input)) {
+              // 结束时参数才完整（比如网页搜索的搜索词）：更新记录，界面上同一行也跟着更新
+              callInputs.set(it.id, JSON.stringify(call.input));
+              t.updateCall(it.id, call.input);
+              await emit({ type: 'tool-call', runId, toolCallId: it.id, toolName: call.name, input: call.input });
             }
             if (done) {
               const out = codexToolOutput(it);
@@ -350,7 +365,7 @@ function codexToolCall(it: any): { name: string; input: unknown } | null {
     case 'mcp_tool_call':
       return { name: displayName(`mcp__${it.server}__${it.tool}`), input: it.arguments ?? {} };
     case 'web_search':
-      return { name: 'web_search', input: { query: it.query } };
+      return { name: 'web_search', input: { query: it.query || it.action?.query || '' } };
     case 'todo_list':
       return { name: 'todo_list', input: { items: it.items } };
     default:
@@ -368,6 +383,12 @@ function codexToolOutput(it: any): { value: unknown; isError: boolean } {
       return {
         value: Array.isArray(it.result?.content) ? mcpValue(it.result.content) : (it.result ?? it.error ?? null),
         isError: !!it.error || it.status === 'failed' || !!it.result?.isError,
+      };
+    case 'web_search':
+      // 只留标题和网址（摘要很长，模型自己已经读过）
+      return {
+        value: { query: it.query || it.action?.query || '', results: (it.results ?? []).slice(0, 8).map((x: any) => ({ title: x.title, url: x.url })) },
+        isError: it.status === 'failed',
       };
     default:
       return { value: { status: it.status ?? 'completed' }, isError: it.status === 'failed' };

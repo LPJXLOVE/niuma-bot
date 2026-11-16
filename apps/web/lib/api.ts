@@ -64,7 +64,7 @@ export interface ConversationDetail extends Conversation {
   members?: string[] | null;
   groupMembers?: { id: string; name: string; avatar: string; engine: Engine }[];
   messages: StoredMessage[];
-  activeRun: { id: string; status: string } | null;
+  activeRun: { id: string; status: string; createdAt?: string } | null;
   pendingApprovals: Approval[];
   /** 发消息的成员：账号 ID → 名字 */
   authors?: Record<string, string>;

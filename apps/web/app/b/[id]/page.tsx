@@ -8,6 +8,8 @@ import { LiveView } from '@/components/live-view';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
 import { MessageList, TypingDots, UserBubble } from '@/components/messages';
+import { RunStatus } from '@/components/run-status';
+import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom, type LiveSeg } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
 import { api, botReady, ENGINE_LABEL, eventsUrl, openEvents, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
@@ -121,7 +123,7 @@ function BotChatPage() {
           break;
         }
         case 'tool-call':
-          setLive((s) => [...s, { kind: 'tool', id: e.toolCallId, name: e.toolName, input: e.input, done: false }]);
+          setLive((s) => (s.some((x) => x.kind === 'tool' && x.id === e.toolCallId) ? s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, input: e.input } : x)) : [...s, { kind: 'tool', id: e.toolCallId, name: e.toolName, input: e.input, done: false }]));
           break;
         case 'tool-result':
           setLive((s) => s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, output: e.output, isError: e.isError, done: true } : x)));
@@ -276,24 +278,16 @@ function BotChatPage() {
                 </div>
               </div>
             ) : (
-            <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-warn/30 bg-warn-soft p-3.5">
-              <div className="font-medium">{bot?.name} 想要{toolLabel(a.toolName)}</div>
-              {a.reason && <div className="mt-1 text-xs text-warn">为什么需要确认：{a.reason}</div>}
-              <pre className="mt-2 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button className="btn-primary" onClick={() => decide(a, 'approve')}>允许</button>
-                <button className="btn" onClick={() => decide(a, 'always')}>始终允许</button>
-                <button className="btn-danger" onClick={() => decide(a, 'deny')}>拒绝</button>
-              </div>
-            </div>
+            <ApprovalCard key={a.id} a={a} who={bot?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />
             ),
           )}
-          {runId && approvals.length === 0 && (live.length === 0 || live[live.length - 1].kind === 'tool') && <TypingDots />}
+          {runId && approvals.length === 0 && live.length === 0 && <TypingDots />}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
           <JumpToLatest show={hasNew} onClick={toBottom} />
         </div>
       </div>
 
+      <RunStatus runId={runId} startedAt={detail?.activeRun?.id === runId ? detail?.activeRun?.createdAt : undefined} live={live} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
       <Composer name={bot?.name ?? ''} disabled={!bot} running={!!runId} onSend={send} onStop={stop} skills={skills} addFilesRef={addFilesRef} />
     </div>
     {screen.open && (

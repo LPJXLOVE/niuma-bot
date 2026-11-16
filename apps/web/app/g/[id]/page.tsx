@@ -6,6 +6,8 @@ import { Avatar } from '@/components/avatar';
 import { Composer } from '@/components/composer';
 import { BackIcon, GearIcon } from '@/components/icons';
 import { MessageList, TypingDots, UserBubble, type Speaker } from '@/components/messages';
+import { RunStatus } from '@/components/run-status';
+import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom, type LiveSeg } from '@/components/turn';
 import { api, eventsUrl, openEvents, refreshSidebar, toolLabel, type Approval, type Attachment, type Bot, type ConversationDetail } from '@/lib/api';
 import { BotContext } from '@/components/media';
@@ -58,7 +60,7 @@ export default function GroupChatPage() {
           if (last && last.kind === kind) return [...s.slice(0, -1), { ...last, text: (last as any).text + e.text }];
           return [...s, { kind, text: e.text } as LiveSeg];
         });
-      } else if (e.type === 'tool-call') setLive((s) => [...s, { kind: 'tool', id: e.toolCallId, name: e.toolName, input: e.input, done: false }]);
+      } else if (e.type === 'tool-call') setLive((s) => (s.some((x) => x.kind === 'tool' && x.id === e.toolCallId) ? s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, input: e.input } : x)) : [...s, { kind: 'tool', id: e.toolCallId, name: e.toolName, input: e.input, done: false }]));
       else if (e.type === 'tool-result') setLive((s) => s.map((x) => (x.kind === 'tool' && x.id === e.toolCallId ? { ...x, output: e.output, isError: e.isError, done: true } : x)));
       else if (e.type === 'approval-request') setApprovals((a) => (a.some((x) => x.id === e.approvalId) ? a : [...a, { id: e.approvalId, runId: e.runId, toolName: e.toolName, input: e.input, status: 'pending', reason: e.reason }]));
       else if (e.type === 'approval-resolved') setApprovals((a) => a.filter((x) => x.id !== e.approvalId));
@@ -141,19 +143,8 @@ export default function GroupChatPage() {
               </div>
             </BotContext.Provider>
           )}
-          {approvals.map((a) => (
-            <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-warn/30 bg-warn-soft p-3.5">
-              <div className="font-medium">{lb?.name ?? 'Bot'} 想要{toolLabel(a.toolName)}</div>
-              {a.reason && <div className="mt-1 text-xs text-warn">为什么需要确认：{a.reason}</div>}
-              <pre className="mt-2 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button className="btn-primary" onClick={() => decide(a, 'approve')}>允许</button>
-                <button className="btn" onClick={() => decide(a, 'always')}>始终允许</button>
-                <button className="btn-danger" onClick={() => decide(a, 'deny')}>拒绝</button>
-              </div>
-            </div>
-          ))}
-          {runId && approvals.length === 0 && (live.length === 0 || live.at(-1)!.kind === 'tool') && (
+          {approvals.map((a) => <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />)}
+          {runId && approvals.length === 0 && live.length === 0 && (
             <div className="flex items-end gap-2">{lb && <Avatar id={lb.id} emoji={lb.avatar} size={22} />}<TypingDots /></div>
           )}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
@@ -161,6 +152,7 @@ export default function GroupChatPage() {
         </div>
       </div>
 
+      <RunStatus runId={runId} startedAt={d?.activeRun?.id === runId ? d?.activeRun?.createdAt : undefined} live={live} who={lb?.name} waiting={approvals[0] ? toolLabel(approvals[0].toolName) : null} />
       <Composer
         name={d ? `${d.title}（@ 点名成员）` : ''}
         disabled={!d}

@@ -6,7 +6,7 @@ import { PageCard } from './page-card';
 import { CheckIcon, ChevronIcon, XIcon } from './icons';
 import { ReviewCard } from './review-card';
 
-function summarize(name: string, input: any): string {
+export function summarize(name: string, input: any): string {
   if (!input || typeof input !== 'object') return '';
   if (name === 'bash') return input.command;
   if (name === 'browser_navigate') return input.url;
