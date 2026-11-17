@@ -6,6 +6,11 @@ import { isLocalRef, kindOf, mediaUrl } from '@/lib/api';
 import { BotFile, MediaPreview, useBotId } from './media';
 import { MarkdownFileLink } from './markdown-preview';
 
+/** Markdown 解析器会把链接里的中文等字符转成 %XX，这里还原成原始路径 */
+const decodeRef = (ref: string) => {
+  try { return decodeURI(ref); } catch { return ref; }
+};
+
 /** Markdown 渲染：本地路径的图片/链接会换成 Bot 文件的地址并直接预览 */
 export function Markdown({ text, deliveredPaths }: { text: string; deliveredPaths?: ReadonlyMap<string, string> }) {
   const botId = useBotId();
@@ -16,7 +21,7 @@ export function Markdown({ text, deliveredPaths }: { text: string; deliveredPath
         urlTransform={(url) => url}
         components={{
           img: ({ src, alt }) => {
-            const s = typeof src === 'string' ? src : '';
+            const s = typeof src === 'string' && isLocalRef(src) ? decodeRef(src) : typeof src === 'string' ? src : '';
             if (!s) return null;
             const delivered = deliveredPaths?.get(s);
             if (botId && delivered && isLocalRef(s)) return <a href={mediaUrl(botId, delivered)} target="_blank" rel="noreferrer">{alt || s.split('/').pop()}</a>;
@@ -24,7 +29,7 @@ export function Markdown({ text, deliveredPaths }: { text: string; deliveredPath
             return <span className="my-1 block"><MediaPreview src={s} name={alt || s} kind="image" /></span>;
           },
           a: ({ href, children }) => {
-            const h = href ?? '';
+            const h = href && isLocalRef(href) ? decodeRef(href) : href ?? '';
             // 站内页面（简报里的「去处理」「查看」）
             if (/^\/(b|g|pages|results|audit|usage)(\/|\?|$)/.test(h)) return <Link href={h}>{children}</Link>;
             if (h && isLocalRef(h) && botId) {
