@@ -127,6 +127,20 @@
       "when": 1794881836682,
       "tag": "0017_unlimited_steps",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1794884475640,
+      "tag": "0018_image_generations",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1794884926818,
+      "tag": "0019_provider_image_models",
+      "breakpoints": true
     }
   ]
 }

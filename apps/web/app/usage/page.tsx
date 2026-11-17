@@ -1,9 +1,10 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar } from '@/components/avatar';
+import { ImageLimit } from '@/components/image-limit';
 import { PageHeader } from '@/components/shell';
 import { fmtTokens, UsageChart, type DayUsage } from '@/components/usage-chart';
-import { api, ENGINE_LABEL, type AuthState, type Engine } from '@/lib/api';
+import { api, ENGINE_LABEL, type AuthState, type Engine, type Provider } from '@/lib/api';
 
 interface Usage {
   days: number;
@@ -11,12 +12,15 @@ interface Usage {
   daily: DayUsage[];
   byBot: { id: string; name: string; avatar: string; engine: Engine; runs: number; failed: number; inputTokens: number; outputTokens: number; costUsd: number | null }[];
   month: { usedTokens: number; limit: number | null };
+  images?: { count: number; costUsd: number | null; daily: Record<string, number>; byBot: Record<string, { count: number; costUsd: number | null }>; tests: number };
 }
 
 export default function UsagePage() {
   const [days, setDays] = useState(30);
   const [u, setU] = useState<Usage | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [hasImageModels, setHasImageModels] = useState(false);
+  useEffect(() => { api<Provider[]>('/api/providers').then((l) => setHasImageModels(l.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length > 0))).catch(() => {}); }, []);
   const load = useCallback(() => api<Usage>(`/api/usage?days=${days}`).then(setU), [days]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { api<AuthState>('/api/auth/state').then((a) => setIsAdmin(a.team?.role === 'owner' || a.team?.role === 'admin')); }, []);
@@ -49,6 +53,18 @@ export default function UsagePage() {
 
           {u && <Quota month={u.month} isAdmin={isAdmin} onSaved={load} />}
 
+          {(hasImageModels || !!u?.images?.count) && <ImageLimit isAdmin={isAdmin} onSaved={load} />}
+
+          {!!u?.images?.count && (
+            <div className="card flex flex-wrap items-center gap-x-6 gap-y-1 p-4">
+              <div><div className="text-xs text-muted">图片生成（近 {u.days} 天）</div><div className="text-2xl font-semibold tabular-nums">{u.images.count} <span className="text-sm font-normal text-muted">张</span></div></div>
+              <div className="text-sm text-muted">
+                {u.images.costUsd === null ? <>没有填单张估价，所以不显示花费（在 <a className="underline" href="/models?tab=image">模型 · 图片模型</a> 里填）</> : <>估算花费 <b className="text-fg">${u.images.costUsd.toFixed(2)}</b>（按你填的单张价格，以服务商账单为准）</>}
+                {u.images.tests > 0 && <> · 其中设置页试生成 {u.images.tests} 张</>}
+              </div>
+            </div>
+          )}
+
           <div className="card p-4">
             <div className="mb-3 font-medium">每日 token 用量</div>
             {u ? <UsageChart data={u.daily} /> : <div className="h-56" />}
@@ -65,6 +81,7 @@ export default function UsagePage() {
                     <th className="px-3 py-2 text-right font-medium">失败</th>
                     <th className="px-3 py-2 text-right font-medium">输入</th>
                     <th className="px-3 py-2 text-right font-medium">输出</th>
+                    {!!u?.images?.count && <th className="px-3 py-2 text-right font-medium">图片</th>}
                     <th className="px-4 py-2 text-right font-medium">费用</th>
                   </tr>
                 </thead>
@@ -82,6 +99,7 @@ export default function UsagePage() {
                       <td className={`px-3 py-2 text-right tabular-nums ${b.failed ? 'text-err' : 'text-muted'}`}>{b.failed}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{fmtTokens(b.inputTokens)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{fmtTokens(b.outputTokens)}</td>
+                      {!!u?.images?.count && <td className="px-3 py-2 text-right tabular-nums">{u.images.byBot[b.id]?.count ?? 0}</td>}
                       <td className="px-4 py-2 text-right tabular-nums text-muted">{b.costUsd === null ? '—' : `$${b.costUsd.toFixed(2)}`}</td>
                     </tr>
                   ))}

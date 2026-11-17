@@ -9,7 +9,7 @@ import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { deliveryTools, emailTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
+import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -18,7 +18,7 @@ import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { audit } from '../lib/audit.js';
 import { normalizeUsage } from '../lib/usage.js';
 import { toolTitle } from './tool-names.js';
-import { initialGroups, toolsUsedIn, withToolLoading } from './toolsets.js';
+import { initialGroups, toolsUsedIn, wantsImage, withToolLoading } from './toolsets.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
@@ -275,11 +275,14 @@ export async function executeRun(runId: string) {
     const fitted = await fitContext(model, conv!, group ? groupHistoryFor(history, bot.id, names) : history);
     const modelMessages = await resolveForModel(fitted.messages);
 
+    // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
+    const imageOn = !!(await (await import('../lib/image-gen.js')).resolveImageTarget(bot).catch(() => null));
     let tools: ToolSet = {
       ...sandboxTools(ctx),
       ...vaultTools(ctx),
       ...pageTools(ctx),
       ...deliveryTools(ctx),
+      ...(imageOn ? imageTools(ctx) : {}),
       ...reviewTools(ctx),
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
@@ -354,6 +357,8 @@ export async function executeRun(runId: string) {
               team,
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
               mentionHint(lastText, connectors),
+              // 没配置图片生成、用户却想要图：告诉 Bot 怎么回答，别自己用代码画一张凑数
+              !imageOn && wantsImage(lastText) ? `## 图片生成没有配置\n你还没有选图片模型，没有生成图片的工具。用户想要 AI 生成的图片时，直接告诉他：先在「模型 · 图片模型」页（/models?tab=image）登记一个图片模型（如 gpt-image-1）并给这个 Bot 启用，也可以在这个 Bot 的设置（/b/${bot.id}/settings）里选择「图片模型」。不要用代码或脚本画一张图来凑数，除非用户明确要这样做（比如要图表、简单的几何图形）。` : '',
             ],
           }),
         },

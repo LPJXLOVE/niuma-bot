@@ -117,6 +117,11 @@ function producedMedia(name: string, input: any, output: unknown, ok: boolean): 
     const p = (output as any)?.path;
     return typeof p === 'string' ? [p] : findMediaPaths(typeof output === 'string' ? output : JSON.stringify(output ?? ''));
   }
+  // 生成的图片：直接显示在对话里
+  if (name === 'generate_image') {
+    const p = (output as any)?.path;
+    return typeof p === 'string' ? [p] : [];
+  }
   if (WRITERS.has(name)) {
     const paths: string[] = [input?.path, input?.file_path, ...(Array.isArray(input?.changes) ? input.changes.map((c: any) => c.path) : [])].filter(Boolean);
     return paths.filter((p) => kindOf(p) !== 'file');

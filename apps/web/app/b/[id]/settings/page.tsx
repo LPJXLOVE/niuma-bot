@@ -336,6 +336,26 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 <datalist id="model-options">{provider?.models.map((m) => <option key={m} value={m} />)}</datalist>
               </Field>
             </div>
+            <Field label="图片模型（可选）" hint={providers.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length) ? <>选了之后，这个 Bot 就有「生成图片」的能力；每张图按服务商的价格计费。登记、试生成和每日上限在 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link>。</> : <>还没有登记图片模型：先到 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link> 添加（例如 gpt-image-1）。</>}>
+              <select
+                className="input"
+                value={ac.imageModel ? `${ac.imageModel.providerId}::${ac.imageModel.modelId}` : ''}
+                onChange={(e) => {
+                  const [providerId, ...rest] = e.target.value.split('::');
+                  setAc({ imageModel: e.target.value ? { providerId, modelId: rest.join('::') } : null });
+                }}
+              >
+                <option value="">不启用（这个 Bot 不能生成图片）</option>
+                {providers.filter((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length).map((p) => (
+                  <optgroup key={p.id} label={p.name}>
+                    {p.imageModels.map((m) => <option key={m} value={`${p.id}::${m}`}>{p.name} · {m}</option>)}
+                  </optgroup>
+                ))}
+                {ac.imageModel && !providers.some((p) => p.id === ac.imageModel!.providerId && p.imageModels?.includes(ac.imageModel!.modelId)) && (
+                  <option value={`${ac.imageModel.providerId}::${ac.imageModel.modelId}`}>（这个图片模型已被删除，Bot 现在不能画图）</option>
+                )}
+              </select>
+            </Field>
             {providerMissing && (
               <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
                 {f.providerId ? '原来的服务商已经被删除' : '还没有选择服务商'}，这个 Bot 现在无法运行。请选择服务商和模型。

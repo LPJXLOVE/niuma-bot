@@ -3,7 +3,7 @@ import { and, desc, inArray, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../../db/index.js';
 import { newId } from '../../lib/id.js';
-import { sandboxCall } from '../../sandbox/index.js';
+import { getSandbox, sandboxCall } from '../../sandbox/index.js';
 import { getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
 import { eventSourceSchema } from '../../lib/event-source-rules.js';
@@ -583,6 +583,48 @@ export function skillSaveTools(ctx: RunContext): ToolSet {
 }
 
 /** 定时任务：Bot 在对话里替用户创建和管理自己的定时任务 */
+export function imageTools(ctx: RunContext): ToolSet {
+  return {
+    generate_image: tool({
+      description:
+        '按文字描述生成一张图片（插画、海报、封面、示意图、头像、产品图…），保存到 /workspace/images 并显示在对话里。描述要具体：主体、风格、构图、色调、画面里的文字（尽量用短文字）。需要改动已有图片或保持风格一致时，用 referenceImages 传入工作区里的图片路径（服务商要支持图片编辑）。图片被安全策略拦截时换一个描述，不要原样重试。生成要花钱，一次只生成需要的张数。生成失败或结果不对时如实告诉用户，不要自己改用别的在线图片服务或网站（会把提示词发给第三方，也绕过团队的计费和每日上限）。',
+      inputSchema: z.object({
+        description: z.string().min(2).max(4000).describe('要生成的图片的详细描述'),
+        aspectRatio: z.enum(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3']).optional().describe('宽高比，默认 1:1；封面用 16:9 或 3:4，手机竖屏用 9:16'),
+        referenceImages: z.array(z.string()).max(4).optional().describe('参考图在云电脑工作区里的路径'),
+        name: z.string().max(60).optional().describe('文件名（不含扩展名），默认取描述开头'),
+      }),
+      execute: async ({ description, aspectRatio, referenceImages, name }) => {
+        const { assertImageQuota, generateImage, imagesLast24h, recordImage, resolveImageTarget } = await import('../../lib/image-gen.js');
+        const { registerFile } = await import('../../lib/artifacts.js');
+        try {
+          const target = await resolveImageTarget(ctx.bot);
+          if (!target) return { error: '这个 Bot 还没有选图片模型（或选的服务商已被删除）。告诉用户到 Bot 设置里选「图片模型」。' };
+          await assertImageQuota(ctx.bot.teamId);
+          const reference: { data: Buffer; mime: string; name: string }[] = [];
+          for (const path of referenceImages ?? []) {
+            const res = await (await getSandbox(ctx.userId)).raw(path).catch(() => null);
+            if (!res?.ok) return { error: `读不到参考图 ${path}（要写云电脑工作区里的路径）` };
+            const data = Buffer.from(await res.arrayBuffer());
+            if (data.length > 12_000_000) return { error: `参考图 ${path} 太大（上限 12MB）` };
+            reference.push({ data, mime: /\.jpe?g$/i.test(path) ? 'image/jpeg' : /\.webp$/i.test(path) ? 'image/webp' : 'image/png', name: path.split('/').pop() || 'ref.png' });
+          }
+          const img = await generateImage(target, { prompt: description, aspectRatio, reference });
+          const slug = (name || description).replace(/[\s/\\:*?"<>|]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
+          const path = `/workspace/images/${slug}-${Date.now().toString(36)}.${img.ext}`;
+          await sandboxCall(ctx.userId, '/fs/write', { path, content: img.bytes.toString('base64'), encoding: 'base64' }, 120_000);
+          await registerFile(ctx.bot, ctx.conversationId, path, img.bytes.length);
+          await recordImage(ctx.bot.teamId, { botId: ctx.bot.id, runId: ctx.runId, model: img.model, costUsd: img.costUsd });
+          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'image.generate', target: { type: 'bot', id: ctx.bot.id }, summary: `生成图片「${description.slice(0, 40)}」（${img.model}）`, detail: { runId: ctx.runId } }).catch(() => {});
+          return { ok: true, path, size: img.bytes.length, model: img.model, last24h: await imagesLast24h(ctx.bot.teamId), note: '图片已保存并显示在对话里。需要发给用户时可以用 deliver_files，或者在回复里写出这个路径。如果图片有问题，如实告诉用户；不要改用别的在线图片服务。' };
+        } catch (e: any) {
+          return { error: `${e.message}（如实告诉用户这个错误；不要改用别的在线图片服务或网站生成）` };
+        }
+      },
+    }),
+  };
+}
+
 export function routineTools(ctx: RunContext): ToolSet {
   // 按需加载：定时任务模块会连接任务队列，直接 import 会让只用到纯函数的地方（单元测试）也连上 Redis
   const R = () => import('../../lib/routines.js');

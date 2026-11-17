@@ -78,6 +78,10 @@ export async function insightRoutes(app: FastifyInstance) {
         where b.team_id = ${teamId}
         group by b.id order by coalesce(sum(r.input_tokens + r.output_tokens), 0) desc, count(r.id) desc`)
     ).rows as any[];
+    // 图片生成：张数和估价（单价是用户在设置里填的，没填就只有张数）
+    const imgTotals = ((await db.execute(sql`select count(*)::int as n, sum(cost_usd) as cost from image_generations where team_id = ${teamId} and created_at >= ${since}`)).rows as any[])[0];
+    const imgDaily = (await db.execute(sql`select to_char(date_trunc('day', created_at at time zone 'Asia/Shanghai'), 'YYYY-MM-DD') as date, count(*)::int as n from image_generations where team_id = ${teamId} and created_at >= ${since} group by 1`)).rows as any[];
+    const imgByBot = (await db.execute(sql`select bot_id, count(*)::int as n, sum(cost_usd) as cost from image_generations where team_id = ${teamId} and created_at >= ${since} group by bot_id`)).rows as any[];
     const num = (x: any) => (x === null || x === undefined ? null : Number(x));
     const limits = (await getSetting<Limits>(LIMITS_KEY(teamId))) ?? { monthlyTokens: null };
     return {
@@ -85,6 +89,7 @@ export async function insightRoutes(app: FastifyInstance) {
       totals: { runs: totals.runs, succeeded: totals.succeeded, failed: totals.failed, inputTokens: num(totals.input_tokens), outputTokens: num(totals.output_tokens), costUsd: num(totals.cost_usd) },
       daily: daily.map((d) => ({ date: d.date, runs: d.runs, inputTokens: num(d.input_tokens), outputTokens: num(d.output_tokens) })),
       byBot: byBot.map((b) => ({ id: b.id, name: b.name, avatar: b.avatar, engine: b.engine, runs: b.runs, failed: b.failed, inputTokens: num(b.input_tokens), outputTokens: num(b.output_tokens), costUsd: num(b.cost_usd) })),
+      images: { count: imgTotals?.n ?? 0, costUsd: num(imgTotals?.cost), daily: Object.fromEntries(imgDaily.map((d) => [d.date, d.n])), byBot: Object.fromEntries(imgByBot.filter((b) => b.bot_id).map((b) => [b.bot_id, { count: b.n, costUsd: num(b.cost) }])), tests: imgByBot.find((b) => !b.bot_id)?.n ?? 0 },
       month: { usedTokens: await monthTokens(teamId), limit: limits.monthlyTokens },
     };
   });

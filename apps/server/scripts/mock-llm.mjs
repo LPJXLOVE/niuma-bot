@@ -47,6 +47,9 @@ function decide(messages, tools) {
   if (last.role === 'user' && slowRe.test(typeof last.content === 'string' ? last.content : '') && has('get_current_time')) return { delay: 2000, tool: 'get_current_time', args: {} };
   if (last.role === 'tool' && slowRe.test(firstUser)) return { delay: 1500, text: '慢慢做完了' };
   if (last.role === 'user' && /^【委派进度：/.test(typeof last.content === 'string' ? last.content : '')) return { text: '知道了，继续等它' };
+  // 没配置图片生成：系统提示里会告诉 Bot 怎么回答
+  const sysText = messages.filter((m) => m.role === 'system').map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n');
+  if (/## 图片生成没有配置/.test(sysText) && last.role === 'user' && /生成.{0,8}图|画/.test(typeof last.content === 'string' ? last.content : '')) return { text: `还没有选图片模型：请先在「模型」页登记图片模型，再到 Bot 设置（${sysText.match(/\/b\/[\w]+\/settings/)?.[0] ?? '/b/…/settings'}）里选择「图片模型」。` };
   // 步数上限：最后一步系统会要求直接给出最终回复；「一直查」的任务否则会一直调用工具
   if (last.role === 'user' && /^【系统提示】已经到了步数上限/.test(typeof last.content === 'string' ? last.content : '')) return { text: '已到步数上限：先给出目前的结论，没做完的下次继续。' };
   // 「连续查N次」：调用 N 次工具后再给出文字（测试不限制步数）
@@ -142,10 +145,31 @@ function decide(messages, tools) {
   return { text: `收到：${text}` };
 }
 
+// 图片生成接口（/v1/images/generations、/v1/images/edits）：1×1 的 PNG；用提示词里的标记触发各种情况；请求记在 /__image-log 里供测试查看
+const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const imageLog = [];
+
 const chunk = (res, obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
 http
   .createServer(async (req, res) => {
+    if (req.url === '/__image-log') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(imageLog)); }
+    if (req.url === '/__png') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from(PNG_B64, 'base64')); }
+    if (/\/images\/(generations|edits)$/.test(req.url)) {
+      const parts = []; for await (const c of req) parts.push(c);
+      const buf = Buffer.concat(parts);
+      const json = String(req.headers['content-type'] || '').includes('json');
+      const text = buf.toString('latin1');
+      const field = (n) => (json ? JSON.parse(buf.toString() || '{}')[n] : text.match(new RegExp(`name="${n}"\\r\\n\\r\\n([^\\r]*)`))?.[1]);
+      const entry = { path: req.url, auth: req.headers.authorization, model: field('model'), prompt: field('prompt'), size: field('size'), files: (text.match(/filename="[^"]*"/g) || []).length };
+      imageLog.push(entry);
+      const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (/MOCK_BLOCK/.test(entry.prompt)) return send(400, { error: { code: 'content_policy_violation', message: 'Your request was rejected by the safety system.' } });
+      if (/MOCK_NO_SIZE/.test(entry.prompt) && entry.size && entry.size !== '1024x1024') return send(400, { error: { message: `invalid size ${entry.size}` } });
+      if (/MOCK_NOT_FOUND/.test(entry.prompt)) return send(404, { error: { message: 'no such route' } });
+      if (/MOCK_URL/.test(entry.prompt)) return send(200, { data: [{ url: `http://127.0.0.1:${PORT}/__png` }] });
+      return send(200, { data: [{ b64_json: PNG_B64 }] });
+    }
     if (req.url.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ data: [{ id: 'mock-1' }, { id: 'mock-2' }] }));

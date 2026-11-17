@@ -50,6 +50,7 @@ const botBody = z.object({
       connectors: z.array(z.string()).nullish(),
       oneAtATime: z.boolean().optional(),
       notifyOnUpdates: z.boolean().optional(),
+      imageModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),
       mcpToolPolicy: z.record(z.string().max(120), z.enum(['allow', 'ask', 'block'])).refine((r) => Object.keys(r).length <= 500, '最多 500 个工具').nullish(),
     })
     .optional(),
@@ -97,6 +98,12 @@ async function templateFromLink(link: string): Promise<unknown> {
   const text = res?.ok ? await res.text() : '';
   if (!text || text.length > 2_000_000) throw Object.assign(new Error('没能读取这个模板链接'), { statusCode: 400 });
   return JSON.parse(text);
+}
+
+/** 图片模型：服务商要属于这个团队、不能是 Anthropic（它没有图片接口） */
+async function checkImageModel(req: any, sel: { providerId: string; modelId: string }) {
+  const p = await providerOf(req, sel.providerId);
+  if (p.kind === 'anthropic') throw Object.assign(new Error('Anthropic 原生接口不提供图片生成，请选 OpenAI 或 OpenAI 兼容的服务商'), { statusCode: 400 });
 }
 
 export async function botRoutes(app: FastifyInstance) {
@@ -164,6 +171,7 @@ export async function botRoutes(app: FastifyInstance) {
     guardStdio(req, [], b.mcpServers as McpServerConfig[] | undefined);
     if (b.providerId) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
+    if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
     const id = newId('bot');
     const count = await db.$count(schema.bots, eq(schema.bots.teamId, teamId));
     await db.insert(schema.bots).values({ ...b, id, teamId, isPrimary: false } as any);
@@ -265,6 +273,7 @@ export async function botRoutes(app: FastifyInstance) {
     guardStdio(req, current.mcpServers, b.mcpServers as McpServerConfig[] | undefined);
     if (b.providerId) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
+    if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
     const { isPrimary, ...rest } = b;
     if (Object.keys(rest).length) await db.update(schema.bots).set(rest as any).where(eq(schema.bots.id, req.params.id));
     if (isPrimary) await clearOtherPrimary(req.params.id, tenant(req).teamId);

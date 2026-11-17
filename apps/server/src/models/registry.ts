@@ -10,14 +10,15 @@ type Provider = typeof schema.providers.$inferSelect;
 
 /** 常用服务商预设，前端“添加服务商”时一键填充 */
 export const providerPresets = [
-  { name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-5', 'gpt-5-mini'] },
+  { name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-5', 'gpt-5-mini'], imageModels: ['gpt-image-1', 'gpt-image-1-mini', 'dall-e-3'] },
   { name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
   { name: 'DeepSeek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'] },
   { name: '通义千问', kind: 'openai-compatible', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: ['qwen-max', 'qwen-plus'] },
   { name: 'Kimi', kind: 'openai-compatible', baseUrl: 'https://api.moonshot.cn/v1', models: ['kimi-k2-turbo-preview'] },
-  { name: '智谱 GLM', kind: 'openai-compatible', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4.6'] },
+  { name: '智谱 GLM', kind: 'openai-compatible', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4.6'], imageModels: ['cogview-4-250304', 'cogview-3-flash'] },
   { name: 'OpenRouter', kind: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', models: [] },
-  { name: 'xAI Grok', kind: 'openai-compatible', baseUrl: 'https://api.x.ai/v1', models: ['grok-4'] },
+  { name: 'xAI Grok', kind: 'openai-compatible', baseUrl: 'https://api.x.ai/v1', models: ['grok-4'], imageModels: ['grok-2-image'] },
+  { name: '硅基流动', kind: 'openai-compatible', baseUrl: 'https://api.siliconflow.cn/v1', models: [], imageModels: ['black-forest-labs/FLUX.1-schnell', 'Kwai-Kolors/Kolors', 'Qwen/Qwen-Image'] },
   { name: 'Ollama（本地）', kind: 'openai-compatible', baseUrl: 'http://localhost:11434/v1', models: [] },
 ] as const;
 
@@ -54,13 +55,17 @@ export function supportsImagesInToolResults(model: LanguageModel): boolean {
 
 /** 调用服务商的 /models 接口拉取可用模型（OpenAI 兼容格式 & Anthropic） */
 export async function fetchRemoteModels(p: Provider): Promise<string[]> {
-  const apiKey = p.apiKeyEnc ? decrypt(p.apiKeyEnc) : '';
-  const base = (p.baseUrl || (p.kind === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1')).replace(/\/$/, '');
+  return listModels({ kind: p.kind, baseUrl: p.baseUrl, apiKey: p.apiKeyEnc ? decrypt(p.apiKeyEnc) : '' });
+}
+
+/** 按「接口类型 + 地址 + Key」拉取 /models（表单里保存前也能用） */
+export async function listModels(c: { kind: Provider['kind']; baseUrl: string | null; apiKey: string }): Promise<string[]> {
+  const base = (c.baseUrl || (c.kind === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1')).replace(/\/$/, '');
   const headers: Record<string, string> =
-    p.kind === 'anthropic'
-      ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-      : apiKey
-        ? { Authorization: `Bearer ${apiKey}` }
+    c.kind === 'anthropic'
+      ? { 'x-api-key': c.apiKey, 'anthropic-version': '2023-06-01' }
+      : c.apiKey
+        ? { Authorization: `Bearer ${c.apiKey}` }
         : {};
   const res = await fetch(`${base}/models`, { headers, signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`拉取模型列表失败：HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);

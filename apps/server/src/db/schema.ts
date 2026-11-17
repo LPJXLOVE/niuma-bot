@@ -23,6 +23,10 @@ export const providers = pgTable('providers', {
   apiKeyEnc: text('api_key_enc'),
   /** 可选模型列表，供界面下拉选择 */
   models: jsonb('models').$type<string[]>().notNull().default([]),
+  /** 图片生成模型（和对话模型分开登记；Bot 在设置里选用）。需要服务商提供 /images/generations */
+  imageModels: jsonb('image_models').$type<string[]>().notNull().default([]),
+  /** 单张图片的估价（美元，用户自己填，只用来在用量页估算花费） */
+  imagePriceUsd: real('image_price_usd'),
   createdAt: createdAt(),
 });
 
@@ -50,6 +54,8 @@ export interface AgentConfig {
   mcpToolPolicy?: Record<string, 'allow' | 'ask' | 'block'> | null;
   /** 接收「完成」「建议」类通知；设为 false 就是静音（需要你处理的审批、接管、失败照常通知）。默认接收 */
   notifyOnUpdates?: boolean;
+  /** 这个 Bot 用哪个图片模型生成图片（服务商 + 模型）；不设置就没有 generate_image 工具 */
+  imageModel?: { providerId: string; modelId: string } | null;
 }
 
 /** 条件触发（对应 Grok Bot 的 event_source）：每隔一段时间调用连接器的只读工具，按条件过滤，有符合的新内容才叫醒 Bot；没有就什么都不发生（不调用模型、不留消息） */
@@ -500,6 +506,22 @@ export const artifactVersions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('artifact_versions_idx').on(t.artifactId, t.version)],
+);
+
+/** 图片生成记录：用来统计张数和估算花费、执行每日上限（图片比对话贵得多，无人值守时尤其需要刹车） */
+export const imageGenerations = pgTable(
+  'image_generations',
+  {
+    id: id(),
+    teamId: teamId(),
+    botId: text('bot_id'),
+    runId: text('run_id'),
+    model: text('model').notNull(),
+    /** 估价（用户在设置里填的单张价格；没填就是空） */
+    costUsd: real('cost_usd'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('image_generations_team_time_idx').on(t.teamId, t.createdAt)],
 );
 
 /** 群聊里的一次并行分派：多个成员同时处理子任务，全部完成后结果一起交回 */

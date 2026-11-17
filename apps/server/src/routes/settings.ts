@@ -5,6 +5,7 @@ import { MAILBOX_KEY, MAILBOX_STATE_KEY, sealPassword, testMailbox, type Mailbox
 import { deleteSetting, getSetting, setSetting } from '../lib/settings.js';
 import { mailQueue } from '../queue/index.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
+import { getImageLimit, imagesByModel, imagesLast24h, setImageLimit } from '../lib/image-gen.js';
 import { DIGEST_KEY, digestConfig, getDigestConfig, sendDigest, syncDigest } from '../lib/digest.js';
 
 
@@ -91,5 +92,18 @@ export async function settingsRoutes(app: FastifyInstance) {
   app.post('/api/settings/mailbox/check', async () => {
     await mailQueue.add('poll', {}, { removeOnComplete: true, removeOnFail: true });
     return { ok: true };
+  });
+
+  // ---------- 图片生成的每日上限（和每月 token 额度一样，团队级、放在「用量」页） ----------
+  app.get('/api/settings/image-limit', async (req) => {
+    const { teamId } = tenant(req);
+    return { dailyLimit: await getImageLimit(teamId), last24h: await imagesLast24h(teamId), byModel30d: await imagesByModel(teamId) };
+  });
+  app.put('/api/settings/image-limit', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const { dailyLimit } = z.object({ dailyLimit: z.number().int().min(0).max(100_000) }).parse(req.body);
+    await setImageLimit(teamId, dailyLimit);
+    await auditReq(req, { action: 'settings.image-limit', summary: dailyLimit ? `图片生成上限设为 24 小时 ${dailyLimit} 张` : '取消图片生成的每日上限' });
+    return { dailyLimit, last24h: await imagesLast24h(teamId) };
   });
 }
