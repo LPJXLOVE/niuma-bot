@@ -2,16 +2,17 @@ import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
-import { historicalFilePaths, newShareToken, PAGE_HEADERS, publishPage, registerFile, verifyDeliverable } from '../lib/artifacts.js';
+import { historicalFilePaths, newShareToken, PAGE_HEADERS, publishPage, registerFile, restoreVersion, verifyDeliverable } from '../lib/artifacts.js';
+import { canvasRuntime } from '../lib/canvas.js';
 import { auditReq } from '../lib/audit.js';
 import { botOf, conversationOf, tenant } from '../lib/tenant.js';
 import { deleteSetting, setSetting } from '../lib/settings.js';
 import { sandboxCall } from '../sandbox/index.js';
 
 type ArtifactRow = typeof schema.artifacts.$inferSelect;
-const present = (a: Omit<ArtifactRow, 'html'> & { html?: string | null }) => {
-  const { html, shareToken, ...rest } = a;
-  return { ...rest, shared: !!shareToken, shareUrl: shareToken ? `/api/share/${shareToken}` : null };
+const present = (a: Omit<ArtifactRow, 'html' | 'source'> & { html?: string | null; source?: string | null; canvas?: boolean }) => {
+  const { html, source, shareToken, canvas, ...rest } = a;
+  return { ...rest, canvas: canvas ?? source != null, shared: !!shareToken, shareUrl: shareToken ? `/api/share/${shareToken}` : null };
 };
 const pinPrefix = (teamId: string, userId: string | null) => `artifact-pin:${teamId}:${userId ?? 'system'}:`;
 
@@ -30,7 +31,8 @@ export async function artifactRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/conversations/:id/artifacts', async (req) => {
     const { teamId, userId } = tenant(req);
     const { id } = await conversationOf(req, req.params.id);
-    const { html, ...metadata } = getTableColumns(schema.artifacts);
+    const { html, source, ...metadata } = getTableColumns(schema.artifacts);
+    const canvas = sql<boolean>`${schema.artifacts.source} is not null`;
     // 委派和群聊子任务都有真实的关联 ID，回溯多级交接时也不依赖消息文案。
     const scope = sql`
       with recursive scope(id) as (
@@ -48,7 +50,7 @@ export async function artifactRoutes(app: FastifyInstance) {
       select id from scope`;
     const pinned = sql<boolean>`${schema.settings.key} is not null`;
     const rows = await db.select({
-      artifact: metadata,
+      artifact: { ...metadata, canvas },
       bot: { id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar },
       conversationKind: schema.conversations.kind,
       conversationBotId: schema.conversations.botId,
@@ -121,6 +123,46 @@ export async function artifactRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: { id: string } }>('/api/artifacts/:id', async (req) => present(await artifactOf(tenant(req).teamId, req.params.id)));
+
+  /** Canvas 运行时脚本：沙箱 iframe 没有登录状态，所以必须公开；内容带哈希，可以永久缓存 */
+  app.get<{ Params: { file: string } }>('/api/share/runtime/:file', async (req, reply) => {
+    const rt = canvasRuntime();
+    if (req.params.file !== `canvas-${rt.hash}.js`) return reply.code(404).send('not found');
+    return reply.header('content-type', 'text/javascript; charset=utf-8').header('cache-control', 'public, max-age=31536000, immutable').header('x-content-type-options', 'nosniff').send(rt.code);
+  });
+
+  /** 历史版本（不含内容） */
+  app.get<{ Params: { id: string } }>('/api/artifacts/:id/versions', async (req) => {
+    const a = await artifactOf(tenant(req).teamId, req.params.id);
+    const rows = await db
+      .select({ version: schema.artifactVersions.version, title: schema.artifactVersions.title, author: schema.artifactVersions.author, note: schema.artifactVersions.note, createdAt: schema.artifactVersions.createdAt })
+      .from(schema.artifactVersions)
+      .where(eq(schema.artifactVersions.artifactId, a.id))
+      .orderBy(desc(schema.artifactVersions.version));
+    // 没有历史的老页面：至少有当前这一版
+    return rows.length ? rows : [{ version: a.version, title: a.title, author: 'bot', note: '', createdAt: a.updatedAt }];
+  });
+
+  /** 在沙箱里查看某个历史版本 */
+  app.get<{ Params: { id: string; version: string } }>('/api/artifacts/:id/versions/:version/view', async (req, reply) => {
+    const a = await artifactOf(tenant(req).teamId, req.params.id);
+    const [v] = await db.select().from(schema.artifactVersions).where(and(eq(schema.artifactVersions.artifactId, a.id), eq(schema.artifactVersions.version, Number(req.params.version))));
+    if (!v) return reply.code(404).send({ error: '版本不存在' });
+    const { renderCanvasHtml } = await import('../lib/canvas.js');
+    const html = v.source != null ? renderCanvasHtml(v.source, v.title) : v.html;
+    if (!html) return reply.code(404).send({ error: '这个版本没有内容' });
+    return sendPage(reply, html);
+  });
+
+  /** 恢复到历史版本（作为新版本发布，不删除任何历史） */
+  app.post<{ Params: { id: string } }>('/api/artifacts/:id/restore', async (req) => {
+    const { teamId } = tenant(req);
+    const a = await artifactOf(teamId, req.params.id);
+    const { version } = z.object({ version: z.number().int().min(1) }).parse(req.body);
+    const u = await restoreVersion(teamId, a.id, version, 'user');
+    await auditReq(req, { action: 'artifact.restore', target: { type: 'artifact', id: a.id }, summary: `把页面「${a.title}」恢复到第 ${version} 版` });
+    return present(u);
+  });
 
   app.patch<{ Params: { id: string } }>('/api/artifacts/:id/pin', async (req) => {
     const { teamId, userId } = tenant(req);

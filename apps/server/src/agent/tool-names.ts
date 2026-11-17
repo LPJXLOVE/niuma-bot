@@ -5,7 +5,7 @@ const NAMES: Record<string, string> = {
   browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
   remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
   browser_click_xy: '按坐标点击', browser_hover: '悬停', browser_select: '选择选项', browser_drag: '拖拽', browser_upload: '上传文件',
-  browser_download: '下载文件', browser_wait: '等待', browser_tabs: '标签页', browser_extract: '提取数据', publish_page: '发布网页',
+  browser_download: '下载文件', browser_wait: '等待', browser_tabs: '标签页', browser_extract: '提取数据', publish_page: '发布网页', canvas_write: '发布 Canvas', heartbeat_get: '查看心跳', heartbeat_set: '修改心跳', canvas_edit: '修改 Canvas', canvas_read: '读取 Canvas',
   handoff: '交给其他成员', request_review: '请你审阅', enable_tools: '加载工具', ask_members: '并行分派', board_update: '更新看板',
   list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', request_human_takeover: '接管云电脑', save_skill: '保存技能',
   list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务', TodoWrite: '更新待办', todo_list: '更新待办',

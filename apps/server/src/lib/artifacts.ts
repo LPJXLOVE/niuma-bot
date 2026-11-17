@@ -10,38 +10,60 @@ import { mimeOf } from './media.js';
 export const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 type Bot = typeof schema.bots.$inferSelect;
 
-/** 发布（或更新）网页报告 */
-export async function publishPage(opts: { bot: Bot; conversationId: string | null; title: string; html: string; description?: string; pageId?: string }) {
-  if (Buffer.byteLength(opts.html) > MAX_PAGE_BYTES) throw new Error('网页太大（上限 5MB），请精简内容或把大图片放到文件里');
-  if (opts.pageId) {
-    const [p] = await db
-      .select()
-      .from(schema.artifacts)
-      .where(and(eq(schema.artifacts.id, opts.pageId), eq(schema.artifacts.teamId, opts.bot.teamId), eq(schema.artifacts.kind, 'page')));
-    if (!p) throw new Error('要更新的页面不存在');
-    const [u] = await db
-      .update(schema.artifacts)
-      .set({ html: opts.html, title: opts.title, description: opts.description ?? p.description, version: p.version + 1, updatedAt: new Date() })
-      .where(eq(schema.artifacts.id, p.id))
+/** 发布（或更新）网页报告 / Canvas。source 有值时是 Canvas（React 源码），html 由它生成；每次发布都留一个历史版本 */
+export async function publishPage(opts: { bot: Bot; conversationId: string | null; title: string; html?: string; source?: string; description?: string; pageId?: string; author?: 'bot' | 'user'; note?: string }) {
+  const { renderCanvasHtml } = await import('./canvas.js');
+  const source = opts.source ?? null;
+  const html = source != null ? renderCanvasHtml(source, opts.title) : (opts.html ?? '');
+  if (Buffer.byteLength(html) > MAX_PAGE_BYTES) throw new Error('网页太大（上限 5MB），请精简内容或把大图片放到文件里');
+  const author = opts.author ?? 'bot';
+  const note = opts.note ?? '';
+  return db.transaction(async (tx) => {
+    if (opts.pageId) {
+      const [p] = await tx
+        .select()
+        .from(schema.artifacts)
+        .where(and(eq(schema.artifacts.id, opts.pageId), eq(schema.artifacts.teamId, opts.bot.teamId), eq(schema.artifacts.kind, 'page')))
+        .for('update');
+      if (!p) throw new Error('要更新的页面不存在');
+      // 老页面没有历史：先把当前版本补进去，之后才能回到它
+      await tx.insert(schema.artifactVersions).values({ id: newId('artv'), artifactId: p.id, version: p.version, title: p.title, html: p.source == null ? p.html : null, source: p.source, author: 'bot' }).onConflictDoNothing();
+      const [u] = await tx
+        .update(schema.artifacts)
+        .set({ html, source, title: opts.title, description: opts.description ?? p.description, version: p.version + 1, size: Buffer.byteLength(html), updatedAt: new Date() })
+        .where(eq(schema.artifacts.id, p.id))
+        .returning();
+      await tx.insert(schema.artifactVersions).values({ id: newId('artv'), artifactId: u.id, version: u.version, title: u.title, html: source == null ? html : null, source, author, note });
+      return u;
+    }
+    const [row] = await tx
+      .insert(schema.artifacts)
+      .values({
+        id: newId('art'),
+        teamId: opts.bot.teamId,
+        botId: opts.bot.id,
+        conversationId: opts.conversationId,
+        kind: 'page',
+        title: opts.title,
+        description: opts.description ?? '',
+        html,
+        source,
+        mediaType: 'text/html',
+        size: Buffer.byteLength(html),
+      })
       .returning();
-    return u;
-  }
-  const [row] = await db
-    .insert(schema.artifacts)
-    .values({
-      id: newId('art'),
-      teamId: opts.bot.teamId,
-      botId: opts.bot.id,
-      conversationId: opts.conversationId,
-      kind: 'page',
-      title: opts.title,
-      description: opts.description ?? '',
-      html: opts.html,
-      mediaType: 'text/html',
-      size: Buffer.byteLength(opts.html),
-    })
-    .returning();
-  return row;
+    await tx.insert(schema.artifactVersions).values({ id: newId('artv'), artifactId: row.id, version: 1, title: row.title, html: source == null ? html : null, source, author, note });
+    return row;
+  });
+}
+
+/** 恢复到某个历史版本：不删除任何版本，而是把它的内容作为新版本发布 */
+export async function restoreVersion(teamId: string, artifactId: string, version: number, author: 'bot' | 'user') {
+  const [v] = await db.select().from(schema.artifactVersions).where(and(eq(schema.artifactVersions.artifactId, artifactId), eq(schema.artifactVersions.version, version)));
+  if (!v) throw Object.assign(new Error('版本不存在'), { statusCode: 404 });
+  const [a] = await db.select().from(schema.artifacts).where(and(eq(schema.artifacts.id, artifactId), eq(schema.artifacts.teamId, teamId)));
+  if (!a) throw Object.assign(new Error('成果不存在'), { statusCode: 404 });
+  return publishPage({ bot: { teamId, id: a.botId } as Bot, conversationId: a.conversationId, title: v.title, html: v.html ?? undefined, source: v.source ?? undefined, pageId: artifactId, author, note: `恢复到第 ${version} 版` });
 }
 
 /** 登记 Bot 产出的文件（同一路径重复写入只更新时间） */

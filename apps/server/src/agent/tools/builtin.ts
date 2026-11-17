@@ -1,5 +1,5 @@
 import { tool, type ToolSet } from 'ai';
-import { and, inArray, eq, ne } from 'drizzle-orm';
+import { and, desc, inArray, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../../db/index.js';
 import { newId } from '../../lib/id.js';
@@ -220,6 +220,15 @@ export function vaultTools(ctx: RunContext): ToolSet {
 }
 
 /** 成果：发布网页报告 */
+const CANVAS_GUIDE = `用 React 写一个能在聊天旁边实时打开的 Canvas：仪表盘、数据分析、对比表、可交互的小工具。比 markdown 表格和 publish_page 更适合结构化数据；只需要排版好的静态文章时用 publish_page。
+源码是单个 TSX 文件，必须 export default 一个组件。只能导入 'react' 和 '@openbot/canvas'，不能联网、不能装别的包，数据直接写在代码里（可以先在云电脑里算好再贴进来）。
+@openbot/canvas 提供：Page({title,subtitle})、Grid({cols})、Stack({gap,direction})、Card({title,subtitle})、Stat({label,value,delta,hint})、Table({columns:[{key,label,format?}]|string[],rows,pageSize?})（可排序分页）、BarChart/LineChart/AreaChart({data,x,y:'列名'|['列名',...],stacked?,height?})、PieChart({data,label,value})、Tabs({items:[{label,content}]})、Badge({tone})、Callout({tone,title})、Progress({value,max,label})、AskButton({prompt})（用户点击后，prompt 会作为用户的消息发给你，可以做“深入分析这一行”之类的交互）、fmt(数字)。颜色用 CSS 变量（var(--accent) 等），自动适配深色模式。
+示例：
+import { Page, Grid, Stat, Card, BarChart } from '@openbot/canvas';
+const data = [{ month: '1月', sales: 120 }, { month: '2月', sales: 180 }];
+export default function App() { return <Page title="销售"><Grid cols={2}><Stat label="总销量" value={300} delta={12} /><Card title="趋势"><BarChart data={data} x="month" y="sales" /></Card></Grid></Page>; }
+要修改已发布的 Canvas：先 canvas_read 看最新源码，再用 canvas_edit 改片段；整体重写才用 canvas_write（带 pageId 会生成新版本）。`;
+
 export function pageTools(ctx: RunContext): ToolSet {
   return {
     publish_page: tool({
@@ -239,6 +248,53 @@ export function pageTools(ctx: RunContext): ToolSet {
         const { publishPage } = await import('../../lib/artifacts.js');
         const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, title, html: content, description, pageId });
         return { ok: true, pageId: page.id, version: page.version, title: page.title, url: `/pages/${page.id}` };
+      },
+    }),
+    canvas_write: tool({
+      description: CANVAS_GUIDE,
+      inputSchema: z.object({
+        title: z.string().min(1).max(120),
+        source: z.string().min(1).describe('完整的 React 源码（TSX），必须 export default 一个组件'),
+        description: z.string().max(500).optional(),
+        pageId: z.string().optional().describe('要更新的 Canvas ID；不传就新建'),
+      }),
+      execute: async ({ title, source, description, pageId }) => {
+        const { validateCanvas } = await import('../../lib/canvas.js');
+        const problem = validateCanvas(source);
+        if (problem) return { error: problem };
+        const { publishPage } = await import('../../lib/artifacts.js');
+        const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, title, source, description, pageId });
+        return { ok: true, canvas: true, pageId: page.id, version: page.version, title: page.title, url: `/pages/${page.id}`, note: '已发布，用户会在聊天旁边看到。如果页面有运行错误，用户会点「让 Bot 修复」把错误发给你。小改动请用 canvas_edit。' };
+      },
+    }),
+    canvas_edit: tool({
+      description: '修改已有的 Canvas：用「旧文本 → 新文本」替换源码里的片段，不用把整个文件重发一遍。旧文本必须和源码完全一致且只出现一次（要全部替换设 replaceAll）。改之前先用 canvas_read 看最新源码——用户或别的版本可能改过。',
+      inputSchema: z.object({
+        pageId: z.string(),
+        edits: z.array(z.object({ old: z.string(), new: z.string(), replaceAll: z.boolean().optional() })).min(1).max(30),
+        title: z.string().min(1).max(120).optional(),
+      }),
+      execute: async ({ pageId, edits, title }) => {
+        const [a] = await db.select().from(schema.artifacts).where(and(eq(schema.artifacts.id, pageId), eq(schema.artifacts.teamId, ctx.bot.teamId)));
+        if (!a || a.source == null) return { error: '找不到这个 Canvas（只能修改用 canvas_write 发布的页面）' };
+        const { applyEdits, validateCanvas } = await import('../../lib/canvas.js');
+        const r = applyEdits(a.source, edits);
+        if ('error' in r) return { error: r.error };
+        const problem = validateCanvas(r.source);
+        if (problem) return { error: `${problem}（这次修改没有保存）` };
+        const { publishPage } = await import('../../lib/artifacts.js');
+        const page = await publishPage({ bot: ctx.bot, conversationId: a.conversationId, title: title ?? a.title, source: r.source, pageId });
+        return { ok: true, canvas: true, pageId: page.id, version: page.version, title: page.title, url: `/pages/${page.id}` };
+      },
+    }),
+    canvas_read: tool({
+      description: '读取 Canvas 当前的最新源码和版本历史（用户可能手动改过或恢复过旧版本）。修改前先读。',
+      inputSchema: z.object({ pageId: z.string() }),
+      execute: async ({ pageId }) => {
+        const [a] = await db.select().from(schema.artifacts).where(and(eq(schema.artifacts.id, pageId), eq(schema.artifacts.teamId, ctx.bot.teamId)));
+        if (!a || a.source == null) return { error: '找不到这个 Canvas' };
+        const versions = await db.select({ version: schema.artifactVersions.version, author: schema.artifactVersions.author, note: schema.artifactVersions.note }).from(schema.artifactVersions).where(eq(schema.artifactVersions.artifactId, a.id)).orderBy(desc(schema.artifactVersions.version)).limit(10);
+        return { pageId: a.id, title: a.title, version: a.version, source: a.source, versions };
       },
     }),
   };
@@ -526,6 +582,39 @@ export function skillSaveTools(ctx: RunContext): ToolSet {
 }
 
 /** 定时任务：Bot 在对话里替用户创建和管理自己的定时任务 */
+export function heartbeatTools(ctx: RunContext): ToolSet {
+  const H = () => import('../../lib/heartbeat.js');
+  return {
+    heartbeat_get: tool({
+      description: '查看你自己的心跳设置：开没开、多久一次、活跃时段、巡检清单，以及最近几次心跳的结果。',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const { config, state } = await (await H()).getHeartbeat(ctx.bot.id);
+        return { ...config, checklist: config.checklist || '（用默认清单）', recent: state.history.slice(0, 5) };
+      },
+    }),
+    heartbeat_set: tool({
+      description: '修改你自己的心跳：心跳是你定期醒来按「巡检清单」自己检查一遍，没事保持安静、有事才告诉用户。用户说“以后每次巡检时帮我看看…”“每小时检查一下…”时用它。要改清单时先 heartbeat_get 看现有的，在原有基础上增删，再整体写回（checklist 是完整的新清单，不是追加）。只传要改的字段。',
+      inputSchema: z.object({
+        checklist: z.string().max(4000).optional().describe('完整的巡检清单（每行一项）'),
+        everyMinutes: z.number().int().min(15).max(1440).optional(),
+        enabled: z.boolean().optional(),
+        activeStart: z.string().optional().describe('活跃时段开始，HH:MM'),
+        activeEnd: z.string().optional().describe('活跃时段结束，HH:MM'),
+        timezone: z.string().optional(),
+      }),
+      execute: async (input) => {
+        const { heartbeatPatch, setHeartbeat } = await H();
+        const parsed = heartbeatPatch.safeParse(Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)));
+        if (!parsed.success) return { error: parsed.error.issues.map((i) => i.message).join('；') };
+        const next = await setHeartbeat(ctx.bot.id, parsed.data);
+        await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'heartbeat.update', target: { type: 'bot', id: ctx.bot.id }, summary: `${ctx.bot.name} 修改了自己的心跳设置` }).catch(() => {});
+        return { ok: true, ...next, checklist: next.checklist || '（用默认清单）' };
+      },
+    }),
+  };
+}
+
 export function routineTools(ctx: RunContext): ToolSet {
   // 按需加载：定时任务模块会连接任务队列，直接 import 会让只用到纯函数的地方（单元测试）也连上 Redis
   const R = () => import('../../lib/routines.js');

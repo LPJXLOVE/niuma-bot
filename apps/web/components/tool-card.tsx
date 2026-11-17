@@ -1,10 +1,11 @@
 'use client';
 import { DelegationCard } from './delegation-card';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
 import { BotFile, MediaGallery } from './media';
 import { PageCard } from './page-card';
+import { CanvasChip } from './canvas-panel';
 import { CheckIcon, ChevronIcon, CopyIcon, XIcon } from './icons';
 import { ReviewCard } from './review-card';
 
@@ -22,7 +23,8 @@ export function summarize(name: string, input: any): string {
   if (input.description) return input.description;
   if (name === 'remember') return input.content;
   if (name === 'use_skill' || name === 'save_skill' || name === 'create_routine') return input.name;
-  if (name === 'publish_page') return input.title;
+  if (name === 'publish_page' || name === 'canvas_write') return input.title;
+  if (name === 'canvas_edit') return `${input.edits?.length ?? 0} 处修改`;
   if (name === 'delegate_task') return input.task;
   if (name === 'ask_bot') return input.question;
   return '';
@@ -138,6 +140,9 @@ async function loadFull(f: FullSource): Promise<{ input?: unknown; output?: unkn
 
 /** 工具调用：一行轻量的“活动”记录，点击展开输入输出。extrasOnly：只显示产出（网页报告、审阅卡片等） */
 export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pending, full, extrasOnly }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; extrasOnly?: boolean }) {
+  // 这次工具调用是不是在眼前发生的（刚从「执行中」变成「完成」）：是的话 Canvas 自动在侧边打开
+  const wasPending = useRef(false);
+  if (pending) wasPending.current = true;
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<{ input?: unknown; output?: unknown } | null>(null);
   const input = loaded?.input ?? rawInput;
@@ -175,6 +180,11 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       {name === 'publish_page' && (output as any)?.pageId && (
         <div className="mt-1 mb-1 ml-6">
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
+        </div>
+      )}
+      {(name === 'canvas_write' || name === 'canvas_edit') && (output as any)?.pageId && (
+        <div className="mt-1 mb-1 ml-6">
+          <CanvasChip id={(output as any).pageId} title={(output as any).title} version={(output as any).version} live={wasPending.current} />
         </div>
       )}
       {Array.isArray(delivered?.files) && delivered.files.length > 0 && (

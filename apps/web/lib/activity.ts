@@ -76,13 +76,14 @@ export function activityParts(tools: ToolStep[]): string[] {
   const mails = n(new Set(['send_email']));
   if (mails) parts.push(`发了 ${mails} 封邮件`);
   if (n(new Set(['publish_page']))) parts.push('发布了网页');
+  if (n(new Set(['canvas_write', 'canvas_edit']))) parts.push('更新了 Canvas');
   const mem = n(new Set(['remember', 'forget']));
   if (mem) parts.push(`更新了 ${mem} 条记忆`);
   // 连接器：用了哪些应用
   const apps = [...new Set(tools.filter((t) => t.name.startsWith('mcp__') && !isComputer(t.name)).map((t) => t.name.split('__')[1]))];
   if (apps.length) parts.push(`用了 ${apps.slice(0, 2).join('、')}${apps.length > 2 ? ' 等' : ''}`);
   // 其余没归类的
-  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'remember', 'forget'].includes(name);
+  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'heartbeat_get', 'heartbeat_set', 'canvas_write', 'canvas_edit', 'canvas_read', 'remember', 'forget'].includes(name);
   const other = [...new Set(tools.filter((t) => !known(t.name)).map((t) => toolLabel(t.name)))];
   if (other.length) parts.push(other.slice(0, 2).join('、'));
   return parts;

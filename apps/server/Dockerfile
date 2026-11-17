@@ -25,6 +25,7 @@ COPY --from=build /app/apps/server/dist ./apps/server/dist
 COPY apps/server/package.json ./apps/server/
 COPY apps/server/drizzle ./apps/server/drizzle
 COPY apps/server/agent-bridge ./apps/server/agent-bridge
+COPY apps/server/assets ./apps/server/assets
 COPY sandbox/daemon.mjs ./sandbox/daemon.mjs
 RUN mkdir -p /app/data
 WORKDIR /app/apps/server

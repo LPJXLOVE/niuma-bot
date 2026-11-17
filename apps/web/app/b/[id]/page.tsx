@@ -1,9 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SearchIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
+import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { LiveView } from '@/components/live-view';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
@@ -58,6 +59,11 @@ function BotChatPage({ botId }: { botId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  // 对话旁边的 Canvas：Bot 发布后自动打开，也可以点聊天里的卡片打开
+  const [canvasId, setCanvasId] = useState<string | null>(null);
+  const openCanvas = useCallback((id: string) => { setCanvasId(id); setLibraryOpen(false); setScreen((x) => (x.open ? { open: false, control: false } : x)); }, []);
+  const canvasCtx = useMemo(() => ({ openId: canvasId, open: openCanvas }), [canvasId, openCanvas]);
+  useEffect(() => { setCanvasId(null); }, [convId]);
   const [ready, setReady] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   // 单聊里可以 @队友 或连接器
@@ -350,6 +356,7 @@ function BotChatPage({ botId }: { botId: string }) {
   return (
     <PreviewConversationContext.Provider value={convId}>
     <BotContext.Provider value={botId}>
+    <CanvasContext.Provider value={canvasCtx}>
     <div className="flex h-full min-h-0">
     <div
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
@@ -375,9 +382,9 @@ function BotChatPage({ botId }: { botId: string }) {
         <div className="pointer-events-auto relative flex shrink-0 gap-0.5">
           {/* 本机 Codex / Claude Code 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
           {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
-            <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => setScreen((x) => ({ open: !x.open, control: false }))}><MonitorIcon /></button>
+            <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => { setCanvasId(null); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon /></button>
           )}
-          {currentDetail && !screen.open && (
+          {currentDetail && !screen.open && !canvasId && (
             <button type="button" className={`icon-btn ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
               onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); }}><FolderIcon /></button>
           )}
@@ -525,7 +532,7 @@ function BotChatPage({ botId }: { botId: string }) {
         />
       )}
     </div>
-    {libraryOpen && currentDetail && !screen.open && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}
+    {libraryOpen && currentDetail && !screen.open && !canvasId && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}
     {screen.open && (
       <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,720px)] md:shrink-0 md:border-l md:border-line">
         <LiveView
@@ -545,7 +552,13 @@ function BotChatPage({ botId }: { botId: string }) {
         />
       </div>
     )}
+    {canvasId && (
+      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(50vw,780px)] md:shrink-0 md:border-l md:border-line">
+        <CanvasPanel id={canvasId} onClose={() => setCanvasId(null)} busy={!!runId} onSend={(text) => { send(text); }} />
+      </div>
+    )}
     </div>
+    </CanvasContext.Provider>
     </BotContext.Provider>
     </PreviewConversationContext.Provider>
   );

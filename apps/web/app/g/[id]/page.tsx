@@ -4,6 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { Composer } from '@/components/composer';
+import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { BackIcon, FolderIcon, GearIcon } from '@/components/icons';
@@ -31,6 +32,10 @@ function GroupChat({ id }: { id: string }) {
   const [settings, setSettings] = useState(false);
   const [boardOpen, setBoardOpen] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  // 群聊里任何成员发布的 Canvas 都在右侧打开（和单聊一样）
+  const [canvasId, setCanvasId] = useState<string | null>(null);
+  const openCanvas = useCallback((cid: string) => { setCanvasId(cid); setLibraryOpen(false); }, []);
+  const canvasCtx = useMemo(() => ({ openId: canvasId, open: openCanvas }), [canvasId, openCanvas]);
   const [boardKey, setBoardKey] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
@@ -85,6 +90,7 @@ function GroupChat({ id }: { id: string }) {
   if (error && !d) return <div className="p-6 text-err">{error}</div>;
   return (
     <PreviewConversationContext.Provider value={id}>
+    <CanvasContext.Provider value={canvasCtx}>
     <div className="flex h-full min-h-0">
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
@@ -151,13 +157,19 @@ function GroupChat({ id }: { id: string }) {
         queueWhileRunning
       />
     </div>
-    {libraryOpen && d && <ConversationLibrary conversationId={id} onClose={() => setLibraryOpen(false)} />}
-    {boardOpen && !libraryOpen && d && (
+    {libraryOpen && d && !canvasId && <ConversationLibrary conversationId={id} onClose={() => setLibraryOpen(false)} />}
+    {boardOpen && !libraryOpen && !canvasId && d && (
       <div className="hidden w-[340px] shrink-0 border-l border-line md:block">
         <GroupBoard groupId={id} members={members} refreshKey={boardKey} onClose={() => setBoardOpen(false)} />
       </div>
     )}
+    {canvasId && (
+      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(50vw,780px)] md:shrink-0 md:border-l md:border-line">
+        <CanvasPanel id={canvasId} onClose={() => setCanvasId(null)} busy={!!runId} onSend={(text) => { send(text); }} />
+      </div>
+    )}
     </div>
+    </CanvasContext.Provider>
     </PreviewConversationContext.Provider>
   );
 }

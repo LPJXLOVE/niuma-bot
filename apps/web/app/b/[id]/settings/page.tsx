@@ -10,10 +10,11 @@ import { PageHeader } from '@/components/shell';
 import { AgentModelPicker } from '@/components/agent-model-picker';
 import { Choice, Field, Section, Toggle } from '@/components/settings-ui';
 import { RoutinesTab } from '@/components/routines';
+import { HeartbeatTab } from '@/components/heartbeat-settings';
 import { CopyButton } from '@/components/tool-card';
 import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
 
-const TABS = ['基本设置', '记忆', '技能', '定时任务', '连接与工具'] as const;
+const TABS = ['基本设置', '记忆', '技能', '定时任务', '心跳', '连接与工具'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function BotDetailPage() {
@@ -114,6 +115,7 @@ export default function BotDetailPage() {
           {tab === '记忆' && <MemoryTab botId={bot.id} />}
           {tab === '技能' && <SkillsTab botId={bot.id} />}
           {tab === '定时任务' && <RoutinesTab botId={bot.id} />}
+          {tab === '心跳' && <HeartbeatTab botId={bot.id} />}
           {tab === '连接与工具' && <McpTab bot={bot} patch={patch} onConnectorCount={setConnectorCount} />}
         </div>
       </div>

@@ -271,6 +271,7 @@ export async function botRoutes(app: FastifyInstance) {
     await auditReq(req, { action: 'bot.delete', target: { type: 'bot', id: gone.id }, summary: `删除 Bot「${gone.name}」` });
     const rs = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id));
     await Promise.all(rs.map((r) => removeRoutineSchedule(r.id)));
+    await (await import('../lib/heartbeat.js')).clearHeartbeat(req.params.id).catch(() => {});
     const sk = await db.select({ id: schema.skills.id }).from(schema.skills).where(eq(schema.skills.botId, req.params.id));
     await Promise.all(sk.map((x) => purgeSkill(x.id).catch(() => {})));
     await db.delete(schema.bots).where(eq(schema.bots.id, req.params.id));

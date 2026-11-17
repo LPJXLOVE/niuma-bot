@@ -148,6 +148,7 @@ export function approvalBody(name: string, input: any): ReactNode {
     case 'delegate_task':
       return <Row k="任务">{i.task}</Row>;
     case 'publish_page':
+    case 'canvas_write':
       return <Row k="标题">{i.title}</Row>;
     default:
       return <Fields input={i} />;

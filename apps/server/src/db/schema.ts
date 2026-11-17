@@ -133,7 +133,7 @@ export const runs = pgTable('runs', {
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
   /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange', 'factory'] }).notNull(),
+  trigger: text('trigger', { enum: ['user', 'routine', 'heartbeat', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange', 'factory'] }).notNull(),
   /** 属于哪次并行分派 */
   fanoutId: text('fanout_id'),
   /** 委派链：这个任务是谁委派的、委派深度 */
@@ -447,6 +447,8 @@ export const artifacts = pgTable(
     size: integer('size'),
     /** 网页：HTML 内容 */
     html: text('html'),
+    /** Canvas：React 源码（html 是用它生成的可直接展示的外壳） */
+    source: text('source'),
     version: integer('version').notNull().default(1),
     /** 公开分享的令牌（为空表示未分享） */
     shareToken: text('share_token').unique(),
@@ -454,6 +456,23 @@ export const artifacts = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('artifacts_team_time_idx').on(t.teamId, t.updatedAt), uniqueIndex('artifacts_file_idx').on(t.teamId, t.botId, t.path)],
+);
+
+/** 网页 / Canvas 的历史版本 */
+export const artifactVersions = pgTable(
+  'artifact_versions',
+  {
+    id: id(),
+    artifactId: text('artifact_id').notNull().references(() => artifacts.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    title: text('title').notNull(),
+    html: text('html'),
+    source: text('source'),
+    author: text('author', { enum: ['bot', 'user'] }).notNull().default('bot'),
+    note: text('note').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('artifact_versions_idx').on(t.artifactId, t.version)],
 );
 
 /** 群聊里的一次并行分派：多个成员同时处理子任务，全部完成后结果一起交回 */

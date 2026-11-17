@@ -91,6 +91,7 @@ function decide(messages, tools) {
   if (/每天.*提醒/.test(text) && has('create_routine')) return { tool: 'create_routine', args: { name: '喝水提醒', cron: '0 9 * * *', prompt: '提醒用户喝水' } };
   // @连接器：调用它的搜索工具
   if (/@Wiki/.test(text) && has('mcp__Wiki__search_pages')) return { tool: 'mcp__Wiki__search_pages', args: { query: 'roadmap' } };
+  if (/^【心跳】/.test(text)) return { text: /MOCK_ALERT/.test(text) ? '发现 1 个问题：磁盘使用率 92%，建议清理日志。' : 'HEARTBEAT_OK' };
   if (/^【收到邮件】/.test(text) && has('send_email')) return { tool: 'send_email', args: { reply: true, body: '您好，收到了，报价今天下午发您。' } };
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };

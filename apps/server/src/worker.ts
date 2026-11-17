@@ -11,6 +11,7 @@ import { db, schema } from './db/index.js';
 import { createRedis } from './lib/redis.js';
 import { initSlots } from './lib/slots.js';
 import { mailQueue, routineQueue, type Delivery } from './queue/index.js';
+import { fireHeartbeat, resyncAllHeartbeats } from './lib/heartbeat.js';
 import { pollAllMailboxes } from './lib/mailbox.js';
 import { pollGithubRoutines } from './lib/github-watch.js';
 import { fireRoutine } from './lib/routines.js';
@@ -54,6 +55,14 @@ const routineWorker = new Worker<{ routineId: string }>(
   { connection: createRedis() },
 );
 
+// 心跳：Bot 定期醒来巡检；启动时按保存的配置重新对齐调度
+const heartbeatWorker = new Worker<{ botId: string }>(
+  'heartbeats',
+  async (job) => { await fireHeartbeat(job.data.botId); },
+  { connection: createRedis() },
+);
+resyncAllHeartbeats().catch((e) => console.error('[heartbeat] resync', e));
+
 // 委派结果回流：委派方对话忙时抛错，BullMQ 会稍后重试
 const deliveryWorker = new Worker<Delivery>(
   'deliveries',
@@ -76,7 +85,7 @@ await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll
 const reflectWorker = new Worker<{ conversationId: string }>('reflections', async (job) => { await reflectConversation(job.data.conversationId); }, { connection: createRedis(), concurrency: 4 });
 const digestWorker = new Worker<{ teamId: string }>('digests', async (job) => { await sendDigest(job.data.teamId); }, { connection: createRedis(), concurrency: 2 });
 
-for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWorker]) {
+for (const w of [runWorker, routineWorker, heartbeatWorker, deliveryWorker, mailWorker, digestWorker]) {
   w.on('failed', (job, err) => console.error(`[${w.name}] job ${job?.id} failed:`, err));
 }
 
@@ -106,7 +115,7 @@ const shutdown = async () => {
   stopFeishu();
   await stopSlack();
   clearInterval(imsgTimer);
-  await Promise.all([runWorker.close(), routineWorker.close(), deliveryWorker.close(), mailWorker.close(), reflectWorker.close(), digestWorker.close()]);
+  await Promise.all([runWorker.close(), routineWorker.close(), heartbeatWorker.close(), deliveryWorker.close(), mailWorker.close(), reflectWorker.close(), digestWorker.close()]);
   process.exit(0);
 };
 process.on('SIGINT', shutdown);

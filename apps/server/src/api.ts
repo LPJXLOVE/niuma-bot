@@ -33,6 +33,7 @@ import { secretRoutes } from './routes/secrets.js';
 import { settingsRoutes } from './routes/settings.js';
 import { providerRoutes } from './routes/providers.js';
 import { pushRoutes } from './routes/push.js';
+import { heartbeatRoutes } from './routes/heartbeat.js';
 import { reviewRoutes } from './routes/reviews.js';
 
 if (config.runMigrations) await runMigrations();
@@ -99,6 +100,7 @@ await app.register(learningRoutes);
 await app.register(artifactRoutes);
 await app.register(groupRoutes);
 await app.register(pushRoutes);
+await app.register(heartbeatRoutes);
 await app.register(reviewRoutes);
 await app.register(groupBoardRoutes);
 
