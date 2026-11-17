@@ -82,6 +82,7 @@ function buildContext(bot: RunContext['bot'], memories: { content: string }[], s
   return [
     `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 OpenBot 的 deliver_files，提交已生成且可读取的文件路径。',
+    '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
     memories.length ? `## 关于用户的长期记忆\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',
     skills.length ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',

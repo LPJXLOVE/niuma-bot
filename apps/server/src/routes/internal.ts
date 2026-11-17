@@ -79,6 +79,7 @@ export async function internalRoutes(app: FastifyInstance) {
         if (review.action === 'ask') decision = { action: 'ask', reason: `自动审核：${review.reason}（读过${source}的内容）` };
       }
     }
+    if (decision.action === 'deny') return { status: 'denied', message: decision.reason };
     if (decision.action === 'allow') return { status: 'approved' };
 
     req.raw.setTimeout?.(0);

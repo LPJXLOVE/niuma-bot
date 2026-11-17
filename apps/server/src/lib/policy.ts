@@ -11,7 +11,7 @@
 export type Effect = 'allow' | 'ask';
 export interface ApprovalRule { effect: Effect; tool: string; pattern?: string }
 /** basis：这个结论从哪来（自动审核只复查按风险猜出来的放行，用户自己定的规则照常生效） */
-export interface Decision { action: Effect; reason: string; rule?: ApprovalRule; basis?: 'human' | 'safe' | 'rule' | 'always' | 'mode' | 'smart' }
+export interface Decision { action: Effect | 'deny'; reason: string; rule?: ApprovalRule; basis?: 'human' | 'safe' | 'rule' | 'always' | 'mode' | 'smart' }
 
 export const MAX_RULES_PER_EFFECT = 20;
 
@@ -165,6 +165,19 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
   }
 }
 
+/** 一条 shell 命令里「睡很久再继续」的写法：整个任务会被占着，用户却看不出在等什么 */
+const LONG_WAIT_SECONDS = 300;
+export const LONG_WAIT_MESSAGE = '不要用 sleep 长时间等待（任务会一直占着，用户也看不出在等什么）。遇到额度用完、限流、要等一段时间才恢复这类情况：立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定是换个办法、等恢复后再叫你，还是别的。已经做好的部分先说明并交付。如果你有 create_routine 工具，也可以在用户同意后建一个一次性定时任务（trigger=once），到点自动叫你回来继续，这次运行正常结束。';
+export function longWaitIn(command: string): string | null {
+  for (const m of command.matchAll(/\bsleep\s+((?:\d+(?:\.\d+)?[smhd]?\s*)+)(?=$|[\s;&|)])/g)) {
+    const secs = [...m[1].matchAll(/(\d+(?:\.\d+)?)([smhd]?)/g)].reduce((sum, p) => sum + Number(p[1]) * ({ '': 1, s: 1, m: 60, h: 3600, d: 86400 } as Record<string, number>)[p[2]], 0);
+    if (secs >= LONG_WAIT_SECONDS) return `sleep ${m[1].trim()}`;
+  }
+  // 先用 date 算出要等到几点，再 sleep 那个变量
+  if (/\bsleep\s+"?\$\{?\w+/.test(command) && /\bdate\b/.test(command)) return '等到某个时间点再继续';
+  return null;
+}
+
 export function decide(
   bot: { approvalMode: string; alwaysAllow: string[]; approvalRules?: ApprovalRule[] | null; agentConfig?: { mcpToolPolicy?: Record<string, 'allow' | 'ask' | 'block'> | null } | null },
   tool: string,
@@ -174,6 +187,10 @@ export function decide(
   if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
   if (SAFE_TOOLS.has(tool)) return { action: 'allow', reason: '只读工具', basis: 'safe' };
   const arg = primaryArg(tool, input, labels);
+  if (tool === 'bash' || tool === 'Bash') {
+    const wait = longWaitIn(arg);
+    if (wait) return { action: 'deny', reason: `命令里有长时间等待（${wait}）。${LONG_WAIT_MESSAGE}`, basis: 'rule' };
+  }
   const rules = bot.approvalRules ?? [];
   const ask = rules.find((r) => r.effect === 'ask' && ruleHits(r, tool, arg));
   if (ask) return { action: 'ask', reason: `命中询问规则「${ask.tool}${ask.pattern ? ` ${ask.pattern}` : ''}」`, rule: ask, basis: 'rule' };

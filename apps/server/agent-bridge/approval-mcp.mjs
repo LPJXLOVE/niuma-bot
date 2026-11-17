@@ -81,11 +81,11 @@ const STATIC = [
       let decision = { behavior: 'deny', message: 'OpenBot 审批服务不可用' };
       try {
         const res = await post('/api/internal/approvals', { toolName: tool_name, input }, LONG);
-        const { status } = await res.json();
+        const { status, message } = await res.json();
         decision =
           status === 'approved'
             ? { behavior: 'allow', updatedInput: input }
-            : { behavior: 'deny', message: status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作。请换个方案或询问用户。' };
+            : { behavior: 'deny', message: message ?? (status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作。请换个方案或询问用户。') };
       } catch (e) {
         decision = { behavior: 'deny', message: `审批请求失败：${e?.message ?? e}` };
       }

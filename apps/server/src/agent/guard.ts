@@ -56,6 +56,10 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): 
                 : { ...decision, reason: `${decision.reason}；自动审核通过` };
           }
         }
+        if (decision.action === 'deny') {
+          await record('denied', input);
+          return { denied: true, message: decision.reason };
+        }
         if (decision.action === 'ask') {
           // 请用户接管：先把实时画面切到这个 Bot 的页面
           if (name === 'request_human_takeover') await sandboxCall(ctx.userId, '/browser', { action: 'wake', owner: ctx.bot.id }, 30_000).catch(() => {});

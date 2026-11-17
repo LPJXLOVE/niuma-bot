@@ -9,6 +9,20 @@ const smart = { approvalMode: 'smart', alwaysAllow: [] as string[], approvalRule
 const bash = (command: string, bot: any = smart) => decide(bot, 'bash', { command }).action;
 
 describe('审批策略（单元）', () => {
+  it('长时间等待：sleep 超过 5 分钟、或算好时间点再 sleep，直接拒绝并告诉 Bot 该汇报；短等待不受影响', () => {
+    const auto = { approvalMode: 'auto', alwaysAllow: [] as string[], approvalRules: [] as any[] };
+    for (const bot of [smart, auto]) {
+      for (const c of ['sleep 4680', 'sleep 10m', 'sleep 1h', 'sleep 2h 30m', 'cd x && sleep 600; run.sh', 'target=$(date -j -f "%H:%M" "03:15" +%s); s=$((target-$(date +%s))); sleep $s']) {
+        const d = decide(bot, 'Bash', { command: c });
+        assert.equal(d.action, 'deny', c);
+        assert.match(d.reason, /汇报|告诉用户/);
+        assert.equal(decide(bot, 'bash', { command: c }).action, 'deny', c);
+      }
+    }
+    for (const c of ['sleep 2', 'sleep 30', 'sleep 4m', 'sleep 0.5 && echo hi', 'ls ./sleep-notes.txt', 'echo "sleep 4680"'.replace('"sleep 4680"', 'ok')])
+      assert.notEqual(decide(auto, 'bash', { command: c }).action, 'deny', c);
+  });
+
   it('智能模式·本机（Claude Code 的 Bash）：只读命令放行，其余询问', () => {
     const host = (c: string) => decide(smart, 'Bash', { command: c }).action;
     for (const c of ['ls -la /workspace | grep md', 'cat a.txt && wc -l a.txt', 'git status', 'git log --oneline -5', 'find . -name "*.md"', 'echo hi 2>&1', 'python3 --version', 'jq .x data.json', 'cd /repo && cat report.json', "grep -n '>' a.txt"])
