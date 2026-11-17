@@ -119,7 +119,6 @@ export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: S
 
   return (
     <div className="space-y-1.5">
-      {delivery && delivery.primary.length > 0 && <DeliveryFiles files={delivery.primary} additional={delivery.additional} unavailable={delivery.unavailable} />}
       {meaningful &&
         (live ? (
           <div>
@@ -160,6 +159,8 @@ export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: S
         if (fail) return <RunEnded key={i} error={fail[1]} />;
         return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} deliveredPaths={delivery?.paths} />;
       })}
+      {/* 交付物放在回复下面：先看结论，再看产出 */}
+      {delivery && delivery.primary.length > 0 && <DeliveryFiles files={delivery.primary} additional={delivery.additional} unavailable={delivery.unavailable} />}
       {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0} />}
     </div>
   );
