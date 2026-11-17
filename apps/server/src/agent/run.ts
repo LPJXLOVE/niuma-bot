@@ -9,7 +9,8 @@ import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, factoryTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
+import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, factoryTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools } from './tools/builtin.js';
+import { modelCloudTools } from './cloud-tools.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -22,6 +23,7 @@ import { initialGroups, toolsUsedIn, wantsImage, withToolLoading } from './tools
 import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
+import { splitMemories } from '../lib/memory.js';
 import { runExternalAgent } from './external.js';
 import { guardTools } from './guard.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
@@ -200,8 +202,8 @@ export async function executeRun(runId: string) {
     if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
     const [history, memories, skills, roster] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
-      // 最近更新的在前，最多 60 条（太多会让每次请求都变贵，也更容易互相矛盾）
-      db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(desc(schema.memories.updatedAt)).limit(60),
+      // 最多取 300 条；提示词里按预算放全文或只放标题，其余用 recall 读
+      db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(desc(schema.memories.updatedAt)).limit(300),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
       teamRoster(bot),
     ]);
@@ -233,7 +235,8 @@ export async function executeRun(runId: string) {
         attachments: attachmentsOf(c),
         sessionId: group ? (conv!.agentSessions?.[bot.id] ?? null) : (conv?.agentSessionId ?? null),
         sessionKey: group ? bot.id : undefined,
-        memories,
+        // 本机 Agent 没有 recall 工具：只给放得下全文的那部分
+        memories: splitMemories(memories, 6000).inline,
         skills,
       });
       let seq = await nextSeq(conversationId);
@@ -278,9 +281,9 @@ export async function executeRun(runId: string) {
 
     // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
     const imageOn = !!(await (await import('../lib/image-gen.js')).resolveImageTarget(bot).catch(() => null));
+    const cloud = await modelCloudTools(ctx);
     let tools: ToolSet = {
-      ...sandboxTools(ctx),
-      ...vaultTools(ctx),
+      ...cloud.tools,
       ...pageTools(ctx),
       ...deliveryTools(ctx),
       ...(imageOn ? imageTools(ctx) : {}),
@@ -300,7 +303,7 @@ export async function executeRun(runId: string) {
     };
     if (bot.enabledTools) {
       const allow = new Set(bot.enabledTools);
-      tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__')));
+      tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__') || (n === 'cloud_task' && cloud.delegated)));
     }
     // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到
     for (const [k, v] of Object.entries(bot.agentConfig?.mcpToolPolicy ?? {})) if (v === 'block') delete tools[k];
@@ -359,6 +362,7 @@ export async function executeRun(runId: string) {
             extra: [
               group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '',
               team,
+              cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
               mentionHint(lastText, connectors),
               // 没配置图片生成、用户却想要图：告诉 Bot 怎么回答，别自己用代码画一张凑数
@@ -368,7 +372,7 @@ export async function executeRun(runId: string) {
         },
         ...modelMessages,
       ],
-      tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId)),
+      tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId), mcp.toolAccess),
       prepareStep: ({ stepNumber, messages }) => ({
         activeTools: loading.activeTools() as any,
         // 到了步数上限的最后一步：不能再调用工具，必须给出最终回复。否则运行会停在半路——没有结论，却被记为「成功」

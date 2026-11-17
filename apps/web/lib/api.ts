@@ -42,7 +42,7 @@ export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'anthropic
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[]; /** 图片生成模型（和对话模型分开登记） */ imageModels: string[]; /** 单张图片估价（美元，用户填） */ imagePriceUsd: number | null }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; /** 停用（比如从模板导入、还没确认的本地命令） */ disabled?: boolean }
 export type Engine = 'model' | 'codex' | 'claude-code';
-export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null }
+export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null }
 export type ToolPolicy = 'allow' | 'ask' | 'block';
 export interface McpToolInfo { name: string; description: string; key: string }
 export interface AgentModel { id: string; name: string; description: string }
@@ -54,11 +54,11 @@ export interface ApprovalRule { effect: 'allow' | 'ask'; tool: string; pattern?:
 export interface Bot {
   id: string; name: string; avatar: string; role: string; engine: Engine; agentConfig: AgentConfig; providerId: string | null; modelId: string | null;
   temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: 'ask' | 'smart' | 'auto'; approvalRules: ApprovalRule[];
-  alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
+  allowInstructions?: string[]; blockInstructions?: string[]; alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean; /** exchange：这个 Bot 回答别的 Bot 的问答 */ kind?: string }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
-export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null }
+export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null; proposedRule?: string | null; proposedReplaces?: string | null }
 export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
 
 export interface Followup { id: string; text: string; attachments: { id: string; name: string; mediaType: string; size: number }[]; status: 'queued' | 'sending' | 'delivered'; step: number | null; createdAt: string }
@@ -80,7 +80,9 @@ export interface ConversationDetail extends Conversation {
   /** 发消息的成员：账号 ID → 名字 */
   authors?: Record<string, string>;
 }
-export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null }
+export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null; kind?: MemoryKind | null; title?: string | null }
+export type MemoryKind = 'user' | 'feedback' | 'project' | 'reference'
+export const MEMORY_KIND_LABEL: Record<MemoryKind, string> = { user: '关于用户', feedback: '做法反馈', project: '项目进展', reference: '外部资源' }
 export interface SkillFile { path: string; size: number }
 export interface Skill {
   id: string; name: string; description: string; content: string; botId?: string; createdAt?: string;
@@ -219,7 +221,7 @@ export const notificationLink = (n: Pick<AppNotification, 'botId' | 'conversatio
 // ---------- 成果 ----------
 export interface Artifact {
   id: string; teamId: string; botId: string | null; conversationId: string | null; kind: 'page' | 'file';
-  title: string; description: string; path: string | null; mediaType: string | null; size: number | null;
+  title: string; description: string; path: string | null; sourcePath?: string | null; mediaType: string | null; size: number | null;
   version: number; canvas?: boolean; shared: boolean; shareUrl: string | null; createdAt: string; updatedAt: string;
   bot?: { id: string; name: string; avatar: string } | null;
 }

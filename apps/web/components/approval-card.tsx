@@ -162,6 +162,42 @@ export function approvalBody(name: string, input: any): ReactNode {
   }
 }
 
+/** 词级差异：旧规则 → 新规则，删掉的划线、新增的高亮 */
+function wordDiff(before: string, after: string) {
+  const a = before.split(/(\s+|[，。；、,.;])/).filter(Boolean);
+  const b = after.split(/(\s+|[，。；、,.;])/).filter(Boolean);
+  const dp = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out: { t: string; k: 'same' | 'del' | 'add' }[] = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ t: a[i], k: 'same' }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ t: a[i++], k: 'del' });
+    else out.push({ t: b[j++], k: 'add' });
+  }
+  while (i < a.length) out.push({ t: a[i++], k: 'del' });
+  while (j < b.length) out.push({ t: b[j++], k: 'add' });
+  return out;
+}
+
+/** 分类器起草的允许规则：点「以后都允许」就存进 Bot；是在改旧规则时显示新旧差异 */
+function ProposedRule({ rule, replaces }: { rule: string; replaces?: string | null }) {
+  return (
+    <div className="mt-2.5 rounded-xl border border-line bg-panel/70 px-3 py-2 text-sm">
+      <div className="mb-0.5 text-xs text-muted">{replaces ? '点「以后都允许」会把这条允许规则改成：' : '点「以后都允许」会新增这条允许规则：'}</div>
+      {replaces ? (
+        <div className="break-words">
+          {wordDiff(replaces, rule).map((w, n) => (
+            <span key={n} className={w.k === 'del' ? 'text-err line-through' : w.k === 'add' ? 'rounded bg-ok/15 text-ok' : ''}>{w.t}</span>
+          ))}
+        </div>
+      ) : (
+        <div className="break-words">{rule}</div>
+      )}
+    </div>
+  );
+}
+
 export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; onDecide: (d: 'approve' | 'deny' | 'always') => void }) {
   const [raw, setRaw] = useState(false);
   return (
@@ -169,11 +205,12 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
       <div className="font-medium">{who} 想要{toolLabel(a.toolName)}</div>
       {a.reason && <div className="mt-0.5 text-xs text-warn">{a.reason}</div>}
       <div className="mt-2.5">{approvalBody(a.toolName, a.input)}</div>
+      {a.proposedRule && <ProposedRule rule={a.proposedRule} replaces={a.proposedReplaces} />}
       <button className="mt-2 text-xs text-muted hover:text-fg" onClick={() => setRaw(!raw)}>{raw ? '收起原始参数' : '查看原始参数'}</button>
       {raw && <pre className="mt-1 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button className="btn-primary" onClick={() => onDecide('approve')}>允许</button>
-        <button className="btn" onClick={() => onDecide('always')}>始终允许</button>
+        <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? '以后都允许' : '始终允许'}</button>
         <button className="btn-danger" onClick={() => onDecide('deny')}>拒绝</button>
       </div>
     </div>

@@ -48,3 +48,40 @@ export function ApprovalRules({ botId, rules, onChange }: { botId: string; rules
     </div>
   );
 }
+
+/** 用大白话写的规则：智能模式下由分类器对照每一步操作判断（每条 ≤1000 字，每类最多 20 条） */
+export function NaturalRules({ allow, block, onChange }: { allow: string[]; block: string[]; onChange: (next: { allowInstructions?: string[]; blockInstructions?: string[] }) => void }) {
+  const [drafts, setDrafts] = useState({ allow: '', block: '' });
+  const section = (kind: 'allow' | 'block', list: string[]) => {
+    const key = kind === 'allow' ? 'allowInstructions' : 'blockInstructions';
+    const add = () => {
+      const t = drafts[kind].trim().slice(0, 1000);
+      if (!t || list.length >= 20 || list.some((x) => x.toLowerCase() === t.toLowerCase())) return;
+      onChange({ [key]: [...list, t] });
+      setDrafts({ ...drafts, [kind]: '' });
+    };
+    return (
+      <div className="space-y-1.5">
+        <div className="label">{kind === 'allow' ? '允许（符合就不再询问）' : '禁止（符合就一定询问）'}</div>
+        {list.length === 0 && <div className="text-xs text-muted">{kind === 'allow' ? '例如：允许把代码部署到 staging 环境' : '例如：任何涉及生产数据库的操作都要先问我'}</div>}
+        {list.map((r, i) => (
+          <div key={i} className="flex items-start gap-2 rounded-lg bg-hover px-2.5 py-1.5 text-sm">
+            <span className="min-w-0 flex-1 break-words">{r}</span>
+            <button className="shrink-0 text-xs text-err" onClick={() => onChange({ [key]: list.filter((_, j) => j !== i) })}>删除</button>
+          </div>
+        ))}
+        <div className="flex gap-1.5">
+          <input className="input min-w-0 flex-1 py-1 text-sm" maxLength={1000} placeholder="用一句话描述" value={drafts[kind]} onChange={(e) => setDrafts({ ...drafts, [kind]: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <button className="btn text-sm" disabled={list.length >= 20} onClick={add}>添加</button>
+        </div>
+      </div>
+    );
+  };
+  return (
+    <div className="mt-4 space-y-3 border-t border-line pt-4">
+      <div className="text-xs text-muted">用大白话写规则，智能模式会让模型对照每一步操作判断。读过网页等外部内容之后，允许规则不会放行不可逆或高风险的操作。</div>
+      {section('allow', allow)}
+      {section('block', block)}
+    </div>
+  );
+}

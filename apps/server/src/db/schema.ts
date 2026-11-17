@@ -48,6 +48,7 @@ export interface AgentConfig {
   sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
   /** 让 Agent 通过 MCP 使用云电脑（终端、浏览器、保险箱）；默认开启。Agent 本身始终在本机运行 */
   cloudComputer?: boolean;
+  deliveryLocation?: 'local' | 'cloud';
   /** 云电脑上的操作交给这个模型（cloud_task）；不设置就是 Agent 自己操作 */
   cloudDelegate?: { providerId: string; modelId: string } | null;
   /** 能用哪些团队连接器（ID）；不设置就是全部 */
@@ -105,6 +106,9 @@ export const bots = pgTable('bots', {
   approvalMode: text('approval_mode', { enum: ['ask', 'smart', 'auto'] }).notNull().default('ask'),
   /** 审批规则：允许 / 询问，可以细到命令或网址（询问优先） */
   approvalRules: jsonb('approval_rules').$type<{ effect: 'allow' | 'ask'; tool: string; pattern?: string }[]>().notNull().default([]),
+  /** 用自然语言写的审批规则（≤1000 字符 × ≤20 条）：由分类器对照每次操作判断，「允许」可以免审批，「禁止」会强制询问 */
+  allowInstructions: jsonb('allow_instructions').$type<string[]>().notNull().default([]),
+  blockInstructions: jsonb('block_instructions').$type<string[]>().notNull().default([]),
   /** 用户点过“始终允许”的工具 */
   alwaysAllow: jsonb('always_allow').$type<string[]>().notNull().default([]),
   mcpServers: jsonb('mcp_servers').$type<McpServerConfig[]>().notNull().default([]),
@@ -199,6 +203,9 @@ export const approvals = pgTable('approvals', {
   input: jsonb('input'),
   /** 为什么需要确认 */
   reason: text('reason'),
+  /** 分类器起草的「允许规则」：用户点「以后都允许」时存进 Bot 的允许规则；替换旧规则时 proposedReplaces 是旧规则原文 */
+  proposedRule: text('proposed_rule'),
+  proposedReplaces: text('proposed_replaces'),
   status: text('status', { enum: ['pending', 'approved', 'denied', 'expired'] }).notNull().default('pending'),
   createdAt: createdAt(),
   decidedAt: timestamp('decided_at', { withTimezone: true }),
@@ -212,6 +219,10 @@ export const memories = pgTable('memories', {
   source: text('source', { enum: ['user', 'bot', 'reflection'] }).notNull().default('bot'),
   /** 从哪个对话里学到的 */
   conversationId: text('conversation_id'),
+  /** user：关于用户（身份、偏好）；feedback：用户对做法的纠正和确认；project：进行中的工作和约束；reference：外部资源的指针。旧数据为空 */
+  kind: text('kind', { enum: ['user', 'feedback', 'project', 'reference'] }),
+  /** 一句话标题：记忆多的时候，提示词里只放标题，正文用 recall 按需读取 */
+  title: text('title'),
   createdAt: createdAt(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -478,6 +489,7 @@ export const artifacts = pgTable(
     description: text('description').notNull().default(''),
     /** 文件：Bot 视角下的路径 */
     path: text('path'),
+    sourcePath: text('source_path'),
     mediaType: text('media_type'),
     size: integer('size'),
     /** 网页：HTML 内容 */

@@ -1,4 +1,5 @@
 import type { McpServerConfig } from '../db/schema.js';
+import { cleanMemory } from '../lib/memory.js';
 import { randomBytes } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -50,6 +51,7 @@ const botBody = z.object({
       model: z.string().optional(),
       sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
       cloudComputer: z.boolean().optional(),
+      deliveryLocation: z.enum(['local', 'cloud']).optional(),
       cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
       connectors: z.array(z.string()).nullish(),
       oneAtATime: z.boolean().optional(),
@@ -68,6 +70,8 @@ const botBody = z.object({
     .array(z.object({ effect: z.enum(['allow', 'ask']), tool: z.string().min(1).max(100), pattern: z.string().max(300).optional() }))
     .refine((rs) => rs.filter((r) => r.effect === 'allow').length <= 20 && rs.filter((r) => r.effect === 'ask').length <= 20, '允许和询问规则各最多 20 条')
     .optional(),
+  allowInstructions: z.array(z.string().max(1000)).max(20).optional(),
+  blockInstructions: z.array(z.string().max(1000)).max(20).optional(),
   alwaysAllow: z.array(z.string()).optional(),
   mcpServers: z.array(mcpServer).optional(),
   enabledTools: z.array(z.string()).nullish(),
@@ -293,7 +297,9 @@ export async function botRoutes(app: FastifyInstance) {
     const b = botBody.partial().parse(req.body);
     guardStdio(req, current.mcpServers, b.mcpServers as McpServerConfig[] | undefined);
     if (b.providerId) await providerOf(req, b.providerId);
-    if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
+    if (b.agentConfig?.cloudDelegate && (b.agentConfig.cloudDelegate.providerId !== current.agentConfig.cloudDelegate?.providerId || b.agentConfig.cloudDelegate.modelId !== current.agentConfig.cloudDelegate?.modelId)) {
+      await providerOf(req, b.agentConfig.cloudDelegate.providerId);
+    }
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
     const { isPrimary, ...rest } = b;
     if (Object.keys(rest).length) await db.update(schema.bots).set(rest as any).where(eq(schema.bots.id, req.params.id));
@@ -328,8 +334,10 @@ export async function botRoutes(app: FastifyInstance) {
   });
   app.post<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) => {
     await botOf(req, req.params.id);
-    const { content } = z.object({ content: z.string().min(1) }).parse(req.body);
-    const [m] = await db.insert(schema.memories).values({ id: newId('mem'), botId: req.params.id, content, source: 'user' }).returning();
+    const b = z.object({ content: z.string().min(1), kind: z.enum(['user', 'feedback', 'project', 'reference']).optional(), title: z.string().max(100).optional() }).parse(req.body);
+    const clean = cleanMemory({ content: b.content, title: b.title, kind: b.kind });
+    if (!clean) throw Object.assign(new Error('内容不能为空'), { statusCode: 400 });
+    const [m] = await db.insert(schema.memories).values({ id: newId('mem'), botId: req.params.id, content: clean.content, title: clean.title, kind: clean.kind, source: 'user' }).returning();
     return m;
   });
   app.delete<{ Params: { mid: string } }>('/api/memories/:mid', async (req) => {

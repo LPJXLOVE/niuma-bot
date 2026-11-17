@@ -102,7 +102,7 @@ function decide(messages, tools) {
   if (/@Wiki/.test(text) && has('mcp__Wiki__search_pages')) return { tool: 'mcp__Wiki__search_pages', args: { query: 'roadmap' } };
   if (/^【收到邮件】/.test(text) && has('send_email')) return { tool: 'send_email', args: { reply: true, body: '您好，收到了，报价今天下午发您。' } };
   if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
-  if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答' } };
+  if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答', type: 'user' } };
   if (/用密钥/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "token is $TEST_TOKEN"; echo "length ${#TEST_TOKEN}"', secrets: ['TEST_TOKEN'] } };
   if (/打开登录页/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'data:text/html,<form><input name=u placeholder=账号><input type=password name=p placeholder=密码><button>登录</button></form>' } };
   const fill = text.match(/填(账号|密码) (\d+)/);

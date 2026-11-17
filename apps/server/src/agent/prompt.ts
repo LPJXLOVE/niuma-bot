@@ -1,4 +1,5 @@
 import { schema } from '../db/index.js';
+import { renderMemories, type MemoryRow } from '../lib/memory.js';
 
 type Bot = typeof schema.bots.$inferSelect;
 
@@ -41,7 +42,7 @@ const TRIGGERS: Record<string, string> = {
 /** 本次任务的上下文：每个 Bot、每次运行可能不同的内容 */
 export function buildTaskContext(opts: {
   bot: Bot;
-  memories: { id: string; content: string }[];
+  memories: MemoryRow[];
   skills: { name: string; description: string }[];
   mcpErrors: string[];
   trigger: string;
@@ -53,7 +54,7 @@ export function buildTaskContext(opts: {
   return [
     `# 本次任务的背景\n你是「${bot.name}」。当前时间：${now}（Asia/Shanghai）。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
     bot.role ? `## 你的角色\n${bot.role}` : '',
-    memories.length ? `## 你的长期记忆（可用 forget 删除过时的条目）\n${memories.map((m) => `- (${m.id}) ${m.content}`).join('\n')}` : '',
+    renderMemories(memories),
     skills.length ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     opts.mcpErrors.length ? `## 注意\n${opts.mcpErrors.join('\n')}` : '',
     ...(opts.extra ?? []),

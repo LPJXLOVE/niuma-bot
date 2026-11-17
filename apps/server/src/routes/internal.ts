@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { cleanMemory, looksSensitive } from '../lib/memory.js';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -10,6 +11,7 @@ import { resetLoginFailures } from '../lib/auth.js';
 import { db, schema } from '../db/index.js';
 import { callCloudTool, listCloudTools, runContextFor, toMcpContent } from '../agent/cloud-tools.js';
 import { registerFile } from '../lib/artifacts.js';
+import { MAX_CLOUD_TRANSFER as MAX_TRANSFER } from '../lib/cloud-delivery.js';
 import { audit } from '../lib/audit.js';
 import { getSandbox, sandboxCall } from '../sandbox/index.js';
 
@@ -20,8 +22,6 @@ function tokenOk(runId: string, token: string) {
   return expected.length === got.length && timingSafeEqual(expected, got);
 }
 const auth = z.object({ runId: z.string(), token: z.string() });
-/** 本机和云电脑之间传文件的上限 */
-const MAX_TRANSFER = 50 * 1024 * 1024;
 
 /** 给本机 Agent 用的内部接口（不走 ADMIN_TOKEN，用每次运行独立的 token 鉴权） */
 export async function internalRoutes(app: FastifyInstance) {
@@ -49,14 +49,17 @@ export async function internalRoutes(app: FastifyInstance) {
 
   /** 本机 Agent 通过 MCP 工具 remember 写入记忆 */
   app.post('/api/internal/memories', async (req, reply) => {
-    const b = z.object({ runId: z.string(), token: z.string(), content: z.string().trim().min(1).max(2000) }).parse(req.body);
+    const b = z.object({ runId: z.string(), token: z.string(), content: z.string().trim().min(1).max(2000), type: z.enum(['user', 'feedback', 'project', 'reference']).optional(), title: z.string().max(100).optional() }).parse(req.body);
     const expected = Buffer.from(approvalToken(b.runId));
     const got = Buffer.from(b.token);
     if (expected.length !== got.length || !timingSafeEqual(expected, got)) return reply.code(401).send({ error: 'bad token' });
     const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const m = cleanMemory({ content: b.content, title: b.title, kind: b.type });
+    if (!m) return { ok: false };
+    if (looksSensitive(m.content)) return { ok: false, error: '看起来包含密码或密钥，不能写进长期记忆' };
     const existing = await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, run.botId));
-    if (!existing.some((m) => m.content === b.content)) await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: b.content });
+    if (!existing.some((x) => x.content === m.content)) await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: m.content, title: m.title, kind: m.kind });
     return { ok: true };
   });
 

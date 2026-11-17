@@ -29,7 +29,7 @@ export { decide } from '../lib/policy.js';
  * 发起审批并阻塞等待结果。
  * 结果由 API 写入 Redis（approval:<id> 列表），worker 用 BLPOP 等待，超时视为过期。
  */
-export async function requestApproval(ctx: RunContext, toolName: string, input: unknown, reason?: string): Promise<'approved' | 'denied' | 'expired'> {
+export async function requestApproval(ctx: RunContext, toolName: string, input: unknown, reason?: string, proposal?: { rule: string; replaces?: string }): Promise<'approved' | 'denied' | 'expired'> {
   const approvalId = newId('apr');
   await db.insert(schema.approvals).values({
     id: approvalId,
@@ -39,9 +39,11 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
     toolName,
     input: input as any,
     reason: reason ?? null,
+    proposedRule: proposal?.rule ?? null,
+    proposedReplaces: proposal?.replaces ?? null,
   });
   await db.update(schema.runs).set({ status: 'waiting_approval' }).where(eq(schema.runs.id, ctx.runId));
-  await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input, reason });
+  await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input, reason, ...(proposal ? { proposedRule: proposal.rule, proposedReplaces: proposal.replaces } : {}) });
   await notify({
     botId: ctx.bot.id,
     conversationId: ctx.conversationId,

@@ -141,6 +141,27 @@
       "when": 1794884926818,
       "tag": "0019_provider_image_models",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1794921046922,
+      "tag": "0020_artifact_cloud_copies",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1794927045042,
+      "tag": "0021_auto_review_instructions",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1794929852574,
+      "tag": "0022_memory_kind_title",
+      "breakpoints": true
     }
   ]
 }

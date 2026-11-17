@@ -15,7 +15,7 @@ type Event = Progress
   | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; pendingApprovals: Approval[]; events: Progress[]; followups?: Followup[] }
   | RunChange<'run-start'> | RunChange<'run-queued'>
   | { type: 'run-end'; runId: string }
-  | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string }
+  | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string; proposedRule?: string; proposedReplaces?: string }
   | { type: 'approval-resolved'; runId: string; approvalId: string }
   | { type: 'conversation-updated' }
   | { type: 'followups'; items: Followup[] };
@@ -76,8 +76,8 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
         if (!('runId' in event) || current.run?.id !== event.runId) return current;
         if (event.type === 'approval-request') {
           if (current.approvals.some((a) => a.id === event.approvalId)) return current;
-          const { approvalId: id, runId, toolName, input, reason } = event;
-          return { ...current, approvals: [...current.approvals, { id, runId, toolName, input, reason, status: 'pending' }] };
+          const { approvalId: id, runId, toolName, input, reason, proposedRule, proposedReplaces } = event;
+          return { ...current, approvals: [...current.approvals, { id, runId, toolName, input, reason, proposedRule, proposedReplaces, status: 'pending' }] };
         }
         return { ...current, live: append(current.live, event) };
       });

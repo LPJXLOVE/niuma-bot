@@ -5,14 +5,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar, AvatarPicker } from '@/components/avatar';
-import { ApprovalRules } from '@/components/approval-rules';
+import { ApprovalRules, NaturalRules } from '@/components/approval-rules';
 import { XIcon } from '@/components/icons';
 import { AgentModelPicker } from '@/components/agent-model-picker';
 import { ModelPicker } from '@/components/model-picker';
 import { Choice, Field, Section, Toggle } from '@/components/settings-ui';
 import { RoutinesTab } from '@/components/routines';
 import { CopyButton } from '@/components/tool-card';
-import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type Provider, type Routine, type Skill } from '@/lib/api';
+import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type MemoryKind, MEMORY_KIND_LABEL, type Provider, type Routine, type Skill } from '@/lib/api';
 
 export const SETTINGS_TABS = ['基本设置', '记忆', '技能', '定时任务', '连接与工具'] as const;
 const TABS = SETTINGS_TABS;
@@ -257,7 +257,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
   // 没选服务商、或者原来的服务商被删了：这个 Bot 跑不起来
   const providerMissing = f.engine === 'model' && providers.length > 0 && !provider;
   const local = f.engine !== 'model';
-  const cloud = local && ac.cloudComputer !== false;
+  const cloud = !local || ac.cloudComputer !== false;
   const engineName = ENGINE_LABEL[f.engine];
 
   async function save() {
@@ -444,22 +444,25 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
         )}
       </Section>
 
-      {local && (
-        <Section title="云电脑">
-          <Toggle
+      <Section title="云电脑">
+          {local && <Toggle
             checked={ac.cloudComputer !== false}
             onChange={(v) => setAc({ cloudComputer: v })}
             title="可以使用云电脑"
             desc="浏览器、终端和保险箱；不需要上网可以关掉"
-          />
+          />}
+          {local && cloud && (
+            <Field label="产物交付位置" hint="只复制 Bot 明确交付的文件。单个文件最多 50 MB。">
+              <select className="input" value={ac.deliveryLocation ?? 'local'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'cloud' ? 'cloud' : 'local' })}>
+                <option value="local">本机</option>
+                <option value="cloud">云电脑</option>
+              </select>
+            </Field>
+          )}
           {cloud && (
             <Field
               label="云电脑上的操作交给"
-              hint={
-                <>
-                  {ac.cloudDelegate ? `${engineName} 只拿回结果摘要：更省额度、更安全，但更慢` : '最快；网页内容直接进入它的上下文'}
-                </>
-              }
+              hint="可单独选择负责浏览器、终端和文件操作的模型。审批和结果会显示在原对话。"
             >
               <select
                 className="input"
@@ -469,7 +472,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                   setAc({ cloudDelegate: e.target.value ? { providerId, modelId: rest.join('::') } : null });
                 }}
               >
-                <option value="">{engineName} 自己</option>
+                <option value="">{local ? `${engineName} 自己` : '使用 Bot 主模型'}</option>
                 {providers.filter((p) => p.models.length).map((p) => (
                   <optgroup key={p.id} label={p.name}>
                     {p.models.map((m) => <option key={m} value={`${p.id}::${m}`}>{p.name} · {m}</option>)}
@@ -481,8 +484,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
               </select>
             </Field>
           )}
-        </Section>
-      )}
+      </Section>
 
       <Section
         title="审批"
@@ -493,6 +495,13 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
             <Choice value={f.approvalMode} onChange={(approvalMode) => setF({ ...f, approvalMode })} options={approvalOptions} />
             <div className="border-t border-line pt-4">
               <ApprovalRules botId={bot.id} rules={bot.approvalRules ?? []} onChange={(approvalRules) => patch({ approvalRules })} />
+              {f.approvalMode === 'smart' && (
+                <NaturalRules
+                  allow={bot.allowInstructions ?? []}
+                  block={bot.blockInstructions ?? []}
+                  onChange={(next) => patch(next)}
+                />
+              )}
             </div>
           </>
         )}
@@ -558,24 +567,32 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
 function MemoryTab({ botId }: { botId: string }) {
   const [list, setList] = useState<Memory[]>([]);
   const [text, setText] = useState('');
+  const [kind, setKind] = useState<MemoryKind | ''>('');
   const [importing, setImporting] = useState(false);
   const load = useCallback(() => api<Memory[]>(`/api/bots/${botId}/memories`).then(setList), [botId]);
   useEffect(() => { load(); }, [load]);
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted">对话后自动记下你的偏好和纠正，也可以手动添加。</p>
+        <p className="text-sm text-muted">对话后自动记下你的偏好和纠正，也可以手动添加。记忆多了以后，放不下的只给 Bot 看标题，它需要时会自己查正文。</p>
         <button className="btn shrink-0 text-sm" onClick={() => setImporting(!importing)}>从其他 AI 助手导入</button>
       </div>
       {importing && <MemoryImport botId={botId} onDone={() => { setImporting(false); load(); }} />}
       <div className="flex gap-2">
+        <select className="input w-auto shrink-0" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
+          <option value="">类型（可选）</option>
+          {(Object.keys(MEMORY_KIND_LABEL) as MemoryKind[]).map((k) => <option key={k} value={k}>{MEMORY_KIND_LABEL[k]}</option>)}
+        </select>
         <input className="input" placeholder="例如：周报用表格，金额统一用人民币" value={text} onChange={(e) => setText(e.target.value)} />
-        <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={async () => { await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text } }); setText(''); load(); }}>添加</button>
+        <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={async () => { await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text, ...(kind ? { kind } : {}) } }); setText(''); load(); }}>添加</button>
       </div>
       {list.length === 0 && <div className="card p-4 text-center text-muted">暂无记忆</div>}
       {list.map((m) => (
         <div key={m.id} className="card flex items-start gap-2 p-3">
-          <div className="flex-1 whitespace-pre-wrap">{m.content}</div>
+          <div className="flex-1 whitespace-pre-wrap">
+            {m.kind && <span className="mr-1.5 rounded-full bg-hover px-2 py-0.5 align-middle text-[11px] font-medium text-muted">{MEMORY_KIND_LABEL[m.kind]}</span>}
+            {m.content}
+          </div>
           <span className="shrink-0 text-xs text-muted" title={new Date(m.updatedAt ?? m.createdAt).toLocaleString('zh-CN')}>
             {m.source === 'reflection' ? '🧠 复盘' : m.source === 'user' ? '✍️ 手动' : '💬 对话中'}
             {m.conversationId && <> · <Link className="underline" href={`/b/${botId}?c=${m.conversationId}`}>来源</Link></>}

@@ -1,4 +1,6 @@
 import type { ToolSet } from 'ai';
+import { eq } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
 import { registerFile } from '../lib/artifacts.js';
 import { audit } from '../lib/audit.js';
 import { redis } from '../lib/redis.js';
@@ -8,9 +10,11 @@ import { sandboxCall } from '../sandbox/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { toolTitle } from './tool-names.js';
 import { autoReview, bringsExternalContent, markTainted, needsReview, taintedBy } from '../lib/auto-review.js';
+import { classifyAction, cleanInstructions } from '../lib/rule-classifier.js';
+import type { McpToolAccess } from '../lib/mcp-approval.js';
 
 /** 给工具加上审批、取消检查，并把输出里的凭据明文抹掉 */
-export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): ToolSet {
+export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], toolAccess?: ReadonlyMap<string, McpToolAccess>): ToolSet {
   const out: ToolSet = {};
   // 最近一次页面快照里元素编号 → 文字，用于判断点的是不是“付款 / 删除”这类按钮
   const labels = new Map<string, string>();
@@ -43,7 +47,35 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): 
       ...t,
       execute: async (input: unknown, opts: any) => {
         if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
-        let decision = decide(ctx.bot, name, input, labels);
+        const isMcp = name.startsWith('mcp__');
+        // 工具审批可在当前任务运行期间保存「始终允许」。
+        const [latest] = isMcp
+          ? await db.select({ alwaysAllow: schema.bots.alwaysAllow }).from(schema.bots).where(eq(schema.bots.id, ctx.bot.id))
+          : [];
+        const bot = latest ? { ...ctx.bot, ...latest } : ctx.bot;
+        let decision = decide(bot, name, input, labels, toolAccess?.get(name));
+        // 用户用自然语言写的规则：分类器对照这一步判断；要问的时候顺便起草一条「允许规则」供一键保存
+        let proposal: { rule: string; replaces?: string } | undefined;
+        if (bot.approvalMode === 'smart' && decision.basis === 'smart' && decision.action !== 'deny') {
+          const hasRules = cleanInstructions(bot.allowInstructions).length + cleanInstructions(bot.blockInstructions).length > 0;
+          if (hasRules || decision.action === 'ask') {
+            const ref = (input as any)?.ref;
+            const cls = await classifyAction({ bot: bot as any, runId: ctx.runId, conversationId: ctx.conversationId, tool: name, input, label: ref ? labels.get(String(ref)) : undefined, baseline: decision.action, baselineReason: decision.reason }).catch(() => null);
+            if (cls) {
+              if (decision.action === 'allow' && cls.decision === 'block') {
+                decision = { action: 'ask', reason: `命中你的规则：${cls.reason}`, basis: 'rule' };
+              } else if (decision.action === 'ask') {
+                // 读过外部内容的这一轮，不让「允许规则」绕过审核
+                if (cls.decision === 'allow' && !cls.highStakes && !cls.irreversible && !(await taintedBy(ctx.runId))) {
+                  decision = { action: 'allow', reason: `符合你的允许规则「${(cls.appliedRule ?? '').slice(0, 60)}」`, basis: 'rule' };
+                } else {
+                  if (cls.decision === 'block') decision = { ...decision, reason: `${cls.reason}（${decision.reason}）` };
+                  if (cls.proposedRule) proposal = { rule: cls.proposedRule, replaces: cls.replaces };
+                }
+              }
+            }
+          }
+        }
         // 读过外部内容之后，按风险猜出来的放行要复查：这一步是不是用户本人要的
         if (needsReview(name, input, decision)) {
           const source = await taintedBy(ctx.runId);
@@ -63,7 +95,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[]): 
         if (decision.action === 'ask') {
           // 请用户接管：先把实时画面切到这个 Bot 的页面
           if (name === 'request_human_takeover') await sandboxCall(ctx.userId, '/browser', { action: 'wake', owner: ctx.bot.id }, 30_000).catch(() => {});
-          const status = await requestApproval(ctx, name, input, decision.reason);
+          const status = await requestApproval(ctx, name, input, decision.reason, proposal);
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {
             ctx.abort?.();

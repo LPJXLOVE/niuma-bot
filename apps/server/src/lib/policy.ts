@@ -8,6 +8,9 @@
  *   4. 模式：auto 全部放行；ask 全部询问；smart 按风险判断
  */
 
+import { inferMcpToolAccess, type McpToolAccess } from './mcp-approval.js';
+import { parseShell, render } from './shell-parse.js';
+
 export type Effect = 'allow' | 'ask';
 export interface ApprovalRule { effect: Effect; tool: string; pattern?: string }
 /** basis：这个结论从哪来（自动审核只复查按风险猜出来的放行，用户自己定的规则照常生效） */
@@ -78,6 +81,15 @@ const insideSandboxDirs = (p: string) => !p.startsWith('/') || p.startsWith('/wo
  */
 function assessCommand(cmd: string, sandboxed: boolean): Decision {
   for (const [re, why] of DANGER) if (re.test(cmd)) return { action: 'ask', reason: `命令可能${why}` };
+  // 先解析成命令列表：看不懂的命令不猜，直接问；bash -c / sudo / xargs 包着的命令也逐条检查
+  const parsed = parseShell(cmd);
+  if (parsed.failed) return { action: 'ask', reason: `命令无法解析（${parsed.reason}），无法判断是否安全` };
+  for (const c of parsed.commands) {
+    const text = render(c);
+    for (const [re, why] of DANGER) if (re.test(text)) return { action: 'ask', reason: `命令可能${why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
+    if (c.via && /^(sudo|doas)$/.test(c.via)) return { action: 'ask', reason: '命令可能提升权限' };
+    if (c.argv[0] === 'eval') return { action: 'ask', reason: 'eval 会执行拼出来的命令，无法判断' };
+  }
   const shell = stripSingleQuoted(stripHeredocs(cmd));
   if (sandboxed) {
     const outside = redirectTargets(shell).find((t) => !insideSandboxDirs(t));
@@ -86,9 +98,8 @@ function assessCommand(cmd: string, sandboxed: boolean): Decision {
   }
   // 本机：只要有重定向写文件或命令替换，就不算只读
   if (/[^2&]>|>>|`|\$\(/.test(shell.replace(/2>&1|2>\/dev\/null|>\s*\/dev\/null/g, ''))) return { action: 'ask', reason: '命令会写文件或执行子命令' };
-  const segments = shell.split(/&&|\|\||;|\|/).map((x) => x.trim()).filter(Boolean);
-  for (const seg of segments) {
-    const words = seg.replace(/^(\w+=\S+\s+)+/, '').split(/\s+/);
+  const segments = parsed.commands.map((c) => ({ seg: render(c), words: c.argv }));
+  for (const { seg, words } of segments) {
     const c = words[0]?.replace(/^.*\//, '');
     if (['cd', 'pushd', 'popd'].includes(c)) continue;
     if (c === 'git' && SAFE_GIT.has(words[1])) continue;
@@ -157,10 +168,6 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
     case 'MultiEdit':
       return { action: 'allow', reason: '修改工作目录里的文件' };
     default:
-      if (tool.startsWith('mcp__')) {
-        const op = tool.split('__').pop() ?? '';
-        return /^(get|list|read|search|find|query|fetch|describe|show)/i.test(op) ? { action: 'allow', reason: '外部工具的只读操作' } : { action: 'ask', reason: '外部工具可能修改数据' };
-      }
       return { action: 'ask', reason: '未知操作' };
   }
 }
@@ -183,21 +190,23 @@ export function decide(
   tool: string,
   input: unknown,
   labels?: Map<string, string>,
+  mcpAccess?: McpToolAccess,
 ): Decision {
   if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
+  if (tool === 'cloud_task') return { action: 'allow', reason: '云电脑助手的每个操作独立审批', basis: 'safe' };
   if (SAFE_TOOLS.has(tool)) return { action: 'allow', reason: '只读工具', basis: 'safe' };
   const arg = primaryArg(tool, input, labels);
   if (tool === 'bash' || tool === 'Bash') {
     const wait = longWaitIn(arg);
     if (wait) return { action: 'deny', reason: `命令里有长时间等待（${wait}）。${LONG_WAIT_MESSAGE}`, basis: 'rule' };
   }
+  const toolPolicy = tool.startsWith('mcp__') ? bot.agentConfig?.mcpToolPolicy?.[tool] : undefined;
+  if (toolPolicy === 'block') return { action: 'deny', reason: '这个工具已被禁用', basis: 'rule' };
   const rules = bot.approvalRules ?? [];
   const ask = rules.find((r) => r.effect === 'ask' && ruleHits(r, tool, arg));
   if (ask) return { action: 'ask', reason: `命中询问规则「${ask.tool}${ask.pattern ? ` ${ask.pattern}` : ''}」`, rule: ask, basis: 'rule' };
-  const toolPolicy = tool.startsWith('mcp__') ? bot.agentConfig?.mcpToolPolicy?.[tool] : undefined;
   if (toolPolicy === 'ask') return { action: 'ask', reason: '你在「连接与工具」里设为每次询问', basis: 'rule' };
   if (toolPolicy === 'allow') return { action: 'allow', reason: '你在「连接与工具」里设为自动执行', basis: 'rule' };
-  if (toolPolicy === 'block') return { action: 'ask', reason: '这个工具已被禁用', basis: 'rule' };
   const allow = rules.find((r) => r.effect === 'allow' && ruleHits(r, tool, arg));
   if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow, basis: 'rule' };
   if (bot.alwaysAllow.includes(tool)) return { action: 'allow', reason: '已设为始终允许', basis: 'always' };
@@ -205,6 +214,14 @@ export function decide(
   if (tool === 'send_email') return { action: 'ask', reason: '发邮件前请你确认（这是草稿）', basis: 'human' };
   if (bot.approvalMode === 'auto') return { action: 'allow', reason: '全部自动执行', basis: 'mode' };
   if (bot.approvalMode === 'ask') return { action: 'ask', reason: '每次都需要确认', basis: 'mode' };
+  if (tool.startsWith('mcp__')) {
+    switch (mcpAccess ?? inferMcpToolAccess(tool.split('__').slice(2).join('__'))) {
+      case 'declared-read': return { action: 'allow', reason: '连接器已声明为只读操作', basis: 'safe' };
+      case 'inferred-read': return { action: 'allow', reason: '识别为外部工具的读取操作', basis: 'smart' };
+      case 'may-write': return { action: 'ask', reason: '外部工具可能修改数据', basis: 'smart' };
+      case 'unknown': return { action: 'ask', reason: '无法确认此工具是否只读', basis: 'smart' };
+    }
+  }
   return { ...assessSmart(tool, input, arg), basis: 'smart' };
 }
 
