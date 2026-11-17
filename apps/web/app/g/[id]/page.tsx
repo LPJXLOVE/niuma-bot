@@ -8,8 +8,8 @@ import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { BackIcon, FolderIcon, GearIcon } from '@/components/icons';
-import { MessageList, ThreadSkeleton, TypingDots, UserBubble, type Speaker } from '@/components/messages';
-import { RunStatus } from '@/components/run-status';
+import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
+import { RunLine, type RunInfo } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { api, refreshSidebar, toolLabel, type Approval, type Attachment, type Bot, type ConversationDetail } from '@/lib/api';
@@ -59,6 +59,7 @@ function GroupChat({ id }: { id: string }) {
   });
   const run = synced ? streamedRun : d?.activeRun;
   const runId = run?.id ?? null;
+  const runInfo: RunInfo = { startedAt: run?.createdAt, queued: run?.status === 'queued', waiting: approvals[0] ? toolLabel(approvals[0].toolName) : null };
   const liveBot = run?.botId ?? null;
 
   const { hasNew, toBottom } = useStickToBottom(scroller, [d, live, approvals, pending], id);
@@ -132,20 +133,19 @@ function GroupChat({ id }: { id: string }) {
             <BotContext.Provider value={liveBot}>
               <div className="space-y-1.5">
                 {lb && <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted"><Avatar id={lb.id} emoji={lb.avatar} size={20} /> {lb.name}</div>}
-                <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />
+                <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />
               </div>
             </BotContext.Provider>
           )}
           {approvals.map((a) => <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />)}
           {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && (
-            <div className="flex items-end gap-2">{lb && <Avatar id={lb.id} emoji={lb.avatar} size={22} />}<TypingDots /></div>
+            <div className="flex items-end gap-2">{lb && <Avatar id={lb.id} emoji={lb.avatar} size={22} />}<RunLine info={runInfo} /></div>
           )}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
           <JumpToLatest show={hasNew} onClick={toBottom} />
         </div>
       </div>
 
-      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} live={live} who={lb?.name} waiting={approvals[0] ? toolLabel(approvals[0].toolName) : null} />
       <Composer
         name={d ? `${d.title}（@ 点名成员）` : ''}
         disabled={!d}

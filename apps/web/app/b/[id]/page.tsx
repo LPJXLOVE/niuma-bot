@@ -10,8 +10,8 @@ import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { PreviewConversationContext } from '@/components/markdown-preview';
-import { MessageList, ThreadSkeleton, TypingDots, UserBubble } from '@/components/messages';
-import { RunStatus } from '@/components/run-status';
+import { MessageList, ThreadSkeleton, UserBubble } from '@/components/messages';
+import { RunLine, type RunInfo } from '@/components/run-status';
 import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
@@ -326,6 +326,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
   // 停止：点了之后显示「正在停止…」，10 秒还没停下就恢复按钮，可以再点
   const [stopping, setStopping] = useState(false);
+  const runInfo: RunInfo = { startedAt: run?.createdAt, queued: run?.status === 'queued', queueReason: (run as any)?.reason, stopping, waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null };
   useEffect(() => setStopping(false), [runId]);
   async function stop() {
     if (!runId) return;
@@ -457,7 +458,7 @@ function BotChatPage({ botId }: { botId: string }) {
                 onEdit={() => { fillRef.current?.(pendingUser.text, 'replace'); setPendingUser(null); }}
                 onDiscard={() => setPendingUser(null)} />
             : <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />)}
-          {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} />}
+          {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />}
           {approvals.map((a) =>
             a.toolName === 'request_human_takeover' ? (
               <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-accent/40 bg-accent-soft p-3.5">
@@ -473,7 +474,7 @@ function BotChatPage({ botId }: { botId: string }) {
             <ApprovalCard key={a.id} a={a} who={bot?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />
             ),
           )}
-          {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && !pendingUser?.error && <TypingDots />}
+          {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && !pendingUser?.error && <RunLine info={runInfo} />}
           {convId && <FollowupList conversationId={convId} items={followups} steerable={bot?.engine === 'model'} />}
           {pendingUser && runId && (pendingUser.error
             ? <FailedSend {...pendingUser} error={pendingUser.error}
@@ -503,7 +504,6 @@ function BotChatPage({ botId }: { botId: string }) {
           }}>全部停止</button>
         </div>
       )}
-      <RunStatus runId={runId} startedAt={run?.createdAt} queued={run?.status === 'queued'} queueReason={(run as any)?.reason} live={live} stopping={stopping} waiting={approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null} />
       {isExchange ? (
         <div className="px-4 pb-5 text-center text-[13px] text-muted">
           这是两个 Bot 之间的问答记录，只能查看

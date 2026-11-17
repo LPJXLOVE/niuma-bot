@@ -403,18 +403,6 @@ export function Reasoning({ text }: { text: string }) {
   );
 }
 
-export function TypingDots() {
-  return (
-    <div className="flex">
-      <div className="flex gap-1 rounded-[20px] rounded-bl-md bg-bubble px-4 py-3">
-        {[0, 150, 300].map((d) => (
-          <span key={d} className="size-1.5 rounded-full bg-muted motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /** 切换对话、历史消息还没到的时候用灰色气泡占位，避免整块空白再突然弹出 */
 export function ThreadSkeleton() {
   const rows: { mine?: boolean; w: string; h: string }[] = [

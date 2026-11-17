@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
 import { failureOf, readDeliveryResult, ToolCard, type FullSource } from './tool-card';
+import { Elapsed, liveDoing, Spinner, type RunInfo } from './run-status';
 
 /**
  * 一轮回复 = 过程（中途的说明、思考、工具调用）+ 最终回复。
@@ -103,7 +104,7 @@ function turnFiles(process: Step[], final: Step[], botId: string | null) {
   return { primary, additional, paths, deliverySteps, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
 }
 
-export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; live?: boolean; durationMs?: number | null; streaming?: boolean }) {
+export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: Step[]; live?: boolean; durationMs?: number | null; streaming?: boolean; runInfo?: RunInfo }) {
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
   const delivery = live ? null : turnFiles(process, final, botId);
@@ -111,7 +112,8 @@ export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; li
   const [showAll, setShowAll] = useState(false);
   const meaningful = process.some((s) => s.kind !== 'text' || s.text.trim());
   const s = summary(process);
-  const kept = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && KEEP_VISIBLE.has(x.name) && !x.pending);
+  // 进行中也要让这些工具卡片一直挂着：Canvas 靠「执行中 → 完成」的瞬间在侧边自动打开；执行中的卡片本身不显示内容
+  const kept = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && KEEP_VISIBLE.has(x.name) && (live || !x.pending));
   const tail = live && !showAll ? process.slice(-LIVE_TAIL) : process;
   const hidden = process.length - tail.length;
 
@@ -120,13 +122,25 @@ export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; li
       {delivery && delivery.primary.length > 0 && <DeliveryFiles files={delivery.primary} additional={delivery.additional} unavailable={delivery.unavailable} />}
       {meaningful &&
         (live ? (
-          <div className="space-y-1 border-l-2 border-line pl-2.5">
-            {hidden > 0 && (
-              <button className="py-0.5 text-xs text-muted hover:text-fg" onClick={() => setShowAll(true)}>
-                前面还有 {hidden} 步 ›
-              </button>
+          <div>
+            <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-2 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg" aria-expanded={open}>
+              <Spinner still={!!runInfo?.waiting} />
+              <span className="min-w-0 truncate">{liveDoing(process, runInfo)}</span>
+              {s.steps > 0 && <span className="shrink-0 tabular-nums">· 第 {s.steps} 步</span>}
+              {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
+              <Elapsed startedAt={runInfo?.startedAt} />
+              <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
+            </button>
+            {open && (
+              <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">
+                {hidden > 0 && (
+                  <button className="py-0.5 text-xs text-muted hover:text-fg" onClick={() => setShowAll(true)}>
+                    前面还有 {hidden} 步 ›
+                  </button>
+                )}
+                {tail.map((x, i) => <StepView key={i} s={x} />)}
+              </div>
             )}
-            {tail.map((x, i) => <StepView key={i} s={x} />)}
           </div>
         ) : (
           <div>
@@ -139,7 +153,7 @@ export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; li
             {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}</div>}
           </div>
         ))}
-      {!live && !open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} extrasOnly />)}
+      {!open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} pending={t.pending} extrasOnly />)}
       {final.map((x, i) => {
         if (x.kind !== 'text' || !x.text.trim()) return null;
         const fail = /^⚠️ 任务(?:失败：([\s\S]*)|已停止)$/.exec(x.text.trim());

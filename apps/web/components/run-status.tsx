@@ -1,56 +1,67 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { toolLabel } from '@/lib/api';
-import { summarize } from './tool-card';
-import type { LiveSeg } from './turn';
+import { shortenPaths, summarize } from './tool-card';
+
+/** 运行中的状态信息：直接显示在对话里正在进行的那一行，不再单独占输入框上方的一条 */
+export interface RunInfo {
+  startedAt?: string;
+  queued?: boolean;
+  queueReason?: string;
+  stopping?: boolean;
+  /** 在等用户确认什么（工具名 / 「接管云电脑」） */
+  waiting?: string | null;
+}
+
+type Doing = { kind: string; name?: string; input?: unknown; pending?: boolean };
 
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
-/**
- * 运行中的状态条：现在在做什么、第几步、已经多久。放在输入框上方，往上翻看的时候也看得到。
- */
-export function RunStatus({ runId, startedAt, live, waiting, who, queued, queueReason, stopping }: { runId: string | null; startedAt?: string; live: LiveSeg[]; waiting?: string | null; who?: string; queued?: boolean; queueReason?: string; stopping?: boolean }) {
-  const [start, setStart] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!runId) return setStart(null);
-    setStart(startedAt ? Date.parse(startedAt) : Date.now());
-    setNow(Date.now());
-  }, [runId, startedAt]);
-  useEffect(() => {
-    if (!runId) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [runId]);
-  if (!runId) return null;
-
-  const steps = live.filter((s) => s.kind === 'tool').length;
-  const last = live[live.length - 1];
-  let doing: React.ReactNode = queued ? (queueReason ? `排队中：${queueReason}` : '排队中…') : '准备中…';
-  if (stopping) doing = '正在停止…';
-  else if (waiting) doing = <span className="text-warn">等你确认：{waiting}</span>;
-  else if (last?.kind === 'tool' && !last.done) {
-    const detail = summarize(last.name, last.input as any);
-    doing = (
+/** 现在在做什么（按优先级：停止中 > 等你确认 > 排队 > 正在执行的工具 > 思考 > 其他） */
+export function liveDoing(steps: Doing[], info: RunInfo = {}): ReactNode {
+  const last = steps.at(-1);
+  if (info.stopping) return '正在停止…';
+  if (info.waiting) return <span className="text-warn">等你确认：{info.waiting}</span>;
+  if (info.queued) return info.queueReason ? `排队中：${info.queueReason}` : '排队中…';
+  if (!last) return '准备中…';
+  if (last.kind === 'tool' && last.pending) {
+    const detail = shortenPaths(summarize(last.name ?? '', last.input as any) ?? '');
+    return (
       <>
-        正在{toolLabel(last.name)}
-        {detail && <span className="ml-1.5 truncate font-mono text-xs opacity-80">{detail}</span>}
+        正在{toolLabel(last.name ?? '')}
+        {detail && <span className="ml-1.5 font-mono text-xs opacity-80">{detail}</span>}
       </>
     );
-  } else if (last?.kind === 'reasoning') doing = '正在思考…';
-  else if (last?.kind === 'text') doing = '正在回复…';
-  else if (last?.kind === 'tool') doing = '正在想下一步…';
+  }
+  if (last.kind === 'reasoning') return '正在思考…';
+  return '正在想下一步';
+}
 
+/** 任务已经跑了多久（每秒刷新） */
+export function Elapsed({ startedAt }: { startedAt?: string }) {
+  const [start] = useState(() => (startedAt && Number.isFinite(Date.parse(startedAt)) ? Date.parse(startedAt) : Date.now()));
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <span className="shrink-0 tabular-nums" title="任务已用时间">{clock(now - start)}</span>;
+}
+
+export const Spinner = ({ still }: { still?: boolean }) => (
+  <span aria-hidden="true" className={`size-3 shrink-0 rounded-full border-2 border-muted/40 border-t-accent ${still ? '' : 'motion-safe:animate-spin'}`} />
+);
+
+/** 还没有任何过程内容时（排队、刚启动）单独显示的一行 */
+export function RunLine({ steps = [], info }: { steps?: Doing[]; info: RunInfo }) {
   return (
-    <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-1.5 text-[13px] text-muted" role="status" aria-live="polite">
-      <span className={`size-3 shrink-0 rounded-full border-2 border-muted/40 border-t-accent ${waiting ? '' : 'animate-spin'}`} />
-      {who && <span className="shrink-0 font-medium text-fg/80">{who}</span>}
-      <span className="flex min-w-0 flex-1 items-center truncate">{doing}</span>
-      {steps > 0 && <span className="shrink-0 tabular-nums">第 {steps} 步</span>}
-      {start !== null && <span className="shrink-0 tabular-nums">{clock(now - start)}</span>}
+    <div className="flex max-w-full items-center gap-2 py-1 pl-1.5 text-[13px] text-muted" role="status" aria-live="polite">
+      <Spinner still={!!info.waiting} />
+      <span className="min-w-0 truncate">{liveDoing(steps, info)}</span>
+      <Elapsed startedAt={info.startedAt} />
     </div>
   );
 }
