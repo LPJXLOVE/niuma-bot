@@ -29,24 +29,28 @@ export function Lightbox({ src, onClose }: { src: string; onClose: () => void })
 
 /** 文件是否存在（HEAD 请求）：null = 还没确认（先显示），false = 不存在（隐藏） */
 function useFileExists(src: string, enabled: boolean): boolean | null {
-  const [ok, setOk] = useState<boolean | null>(null);
+  const [checked, setChecked] = useState<{ src: string; exists: boolean } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    fetch(src, { method: 'HEAD', credentials: 'include' }).then((r) => { if (alive) setOk(r.ok || r.status !== 404); }).catch(() => {});
+    fetch(src, { method: 'HEAD', credentials: 'include' }).then((r) => {
+      if (alive && (r.ok || r.status === 403 || r.status === 404)) {
+        setChecked({ src, exists: r.ok });
+      }
+    }).catch(() => {});
     return () => { alive = false; };
   }, [src, enabled]);
-  return ok;
+  return checked?.src === src ? checked.exists : null;
 }
 
 /** 一个媒体文件的预览：图片 / 视频 / 音频 / PDF / 其他文件 */
-export function MediaPreview({ src, name, kind, downloadSrc, compact, source }: { src: string; name: string; kind?: MediaKind; downloadSrc?: string; compact?: boolean; source?: { botId: string; path: string } }) {
+export function MediaPreview({ src, name, kind, downloadSrc, compact, source, verifyPath }: { src: string; name: string; kind?: MediaKind; downloadSrc?: string; compact?: boolean; source?: { botId: string; path: string }; verifyPath?: boolean }) {
   const k = kind ?? kindOf(name);
   const [zoom, setZoom] = useState(false);
   const [broken, setBroken] = useState(false);
-  // 从回复文字里认出来的文件（不是 Bot 明确交付的）：确认真的存在再显示，免得出现点开 404 的假卡片
-  const exists = useFileExists(src, !!source && (k === 'markdown' || k === 'file'));
-  if (exists === false) return null;
+  // 聊天里的相对路径可能只是 ZIP 内的文件名，存在后再生成预览。
+  const exists = useFileExists(src, !!source && (verifyPath || k === 'markdown' || k === 'file'));
+  if (exists === false || (verifyPath && exists !== true)) return null;
 
   if (k === 'markdown') return (
     <>
@@ -107,18 +111,18 @@ export function FileChip({ name, href, note, size, onOpen }: { name: string; hre
 export const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
 /** Bot 提到的本地文件路径 → 预览 */
-export function BotFile({ path, compact, ownerId }: { path: string; compact?: boolean; ownerId?: string }) {
+export function BotFile({ path, compact, ownerId, verifyPath }: { path: string; compact?: boolean; ownerId?: string; verifyPath?: boolean }) {
   const contextBotId = useBotId();
   const botId = ownerId ?? contextBotId;
   if (!botId) return null;
-  return <MediaPreview src={mediaUrl(botId, path)} downloadSrc={mediaUrl(botId, path, true)} name={fileName(path)} compact={compact} source={{ botId, path }} />;
+  return <MediaPreview src={mediaUrl(botId, path)} downloadSrc={mediaUrl(botId, path, true)} name={fileName(path)} compact={compact} source={{ botId, path }} verifyPath={verifyPath} />;
 }
 
-export function MediaGallery({ paths, compact }: { paths: string[]; compact?: boolean }) {
+export function MediaGallery({ paths, compact, inferred }: { paths: string[]; compact?: boolean; inferred?: boolean }) {
   if (!paths.length) return null;
   return (
     <div className="flex flex-wrap gap-2">
-      {paths.map((p) => <BotFile key={p} path={p} compact={compact} />)}
+      {paths.map((p) => <BotFile key={p} path={p} compact={compact} verifyPath={inferred && !p.startsWith('/')} />)}
     </div>
   );
 }

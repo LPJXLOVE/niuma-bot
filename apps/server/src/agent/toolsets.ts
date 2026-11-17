@@ -19,7 +19,7 @@ export const TOOL_GROUPS = {
     ],
   },
   vault: { label: '保险箱：查看保存的账号和密钥，把凭据填进网页（需要同时加载 browser）', tools: ['list_secrets', 'browser_fill_secret'] },
-  team: { label: '团队：查看团队里的其他 Bot，把任务委派给更专业的 Bot', tools: ['list_bots', 'delegate_task', 'stop_delegation', 'ask_bot'] },
+  team: { label: '团队：查看团队成员、创建 Bot、委派任务', tools: ['list_bots', 'create_bot', 'delegate_task', 'stop_delegation', 'ask_bot'] },
   email: { label: '邮件：用团队邮箱发信或回复收到的邮件（发出前用户会确认）', tools: ['send_email'] },
   image: { label: '图片生成：按文字描述生成图片（插画、海报、封面、示意图、头像），保存在工作区并显示在对话里', tools: ['generate_image'] },
   routines: { label: '定时任务和提醒：一次性提醒 / 稍后跟进、按时间重复、Webhook 触发；创建、修改、暂停、删除、测试', tools: ['list_routines', 'create_routine', 'update_routine', 'delete_routine', 'run_routine'] },
@@ -34,7 +34,7 @@ export const wantsImage = (text: string) => HINTS.image.test(text);
 const HINTS: Record<ToolGroup, RegExp> = {
   browser: /https?:\/\/|file:\/\/|www\.|\.(com|cn|org|net|io)\b|网页|网站|浏览器|页面|网址|链接|登录|搜索|截图|点击|表单|下载|上传|打开.{0,6}(站|页)|看一下.{0,4}(站|页)/i,
   vault: /密码|账号|帐号|登录|凭据|密钥|口令|token|api[ _-]?key|secret/i,
-  team: /委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot/i,
+  team: /create_bot|委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot|(?:创建|新建|建|加)(?:.{0,12})(?:bot|机器人|同事|助理)|\b(?:create|add)\b.{0,24}\b(?:bot|agent|teammate)\b/i,
   email: /邮件|邮箱|发信|回信|回复.{0,4}(邮件|他|她|对方)|e-?mail|【收到邮件】/i,
   image: /生成.{0,8}图|画\s*(一|个|张|幅|下)|画图|绘图|作图|出图|海报|封面|插画|插图|配图|头像|\blogo\b|图标|壁纸|表情包|text.to.image|generate.{0,10}image|illustration|poster|(水彩|油画|漫画|卡通|像素|扁平|写实).{0,4}(风|画)|\bimage\b/i,
   routines: /定时|提醒|跟进|回头|明天|后天|下周|下个月|\d+\s*(分钟|小时|天)(后|以后|之后)|每天|每日|每周|每月|每小时|每分钟|每隔|每个工作日|工作日|早上\s*\d|晚上\s*\d|点钟|提醒我|自动(执行|运行|跑)|routine|cron|webhook|计划任务/i,

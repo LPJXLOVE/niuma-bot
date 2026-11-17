@@ -9,6 +9,10 @@ import { deleteSetting, getSetting, setSetting } from '../lib/settings.js';
 import { newId } from '../lib/id.js';
 import { removeRoutineSchedule } from '../queue/index.js';
 import { checkCron, nextRunTimes } from '../lib/cron.js';
+import { createBot } from '../lib/create-bot.js';
+import { adaptGrokBot } from '../lib/grok-bot-import.js';
+import { fetchGrokSharePreview, parseGrokShareLink } from '../lib/grok-share-link.js';
+import { readLocalGrokBots, requireLocalRosterAccess } from '../lib/grok-local-roster.js';
 import { eventSourceSchema, eventSourceStatus, pollEventSource, previewEventSource } from '../lib/event-source.js';
 import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBody, routineHistory, routinePatch, updateRoutine, webhookKeyOf, type Routine } from '../lib/routines.js';
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
@@ -172,12 +176,8 @@ export async function botRoutes(app: FastifyInstance) {
     if (b.providerId) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
-    const id = newId('bot');
-    const count = await db.$count(schema.bots, eq(schema.bots.teamId, teamId));
-    await db.insert(schema.bots).values({ ...b, id, teamId, isPrimary: false } as any);
-    if (b.isPrimary || count === 0) await clearOtherPrimary(id, teamId);
-    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, id));
-    await auditReq(req, { action: 'bot.create', target: { type: 'bot', id }, summary: `创建 Bot「${bot.name}」` });
+    const { bot } = await createBot(teamId, b);
+    await auditReq(req, { action: 'bot.create', target: { type: 'bot', id: bot.id }, summary: `创建 Bot「${bot.name}」` });
     return bot;
   });
 
@@ -243,20 +243,41 @@ export async function botRoutes(app: FastifyInstance) {
     return { added: fresh.length, skipped: b.items.length - fresh.length };
   });
 
+  app.post('/api/bots/import/grok-local', async (req, reply) => {
+    requireLocalRosterAccess(req);
+    reply.header('Cache-Control', 'no-store');
+    return (await readLocalGrokBots()).map(({ id, name }) => ({ id, name }));
+  });
+
   app.post('/api/bots/import', async (req) => {
     const b = z
-      .object({ templateId: z.string().optional(), template: z.unknown().optional(), link: z.string().trim().optional(), name: z.string().optional(), providerId: z.string().nullish(), modelId: z.string().nullish() })
+      .object({ templateId: z.string().optional(), template: z.unknown().optional(), grokBotId: z.string().min(1).max(128).optional(), link: z.string().trim().optional(), name: z.string().optional(), providerId: z.string().nullish(), modelId: z.string().nullish() })
       .parse(req.body);
     const { teamId } = tenant(req);
-    if (b.link) b.template = await templateFromLink(b.link);
+    if (b.grokBotId) {
+      requireLocalRosterAccess(req);
+      if (b.link || b.templateId || b.template !== undefined) throw Object.assign(new Error('请只选择一个导入来源'), { statusCode: 400 });
+      const bot = (await readLocalGrokBots()).find(({ id }) => id === b.grokBotId);
+      if (!bot) throw Object.assign(new Error('这个 Bot 已不在当前本地名单中，请重新读取名单'), { statusCode: 404 });
+      b.template = { source: 'grok-bot-roster', name: bot.name, title: bot.title, description: bot.description };
+    }
+    const grokShareId = b.link ? parseGrokShareLink(b.link) : null;
+    if (b.link) b.template = grokShareId ? await fetchGrokSharePreview(grokShareId) : await templateFromLink(b.link);
     let t;
+    let migrationNotes: string[] = [];
     if (b.templateId) {
       t = BUILTIN_TEMPLATES.find((x) => x.id === b.templateId);
       if (!t) throw Object.assign(new Error('模板不存在'), { statusCode: 404 });
     } else {
       const parsed = templateSchema.safeParse(b.template);
-      if (!parsed.success) throw Object.assign(new Error(`不是有效的 OpenBot 模板：${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}`), { statusCode: 400 });
-      t = parsed.data;
+      if (parsed.success) {
+        t = parsed.data;
+      } else {
+        const grok = (!b.link || grokShareId) && adaptGrokBot(b.template);
+        if (!grok) throw Object.assign(new Error(`不是有效的 OpenBot 模板或 Grok Bot 数据：${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}`), { statusCode: 400 });
+        t = grok.template;
+        migrationNotes = grok.notes;
+      }
     }
     if (b.providerId) await providerOf(req, b.providerId);
     const count = await db.$count(schema.bots, eq(schema.bots.teamId, teamId));
@@ -264,7 +285,7 @@ export async function botRoutes(app: FastifyInstance) {
     if (count === 0) await clearOtherPrimary(r.botId, teamId);
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, r.botId));
     await auditReq(req, { action: 'bot.import', target: { type: 'bot', id: bot.id }, summary: `从模板「${t.name}」创建 Bot「${bot.name}」` });
-    return { bot, ...r };
+    return { bot, ...r, notes: [...migrationNotes, ...r.notes] };
   });
 
   app.patch<{ Params: { id: string } }>('/api/bots/:id', async (req) => {

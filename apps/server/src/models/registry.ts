@@ -1,7 +1,7 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import type { LanguageModel } from 'ai';
+import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel } from 'ai';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { decrypt } from '../lib/crypto.js';
@@ -29,7 +29,24 @@ export function buildModel(p: Provider, modelId: string): LanguageModel {
     case 'anthropic':
       return createAnthropic({ apiKey, baseURL })(modelId);
     case 'openai':
-      return createOpenAI({ apiKey, baseURL })(modelId);
+      return createOpenAI({ apiKey, baseURL }).responses(modelId);
+    case 'openai-responses': {
+      if (!baseURL) throw new Error(`服务商 ${p.name} 缺少 Base URL`);
+      const provider = createOpenAI({
+        baseURL,
+        apiKey: apiKey ?? '',
+        // 未配置 Key 的本地服务不应收到宿主机的 OpenAI 凭据。
+        fetch: apiKey ? undefined : (url, init) => {
+          const headers = new Headers(init?.headers);
+          headers.delete('Authorization');
+          return fetch(url, { ...init, headers });
+        },
+      });
+      return wrapLanguageModel({
+        model: provider.responses(modelId),
+        middleware: defaultSettingsMiddleware({ settings: { providerOptions: { openai: { store: false } } } }),
+      });
+    }
     case 'openai-compatible':
       if (!baseURL) throw new Error(`服务商 ${p.name} 缺少 Base URL`);
       return createOpenAICompatible({ name: p.name, baseURL, apiKey, includeUsage: true })(modelId);

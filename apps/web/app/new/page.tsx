@@ -4,10 +4,12 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { PageHeader } from '@/components/shell';
-import { api, refreshSidebar, type Bot, type Provider } from '@/lib/api';
+import { API_URL, api, refreshSidebar, type Bot, type Provider } from '@/lib/api';
+import { isGrokRosterFile, readGrokRoster } from './grok-roster';
 
 type Template = { id: string; name: string; avatar: string; summary: string; role: string; engine: 'model' | 'codex' | 'claude-code'; skills: number; routines: number };
 type ImportResult = { bot: Bot; notes: string[] };
+type GrokChoice = { id: string; name: string; request: { template: unknown } | { grokBotId: string } };
 
 export default function NewBotPage() {
   const router = useRouter();
@@ -16,9 +18,16 @@ export default function NewBotPage() {
   const [error, setError] = useState<string | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [busy, setBusy] = useState(false);
+  const [grokBots, setGrokBots] = useState<GrokChoice[]>([]);
+  const [grokSelection, setGrokSelection] = useState('');
+  const [canReadLocal, setCanReadLocal] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const rosterRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const localHosts = ['localhost', '127.0.0.1', '[::1]'];
+    setCanReadLocal(localHosts.includes(window.location.hostname) &&
+      localHosts.includes(new URL(API_URL || window.location.origin).hostname));
     api<Bot[]>('/api/bots').then(setBots).catch((e) => setError(e.message));
     api<Provider[]>('/api/providers').then(setProviders).catch(() => {});
     api<Template[]>('/api/templates').then(setTemplates).catch(() => {});
@@ -26,7 +35,9 @@ export default function NewBotPage() {
 
   const done = (r: ImportResult) => {
     refreshSidebar();
-    if (r.notes.length) alert(r.notes.join('\n'));
+    if (r.notes.length) {
+      try { sessionStorage.setItem(`bot-import-notes:${r.bot.id}`, JSON.stringify(r.notes)); } catch {}
+    }
     router.push(`/b/${r.bot.id}/settings`);
   };
   async function run(body: unknown) {
@@ -51,11 +62,50 @@ export default function NewBotPage() {
   async function importFile(file: File) {
     let template: unknown;
     try {
-      template = JSON.parse(await file.text());
+      template = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
     } catch {
       return setError('文件不是有效的 JSON');
     }
+    const roster = readGrokRoster(template);
+    if (roster !== null) return showFileRoster(roster);
     await run({ template });
+  }
+
+  function showRoster(roster: typeof grokBots) {
+    setGrokBots(roster);
+    setGrokSelection(roster.length === 1 ? roster[0].id : '');
+    setError(roster.length ? null : '本地名单里没有可迁移的个人 Bot。');
+  }
+
+  function showFileRoster(roster: NonNullable<ReturnType<typeof readGrokRoster>>) {
+    showRoster(roster.map(({ name, template }, index) => ({ id: String(index), name, request: { template } })));
+  }
+
+  async function loadLocalRoster() {
+    setBusy(true);
+    setError(null);
+    setGrokBots([]);
+    try {
+      const list = await api<{ id: string; name: string }[]>('/api/bots/import/grok-local', { method: 'POST', body: {} });
+      showRoster(list.map(({ id, name }) => ({ id, name, request: { grokBotId: id } })));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '无法读取 Grok Bot 名单');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importRoster(files: FileList) {
+    setError(null);
+    setGrokBots([]);
+    const candidates = Array.from(files).filter((file) => isGrokRosterFile(file.name));
+    if (!candidates.length) return setError('找不到 Grok Bot 名单。请选择 sand-client-persistence 文件夹。');
+    setBusy(true);
+    const results = await Promise.allSettled(candidates.map(async (file) => readGrokRoster(JSON.parse(await file.text()))));
+    const rosters = results.flatMap((result) => result.status === 'fulfilled' && result.value !== null ? [result.value] : []);
+    setBusy(false);
+    if (!rosters.length) return setError('无法读取 Grok Bot 名单。请先打开本地 Grok Bot，让名单加载完成。');
+    showFileRoster(rosters.flat());
   }
 
   return (
@@ -92,15 +142,47 @@ export default function NewBotPage() {
             <button onClick={blank} disabled={busy} className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line p-4 text-muted transition hover:bg-hover">
               ＋ 空白 Bot
             </button>
-            <button onClick={() => fileRef.current?.click()} disabled={busy} className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line p-4 text-muted transition hover:bg-hover" title="导入别人分享的 .openbot.json 模板">
+            <button onClick={() => fileRef.current?.click()} disabled={busy} className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line p-4 text-muted transition hover:bg-hover" title="支持 OpenBot 模板和 Grok Bot 模板 JSON">
               ⤓ 导入模板文件
             </button>
-            <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f); }} />
+            <input ref={fileRef} type="file" accept=".json,.blob,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f); }} />
           </div>
-          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('link'); if (v) run({ link: String(v).trim() }); }}>
-            <input name="link" className="input" placeholder="粘贴模板分享链接或分享 ID" />
-            <button className="btn shrink-0" disabled={busy}>导入</button>
-          </form>
+          <section className="space-y-3 rounded-2xl border border-line p-4">
+            <h2 className="font-medium">从本机 Grok Bot 迁移</h2>
+            <p className="text-sm text-muted">打开 Grok Bot 并等名单加载后，即可迁移所选 Bot 的名称和角色说明。</p>
+            <div className="flex flex-wrap gap-2">
+              {canReadLocal && <button type="button" className="btn-primary" disabled={busy} onClick={loadLocalRoster}>读取本机 Grok Bot</button>}
+              <button type="button" className="btn" disabled={busy} onClick={() => rosterRef.current?.click()}>手动选择缓存文件夹</button>
+            </div>
+            <input ref={rosterRef} type="file" {...{ webkitdirectory: '' }} className="hidden" onChange={(e) => {
+              if (e.target.files?.length) void importRoster(e.target.files);
+              e.target.value = '';
+            }} />
+            {grokBots.length > 0 && (
+              <form className="flex flex-wrap gap-2" onSubmit={(e) => {
+                e.preventDefault();
+                const selected = grokBots.find((bot) => bot.id === grokSelection);
+                if (selected && !busy) void run(selected.request);
+              }}>
+                <select aria-label="要迁移的 Grok Bot" className="input min-w-0 flex-1" value={grokSelection} onChange={(e) => setGrokSelection(e.target.value)}>
+                  <option value="">选择要迁移的 Bot</option>
+                  {grokBots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+                </select>
+                <button className="btn-primary" disabled={busy || !grokSelection}>迁移 Bot</button>
+              </form>
+            )}
+          </section>
+          <div className="space-y-2">
+            <form className="flex gap-2" onSubmit={(e) => {
+              e.preventDefault();
+              const link = String(new FormData(e.currentTarget).get('link') ?? '').trim();
+              if (link && !busy) void run({ link });
+            }}>
+              <input name="link" className="input min-w-0" aria-label="Bot 模板分享链接或 ID" placeholder="粘贴 OpenBot 或 Grok Bot 分享链接" disabled={busy} />
+              <button className="btn shrink-0" disabled={busy}>导入</button>
+            </form>
+            <p className="text-xs text-muted">Grok Bot 公开链接会导入名称和简介。用「导入模板文件」可同时带入模板中的角色指令、技能、记忆和定时任务。</p>
+          </div>
           {bots.length > 0 && <p className="text-center text-sm text-muted">你已经有 {bots.length} 个 Bot。</p>}
         </div>
       </div>

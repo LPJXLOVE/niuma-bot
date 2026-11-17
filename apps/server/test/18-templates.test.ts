@@ -63,6 +63,70 @@ describe('Bot 模板', () => {
     assert.equal((await c.req('POST', '/api/bots/import', { templateId: 'nope' })).status, 404);
   });
 
+  it('迁移 Grok Bot 共享数据，保留文本并暂停任务', async () => {
+    const r = await c.ok<any>('POST', '/api/bots/import', { template: {
+      instructions: '负责研究',
+      view: {
+        shareId: 'migration-fixture', name: '研究助手', description: '公开说明',
+        skills: [{ name: 'Weekly Research', content: '# Research' }],
+        memory: [{ content: '每周更新一次' }],
+        routines: [
+          { slug: 'weekly', name: '研究摘要', description: '每周五', content: '汇总研究进展' },
+          { slug: 'daily', name: '复盘', content: '更新看板', cron: '0 9 * * *', timezone: 'America/Los_Angeles' },
+        ],
+        plugins: [{ pluginId: 'example', name: 'Example' }],
+        credentials: [{ token: 'test-token' }],
+      },
+    } });
+    assert.equal(r.bot.role, '负责研究');
+    assert.equal(r.bot.approvalMode, 'ask');
+    assert.deepEqual(r.bot.mcpServers ?? [], []);
+    assert.equal(r.skills, 1);
+    assert.equal(r.memories, 1);
+    assert.ok(r.notes.some((n: string) => n.includes('重新连接')));
+    const routines = await c.ok<any[]>('GET', `/api/bots/${r.bot.id}/routines`);
+    const draft = routines.find((routine) => routine.name === '研究摘要');
+    assert.equal(draft.enabled, false);
+    assert.equal(draft.cron, '');
+    assert.match(draft.prompt, /汇总研究进展/);
+    assert.equal((await c.req('PATCH', `/api/routines/${draft.id}`, { enabled: true })).status, 400);
+    const scheduled = routines.find((routine) => routine.name === '复盘');
+    assert.equal(scheduled.enabled, false);
+    assert.equal(scheduled.cron, '0 9 * * *');
+    assert.equal(scheduled.timezone, 'America/Los_Angeles');
+  });
+
+  it('直接导入 Grok Bot 原生模板文件，保留技能原文并暂停任务', async () => {
+    const skill = '# 生成周报\n\n  保留缩进。\n';
+    const r = await c.ok<any>('POST', '/api/bots/import', { template: {
+      profile: { name: '周报助理', description: '每周汇总团队进展', avatarShape: 'unused' },
+      skills: [{ name: 'weekly-report', description: '生成周报', content: skill }],
+      routines: [{ name: '每周汇总', slug: 'weekly', description: '周五', content: '生成周报' }],
+      memory: [{ kind: 'profile', content: '用中文写周报' }],
+      plugins: [{ pluginId: 'example', name: 'Example', token: 'unused' }],
+      gettingStarted: { skill: 'weekly-report' },
+    } });
+    assert.equal(r.bot.role, '每周汇总团队进展');
+    assert.equal(r.bot.approvalMode, 'ask');
+    assert.equal(r.memories, 1);
+    assert.ok(r.notes.some((n: string) => n.includes('Example') && n.includes('重新连接')));
+    const skills = await c.ok<any[]>('GET', `/api/bots/${r.bot.id}/skills`);
+    assert.equal(skills[0].content, skill);
+    const routines = await c.ok<any[]>('GET', `/api/bots/${r.bot.id}/routines`);
+    assert.equal(routines[0].enabled, false);
+    assert.equal(routines[0].cron, '');
+  });
+
+  it('迁移从 Grok Bot 本地名单选出的个人 Bot', async () => {
+    const r = await c.ok<any>('POST', '/api/bots/import', { template: {
+      source: 'grok-bot-roster', name: '本地助理', description: '本地角色说明',
+    } });
+    assert.equal(r.bot.name, '本地助理');
+    assert.equal(r.bot.role, '本地角色说明');
+    assert.equal(r.routines, 0);
+    assert.ok(r.notes.some((n: string) => n.includes('本地名单')));
+  });
+
   it('无效文件给出可读的错误', async () => {
     const r = await c.req('POST', '/api/bots/import', { template: { hello: 1 } });
     assert.equal(r.status, 400);

@@ -3,7 +3,7 @@ const NAMES: Record<string, string> = {
   read_file: '读取文件', Read: '读取文件', list_files: '列出文件', Glob: '查找文件', Grep: '搜索内容', edit_files: '修改文件',
   browser_navigate: '打开网页', browser_snapshot: '读取页面', browser_click: '点击网页', browser_type: '在网页输入', browser_press: '按键',
   browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
-  remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', delegate_task: '委派任务', get_current_time: '查看时间',
+  remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', create_bot: '创建 Bot', delegate_task: '委派任务', get_current_time: '查看时间',
   browser_click_xy: '按坐标点击', browser_hover: '悬停', browser_select: '选择选项', browser_drag: '拖拽', browser_upload: '上传文件',
   browser_download: '下载文件', browser_wait: '等待', browser_tabs: '标签页', browser_extract: '提取数据', publish_page: '发布网页', canvas_write: '发布 Canvas', generate_image: '生成图片', list_pollable_tools: '查看可轮询的工具', preview_event_source: '试查条件触发', canvas_edit: '修改 Canvas', canvas_read: '读取 Canvas',
   handoff: '交给其他成员', request_review: '请你审阅', enable_tools: '加载工具', ask_members: '并行分派', board_update: '更新看板',

@@ -382,14 +382,14 @@ export function UserBubble({ text, attachments = [], localPreviews }: { text: st
   );
 }
 
-export function BotBubble({ text, streaming }: { text: string; streaming?: boolean }) {
-  const files = streaming ? [] : findMediaPaths(text);
+export function BotBubble({ text, streaming, deliveredPaths }: { text: string; streaming?: boolean; deliveredPaths?: ReadonlyMap<string, string> }) {
+  const files = streaming ? [] : findMediaPaths(text).filter((path) => !deliveredPaths?.has(path));
   return (
     <div className="flex flex-col items-start gap-1.5">
       <div className={`max-w-[min(680px,85%)] rounded-[20px] rounded-bl-md bg-bubble px-3.5 py-2 ${streaming ? 'after:ml-0.5 after:inline-block after:h-3.5 after:w-1.5 after:animate-pulse after:rounded-sm after:bg-fg/40' : ''}`}>
-        <Markdown text={text} />
+        <Markdown text={text} deliveredPaths={deliveredPaths} />
       </div>
-      <MediaGallery paths={files} />
+      <MediaGallery paths={files} inferred />
     </div>
   );
 }

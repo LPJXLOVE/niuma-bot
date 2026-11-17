@@ -1,12 +1,11 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
-import { kindOf, mediaUrl } from '@/lib/api';
-import { FileChip, useBotId } from './media';
+import { kindOf, mediaUrl, toolLabel } from '@/lib/api';
+import { BotFile, FileChip, useBotId } from './media';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { toolLabel } from '@/lib/api';
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
-import { failureOf, ToolCard, type FullSource } from './tool-card';
+import { failureOf, readDeliveryResult, ToolCard, type FullSource } from './tool-card';
 
 /**
  * 一轮回复 = 过程（中途的说明、思考、工具调用）+ 最终回复。
@@ -33,7 +32,7 @@ export function splitFinal(steps: Step[]): { process: Step[]; final: Step[] } {
 }
 
 /** 这些工具的产出（网页报告、审阅、委派）折叠时也要看得到 */
-const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'delegate_task', 'ask_bot']);
+const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot', 'delegate_task', 'ask_bot']);
 
 function summary(process: Step[]) {
   const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
@@ -44,17 +43,70 @@ function summary(process: Step[]) {
 
 const duration = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : ms < 3600_000 ? `${Math.round(ms / 60_000)} 分钟` : `${(ms / 3600_000).toFixed(1)} 小时`);
 
-function StepView({ s }: { s: Step }) {
+function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
   if (s.kind === 'reasoning') return <Reasoning text={s.text} />;
   if (s.kind === 'text') return s.text.trim() ? <div className="max-w-[min(680px,85%)] py-0.5 pl-1 text-[13px] whitespace-pre-wrap text-muted">{s.text.trim()}</div> : null;
-  return <ToolCard name={s.name} input={s.input} output={s.output} isError={s.isError} pending={s.pending} full={s.full} />;
+  return <ToolCard name={s.name} input={s.input} output={s.output} isError={s.isError} pending={s.pending} full={s.full} deliveryShown={deliveryShown} />;
 }
 
 /** 运行中只显示最近这么多步 */
 const LIVE_TAIL = 6;
+type DeliveryFile = { botId: string; path: string };
+const basename = (path: string) => path.split('/').pop() || path;
+const deliveryKey = ({ botId, path }: DeliveryFile) => `${botId}:${path}`;
+const deliveryOrder = { video: 0, image: 1, audio: 2, markdown: 3, pdf: 3, file: 5 };
+const deliveryRank = (path: string) => /\.zip$/i.test(path) ? 4 : deliveryOrder[kindOf(path)];
+
+function turnFiles(process: Step[], final: Step[], botId: string | null) {
+  const tools = process.filter((step): step is Extract<Step, { kind: 'tool' }> => step.kind === 'tool');
+  const writes = writtenPaths(tools.map((tool) => ({ name: tool.name, input: tool.input, failed: !!failureOf(tool.output, tool.isError) })));
+  const delivered = new Map<string, DeliveryFile>();
+  const deliverySteps = new Set<string>();
+  const unavailable = new Set<string>();
+  for (const tool of tools) {
+    if (tool.name !== 'deliver_files' || tool.pending || tool.isError) continue;
+    const result = readDeliveryResult(tool.output);
+    if (!Array.isArray(result?.files) || !result.files.length) continue;
+    for (const file of result.files) delivered.set(deliveryKey(file), file);
+    for (const path of result.unavailable ?? []) unavailable.add(path);
+    deliverySteps.add(tool.id);
+  }
+
+  const files = Array.from(delivered.values());
+  const reply = final.map((step) => step.kind === 'text' ? step.text : '').join('\n');
+  const named = files.filter((file) => reply.includes(basename(file.path)));
+  const primary = named.length ? named : [...files];
+  const additional = named.length ? files.filter((file) => !named.includes(file)) : [];
+
+  // 旧对话打包交付时，项目中的单独一份 Markdown 也可以直接预览。
+  if (botId && primary.some((file) => /\.zip$/i.test(file.path)) && !files.some((file) => kindOf(file.path) === 'markdown')) {
+    const notes = writes.filter((path) => kindOf(path) === 'markdown' && primary.some((file) => {
+      const dir = path.slice(0, path.lastIndexOf('/') + 1);
+      return file.botId === botId && dir && file.path.startsWith(dir);
+    }));
+    if (notes.length === 1) primary.push({ botId, path: notes[0] });
+  }
+  primary.sort((a, b) => deliveryRank(a.path) - deliveryRank(b.path));
+
+  const localFiles = [...primary, ...additional].filter((file) => file.botId === botId);
+  const paths = new Map(localFiles.map((file) => [file.path, file.path]));
+  for (const file of localFiles) {
+    const name = basename(file.path);
+    if (localFiles.filter((other) => basename(other.path) === name).length === 1) {
+      paths.set(name, file.path);
+      paths.set(`./${name}`, file.path);
+    }
+  }
+  for (const path of unavailable) {
+    if (paths.has(path)) unavailable.delete(path);
+  }
+  return { primary, additional, paths, deliverySteps, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
+}
 
 export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; live?: boolean; durationMs?: number | null; streaming?: boolean }) {
   const { process, final } = splitFinal(steps);
+  const botId = useBotId();
+  const delivery = live ? null : turnFiles(process, final, botId);
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const meaningful = process.some((s) => s.kind !== 'text' || s.text.trim());
@@ -65,6 +117,7 @@ export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; li
 
   return (
     <div className="space-y-1.5">
+      {delivery && delivery.primary.length > 0 && <DeliveryFiles files={delivery.primary} additional={delivery.additional} unavailable={delivery.unavailable} />}
       {meaningful &&
         (live ? (
           <div className="space-y-1 border-l-2 border-line pl-2.5">
@@ -83,18 +136,50 @@ export function Turn({ steps, live, durationMs, streaming }: { steps: Step[]; li
               {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
               {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
             </button>
-            {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} />)}</div>}
+            {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}</div>}
           </div>
         ))}
-      {!live && !open && kept.map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} extrasOnly />)}
+      {!live && !open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} extrasOnly />)}
       {final.map((x, i) => {
         if (x.kind !== 'text' || !x.text.trim()) return null;
         const fail = /^⚠️ 任务(?:失败：([\s\S]*)|已停止)$/.exec(x.text.trim());
         if (fail) return <RunEnded key={i} error={fail[1]} />;
-        return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} />;
+        return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} deliveredPaths={delivery?.paths} />;
       })}
-      {!live && <ProducedFiles paths={writtenPaths(process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool').map((t) => ({ name: t.name, input: t.input, failed: !!failureOf(t.output, t.isError) })))} />}
+      {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0} />}
     </div>
+  );
+}
+
+function DeliveryFiles({ files, additional, unavailable }: { files: DeliveryFile[]; additional: DeliveryFile[]; unavailable: number }) {
+  const mediaFiles = files.filter((file) => deliveryRank(file.path) < 3);
+  const attachments = files.filter((file) => deliveryRank(file.path) >= 3);
+  const cards = (items: DeliveryFile[]) => items.map(({ botId, path }) => {
+    const media = kindOf(path);
+    return (
+      <div key={deliveryKey({ botId, path })} className="min-w-0 max-w-full space-y-1">
+        <BotFile path={path} ownerId={botId} compact={media !== 'video'} />
+        {(media === 'video' || media === 'image' || media === 'audio') && (
+          <a className="block max-w-56 truncate px-1 text-xs text-muted hover:text-fg" href={mediaUrl(botId, path, true)} download title={basename(path)}>
+            下载 {basename(path)}
+          </a>
+        )}
+      </div>
+    );
+  });
+  return (
+    <section aria-label="交付物" className="max-w-[min(680px,95%)] space-y-2 pb-1 pl-0.5">
+      <div className="text-xs font-medium text-muted">交付物</div>
+      {mediaFiles.length > 0 && <div className="flex flex-wrap items-start gap-2">{cards(mediaFiles)}</div>}
+      {attachments.length > 0 && <div className="flex flex-wrap items-start gap-2">{cards(attachments)}</div>}
+      {additional.length > 0 && (
+        <details>
+          <summary className="w-fit cursor-pointer rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">其他交付文件（{additional.length}）</summary>
+          <div className="mt-1 flex flex-wrap items-start gap-2">{cards(additional)}</div>
+        </details>
+      )}
+      {unavailable > 0 && <div className="text-xs text-err">{unavailable} 个文件无法读取</div>}
+    </section>
   );
 }
 
@@ -111,31 +196,38 @@ function RunEnded({ error }: { error?: string }) {
   );
 }
 
-const KIND_WORD: Record<string, [string, string]> = {
-  image: ['张', '图片'], video: ['段', '视频'], audio: ['段', '音频'], pdf: ['个', 'PDF'], markdown: ['个', '文档'], html: ['个', '网页'],
-};
+const INLINE_FILE_LIMIT = 3;
+const VIEWABLE_OUTPUT = /\.(?:html?|pdf|md|markdown|docx?|xlsx?|pptx?|mp4|mov|webm|mp3|wav|png|jpe?g|gif|webp|svg|zip)$/i;
 
-/** 这一轮产出 / 改过的文件：按类型计数，点开就能看 */
-function ProducedFiles({ paths }: { paths: string[] }) {
+/** 工具记录里的文件包含交付物和中间文件，先展示更适合直接查看的格式。 */
+function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boolean }) {
   const botId = useBotId();
-  const [all, setAll] = useState(false);
-  const files = paths.filter((p) => !/\/(node_modules|\.git)\//.test(p));
+  const [expanded, setExpanded] = useState(false);
+  const files = paths.filter((path) => !/(?:^|\/)(?:node_modules|\.git)\//.test(path));
   if (!files.length || !botId) return null;
-  const kind = (p: string) => (/\.html?$/i.test(p) ? 'html' : kindOf(p.split('/').pop() ?? p));
-  const counts = new Map<string, number>();
-  for (const f of files) counts.set(kind(f), (counts.get(kind(f)) ?? 0) + 1);
-  const label = [...counts.entries()].map(([k, n]) => (KIND_WORD[k] ? `${n} ${KIND_WORD[k][0]}${KIND_WORD[k][1]}` : `${n} 个文件`)).join(' · ');
-  const shown = all ? files : files.slice(0, 6);
+
+  const viewable = files.filter((path) => VIEWABLE_OUTPUT.test(path));
+  const ordered = [...viewable, ...files.filter((path) => !VIEWABLE_OUTPUT.test(path))];
+  const featured = collapsed ? [] : (viewable.length ? viewable : files).slice(0, INLINE_FILE_LIMIT);
+  const hidden = ordered.length - featured.length;
+  const shown = expanded ? ordered : featured;
   return (
-    <div className="max-w-[min(680px,85%)] pt-0.5 pl-0.5">
-      <div className="mb-1 text-xs text-muted">产出 {label}</div>
-      <div className="flex flex-wrap gap-1.5">
-        {shown.map((f) => <FileChip key={f} name={f.split('/').pop() ?? f} href={mediaUrl(botId, f)} />)}
-        {files.length > shown.length && (
-          <button type="button" className="rounded-xl border border-dashed border-line px-2.5 text-xs text-muted hover:bg-hover" onClick={() => setAll(true)}>还有 {files.length - shown.length} 个</button>
-        )}
-      </div>
-    </div>
+    <section aria-label="本轮文件" className="max-w-[min(680px,85%)] space-y-2 pt-0.5 pl-0.5">
+      {!collapsed && <div className="text-xs font-medium text-muted">本轮文件</div>}
+      {hidden > 0 && (
+        <button type="button" aria-expanded={expanded} className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg" onClick={() => setExpanded(!expanded)}>
+          {collapsed ? `${expanded ? '收起' : '展开'}本轮文件（${hidden}）` : expanded ? '收起文件' : `展开其余 ${hidden} 个文件`}
+        </button>
+      )}
+      {shown.length > 0 && <div className="flex flex-wrap items-start gap-1.5">
+        {shown.map((path) => {
+          const name = path.split('/').pop() || path;
+          if (/\.(?:md|markdown)$/i.test(name)) return <BotFile key={path} path={path} compact />;
+          const opens = /\.html?$/i.test(name);
+          return <FileChip key={path} name={name} href={mediaUrl(botId, path, !opens)} note={opens ? '打开网页' : undefined} />;
+        })}
+      </div>}
+    </section>
   );
 }
 

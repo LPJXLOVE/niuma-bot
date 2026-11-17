@@ -6,6 +6,8 @@ import { newId } from '../../lib/id.js';
 import { getSandbox, sandboxCall } from '../../sandbox/index.js';
 import { getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
+import { createBot } from '../../lib/create-bot.js';
+import { publishTeam } from '../../lib/notify.js';
 import { eventSourceSchema } from '../../lib/event-source-rules.js';
 import { listFiles, readSkillFile, skillDir } from '../../lib/skill-files.js';
 import { recordHistory } from '../../lib/skills.js';
@@ -458,6 +460,41 @@ export function teamTools(ctx: RunContext): ToolSet {
       inputSchema: z.object({}),
       execute: () => teamRoster(ctx.bot),
     }),
+    ...(ctx.trigger === 'user' ? {
+      create_bot: tool({
+        description: '用户明确要求新建一位 AI 同事时，在当前团队创建 Bot。根据用户的目标写好名称和角色职责。已有同名成员时，返回该成员供核对。只有用户也明确交代了任务，才在创建完成后用 delegate_task 继续派活。',
+        inputSchema: z.object({
+          name: z.string().trim().min(1).max(60).describe('新 Bot 的名称'),
+          role: z.string().trim().min(1).max(20000).describe('角色指令，描述职责、工作方法和期望交付'),
+        }),
+        execute: async ({ name, role }) => {
+          const { bot, created } = await createBot(ctx.bot.teamId, { name, role, avatar: 'img:bot-gray', approvalMode: 'ask' }, {
+            providerId: ctx.bot.engine === 'model' ? ctx.bot.providerId : null,
+            modelId: ctx.bot.engine === 'model' ? ctx.bot.modelId : null,
+          });
+          if (created) {
+            await audit({
+              teamId: ctx.bot.teamId,
+              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+              action: 'bot.create',
+              target: { type: 'bot', id: bot.id },
+              summary: `在对话中创建 Bot「${bot.name}」`,
+              detail: { runId: ctx.runId, conversationId: ctx.conversationId },
+            });
+            await publishTeam(ctx.bot.teamId, { type: 'bots-changed' }).catch(() => {});
+          }
+          return {
+            botId: bot.id,
+            name: bot.name,
+            created,
+            ready: bot.engine !== 'model' || !!(bot.providerId && bot.modelId),
+            chatUrl: `/b/${bot.id}`,
+            settingsUrl: `/b/${bot.id}/settings`,
+            ...(!created ? { role: bot.role.slice(0, 300), note: '已有同名 Bot，其职责未修改。请先核对是否合适。' } : {}),
+          };
+        },
+      }),
+    } : {}),
     delegate_task: tool({
       description:
         '将一项具体任务交给同团队其他 Bot。对方会立即排队执行，完成后自动把结果送回当前对话。'

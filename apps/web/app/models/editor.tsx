@@ -9,7 +9,7 @@ export interface Probe { ok: boolean; error?: string; latencyMs: number; models?
 export interface ImageTest { ok: boolean; error?: string; model?: string; latencyMs: number; width?: number; height?: number; bytes?: number; dataUrl?: string }
 export type Note = { tone: 'ok' | 'err' | 'info'; text: string };
 
-export const KIND_LABEL: Record<ProviderKind, string> = { 'openai-compatible': 'OpenAI 兼容接口', anthropic: 'Anthropic 原生', openai: 'OpenAI 官方' };
+export const KIND_LABEL: Record<ProviderKind, string> = { 'openai-compatible': 'OpenAI 兼容（Chat Completions）', 'openai-responses': 'OpenAI 兼容（Responses API）', anthropic: 'Anthropic 原生', openai: 'OpenAI 官方' };
 export const empty: Draft = { name: '', kind: 'openai-compatible', baseUrl: '', apiKey: '', models: [], imageModels: [], imagePrice: '', hasKey: false };
 export const toDraft = (p: Provider): Draft => ({ id: p.id, name: p.name, kind: p.kind, baseUrl: p.baseUrl ?? '', apiKey: '', models: p.models, imageModels: p.imageModels ?? [], imagePrice: p.imagePriceUsd == null ? '' : String(p.imagePriceUsd), hasKey: !!p.apiKeyMasked });
 export const uniq = (a: string[]) => [...new Set(a.map((s) => s.trim()).filter(Boolean))];
@@ -39,7 +39,8 @@ export function Editor({ initial, presets, focusImage, onCancel, onSaved }: { in
     else if (!initial.id) firstInput.current?.focus();
   }, [focusImage, initial.id]);
 
-  const needsUrl = d.kind === 'openai-compatible';
+  const isResponses = d.kind === 'openai-responses';
+  const needsUrl = d.kind === 'openai-compatible' || isResponses;
   const showPresets = !d.id && presets.length > 0;
   const step = (n: number) => (showPresets ? n + 1 : n);
   const priceBad = d.imagePrice !== '' && !(Number(d.imagePrice) >= 0);
@@ -108,7 +109,7 @@ export function Editor({ initial, presets, focusImage, onCancel, onSaved }: { in
           <label><span className="label">名称</span><input ref={firstInput} className="input" placeholder="例如 我的 DeepSeek" value={d.name} onChange={(e) => set({ name: e.target.value })} /></label>
           <label>
             <span className="label">接口类型</span>
-            <select className="input" value={d.kind} onChange={(e) => set({ kind: e.target.value as ProviderKind })}>
+            <select className="input" value={d.kind} onChange={(e) => { setProbe(null); set({ kind: e.target.value as ProviderKind }); }}>
               {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
@@ -117,6 +118,7 @@ export function Editor({ initial, presets, focusImage, onCancel, onSaved }: { in
           <span className="label">Base URL{!needsUrl && '（可不填，用官方地址）'}</span>
           <input className={`input font-mono ${urlBad && d.baseUrl ? 'border-err' : ''}`} placeholder="https://api.example.com/v1" value={d.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} />
           {urlBad && d.baseUrl && <span className="mt-1 block text-xs text-err">要以 http:// 或 https:// 开头</span>}
+          {isResponses && <span className="mt-1 block text-xs text-muted">可填写基础地址或完整的 /responses 地址。</span>}
         </label>
         <label className="block">
           <span className="label">API Key{d.id && d.hasKey && '（留空表示不修改）'}</span>
@@ -134,7 +136,7 @@ export function Editor({ initial, presets, focusImage, onCancel, onSaved }: { in
         </div>
       </Step>
 
-      <Step n={step(2)} title="对话模型" hint="Bot 聊天、干活用的模型。回车添加，可以一次粘贴多行；点 × 移除。">
+      <Step n={step(2)} title="对话模型" hint={isResponses ? '如果服务商未提供 /models，可手动填入模型 ID，保存后测试连接。' : 'Bot 聊天、干活用的模型。回车添加，可以一次粘贴多行；点 × 移除。'}>
         <ChipInput values={d.models} onChange={(models) => set({ models })} placeholder="输入模型名，例如 deepseek-chat" />
       </Step>
 

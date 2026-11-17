@@ -7,7 +7,7 @@ import { BotFile, MediaPreview, useBotId } from './media';
 import { MarkdownFileLink } from './markdown-preview';
 
 /** Markdown 渲染：本地路径的图片/链接会换成 Bot 文件的地址并直接预览 */
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, deliveredPaths }: { text: string; deliveredPaths?: ReadonlyMap<string, string> }) {
   const botId = useBotId();
   return (
     <div className="prose-chat">
@@ -18,6 +18,8 @@ export function Markdown({ text }: { text: string }) {
           img: ({ src, alt }) => {
             const s = typeof src === 'string' ? src : '';
             if (!s) return null;
+            const delivered = deliveredPaths?.get(s);
+            if (botId && delivered && isLocalRef(s)) return <a href={mediaUrl(botId, delivered)} target="_blank" rel="noreferrer">{alt || s.split('/').pop()}</a>;
             if (isLocalRef(s) && botId) return <span className="my-1 block"><BotFile path={s} /></span>;
             return <span className="my-1 block"><MediaPreview src={s} name={alt || s} kind="image" /></span>;
           },
@@ -27,15 +29,16 @@ export function Markdown({ text }: { text: string }) {
             if (/^\/(b|g|pages|results|audit|usage)(\/|\?|$)/.test(h)) return <Link href={h}>{children}</Link>;
             if (h && isLocalRef(h) && botId) {
               const k = kindOf(h);
-              if (k === 'markdown') return <MarkdownFileLink botId={botId} path={h}>{children}</MarkdownFileLink>;
-              if (k !== 'file')
+              const delivered = deliveredPaths?.get(h);
+              if (k === 'markdown') return <MarkdownFileLink botId={botId} path={delivered ?? h}>{children}</MarkdownFileLink>;
+              if (k !== 'file' && !delivered)
                 return (
                   <span className="my-1 block">
                     <a href={mediaUrl(botId, h, true)} target="_blank" rel="noreferrer" className="mb-1 inline-block font-medium">{children}</a>
                     <BotFile path={h} />
                   </span>
                 );
-              return <a href={mediaUrl(botId, h, true)} target="_blank" rel="noreferrer">{children}</a>;
+              return <a href={mediaUrl(botId, delivered ?? h, true)} target="_blank" rel="noreferrer">{children}</a>;
             }
             return <a href={h} target="_blank" rel="noreferrer">{children}</a>;
           },

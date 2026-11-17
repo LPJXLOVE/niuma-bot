@@ -15,13 +15,22 @@ import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recor
 
 const providerBody = z.object({
   name: z.string().min(1),
-  kind: z.enum(['openai-compatible', 'anthropic', 'openai']),
+  kind: z.enum(schema.providerKinds),
   baseUrl: z.string().url().nullish(),
   apiKey: z.string().nullish(),
   models: z.array(z.string()).optional(),
   imageModels: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
   imagePriceUsd: z.number().min(0).max(1000).nullish(),
 });
+
+const responsesBaseUrl = z.string().trim().url().refine((value) => {
+  const url = URL.parse(value);
+  return url && ['http:', 'https:'].includes(url.protocol) && !url.search && !url.hash;
+}, '请填写 HTTP(S) 接口地址，不带查询参数或片段').transform((value) => value.replace(/\/+$/, '').replace(/\/responses$/, ''));
+
+function normalizeBaseUrl(kind: typeof schema.providers.$inferSelect.kind, baseUrl: string | null | undefined) {
+  return kind === 'openai-responses' ? responsesBaseUrl.parse(baseUrl) : baseUrl;
+}
 
 const present = (p: typeof schema.providers.$inferSelect) => {
   const { apiKeyEnc, ...rest } = p;
@@ -60,21 +69,24 @@ export async function providerRoutes(app: FastifyInstance) {
 
   app.post('/api/providers', async (req) => {
     const b = providerBody.parse(req.body);
+    const baseUrl = normalizeBaseUrl(b.kind, b.baseUrl);
     const [p] = await db
       .insert(schema.providers)
-      .values({ id: newId('prov'), teamId: tenant(req).teamId, name: b.name, kind: b.kind, baseUrl: b.baseUrl ?? null, apiKeyEnc: b.apiKey ? encrypt(b.apiKey) : null, models: b.models ?? [], imageModels: b.imageModels ?? [], imagePriceUsd: b.imagePriceUsd ?? null })
+      .values({ id: newId('prov'), teamId: tenant(req).teamId, name: b.name, kind: b.kind, baseUrl: baseUrl ?? null, apiKeyEnc: b.apiKey ? encrypt(b.apiKey) : null, models: b.models ?? [], imageModels: b.imageModels ?? [], imagePriceUsd: b.imagePriceUsd ?? null })
       .returning();
     await auditReq(req, { action: 'provider.create', target: { type: 'provider', id: p.id }, summary: `添加模型服务商「${p.name}」` });
     return present(p);
   });
 
   app.patch<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
-    await providerOf(req, req.params.id);
+    const saved = await providerOf(req, req.params.id);
     const b = providerBody.partial().parse(req.body);
     const patch: Partial<typeof schema.providers.$inferInsert> = {};
     if (b.name !== undefined) patch.name = b.name;
     if (b.kind !== undefined) patch.kind = b.kind;
-    if (b.baseUrl !== undefined) patch.baseUrl = b.baseUrl;
+    if (b.kind !== undefined || b.baseUrl !== undefined) {
+      patch.baseUrl = normalizeBaseUrl(b.kind ?? saved.kind, b.baseUrl === undefined ? saved.baseUrl : b.baseUrl);
+    }
     if (b.models !== undefined) patch.models = b.models;
     if (b.imageModels !== undefined) patch.imageModels = b.imageModels;
     if (b.imagePriceUsd !== undefined) patch.imagePriceUsd = b.imagePriceUsd;
@@ -94,6 +106,7 @@ export async function providerRoutes(app: FastifyInstance) {
   /** 表单里「检测并拉取模型」：还没保存也能试；编辑时 Key 留空就用已保存的 Key。不写库。 */
   app.post('/api/providers/probe', async (req, reply) => {
     const b = z.object({ id: z.string().optional(), kind: providerBody.shape.kind, baseUrl: z.string().url().nullish(), apiKey: z.string().nullish() }).parse(req.body);
+    const baseUrl = normalizeBaseUrl(b.kind, b.baseUrl);
     let apiKey = b.apiKey ?? '';
     if (!apiKey && b.id) {
       const saved = await providerOf(req, b.id);
@@ -102,7 +115,7 @@ export async function providerRoutes(app: FastifyInstance) {
     if (b.kind === 'openai-compatible' && !b.baseUrl) return reply.code(400).send({ error: 'OpenAI 兼容接口需要填写 Base URL' });
     const started = Date.now();
     try {
-      const all = await listModels({ kind: b.kind, baseUrl: b.baseUrl ?? null, apiKey });
+      const all = await listModels({ kind: b.kind, baseUrl: baseUrl ?? null, apiKey });
       return { ok: true, latencyMs: Date.now() - started, models: all.filter((m) => !isImageModelId(m)), imageModels: all.filter(isImageModelId) };
     } catch (e: any) {
       return { ok: false, latencyMs: Date.now() - started, error: e?.message ?? String(e) };
@@ -124,7 +137,8 @@ export async function providerRoutes(app: FastifyInstance) {
     const p = await providerOf(req, req.params.id);
     const started = Date.now();
     try {
-      const r = await generateText({ model: buildModel(p, modelId), prompt: '请只回复：OK', maxOutputTokens: 20 });
+      const r = await generateText({ model: buildModel(p, modelId), prompt: '请只回复：OK', maxOutputTokens: p.kind === 'openai-responses' ? 256 : 20 });
+      if (p.kind === 'openai-responses' && !r.text.trim()) throw new Error('服务商已响应，但模型没有返回文本');
       return { ok: true, reply: r.text, latencyMs: Date.now() - started };
     } catch (e: any) {
       return { ok: false, error: e?.message ?? String(e), latencyMs: Date.now() - started };

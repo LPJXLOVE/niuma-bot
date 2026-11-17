@@ -124,6 +124,13 @@ export function approvalBody(name: string, input: any): ReactNode {
       return <Diff path={i.file_path} before={i.old_string ?? ''} after={i.new_string ?? ''} />;
     case 'MultiEdit':
       return <Row k="修改">{i.file_path}（{i.edits?.length ?? 0} 处）</Row>;
+    case 'create_bot':
+      return (
+        <div className="space-y-1">
+          <Row k="名称">{i.name}</Row>
+          <Row k="职责"><span className="whitespace-pre-wrap">{i.role}</span></Row>
+        </div>
+      );
     case 'create_routine':
     case 'update_routine':
       return (

@@ -12,12 +12,14 @@ export const teams = pgTable('teams', {
 
 const teamId = () => text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' });
 
-/** 模型服务商：任意 OpenAI 兼容接口 / Anthropic / OpenAI */
+export const providerKinds = ['openai-compatible', 'openai-responses', 'anthropic', 'openai'] as const;
+
+/** 模型服务商 */
 export const providers = pgTable('providers', {
   id: id(),
   teamId: teamId(),
   name: text('name').notNull(),
-  kind: text('kind', { enum: ['openai-compatible', 'anthropic', 'openai'] }).notNull(),
+  kind: text('kind', { enum: providerKinds }).notNull(),
   baseUrl: text('base_url'),
   /** AES-GCM 加密后的 API Key */
   apiKeyEnc: text('api_key_enc'),

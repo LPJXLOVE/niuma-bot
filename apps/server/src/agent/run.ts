@@ -215,7 +215,8 @@ export async function executeRun(runId: string) {
     }
 
     const delegationEnabled = !bot.enabledTools || bot.enabledTools.includes('delegate_task');
-    const team = teamContext(roster, run.trigger, group, bot.isPrimary, delegationEnabled);
+    const creationEnabled = run.trigger === 'user' && (!bot.enabledTools || bot.enabledTools.includes('create_bot'));
+    const team = teamContext(roster, run.trigger, group, bot.isPrimary, delegationEnabled, creationEnabled);
 
     // ---------- 本机 Agent 引擎（Codex / Claude Code） ----------
     if (bot.engine !== 'model') {

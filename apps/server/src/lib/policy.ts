@@ -124,6 +124,8 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
       return { action: 'allow', reason: '下载到云电脑' };
     case 'browser_upload':
       return { action: 'ask', reason: '会把文件上传到网站' };
+    case 'create_bot':
+      return { action: 'ask', reason: '将在当前团队新增一位 Bot' };
     case 'create_routine':
     case 'update_routine': {
       if (tool === 'update_routine' && input?.enabled === false && Object.keys(input).every((k) => k === 'id' || k === 'enabled')) return { action: 'allow', reason: '只是暂停定时任务' };

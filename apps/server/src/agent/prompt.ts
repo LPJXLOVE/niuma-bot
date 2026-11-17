@@ -62,7 +62,7 @@ export function buildTaskContext(opts: {
 }
 
 /** 每次运行重新读取，团队里改名和新增的角色会立即生效。 */
-export function teamContext(roster: { id: string; name: string; role: string; ready: boolean }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean) {
+export function teamContext(roster: { id: string; name: string; role: string; ready: boolean }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false) {
   const list = roster.map(({ id, name, role, ready }) => `- ${name}（${id}）｜${role || '未填写职责'}${ready ? '' : '｜待配置'}`).join('\n');
   return [
     '## 团队成员',
@@ -70,6 +70,8 @@ export function teamContext(roster: { id: string; name: string; role: string; re
     isPrimary && (group || canDelegate) ? '你负责协调分工。简单请求自己回答；遇到明确适合某个专业角色的实际任务，主动交给该成员并跟进。' : '你负责自己擅长的工作，优先完成交到你手上的任务。',
     group ? '群内交接优先使用群聊提供的分派工具。' : '',
     canDelegate ? '用户 @某位队友并请其做事时，优先用 delegate_task 交给该队友。成员已配置且职责匹配时，直接交接，带上目标、必要背景和期望产出。工具返回成功后告诉用户由谁接手。' : '',
+    canCreate ? '用户明确请你新增团队成员时，用 create_bot 创建，并告诉用户名称和入口。普通任务优先用已有成员。' : '',
+    canCreate && canDelegate ? '用户明确要求建好后就派活时，等创建成功，再用返回的 Bot ID 调用 delegate_task。' : '',
     trigger === 'delegate' ? '你已接到一项任务，请直接执行所属部分，完成后用最终回复交回可核对的结果。' : '',
     trigger === 'callback' ? '请接着前文处理返回的结果。等待同一批任务的其余结果时，说明当前进度；已收到的任务不要重复分派。' : '',
   ].filter(Boolean).join('\n');

@@ -22,7 +22,7 @@ export function summarize(name: string, input: any): string {
   if (name === 'edit_files' && Array.isArray(input.changes)) return input.changes.map((c: any) => String(c.path).split('/').pop()).join(', ');
   if (input.description) return input.description;
   if (name === 'remember') return input.content;
-  if (name === 'use_skill' || name === 'save_skill' || name === 'create_routine') return input.name;
+  if (name === 'use_skill' || name === 'save_skill' || name === 'create_routine' || name === 'create_bot') return input.name;
   if (name === 'publish_page' || name === 'canvas_write') return input.title;
   if (name === 'canvas_edit') return `${input.edits?.length ?? 0} 处修改`;
   if (name === 'delegate_task') return input.task;
@@ -143,8 +143,17 @@ async function loadFull(f: FullSource): Promise<{ input?: unknown; output?: unkn
   return { input: call?.input, output: out && typeof out === 'object' && 'value' in out ? out.value : out };
 }
 
+type DeliveryResult = { files?: { id: string; botId: string; path: string }[]; unavailable?: string[] };
+
+export function readDeliveryResult(output: unknown): DeliveryResult | null {
+  if (typeof output === 'string') {
+    try { output = JSON.parse(output); } catch { return null; }
+  }
+  return output && typeof output === 'object' ? output as DeliveryResult : null;
+}
+
 /** 工具调用：一行轻量的“活动”记录，点击展开输入输出。extrasOnly：只显示产出（网页报告、审阅卡片等） */
-export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pending, full, extrasOnly }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; extrasOnly?: boolean }) {
+export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pending, full, extrasOnly, deliveryShown }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; extrasOnly?: boolean; deliveryShown?: boolean }) {
   // 这次工具调用是不是在眼前发生的（刚从「执行中」变成「完成」）：是的话 Canvas 自动在侧边打开
   const wasPending = useRef(false);
   if (pending) wasPending.current = true;
@@ -164,9 +173,10 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
   if (typeof asked === 'string') {
     try { asked = JSON.parse(asked); } catch { asked = null; }
   }
-  let delivered = name === 'deliver_files' ? output as { files?: { id: string; botId: string; path: string }[]; unavailable?: string[] } | null : null;
-  if (typeof delivered === 'string') {
-    try { delivered = JSON.parse(delivered); } catch { delivered = null; }
+  const delivered = name === 'deliver_files' && !deliveryShown ? readDeliveryResult(output) : null;
+  let newBot = name === 'create_bot' ? output as { botId?: string; name?: string; created?: boolean; ready?: boolean } | null : null;
+  if (typeof newBot === 'string') {
+    try { newBot = JSON.parse(newBot); } catch { newBot = null; }
   }
   const failure = pending ? null : failureOf(output, isError);
   const summary = shortenPaths(summarize(name, input) ?? '');
@@ -205,6 +215,14 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       {asked?.answer && (
         <div className="mt-1 mb-1 ml-6">
           <AskAnswer from={asked.from ?? '队友'} answer={asked.answer} href={asked.botId && asked.exchangeConversationId ? `/b/${asked.botId}?c=${asked.exchangeConversationId}` : undefined} />
+        </div>
+      )}
+      {!failure && newBot?.botId && /^bot_[a-z0-9]+$/.test(newBot.botId) && (
+        <div className="my-1 ml-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line px-3 py-2 text-sm">
+          <span className="font-medium">{newBot.name}</span>
+          <span className="text-xs text-muted">{newBot.created ? '已创建' : '已有同名 Bot'}{!newBot.ready && ' · 待配置模型'}</span>
+          {newBot.ready && <Link href={`/b/${newBot.botId}`} className="text-accent">打开对话</Link>}
+          <Link href={`/b/${newBot.botId}/settings`} className="text-accent">{newBot.ready ? '设置' : '配置模型'}</Link>
         </div>
       )}
       {delegation?.botId && delegation.conversationId && (
