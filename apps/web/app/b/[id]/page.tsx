@@ -10,7 +10,7 @@ import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { PreviewConversationContext } from '@/components/markdown-preview';
-import { MessageList, TypingDots, UserBubble } from '@/components/messages';
+import { MessageList, ThreadSkeleton, TypingDots, UserBubble } from '@/components/messages';
 import { RunStatus } from '@/components/run-status';
 import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
@@ -437,6 +437,7 @@ function BotChatPage({ botId }: { botId: string }) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
+          {convId && !currentDetail && !pendingUser && !error && <ThreadSkeleton />}
           {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
             onRetry={!runId ? () => {
@@ -472,7 +473,7 @@ function BotChatPage({ botId }: { botId: string }) {
             <ApprovalCard key={a.id} a={a} who={bot?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />
             ),
           )}
-          {runId && approvals.length === 0 && live.length === 0 && <TypingDots />}
+          {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && !pendingUser?.error && <TypingDots />}
           {convId && <FollowupList conversationId={convId} items={followups} steerable={bot?.engine === 'model'} />}
           {pendingUser && runId && (pendingUser.error
             ? <FailedSend {...pendingUser} error={pendingUser.error}

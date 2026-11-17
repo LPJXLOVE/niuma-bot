@@ -8,7 +8,7 @@ import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { BackIcon, FolderIcon, GearIcon } from '@/components/icons';
-import { MessageList, TypingDots, UserBubble, type Speaker } from '@/components/messages';
+import { MessageList, ThreadSkeleton, TypingDots, UserBubble, type Speaker } from '@/components/messages';
 import { RunStatus } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
@@ -116,6 +116,7 @@ function GroupChat({ id }: { id: string }) {
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
+          {!d && !error && <ThreadSkeleton />}
           {d && d.messages.length === 0 && !pending && (
             <div className="flex flex-col items-center pt-[8vh] pb-6 text-center">
               <div className="flex -space-x-3">{members.map((m) => <span key={m.id} className="rounded-full ring-4 ring-bg"><Avatar id={m.id} emoji={m.avatar} size={56} /></span>)}</div>
@@ -136,7 +137,7 @@ function GroupChat({ id }: { id: string }) {
             </BotContext.Provider>
           )}
           {approvals.map((a) => <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />)}
-          {runId && approvals.length === 0 && live.length === 0 && (
+          {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && (
             <div className="flex items-end gap-2">{lb && <Avatar id={lb.id} emoji={lb.avatar} size={22} />}<TypingDots /></div>
           )}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}

@@ -386,8 +386,8 @@ export function BotBubble({ text, streaming, deliveredPaths }: { text: string; s
   const files = streaming ? [] : findMediaPaths(text).filter((path) => !deliveredPaths?.has(path));
   return (
     <div className="flex flex-col items-start gap-1.5">
-      <div className={`max-w-[min(680px,85%)] rounded-[20px] rounded-bl-md bg-bubble px-3.5 py-2 ${streaming ? 'after:ml-0.5 after:inline-block after:h-3.5 after:w-1.5 after:animate-pulse after:rounded-sm after:bg-fg/40' : ''}`}>
-        <Markdown text={text} deliveredPaths={deliveredPaths} />
+      <div className={`max-w-[min(680px,85%)] rounded-[20px] rounded-bl-md bg-bubble px-3.5 py-2 `}>
+        <Markdown text={text} deliveredPaths={deliveredPaths} streaming={streaming} />
       </div>
       <MediaGallery paths={files} inferred />
     </div>
@@ -408,9 +408,25 @@ export function TypingDots() {
     <div className="flex">
       <div className="flex gap-1 rounded-[20px] rounded-bl-md bg-bubble px-4 py-3">
         {[0, 150, 300].map((d) => (
-          <span key={d} className="size-1.5 animate-bounce rounded-full bg-muted" style={{ animationDelay: `${d}ms` }} />
+          <span key={d} className="size-1.5 rounded-full bg-muted motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />
         ))}
       </div>
+    </div>
+  );
+}
+
+/** 切换对话、历史消息还没到的时候用灰色气泡占位，避免整块空白再突然弹出 */
+export function ThreadSkeleton() {
+  const rows: { mine?: boolean; w: string; h: string }[] = [
+    { mine: true, w: 'w-48', h: 'h-9' }, { w: 'w-[min(520px,80%)]', h: 'h-20' }, { mine: true, w: 'w-64', h: 'h-9' }, { w: 'w-[min(420px,70%)]', h: 'h-14' },
+  ];
+  return (
+    <div className="space-y-3 pt-2" role="status" aria-label="正在加载对话">
+      {rows.map((r, i) => (
+        <div key={i} className={`flex ${r.mine ? 'justify-end' : 'justify-start'}`}>
+          <div className={`${r.w} ${r.h} rounded-[20px] ${r.mine ? 'rounded-br-md' : 'rounded-bl-md'} bg-active/70 motion-safe:animate-pulse`} style={{ animationDelay: `${i * 120}ms` }} />
+        </div>
+      ))}
     </div>
   );
 }

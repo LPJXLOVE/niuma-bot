@@ -12,10 +12,10 @@ const decodeRef = (ref: string) => {
 };
 
 /** Markdown 渲染：本地路径的图片/链接会换成 Bot 文件的地址并直接预览 */
-export function Markdown({ text, deliveredPaths }: { text: string; deliveredPaths?: ReadonlyMap<string, string> }) {
+export function Markdown({ text, deliveredPaths, streaming }: { text: string; deliveredPaths?: ReadonlyMap<string, string>; streaming?: boolean }) {
   const botId = useBotId();
   return (
-    <div className="prose-chat">
+    <div className={streaming ? 'prose-chat is-streaming' : 'prose-chat'}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         urlTransform={(url) => url}

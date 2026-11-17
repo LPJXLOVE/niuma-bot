@@ -101,6 +101,19 @@ body {
 }
 
 .prose-chat { line-height: 1.62; overflow-wrap: anywhere; }
+/* 流式输入光标：跟在最后一个字后面（段落末尾、列表最后一项、代码块末尾），表格等没法内联的不显示 */
+.prose-chat.is-streaming > :is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,
+.prose-chat.is-streaming > :is(ul, ol):last-child > li:last-child::after,
+.prose-chat.is-streaming > pre:last-child code::after {
+  content: ''; display: inline-block; width: 6px; height: 14px; margin-left: 2px; vertical-align: -2px; border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 40%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .prose-chat.is-streaming > :is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,
+  .prose-chat.is-streaming > :is(ul, ol):last-child > li:last-child::after,
+  .prose-chat.is-streaming > pre:last-child code::after { animation: stream-cursor 1.1s ease-in-out infinite; }
+}
+@keyframes stream-cursor { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 .prose-chat > :first-child { margin-top: 0; }
 .prose-chat > :last-child { margin-bottom: 0; }
 .prose-chat p { margin: 0.45em 0; }
