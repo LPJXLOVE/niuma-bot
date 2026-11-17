@@ -47,6 +47,12 @@ function decide(messages, tools) {
   if (last.role === 'user' && slowRe.test(typeof last.content === 'string' ? last.content : '') && has('get_current_time')) return { delay: 2000, tool: 'get_current_time', args: {} };
   if (last.role === 'tool' && slowRe.test(firstUser)) return { delay: 1500, text: '慢慢做完了' };
   if (last.role === 'user' && /^【委派进度：/.test(typeof last.content === 'string' ? last.content : '')) return { text: '知道了，继续等它' };
+  // 步数上限：最后一步系统会要求直接给出最终回复；「一直查」的任务否则会一直调用工具
+  if (last.role === 'user' && /^【系统提示】已经到了步数上限/.test(typeof last.content === 'string' ? last.content : '')) return { text: '已到步数上限：先给出目前的结论，没做完的下次继续。' };
+  // 「连续查N次」：调用 N 次工具后再给出文字（测试不限制步数）
+  const rep = firstUser.match(/^连续查(\d+)次/);
+  if (rep && has('get_current_time')) return messages.filter((m) => m.role === 'tool').length < Number(rep[1]) ? { tool: 'get_current_time', args: {} } : { text: `查完了：共 ${rep[1]} 次` };
+  if (/^一直查/.test(firstUser) && has('get_current_time')) return { tool: 'get_current_time', args: {} };
   // 别的 Bot 来问问题：回答；读到了原对话的背景就注明（「慢慢想」：故意拖 3 秒）
   const lastText = typeof last.content === 'string' ? last.content : '';
   const askedQ = last.role === 'user' && lastText.match(/^【来自 (.+?) 的问题】\n([^\n]*)/);

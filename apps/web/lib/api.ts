@@ -177,6 +177,9 @@ const MEDIA_EXT = 'png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|m4v|mp3|wav|m4a|ogg|
  * 从回复里找出可交付的本地文件。跟在 ZIP 路径后的表格通常列的是包内文件，
  * 只有写出路径或显式链接的条目才能单独打开。
  */
+/** 文字里的路径模板（YYYY-MM-DD、<名字>、{变量}、*通配）不是真实文件 */
+const isPlaceholderPath = (p: string) => /YYYY|MM-DD|\bDD\b|<[^>]*>|\{[^}]*\}|\$\{?\w+|\*|\bxxx+\b|\.\.\./i.test(p);
+
 export function findMediaPaths(text: string): string[] {
   let archiveTable = false;
   const stripped = text.split('\n').map((line) => {
@@ -191,13 +194,13 @@ export function findMediaPaths(text: string): string[] {
   const out = new Set<string>();
   for (const m of stripped.matchAll(re)) {
     const p = (m[1] ?? m[2] ?? '').trim();
-    if (p && !/^https?:/i.test(p)) out.add(p);
+    if (p && !/^https?:/i.test(p) && !isPlaceholderPath(p)) out.add(p);
   }
   // Markdown 还常用相对路径或单独的文件名交付。
   const markdown = /(?:`([^`\n]+?\.(?:md|markdown))`)|(?:^|[\s（(【：])((?![a-z]+:\/\/|\/\/)[^\s`'"()<>（）【】，。；、:：]+?\.(?:md|markdown))(?=[\s`'"()<>（）【】，。；、:：]|$)/gi;
   for (const match of stripped.matchAll(markdown)) {
     const p = (match[1] ?? match[2]).trim();
-    if (p && !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(p)) out.add(p);
+    if (p && !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(p) && !isPlaceholderPath(p)) out.add(p);
   }
   return [...out];
 }

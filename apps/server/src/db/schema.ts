@@ -90,7 +90,8 @@ export const bots = pgTable('bots', {
   providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
   modelId: text('model_id'),
   temperature: real('temperature'),
-  maxSteps: integer('max_steps').notNull().default(30),
+  /** 单次任务最多几步（模型调用工具的轮数）；0 = 不限制（默认） */
+  maxSteps: integer('max_steps').notNull().default(0),
   isPrimary: boolean('is_primary').notNull().default(false),
   /** ask: 敏感工具都要审批；smart: 按风险判断；auto: 全部自动执行 */
   approvalMode: text('approval_mode', { enum: ['ask', 'smart', 'auto'] }).notNull().default('ask'),

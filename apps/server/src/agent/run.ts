@@ -360,8 +360,15 @@ export async function executeRun(runId: string) {
         ...modelMessages,
       ],
       tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId)),
-      prepareStep: () => ({ activeTools: loading.activeTools() as any }),
-      stopWhen: stepCountIs(bot.maxSteps),
+      prepareStep: ({ stepNumber, messages }) => ({
+        activeTools: loading.activeTools() as any,
+        // 到了步数上限的最后一步：不能再调用工具，必须给出最终回复。否则运行会停在半路——没有结论，却被记为「成功」
+        ...(bot.maxSteps > 0 && stepNumber >= bot.maxSteps - 1
+          ? { toolChoice: 'none' as const, messages: [...messages, { role: 'user' as const, content: `【系统提示】已经到了步数上限（${bot.maxSteps} 步），这是最后一步，不能再调用工具。请基于目前已经得到的信息，直接给出最终回复：先说结论和已完成的部分，再明确列出还没做完的事和下一步该怎么继续。不要说你还要去查。` }] }
+          : {}),
+      }),
+      // 0 = 不限制：让模型自己决定什么时候做完（用户随时可以停止）
+      stopWhen: stepCountIs(bot.maxSteps > 0 ? bot.maxSteps : Number.MAX_SAFE_INTEGER),
       temperature: bot.temperature ?? undefined,
       abortSignal: abort.signal,
       maxRetries: 2,

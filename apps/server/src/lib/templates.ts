@@ -25,7 +25,7 @@ export const templateSchema = z.object({
   role: z.string().max(20000).default(''),
   engine: z.enum(['model', 'codex', 'claude-code']).default('model'),
   agentConfig: z.object({ model: z.string().optional(), sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional() }).default({}),
-  maxSteps: z.number().int().min(1).max(200).default(30),
+  maxSteps: z.number().int().min(0).default(0),
   temperature: z.number().min(0).max(2).nullish(),
   approvalMode: z.enum(['ask', 'smart', 'auto']).default('smart'),
   approvalRules: z.array(z.object({ effect: z.enum(['allow', 'ask']), tool: z.string().min(1).max(100), pattern: z.string().max(300).optional() })).max(40).default([]),

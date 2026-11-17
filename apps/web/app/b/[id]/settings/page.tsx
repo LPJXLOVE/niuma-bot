@@ -354,8 +354,8 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 <Field label="温度">
                   <input className="input" type="number" step="0.1" min="0" max="2" placeholder="默认" value={f.temperature ?? ''} onChange={(e) => setF({ ...f, temperature: e.target.value === '' ? null : Number(e.target.value) })} />
                 </Field>
-                <Field label="单次任务最多步数">
-                  <input className="input" type="number" min="1" max="200" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Number(e.target.value) || 30 })} />
+                <Field label="单次任务最多步数" hint="0 = 不限制（默认）：做完为止，随时可以点停止">
+                  <input className="input" type="number" min="0" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
                 </Field>
               </div>
             </details>

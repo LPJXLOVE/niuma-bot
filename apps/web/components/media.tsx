@@ -27,11 +27,26 @@ export function Lightbox({ src, onClose }: { src: string; onClose: () => void })
   );
 }
 
+/** 文件是否存在（HEAD 请求）：null = 还没确认（先显示），false = 不存在（隐藏） */
+function useFileExists(src: string, enabled: boolean): boolean | null {
+  const [ok, setOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    fetch(src, { method: 'HEAD', credentials: 'include' }).then((r) => { if (alive) setOk(r.ok || r.status !== 404); }).catch(() => {});
+    return () => { alive = false; };
+  }, [src, enabled]);
+  return ok;
+}
+
 /** 一个媒体文件的预览：图片 / 视频 / 音频 / PDF / 其他文件 */
 export function MediaPreview({ src, name, kind, downloadSrc, compact, source }: { src: string; name: string; kind?: MediaKind; downloadSrc?: string; compact?: boolean; source?: { botId: string; path: string } }) {
   const k = kind ?? kindOf(name);
   const [zoom, setZoom] = useState(false);
   const [broken, setBroken] = useState(false);
+  // 从回复文字里认出来的文件（不是 Bot 明确交付的）：确认真的存在再显示，免得出现点开 404 的假卡片
+  const exists = useFileExists(src, !!source && (k === 'markdown' || k === 'file'));
+  if (exists === false) return null;
 
   if (k === 'markdown') return (
     <>
@@ -51,7 +66,7 @@ export function MediaPreview({ src, name, kind, downloadSrc, compact, source }: 
       </>
     );
   if (k === 'video')
-    return <video src={src} controls preload="metadata" onError={() => setBroken(true)} className={`${compact ? 'max-h-48' : 'max-h-96'} max-w-full rounded-2xl border border-line bg-black`} />;
+    return <video src={`${src}#t=0.001`} controls preload="metadata" onError={() => setBroken(true)} className={`${compact ? 'max-h-48' : 'max-h-96'} max-w-full rounded-2xl border border-line bg-black`} />;
   if (k === 'audio')
     return (
       <div className="w-full max-w-sm rounded-2xl border border-line bg-panel p-2">

@@ -14,6 +14,7 @@ import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBod
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
 import { listFiles, replaceDir, skillDir } from '../lib/skill-files.js';
 import { purgeSkill } from '../lib/skills.js';
+import { toolTitle } from '../agent/tool-names.js';
 import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
 
 const mcpServer = z.union([
@@ -55,7 +56,7 @@ const botBody = z.object({
   providerId: z.string().nullish(),
   modelId: z.string().nullish(),
   temperature: z.number().min(0).max(2).nullish(),
-  maxSteps: z.number().int().min(1).max(200).optional(),
+  maxSteps: z.number().int().min(0).optional(),
   isPrimary: z.boolean().optional(),
   approvalMode: z.enum(['ask', 'smart', 'auto']).optional(),
   approvalRules: z
@@ -124,9 +125,11 @@ export async function botRoutes(app: FastifyInstance) {
         .replace(/`([^`]*)`/g, '$1')
         .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/^[#>\-*\d.\s]+/gm, '')
-        .replace(/[*_~]/g, '')
+        // 去掉强调符号，但保留单词里的下划线（snake_case 的名字不能被吃掉）
+        .replace(/\*+|~~|(?<!\w)_+|_+(?!\w)/g, '')
         .replace(/\s+/g, ' ')
         .trim();
+    const endsMidWork = (content: any) => content?.role === 'tool' || (Array.isArray(content?.content) && !content.content.some((p: any) => p.type === 'text' && p.text?.trim()) && content.content.some((p: any) => p.type === 'tool-call'));
     const preview = (content: any): string => {
       const c = content?.content;
       if (typeof c === 'string') return c;
@@ -134,7 +137,7 @@ export async function botRoutes(app: FastifyInstance) {
       const text = c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join(' ');
       if (text) return text;
       const tool = c.find((p: any) => p.type === 'tool-call');
-      return tool ? `正在使用工具：${tool.toolName}` : '';
+      return tool ? `正在${toolTitle(tool.toolName)}` : '';
     };
     return rows.rows.map((r: any) => ({
       id: r.id,
@@ -148,7 +151,8 @@ export async function botRoutes(app: FastifyInstance) {
       unread: r.unread,
       lastConversationId: r.conv_id,
       lastActivityAt: r.conv_updated_at ?? r.created_at,
-      preview: stripMd(preview(r.last_content)).slice(0, 80),
+      // 没在运行了，最后一条却是工具调用 / 工具结果：说明没有给出最终回复，不能再写「正在…」
+      preview: stripMd(!r.busy && endsMidWork(r.last_content) ? '没有给出最终回复（可能中途停止）' : preview(r.last_content)).slice(0, 80),
     }));
   });
 
