@@ -8,6 +8,7 @@ import { Avatar, AvatarPicker } from '@/components/avatar';
 import { ApprovalRules } from '@/components/approval-rules';
 import { PageHeader } from '@/components/shell';
 import { AgentModelPicker } from '@/components/agent-model-picker';
+import { ModelPicker } from '@/components/model-picker';
 import { Choice, Field, Section, Toggle } from '@/components/settings-ui';
 import { RoutinesTab } from '@/components/routines';
 import { CopyButton } from '@/components/tool-card';
@@ -26,6 +27,16 @@ export default function BotDetailPage() {
     const t = new URLSearchParams(window.location.search).get('tab');
     const name = t === 'MCP 工具' ? '连接与工具' : t;
     if (name && (TABS as readonly string[]).includes(name)) setTab(name as Tab);
+  }, [id]);
+  const [importNotes, setImportNotes] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const key = `bot-import-notes:${id}`;
+      const raw = sessionStorage.getItem(key);
+      setImportNotes(raw ? JSON.parse(raw) : []);
+    } catch {
+      setImportNotes([]);
+    }
   }, [id]);
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -80,6 +91,20 @@ export default function BotDetailPage() {
       <PageHeader back={`/b/${bot.id}`} title="Bot 设置" right={<Link href={`/b/${bot.id}`} className="btn">返回对话</Link>} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-5 px-4 pt-6 pb-4">
+          {importNotes.length > 0 && (
+            <div role="status" className="space-y-2 rounded-2xl border border-line p-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-medium">Bot 已导入</h2>
+                <button type="button" className="btn text-xs" onClick={() => {
+                  setImportNotes([]);
+                  try { sessionStorage.removeItem(`bot-import-notes:${id}`); } catch {}
+                }}>关闭提示</button>
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-sm text-muted">
+                {importNotes.map((note, index) => <li key={index}>{note}</li>)}
+              </ul>
+            </div>
+          )}
           <div className="flex items-center gap-3">
             <Avatar id={bot.id} emoji={bot.avatar} size={52} />
             <div className="min-w-0">
@@ -332,8 +357,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 </select>
               </Field>
               <Field label="模型">
-                <input className="input font-mono" placeholder="选择或输入模型名" list="model-options" value={f.modelId ?? ''} onChange={(e) => setF({ ...f, modelId: e.target.value || null })} />
-                <datalist id="model-options">{provider?.models.map((m) => <option key={m} value={m} />)}</datalist>
+                <ModelPicker key={f.providerId ?? ''} models={provider?.models ?? []} value={f.modelId ?? ''} onChange={(v) => setF({ ...f, modelId: v || null })} />
               </Field>
             </div>
             <Field label="图片模型（可选）" hint={providers.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length) ? <>选了之后，这个 Bot 就有「生成图片」的能力；每张图按服务商的价格计费。登记、试生成和每日上限在 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link>。</> : <>还没有登记图片模型：先到 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link> 添加（例如 gpt-image-1）。</>}>
