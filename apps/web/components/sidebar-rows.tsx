@@ -41,9 +41,9 @@ export function botMenu(b: BotOverview, x: Ctx): MenuItem[] {
     { label: archived ? '取消归档' : '归档', icon: ic(<ArchiveIcon className="size-4" />), onClick: () => x.setPref(b.id, { archived: !archived }) },
     'sep',
     ...(!b.isPrimary ? [{ label: '设为主 Bot', icon: ic(<StarIcon className="size-4" />), onClick: () => api(`/api/bots/${b.id}`, { method: 'PATCH', body: { isPrimary: true } }).then(() => { x.notice(`「${b.name}」现在是主 Bot`); x.reload(); }) } as MenuItem] : []),
-    { label: '设置', icon: ic(<GearIcon className="size-4" />), onClick: () => go(`/b/${b.id}/settings`) },
-    { label: '定时任务', icon: ic(<ClockIcon className="size-4" />), onClick: () => go(`/b/${b.id}/settings?tab=定时任务`) },
-    { label: '记忆', icon: ic(<ListIcon className="size-4" />), onClick: () => go(`/b/${b.id}/settings?tab=记忆`) },
+    { label: '设置', icon: ic(<GearIcon className="size-4" />), onClick: () => go(`/b/${b.id}?settings=基本设置`) },
+    { label: '定时任务', icon: ic(<ClockIcon className="size-4" />), onClick: () => go(`/b/${b.id}?settings=定时任务`) },
+    { label: '记忆', icon: ic(<ListIcon className="size-4" />), onClick: () => go(`/b/${b.id}?settings=记忆`) },
     'sep',
     {
       label: '复制 Bot',
@@ -53,7 +53,7 @@ export function botMenu(b: BotOverview, x: Ctx): MenuItem[] {
         if (!name) return;
         const r = await api<{ botId: string }>(`/api/bots/${b.id}/duplicate`, { method: 'POST', body: { name } });
         x.reload();
-        go(`/b/${r.botId}/settings`);
+        go(`/b/${r.botId}?settings=基本设置`);
       },
     },
     {

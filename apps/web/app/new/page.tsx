@@ -38,7 +38,7 @@ export default function NewBotPage() {
     if (r.notes.length) {
       try { sessionStorage.setItem(`bot-import-notes:${r.bot.id}`, JSON.stringify(r.notes)); } catch {}
     }
-    router.push(`/b/${r.bot.id}/settings`);
+    router.push(`/b/${r.bot.id}?settings=基本设置`);
   };
   async function run(body: unknown) {
     setBusy(true);

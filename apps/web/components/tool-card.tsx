@@ -222,7 +222,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
           <span className="font-medium">{newBot.name}</span>
           <span className="text-xs text-muted">{newBot.created ? '已创建' : '已有同名 Bot'}{!newBot.ready && ' · 待配置模型'}</span>
           {newBot.ready && <Link href={`/b/${newBot.botId}`} className="text-accent">打开对话</Link>}
-          <Link href={`/b/${newBot.botId}/settings`} className="text-accent">{newBot.ready ? '设置' : '配置模型'}</Link>
+          <Link href={`/b/${newBot.botId}?settings=基本设置`} className="text-accent">{newBot.ready ? '设置' : '配置模型'}</Link>
         </div>
       )}
       {delegation?.botId && delegation.conversationId && (

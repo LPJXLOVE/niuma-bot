@@ -253,7 +253,7 @@ function BotRow({ bot, rows, onChange }: { bot: Bot; rows: { p: Provider; m: str
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-panel px-3.5 py-2.5">
       <Avatar id={bot.id} emoji={bot.avatar} size={28} />
-      <Link href={`/b/${bot.id}/settings`} className="min-w-24 flex-1 truncate text-sm hover:underline">{bot.name}</Link>
+      <Link href={`/b/${bot.id}?settings=基本设置`} className="min-w-24 flex-1 truncate text-sm hover:underline">{bot.name}</Link>
       {state === 'saving' && <span className="text-xs text-muted">保存中…</span>}
       {state === 'saved' && <span className="text-xs text-accent">✓ 已保存</span>}
       {typeof state === 'object' && <span className="text-xs text-err">{state.err}</span>}

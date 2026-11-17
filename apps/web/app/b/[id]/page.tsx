@@ -6,6 +6,7 @@ import { Avatar } from '@/components/avatar';
 import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SearchIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
 import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { LiveView } from '@/components/live-view';
+import { BotSettings } from '@/components/bot-settings';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
 import { ConversationLibrary } from '@/components/conversation-library';
@@ -64,6 +65,27 @@ function BotChatPage({ botId }: { botId: string }) {
   const openCanvas = useCallback((id: string) => { setCanvasId(id); setLibraryOpen(false); setScreen((x) => (x.open ? { open: false, control: false } : x)); }, []);
   const canvasCtx = useMemo(() => ({ openId: canvasId, open: openCanvas }), [canvasId, openCanvas]);
   useEffect(() => { setCanvasId(null); }, [convId]);
+  // Bot 设置：在对话右侧的面板里打开（和 Canvas、云电脑画面、资料库互斥）
+  const [settings, setSettings] = useState<{ open: boolean; tab?: string }>({ open: false });
+  const openSettings = useCallback((tab?: string) => {
+    setCanvasId(null); setLibraryOpen(false); setShowHistory(false);
+    setScreen((x) => (x.open ? { open: false, control: false } : x));
+    setSettings({ open: true, tab });
+  }, []);
+  const closeSettings = useCallback(() => setSettings({ open: false }), []);
+  // 换了 Bot：设置面板跟着关掉
+  useEffect(() => { setSettings({ open: false }); }, [botId]);
+  // Canvas、云电脑画面占用右侧时，设置面板让位
+  useEffect(() => { if (canvasId || screen.open) setSettings((s) => (s.open ? { open: false } : s)); }, [canvasId, screen.open]);
+  // ?settings=记忆：从侧栏菜单、新建 Bot、模型页等直接打开设置的某个页签
+  const wantSettings = searchParams.get('settings');
+  useEffect(() => {
+    if (!wantSettings) return;
+    openSettings(wantSettings);
+    const rest = new URLSearchParams(window.location.search);
+    rest.delete('settings');
+    router.replace(`/b/${botId}${rest.size ? `?${rest}` : ''}`, { scroll: false });
+  }, [wantSettings, botId, openSettings, router]);
   const [ready, setReady] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   // 单聊里可以 @队友 或连接器
@@ -374,24 +396,24 @@ function BotChatPage({ botId }: { botId: string }) {
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
         <Link href="/" className="icon-btn pointer-events-auto md:invisible" aria-label="返回"><BackIcon /></Link>
         {bot && (
-          <Link href={`/b/${botId}/settings`} className="pointer-events-auto mx-auto flex min-w-0 max-w-[55%] items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3.5 pl-1 shadow-soft transition hover:bg-hover">
+          <button type="button" onClick={() => (settings.open ? closeSettings() : openSettings())} className="pointer-events-auto mx-auto flex min-w-0 max-w-[55%] items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3.5 pl-1 shadow-soft transition hover:bg-hover" aria-expanded={settings.open}>
             <Avatar id={bot.id} emoji={bot.avatar} size={28} />
             <span className="truncate font-medium">{bot.name}</span>
             {bot.engine !== 'model' && <span className="shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{ENGINE_LABEL[bot.engine]}</span>}
-          </Link>
+          </button>
         )}
         <div className="pointer-events-auto relative flex shrink-0 gap-0.5">
           {/* 本机 Codex / Claude Code 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
           {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
-            <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => { setCanvasId(null); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon /></button>
+            <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon /></button>
           )}
           {currentDetail && !screen.open && !canvasId && (
             <button type="button" className={`icon-btn ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
-              onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); }}><FolderIcon /></button>
+              onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon /></button>
           )}
           <button className="icon-btn" title="历史对话" onClick={() => setShowHistory(!showHistory)}><HistoryIcon /></button>
           <button className="icon-btn" title="新对话" onClick={newChat}><EditIcon /></button>
-          <Link className="icon-btn hidden sm:inline-flex" title="设置" href={`/b/${botId}/settings`}><GearIcon /></Link>
+          <button type="button" className={`icon-btn ${settings.open ? 'bg-active' : ''}`} title="Bot 设置" aria-label="Bot 设置" aria-expanded={settings.open} onClick={() => (settings.open ? closeSettings() : openSettings())}><GearIcon /></button>
           {showHistory && (
             <>
               <div className="fixed inset-0" onClick={() => setShowHistory(false)} />
@@ -437,7 +459,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
-          {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} />}
+          {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} onSettings={() => openSettings()} />}
           {convId && !currentDetail && !pendingUser && !error && <ThreadSkeleton />}
           {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
@@ -533,7 +555,7 @@ function BotChatPage({ botId }: { botId: string }) {
         />
       )}
     </div>
-    {libraryOpen && currentDetail && !screen.open && !canvasId && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}
+    {libraryOpen && currentDetail && !screen.open && !canvasId && !settings.open && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}
     {screen.open && (
       <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,720px)] md:shrink-0 md:border-l md:border-line">
         <LiveView
@@ -553,6 +575,11 @@ function BotChatPage({ botId }: { botId: string }) {
         />
       </div>
     )}
+    {settings.open && !screen.open && !canvasId && (
+      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,640px)] md:shrink-0 md:border-l md:border-line">
+        <BotSettings key={botId} id={botId} initialTab={settings.tab} onClose={closeSettings} />
+      </div>
+    )}
     {canvasId && (
       <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(50vw,780px)] md:shrink-0 md:border-l md:border-line">
         <CanvasPanel id={canvasId} onClose={() => setCanvasId(null)} busy={!!runId} onSend={(text) => { send(text); }} />
@@ -565,7 +592,7 @@ function BotChatPage({ botId }: { botId: string }) {
   );
 }
 
-function Welcome({ bot, onPick }: { bot: Bot; onPick: (t: string) => void }) {
+function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) => void; onSettings: () => void }) {
   const ideas = ['打开 news.ycombinator.com，总结今天排名前 5 的帖子', '在云电脑里查看系统信息和磁盘空间', '记住：我偏好简洁的中文回答，结论放在最前面'];
   return (
     <div className="flex flex-col items-center pt-[8vh] pb-6 text-center">
@@ -573,7 +600,7 @@ function Welcome({ bot, onPick }: { bot: Bot; onPick: (t: string) => void }) {
       <div className="mt-3 text-xl font-semibold">{bot.name}</div>
       <p className="mt-1 max-w-md text-muted">{bot.role ? bot.role.slice(0, 80) + (bot.role.length > 80 ? '…' : '') : '能用云电脑上的终端和浏览器帮你把事情做完。'}</p>
       {!botReady(bot) && (
-        <Link href={`/b/${bot.id}/settings`} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</Link>
+        <button type="button" onClick={onSettings} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</button>
       )}
       <div className="mt-8 flex max-w-xl flex-wrap justify-center gap-2">
         {ideas.map((t) => (
