@@ -3,12 +3,15 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
-import { ExternalIcon, FileIcon, PinIcon, XIcon } from './icons';
+import { ChevronIcon, ExternalIcon, FileIcon, GridIcon, ListIcon, PinIcon, SearchIcon, XIcon } from './icons';
 import { fmtSize } from './media';
 import { MarkdownPreview } from './markdown-preview';
 
 type Entry = Artifact & { pinned: boolean; conversationKind: 'direct' | 'group' | 'thread'; conversationBotId: string };
-const FILTERS = [{ id: 'all', label: '全部' }, { id: 'media', label: '媒体' }, { id: 'file', label: '文件' }, { id: 'page', label: '网页' }] as const;
+const FILTERS = [{ id: 'all', label: '全部' }, { id: 'pinned', label: '置顶' }, { id: 'page', label: '页面' }, { id: 'media', label: '媒体' }, { id: 'file', label: '文件' }] as const;
+type Filter = (typeof FILTERS)[number]['id'];
+const MEDIA_TYPES = [{ id: 'all', label: '全部媒体' }, { id: 'image', label: '图片' }, { id: 'video', label: '视频' }, { id: 'audio', label: '音频' }] as const;
+type MediaFilter = (typeof MEDIA_TYPES)[number]['id'];
 
 function entryKind(entry: Entry) {
   return entry.kind === 'page' ? 'page' : kindOf(entry.path ?? entry.mediaType ?? entry.title);
@@ -16,6 +19,16 @@ function entryKind(entry: Entry) {
 
 function isMedia(entry: Entry) {
   return ['image', 'video', 'audio'].includes(entryKind(entry));
+}
+
+function isVisual(entry: Entry) {
+  return ['image', 'video'].includes(entryKind(entry));
+}
+
+function storageLabel(entry: Entry) {
+  if (entry.path?.startsWith('/workspace/')) return '云电脑';
+  if (/^\/(?:Users|home)\//.test(entry.path ?? '')) return '本机';
+  return null;
 }
 
 function assetUrl(entry: Entry, download = false) {
@@ -28,15 +41,45 @@ function sourceUrl(entry: Entry) {
     : `/b/${entry.conversationBotId}?c=${entry.conversationId}`;
 }
 
-function Thumbnail({ entry }: { entry: Entry }) {
+function PreviewDownload({ href }: { href: string }) {
+  return <a className="btn shrink-0" href={href} download title="下载">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-4">
+      <path d="M12 3v12m-4-4 4 4 4-4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" />
+    </svg>
+    下载
+  </a>;
+}
+
+function Thumbnail({ entry, cover = false, videoFrame = true }: { entry: Entry; cover?: boolean; videoFrame?: boolean }) {
   const url = assetUrl(entry);
   const kind = entryKind(entry);
+  const target = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!videoFrame || kind !== 'video' || !url || !target.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setVisible(true);
+      observer.disconnect();
+    }, { rootMargin: '100px' });
+    observer.observe(target.current);
+    return () => observer.disconnect();
+  }, [videoFrame, kind, url]);
+
   return (
-    <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-hover text-xs font-semibold text-muted" aria-hidden="true">
-      {kind === 'image' && url ? (
+    <span ref={target} className={`relative flex shrink-0 items-center justify-center overflow-hidden bg-hover text-xs font-semibold text-muted ${cover ? 'aspect-[4/3] w-full' : 'size-10 rounded-lg'}`} aria-hidden="true">
+      {kind === 'image' && url && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt="" loading="lazy" className="size-full object-cover" />
-      ) : kind === 'page' ? <ExternalIcon className="size-4" /> : kind === 'video' ? '▶' : kind === 'audio' ? '♫' : <FileIcon className="size-4" />}
+        <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className={`size-full ${cover ? 'object-contain' : 'object-cover'}`} />
+      ) : kind === 'video' ? (
+        <>
+          {videoFrame && visible && url && !failed && (
+            <video src={`${url}#t=0.1`} preload="metadata" muted playsInline onError={() => setFailed(true)} className={`pointer-events-none absolute inset-0 size-full ${cover ? 'object-contain' : 'object-cover'}`} />
+          )}
+          <span className={cover ? 'absolute bottom-1.5 left-1.5 rounded-md bg-black/65 px-1.5 py-1 text-[10px] leading-none text-white' : videoFrame ? 'absolute right-0.5 bottom-0.5 rounded-sm bg-black/65 px-1 py-0.5 text-[8px] leading-none text-white' : ''}>▶</span>
+        </>
+      ) : kind === 'page' ? <ExternalIcon className="size-4" /> : kind === 'audio' ? '♫' : <FileIcon className="size-4" />}
     </span>
   );
 }
@@ -49,6 +92,10 @@ function MediaViewer({ entries, selected, select, onClose }: { entries: Entry[];
     return () => { element?.close(); };
   }, []);
   const [failed, setFailed] = useState<string | null>(null);
+  const activeThumb = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeThumb.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [selected.id]);
   const index = entries.findIndex((item) => item.id === selected.id);
   const move = (step: number) => {
     const next = entries[index + step];
@@ -64,7 +111,7 @@ function MediaViewer({ entries, selected, select, onClose }: { entries: Entry[];
       aria-label={selected.title}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onKeyDown={(event) => {
-        if (event.target instanceof HTMLMediaElement) return;
+        if (event.target instanceof HTMLMediaElement || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           event.preventDefault();
           move(event.key === 'ArrowLeft' ? -1 : 1);
@@ -74,44 +121,119 @@ function MediaViewer({ entries, selected, select, onClose }: { entries: Entry[];
     >
       <div className="flex h-full flex-col">
         <header className="flex items-center gap-3 border-b border-line px-4 py-3">
-          <button type="button" className="btn shrink-0" onClick={onClose}>返回聊天</button>
+          <button type="button" className="btn shrink-0" onClick={onClose}>返回资料库</button>
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{selected.title}</h2>
-          {download && <a className="btn shrink-0" href={download} download>下载</a>}
+          {download && <PreviewDownload href={download} />}
         </header>
         <div className="flex min-h-0 flex-1 items-center justify-between gap-2 p-3 sm:p-5">
-          <button type="button" className="btn shrink-0" aria-label="上一个媒体" disabled={index <= 0} onClick={() => move(-1)}>‹</button>
+          {entries.length > 1 && <button type="button" className="btn shrink-0" aria-label="上一个媒体" disabled={index <= 0} onClick={() => move(-1)}><ChevronIcon className="size-4 rotate-180" /></button>}
           <div className="flex h-full min-w-0 flex-1 items-center justify-center">
             {!src || failed === src ? <p className="text-sm text-muted">无法加载预览</p> : kind === 'image' ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img key={src} src={src} alt={selected.title} onError={() => setFailed(src)} className="max-h-full max-w-full rounded-lg object-contain" />
             ) : kind === 'video' ? (
-              <video key={src} src={src} aria-label={selected.title} controls playsInline preload="metadata" onError={() => setFailed(src)} className="max-h-full max-w-full rounded-lg bg-black" />
+              <video key={src} src={src} aria-label={selected.title} controls controlsList="nodownload" playsInline preload="metadata" onError={() => setFailed(src)} className="max-h-full max-w-full rounded-lg bg-black" />
             ) : (
-              <audio key={src} src={src} aria-label={selected.title} controls preload="metadata" onError={() => setFailed(src)} className="max-w-full" />
+              <audio key={src} src={src} aria-label={selected.title} controls controlsList="nodownload" preload="metadata" onError={() => setFailed(src)} className="max-w-full" />
             )}
           </div>
-          <button type="button" className="btn shrink-0" aria-label="下一个媒体" disabled={index + 1 >= entries.length} onClick={() => move(1)}>›</button>
+          {entries.length > 1 && <button type="button" className="btn shrink-0" aria-label="下一个媒体" disabled={index + 1 >= entries.length} onClick={() => move(1)}><ChevronIcon className="size-4" /></button>}
         </div>
-        <footer className="border-t border-line px-4 py-3">
+        {entries.length > 1 && <footer className="border-t border-line px-4 py-3">
           <div className="mb-2 text-center text-xs text-muted" aria-live="polite">{index + 1} / {entries.length}</div>
           <div className="mx-auto flex w-fit max-w-full gap-1.5 overflow-x-auto p-0.5">
             {entries.map((entry) => (
               <button key={entry.id} type="button" title={entry.title} aria-label={entry.title} aria-current={entry.id === selected.id ? 'true' : undefined}
+                ref={entry.id === selected.id ? activeThumb : undefined}
                 className={`shrink-0 rounded-lg ${entry.id === selected.id ? 'ring-2 ring-accent' : 'opacity-65 hover:opacity-100'}`}
                 onClick={() => select(entry.id)}>
-                <Thumbnail entry={entry} />
+                <Thumbnail entry={entry} videoFrame={false} />
               </button>
             ))}
           </div>
-        </footer>
+        </footer>}
       </div>
     </dialog>
   );
 }
 
+function FileDetails({ entry, src, download, onClose }: { entry: Entry; src: string; download: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  const kind = entryKind(entry);
+  return (
+    <dialog ref={dialog} aria-label={entry.title} onCancel={(event) => { event.preventDefault(); onClose(); }}
+      className={`m-auto w-[calc(100%-2rem)] overflow-hidden rounded-xl border border-line bg-panel text-fg shadow-soft backdrop:bg-black/60 ${kind === 'pdf' ? 'max-w-[920px]' : 'max-w-[460px]'}`}>
+      <header className="flex items-center gap-2 border-b border-line px-4 py-3">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={entry.title}>{entry.title}</h2>
+        <PreviewDownload href={download} />
+        <button type="button" className="icon-btn" aria-label="关闭预览" onClick={onClose}><XIcon className="size-4" /></button>
+      </header>
+      {kind === 'pdf' ? <iframe src={src} title={entry.title} className="h-[min(70dvh,720px)] w-full bg-white" /> : (
+        <div className="flex items-center gap-3 px-4 py-5 text-sm text-muted">
+          <Thumbnail entry={entry} />
+          <div>
+            <div>此文件支持下载</div>
+            <div className="mt-1 text-xs">{[storageLabel(entry), entry.size != null ? fmtSize(entry.size) : null].filter(Boolean).join(' · ')}</div>
+          </div>
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+function LibraryEntry({ entry, gallery, showSource, saving, onSelect, onPin, onClose }: {
+  entry: Entry; gallery?: boolean; showSource: boolean; saving: boolean;
+  onSelect: () => void; onPin: () => void; onClose: () => void;
+}) {
+  const canOpen = !!assetUrl(entry);
+  const location = storageLabel(entry);
+  const details = (
+    <>
+      <Thumbnail key={entry.path} entry={entry} cover={gallery} />
+      <span className={`block min-w-0 flex-1 ${gallery ? 'px-2 pt-2' : ''}`}>
+        <span className={`block text-sm leading-5 font-medium ${gallery ? 'min-h-10 line-clamp-2 break-all' : 'truncate'}`} title={entry.title}>{entry.title}</span>
+        <span className="mt-0.5 block truncate text-[11px] text-muted">{[
+          entry.bot?.name, location, entry.size != null ? fmtSize(entry.size) : null, gallery ? null : relTime(entry.updatedAt),
+        ].filter(Boolean).join(' · ') || relTime(entry.updatedAt)}</span>
+      </span>
+    </>
+  );
+  const action = gallery ? 'block w-full overflow-hidden rounded-t-xl text-left hover:bg-hover' : 'flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-hover';
+  const pin = (
+    <button type="button" className={`icon-btn ${entry.pinned ? 'text-accent' : 'text-muted'}`}
+      title={entry.pinned ? '取消置顶' : '置顶'} aria-label={`${entry.pinned ? '取消置顶' : '置顶'} ${entry.title}`}
+      aria-pressed={entry.pinned} disabled={saving} onClick={onPin}><PinIcon className="size-4" /></button>
+  );
+  const actions = (gallery || showSource) && (
+    <div className={`flex items-center gap-2 text-xs text-muted ${gallery ? 'px-2 py-1' : 'pb-2 pl-[3.375rem] pr-2'}`}>
+      {showSource && <Link className="hover:text-accent" href={sourceUrl(entry)} onClick={onClose}>来源对话 ↗</Link>}
+      {gallery && <div className="ml-auto">{pin}</div>}
+    </div>
+  );
+  return (
+    <li className={`min-w-0 ${gallery ? 'rounded-xl border border-line bg-panel' : 'rounded-lg hover:bg-hover/70 focus-within:bg-hover/70'}`}>
+      <div className={gallery ? '' : 'flex items-center pr-1'}>
+        {entry.kind === 'page' ? <Link className={action} href={`/pages/${entry.id}`}>{details}</Link> :
+          canOpen ? <button type="button" className={action} onClick={onSelect}>{details}</button> :
+          <div className={action}>{details}</div>}
+        {!gallery && pin}
+      </div>
+      {actions}
+    </li>
+  );
+}
+
 export function ConversationLibrary({ conversationId, onClose }: { conversationId: string; onClose: () => void }) {
   const [items, setItems] = useState<Entry[] | null>(null);
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('all');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [query, setQuery] = useState('');
+  const [layout, setLayout] = useState<'gallery' | 'list'>('list');
   const [selected, setSelected] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [reconciling, setReconciling] = useState(false);
@@ -131,26 +253,44 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
     void load();
     // 子任务可能还在其他对话中执行，也需要跟进它的产物。
     const timer = window.setInterval(load, 8000);
-    return () => { window.clearInterval(timer); request.current++; };
+    window.addEventListener('openbot:artifacts', load);
+    return () => { window.removeEventListener('openbot:artifacts', load); window.clearInterval(timer); request.current++; };
   }, [load]);
 
-  const shown = (items ?? []).filter((entry) => filter === 'all' ||
-    (filter === 'media' && isMedia(entry)) ||
-    (filter === 'file' && entry.kind === 'file' && !isMedia(entry)) ||
-    (filter === 'page' && entry.kind === 'page'));
-  const media = (items ?? []).filter((entry) => isMedia(entry) && assetUrl(entry));
-  const activeMedia = media.find((entry) => entry.id === selected);
-  const document = items?.find((entry) => entry.id === selected && entryKind(entry) === 'markdown');
-  const documentSrc = document && assetUrl(document);
-  const documentDownload = document && assetUrl(document, true);
-  const weekStart = new Date();
-  weekStart.setHours(0, 0, 0, 0);
+  const copyKey = (entry: Entry, path: string) => JSON.stringify([entry.conversationId, entry.botId, path]);
+  const cloudSources = new Set((items ?? []).flatMap((entry) => entry.sourcePath && entry.path?.startsWith('/workspace/') ? [copyKey(entry, entry.sourcePath)] : []));
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (items ?? []).filter((entry) => {
+    if (!entry.pinned && entry.path && cloudSources.has(copyKey(entry, entry.path))) return false;
+    if (filter === 'pinned' && !entry.pinned) return false;
+    if (filter === 'page' && entry.kind !== 'page') return false;
+    if (filter === 'file' && (entry.kind !== 'file' || isMedia(entry))) return false;
+    if (filter === 'media' && (!isMedia(entry) || (mediaFilter !== 'all' && entryKind(entry) !== mediaFilter))) return false;
+    const searchable = [entry.title, entry.bot?.name].filter(Boolean).join(' ').toLowerCase();
+    return words.every((word) => searchable.includes(word));
+  });
+  const file = items?.find((entry) => entry.id === selected && entry.kind === 'file' && !isMedia(entry));
+  const fileSrc = file && assetUrl(file);
+  const fileDownload = file && assetUrl(file, true);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const weekStart = new Date(today);
   weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7);
-  const sections = [
-    { title: '已置顶', entries: shown.filter((e) => e.pinned) },
-    { title: '本周', entries: shown.filter((e) => !e.pinned && new Date(e.updatedAt) >= weekStart) },
-    { title: '更早', entries: shown.filter((e) => !e.pinned && new Date(e.updatedAt) < weekStart) },
-  ];
+  const sections = ['已置顶', '今天', '本周', '更早'].map((title) => ({ title, entries: [] as Entry[] }));
+  for (const entry of shown) {
+    const updated = new Date(entry.updatedAt);
+    sections[entry.pinned ? 0 : updated >= today ? 1 : updated >= weekStart ? 2 : 3].entries.push(entry);
+  }
+  const media = sections.flatMap(({ entries }) => {
+    const ordered = layout === 'gallery' ? [...entries.filter(isVisual), ...entries.filter((entry) => !isVisual(entry))] : entries;
+    return ordered.filter((entry) => isMedia(entry) && assetUrl(entry));
+  });
+  const activeMedia = media.find((entry) => entry.id === selected);
+
+  function renderEntry(entry: Entry, gallery = false) {
+    return <LibraryEntry key={entry.id} entry={entry} gallery={gallery} showSource={entry.conversationId !== conversationId}
+      saving={saving !== null} onClose={onClose} onSelect={() => setSelected(entry.id)} onPin={() => void togglePin(entry)} />;
+  }
 
   async function reconcile() {
     setReconciling(true);
@@ -181,70 +321,58 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
   return (
     <>
       <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={onClose} aria-label="关闭资料库" />
-      <aside aria-label="对话资料库" className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[380px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:shadow-none">
-        <div className="flex items-center justify-between px-4 py-3">
+      <aside aria-label="对话资料库" className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[380px] lg:shrink-0 lg:shadow-none xl:w-[420px]">
+        <div className="flex items-center gap-2 px-4 pt-3 pb-2">
           <h2 className="text-base font-semibold">资料库</h2>
-          <button type="button" className="ml-auto mr-2 text-xs text-muted hover:text-fg" onClick={() => void reconcile()} disabled={reconciling}>
+          <button type="button" className="ml-auto text-xs text-muted hover:text-fg disabled:opacity-60" onClick={() => void reconcile()} disabled={reconciling}>
             {reconciling ? '检查中…' : '补登旧文件'}
           </button>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭资料库"><XIcon /></button>
         </div>
-        <div className="flex gap-1.5 border-b border-line px-4 pb-3" aria-label="产物类型">
+        <div className="flex gap-2 px-4 pb-2">
+          <div className="relative min-w-0 flex-1">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
+            <input type="search" aria-label="搜索资料库" placeholder="搜索文件名或 Bot" className="input h-9 py-1 pl-8 text-sm" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line p-0.5" role="group" aria-label="展示方式">
+            <button type="button" className={`icon-btn size-7 ${layout === 'gallery' ? 'bg-accent-soft text-accent' : 'text-muted'}`} title="缩略图视图" aria-label="缩略图视图" aria-pressed={layout === 'gallery'} onClick={() => setLayout('gallery')}><GridIcon className="size-4" /></button>
+            <button type="button" className={`icon-btn size-7 ${layout === 'list' ? 'bg-accent-soft text-accent' : 'text-muted'}`} title="列表视图" aria-label="列表视图" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><ListIcon className="size-4" /></button>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-x-1 gap-y-1 border-b border-line px-4" role="group" aria-label="产物类型">
           {FILTERS.map(({ id, label }) => (
             <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}
-              className={`rounded-full px-2.5 py-1 text-xs ${filter === id ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover'}`}>{label}</button>
+              className={`border-b-2 px-2.5 py-2 text-xs ${filter === id ? 'border-accent font-medium text-accent' : 'border-transparent text-muted hover:text-fg'}`}>{label}</button>
           ))}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        {filter === 'media' && <div className="flex flex-wrap gap-1 px-4 pt-2" role="group" aria-label="媒体类型">
+          {MEDIA_TYPES.map(({ id, label }) => (
+            <button type="button" key={id} aria-pressed={mediaFilter === id} onClick={() => setMediaFilter(id)}
+              className={`rounded-full px-2.5 py-1 text-xs ${mediaFilter === id ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover'}`}>{label}</button>
+          ))}
+        </div>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {reconcileMessage && <p role="status" className="px-1 pb-3 text-xs text-muted">{reconcileMessage}</p>}
           {error && <div role="alert" className="px-1 pb-3 text-sm text-err">{error} <button type="button" className="underline" onClick={() => void load()}>重试</button></div>}
           {!items && !error && <div role="status" className="px-1 text-sm text-muted">加载中…</div>}
-          {items && !shown.length && <p className="px-1 py-3 text-sm text-muted">{items.length ? '这个分类还没有产物' : '这段对话还没有产物'}</p>}
-          {sections.filter(({ entries }) => entries.length).map(({ title, entries }) => (
-            <section key={title} className="mb-4">
-              <h3 className="px-1 pb-2 text-xs font-medium text-muted">{title}</h3>
-              <ul className="space-y-1">
-                {entries.map((entry) => {
-                  const download = assetUrl(entry, true);
-                  const details = (
-                    <>
-                      <Thumbnail entry={entry} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{entry.title}</span>
-                        <span className="block truncate text-xs text-muted">{[entry.bot?.name ?? '已删除的 Bot', entry.size !== null ? fmtSize(entry.size) : null, relTime(entry.updatedAt)].filter(Boolean).join(' · ')}</span>
-                      </span>
-                    </>
-                  );
-                  const row = 'flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1.5 text-left hover:bg-hover';
-                  return (
-                    <li key={entry.id} className="rounded-xl border border-line">
-                      <div className="flex items-center">
-                        {entry.kind === 'page' ? <Link className={row} href={`/pages/${entry.id}`}>{details}</Link> :
-                          (isMedia(entry) || entryKind(entry) === 'markdown') && download ? <button type="button" className={row} onClick={() => setSelected(entry.id)}>{details}</button> :
-                          download ? <a className={row} href={download} download>{details}</a> :
-                          <div className={row}>{details}</div>}
-                        <button type="button" className={`icon-btn mr-1 ${entry.pinned ? 'text-accent' : ''}`}
-                          title={entry.pinned ? '取消置顶' : '置顶'} aria-label={`${entry.pinned ? '取消置顶' : '置顶'} ${entry.title}`}
-                          aria-pressed={entry.pinned} disabled={saving !== null} onClick={() => void togglePin(entry)}><PinIcon className="size-4" /></button>
-                      </div>
-                      {(download || entry.conversationId !== conversationId) && (
-                        <div className="flex gap-3 pb-2 pl-14 text-xs text-muted">
-                          {entry.conversationId !== conversationId && <Link className="hover:text-accent" href={sourceUrl(entry)} onClick={onClose}>来源对话 ↗</Link>}
-                          {download && <a className="hover:text-accent" href={download} download>下载</a>}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
+          {items && !shown.length && <p className="py-3 text-sm text-muted">{words.length ? '没有匹配的产物' : filter === 'pinned' ? '还没有置顶产物' : items.length ? '这个分类还没有产物' : '这段对话还没有产物'}</p>}
+          {sections.filter(({ entries }) => entries.length).map(({ title, entries }) => {
+            const visuals = layout === 'gallery' ? entries.filter(isVisual) : [];
+            const rows = layout === 'gallery' ? entries.filter((entry) => !isVisual(entry)) : entries;
+            return (
+              <section key={title} className="mb-5 space-y-2">
+                <h3 className="text-xs font-medium text-muted">{title}</h3>
+                {visuals.length > 0 && <ul className="grid grid-cols-2 gap-2.5">{visuals.map((entry) => renderEntry(entry, true))}</ul>}
+                {rows.length > 0 && <ul className="space-y-0.5">{rows.map((entry) => renderEntry(entry))}</ul>}
+              </section>
+            );
+          })}
         </div>
       </aside>
-      {document && documentSrc && documentDownload && document.botId && document.path && (
-        <MarkdownPreview key={document.id} name={document.title} src={documentSrc} downloadSrc={documentDownload}
-          source={{ botId: document.botId, path: document.path }} onClose={() => setSelected(null)} />
-      )}
+      {file && fileSrc && fileDownload && (entryKind(file) === 'markdown' && file.botId && file.path ? (
+        <MarkdownPreview key={file.id} name={file.title} src={fileSrc} downloadSrc={fileDownload} downloadLabel="下载" backLabel="返回资料库"
+          source={{ botId: file.botId, path: file.path }} onClose={() => setSelected(null)} />
+      ) : <FileDetails key={file.id} entry={file} src={fileSrc} download={fileDownload} onClose={() => setSelected(null)} />)}
       {activeMedia && <MediaViewer entries={media} selected={activeMedia} select={setSelected} onClose={() => setSelected(null)} />}
     </>
   );

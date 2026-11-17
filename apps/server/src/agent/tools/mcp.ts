@@ -6,10 +6,12 @@ import type { McpServerConfig } from '../../db/schema.js';
 import type { Connector } from '../../lib/connectors.js';
 import { mcpEnv } from '../../lib/safe-env.js';
 import { mcpToolKey } from '../../lib/mcp-keys.js';
+import { mcpToolAccess, type McpToolAccess } from '../../lib/mcp-approval.js';
 import { resolveSecretRefs } from '../../lib/secret-refs.js';
 
 export interface McpHandle {
   tools: ToolSet;
+  toolAccess: ReadonlyMap<string, McpToolAccess>;
   close: () => Promise<void>;
   errors: string[];
 }
@@ -18,10 +20,11 @@ export interface McpHandle {
 export async function connectMcpServers(teamId: string, servers: McpServerConfig[], connectors: { teamId: string; connector: Connector }[] = []): Promise<McpHandle> {
   const clients: Client[] = [];
   const tools: ToolSet = {};
+  const toolAccess = new Map<string, McpToolAccess>();
   const errors: string[] = [];
   // 团队连接器（Notion、Linear……）：OAuth 令牌由 SDK 自动带上、过期自动刷新
-  const { connectorTransport } = await import('../../lib/connectors.js');
-  const all: (McpServerConfig & { authProvider?: any; connector?: boolean })[] = [
+  const { CATALOG, connectorTransport } = await import('../../lib/connectors.js');
+  const all: (McpServerConfig & { authProvider?: any; connector?: boolean; catalogId?: string })[] = [
     // 停用的（比如从模板导入、还没确认的本地命令）不连接
     ...(await Promise.all(
       servers
@@ -40,7 +43,8 @@ export async function connectMcpServers(teamId: string, servers: McpServerConfig
       connectors.map(async ({ teamId, connector: c }) => {
         try {
           const t = await connectorTransport(teamId, c);
-          return { name: c.name, type: 'http' as const, url: c.url, headers: t.headers, authProvider: t.authProvider, connector: true };
+          const catalogId = CATALOG.find((item) => item.id === c.catalogId && item.url === c.url)?.id;
+          return { name: c.name, type: 'http' as const, url: c.url, headers: t.headers, authProvider: t.authProvider, connector: true, catalogId };
         } catch (e: any) {
           errors.push(`连接器 ${c.name}：${e?.message ?? e}`);
           return null;
@@ -63,6 +67,7 @@ export async function connectMcpServers(teamId: string, servers: McpServerConfig
         const { tools: list } = await client.listTools();
         for (const t of list) {
           const name = mcpToolKey(cfg.name, t.name);
+          toolAccess.set(name, mcpToolAccess(t, cfg.catalogId));
           tools[name] = dynamicTool({
             description: `[MCP:${cfg.name}] ${t.description ?? t.name}`,
             inputSchema: jsonSchema(t.inputSchema as any),
@@ -81,7 +86,7 @@ export async function connectMcpServers(teamId: string, servers: McpServerConfig
     }),
   );
 
-  return { tools, errors, close: async () => void (await Promise.allSettled(clients.map((c) => c.close()))) };
+  return { tools, toolAccess, errors, close: async () => void (await Promise.allSettled(clients.map((c) => c.close()))) };
 }
 
 /** 测试一个 MCP 服务：连上、列出工具、断开（设置页的「测试连接」） */

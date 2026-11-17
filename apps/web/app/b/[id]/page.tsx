@@ -10,6 +10,7 @@ import { BotSettings } from '@/components/bot-settings';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
 import { ConversationLibrary } from '@/components/conversation-library';
+import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { MessageList, ThreadSkeleton, UserBubble } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
@@ -378,6 +379,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
   return (
     <PreviewConversationContext.Provider value={convId}>
+    <CloudCopiesProvider conversationId={convId}>
     <BotContext.Provider value={botId}>
     <CanvasContext.Provider value={canvasCtx}>
     <div className="flex h-full min-h-0">
@@ -588,6 +590,7 @@ function BotChatPage({ botId }: { botId: string }) {
     </div>
     </CanvasContext.Provider>
     </BotContext.Provider>
+      </CloudCopiesProvider>
     </PreviewConversationContext.Provider>
   );
 }

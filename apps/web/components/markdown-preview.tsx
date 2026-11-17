@@ -56,8 +56,8 @@ function documentUrl(url: string, source?: BotFileSource) {
   }
 }
 
-export function MarkdownPreview({ name, src, downloadSrc, source, onClose }: {
-  name: string; src: string; downloadSrc: string; source?: BotFileSource; onClose: () => void;
+export function MarkdownPreview({ name, src, downloadSrc, downloadLabel = '下载文件', backLabel = '返回聊天', source, onClose }: {
+  name: string; src: string; downloadSrc: string; downloadLabel?: string; backLabel?: string; source?: BotFileSource; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const conversationId = useContext(PreviewConversationContext);
@@ -102,9 +102,9 @@ export function MarkdownPreview({ name, src, downloadSrc, source, onClose }: {
       className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-bg text-fg backdrop:bg-black/75">
       <div className="flex h-full flex-col">
         <header className="flex items-center gap-3 border-b border-line bg-panel px-4 py-3">
-          <button type="button" className="btn shrink-0" onClick={onClose}>返回聊天</button>
+          <button type="button" className="btn shrink-0" onClick={onClose}>{backLabel}</button>
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
-          <a className="btn shrink-0" href={resolved ? mediaUrl(resolved.botId, resolved.path, true) : downloadSrc} download={name}>下载文件</a>
+          <a className="btn shrink-0" href={resolved ? mediaUrl(resolved.botId, resolved.path, true) : downloadSrc} download={name}>{downloadLabel}</a>
         </header>
         <div className="min-h-0 flex-1 overflow-auto px-4 py-6 sm:px-8 sm:py-9">
           <article className="mx-auto max-w-3xl">

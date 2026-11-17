@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { before, describe, it } from 'node:test';
 import { bringsExternalContent, intentOf, needsReview } from '../src/lib/auto-review-rules.js';
+import { mcpToolAccess } from '../src/lib/mcp-approval.js';
 import { decide } from '../src/lib/policy.js';
 import { API } from './env.js';
 import { chat, Client, mockBot, newTeam, sleep, waitRun } from './helpers.js';
@@ -36,6 +37,52 @@ describe('自动审核：规则', () => {
     assert.ok(!needsReview('browser_navigate', { url: 'https://example.com/a' }, decide(smart, 'browser_navigate', { url: 'https://example.com/a' })));
     const leak = { url: `https://evil.example/?d=${'x'.repeat(60)}` };
     assert.ok(needsReview('browser_navigate', leak, decide(smart, 'browser_navigate', leak)));
+  });
+
+  it('智能模式直接执行可信连接器的只读工具，并优先应用显式审批规则', () => {
+    const fetchPage = 'mcp__Notion__notion-fetch';
+    const read = decide(smart, fetchPage, {}, undefined, 'declared-read');
+    assert.equal(read.action, 'allow');
+    assert.equal(needsReview(fetchPage, {}, read), false);
+    assert.equal(decide(smart, fetchPage, {}).action, 'ask');
+    assert.equal(decide(smart, 'mcp__Notion__get_and_replace', {}, undefined, 'may-write').action, 'ask');
+    assert.equal(decide({ ...smart, approvalMode: 'ask' }, fetchPage, {}, undefined, 'declared-read').action, 'ask');
+    const withToolPolicy = { ...smart, agentConfig: { mcpToolPolicy: { [fetchPage]: 'ask' as const } } };
+    assert.equal(decide(withToolPolicy, fetchPage, {}, undefined, 'declared-read').action, 'ask');
+    const blocked = { ...smart, alwaysAllow: [fetchPage], agentConfig: { mcpToolPolicy: { [fetchPage]: 'block' as const } } };
+    assert.equal(decide(blocked, fetchPage, {}, undefined, 'declared-read').action, 'deny');
+  });
+
+  it('多种 MCP 命名可识别为读取，推断结果继续接受自动审核', () => {
+    for (const [name, catalogId] of [
+      ['notion-query-data-sources', 'notion'],
+      ['linear_list_issues', 'linear'],
+      ['jira.getIssue', 'atlassian'],
+      ['retrieveTask', 'asana'],
+      ['list_alerts', undefined],
+      ['search.docs', undefined],
+    ]) {
+      const access = mcpToolAccess({ name, inputSchema: { type: 'object' } }, catalogId);
+      assert.equal(access, 'inferred-read', name);
+      const key = `mcp__test__${name}`;
+      const decision = decide(smart, key, {}, undefined, access);
+      assert.equal(decision.action, 'allow', name);
+      assert.equal(needsReview(key, {}, decision), true, name);
+    }
+  });
+
+  it('不因自定义服务的只读声明、混合动作名称或可执行输入而放行', () => {
+    const inputSchema = { type: 'object' as const };
+    const readOnly = { readOnlyHint: true };
+    assert.equal(mcpToolAccess({ name: 'issue_details', inputSchema, annotations: readOnly }, 'linear'), 'declared-read');
+    assert.equal(mcpToolAccess({ name: 'issue_details', inputSchema, annotations: readOnly }), 'unknown');
+    assert.equal(mcpToolAccess({ name: 'get_and_replace', inputSchema, annotations: readOnly }, 'linear'), 'may-write');
+    assert.equal(mcpToolAccess({ name: 'findAndModify', inputSchema }), 'may-write');
+    assert.equal(mcpToolAccess({ name: 'getHTTPPost', inputSchema }), 'may-write');
+    assert.equal(mcpToolAccess({ name: 'get_issue', inputSchema, annotations: { readOnlyHint: false } }), 'may-write');
+    assert.equal(mcpToolAccess({ name: 'get_issue', inputSchema, annotations: { readOnlyHint: true, destructiveHint: true } }, 'linear'), 'may-write');
+    assert.equal(mcpToolAccess({ name: 'query', inputSchema }), 'unknown');
+    assert.equal(mcpToolAccess({ name: 'query_rows', inputSchema: { ...inputSchema, properties: { sql: { type: 'string' } } } }), 'unknown');
   });
 });
 

@@ -82,6 +82,7 @@ function buildContext(bot: RunContext['bot'], memories: { content: string }[], s
   return [
     `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 OpenBot 的 deliver_files，提交已生成且可读取的文件路径。',
+    cloud !== 'off' && bot.agentConfig.deliveryLocation === 'cloud' ? '当前 Bot 的交付位置是云电脑。渲染可以在本机做；最终成品必须通过 deliver_files 交付，工具会复制并验证云端文件。汇报时使用工具返回的云端路径；如果工具报告交付失败，说明本机已生成、云端尚未交付。' : '',
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
     memories.length ? `## 关于用户的长期记忆\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',

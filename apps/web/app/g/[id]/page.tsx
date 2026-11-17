@@ -6,6 +6,7 @@ import { Avatar } from '@/components/avatar';
 import { Composer } from '@/components/composer';
 import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { ConversationLibrary } from '@/components/conversation-library';
+import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { BackIcon, FolderIcon, GearIcon } from '@/components/icons';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
@@ -91,6 +92,7 @@ function GroupChat({ id }: { id: string }) {
   if (error && !d) return <div className="p-6 text-err">{error}</div>;
   return (
     <PreviewConversationContext.Provider value={id}>
+    <CloudCopiesProvider conversationId={id}>
     <CanvasContext.Provider value={canvasCtx}>
     <div className="flex h-full min-h-0">
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
@@ -171,6 +173,7 @@ function GroupChat({ id }: { id: string }) {
     )}
     </div>
     </CanvasContext.Provider>
+      </CloudCopiesProvider>
     </PreviewConversationContext.Provider>
   );
 }

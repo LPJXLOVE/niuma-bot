@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { API } from './env.js';
-import { chat, Client, mockBot, newTeam, sleep, waitRun } from './helpers.js';
+import { API, MOCK_LLM } from './env.js';
+import { chat, Client, lastToolOutput, mockBot, newTeam, sleep, waitRun } from './helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const token = (id: string) => createHmac('sha256', 'test-secret-key-0123456789abcdef').update(`approval:${id}`).digest('hex');
@@ -222,12 +222,20 @@ describe('停止运行：结束云电脑上的命令', () => {
 /** 云电脑上的操作交给另一个模型：本机 Agent 通过 cloud_task 操作云电脑 */
 describe('云电脑操作交给另一个模型（cloud_task）', () => {
   let c: Client, bot: string, provider: string;
+  const configureDelegate = (cloudDelegate: { providerId: string; modelId: string } | null) =>
+    c.ok('PATCH', `/api/bots/${bot}`, { agentConfig: { cloudDelegate } });
+  async function pausedBridgeRun() {
+    // 用模型 Bot 代替本机 CLI 来启动运行，再配置 MCP 桥要测试的委派模型。
+    await configureDelegate(null);
+    const run = await pausedRun(c, bot);
+    await configureDelegate({ providerId: provider, modelId: 'mock-1' });
+    return run;
+  }
   before(async () => {
     ({ c } = await newTeam('云电脑助手'));
     const b = await mockBot(c);
     bot = b.id;
     provider = (await c.ok<any>('GET', `/api/bots/${bot}`)).providerId;
-    await c.ok('PATCH', `/api/bots/${bot}`, { agentConfig: { cloudDelegate: { providerId: provider, modelId: 'mock-1' } } });
   });
 
   it('不能选别的团队的服务商', async () => {
@@ -238,7 +246,7 @@ describe('云电脑操作交给另一个模型（cloud_task）', () => {
   });
 
   it('提供团队工具和 cloud_task；直接用浏览器、终端工具被拒绝', async () => {
-    const run = await pausedRun(c, bot);
+    const run = await pausedBridgeRun();
     const { tools } = await (await internal('/tools', run.runId, {})).json();
     assert.deepEqual(tools.map((t: any) => t.name).sort(), ['ask_bot', 'cloud_task', 'create_bot', 'delegate_task', 'deliver_files', 'list_bots', 'stop_delegation']);
     assert.equal((await internal('/tools/call', run.runId, { name: 'browser_navigate', input: { url: 'https://example.com' } })).status, 404);
@@ -259,7 +267,7 @@ describe('云电脑操作交给另一个模型（cloud_task）', () => {
   });
 
   it('停止原来的运行，助手也停下', async () => {
-    const run = await pausedRun(c, bot);
+    const run = await pausedBridgeRun();
     // 接管一定要审批 → 助手会卡在这里
     const pending = internal('/tools/call', run.runId, { name: 'cloud_task', input: { task: '接管' } }).then((r) => r.json());
     for (let i = 0; i < 50; i++) {
@@ -276,12 +284,31 @@ describe('云电脑操作交给另一个模型（cloud_task）', () => {
   });
 
   it('改回自己操作：又拿到全部云电脑工具', async () => {
-    await c.ok('PATCH', `/api/bots/${bot}`, { agentConfig: { cloudDelegate: null } });
+    await configureDelegate(null);
     const run = await pausedRun(c, bot);
     const names = (await (await internal('/tools', run.runId, {})).json()).tools.map((t: any) => t.name);
     assert.ok(names.includes('browser_navigate') && names.includes('cloud_bash') && !names.includes('cloud_task'));
     await c.ok('POST', `/api/approvals/${run.approvalId}`, { decision: 'deny' });
     await waitRun(c, run.conversationId);
+  });
+
+  it('模型 API Bot 用另一服务商执行云电脑操作，恢复默认后由主模型直接执行', async () => {
+    const delegate = await c.ok<{ id: string }>('POST', '/api/providers', {
+      name: '操作模型', kind: 'openai-compatible', baseUrl: MOCK_LLM, apiKey: 'sk-test', models: ['operator'],
+    });
+    await c.ok('PATCH', `/api/bots/${bot}`, {
+      enabledTools: ['list_secrets'], agentConfig: { cloudDelegate: { providerId: delegate.id, modelId: 'operator' } },
+    });
+    const run = await chat(c, bot, '调用工具 cloud_task {"task":"调用工具 list_secrets {}"}');
+    const result = lastToolOutput(await waitRun(c, run.conversationId));
+    assert.equal(result.model, '操作模型 · operator');
+    assert.deepEqual(result.toolsUsed, ['list_secrets']);
+    const logs = await c.ok<any>('GET', '/api/audit?limit=50');
+    assert.ok((logs.items ?? logs).some((l: any) => l.detail?.tool === 'list_secrets' && l.detail?.runId === run.runId));
+
+    await configureDelegate(null);
+    const direct = await chat(c, bot, '调用工具 list_secrets {}');
+    assert.deepEqual(lastToolOutput(await waitRun(c, direct.conversationId)), []);
   });
 });
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -8,6 +8,7 @@ import { auditReq } from '../lib/audit.js';
 import { botOf, conversationOf, tenant } from '../lib/tenant.js';
 import { deleteSetting, setSetting } from '../lib/settings.js';
 import { sandboxCall } from '../sandbox/index.js';
+import { copyArtifactToCloud } from '../lib/cloud-delivery.js';
 
 type ArtifactRow = typeof schema.artifacts.$inferSelect;
 const present = (a: Omit<ArtifactRow, 'html' | 'source'> & { html?: string | null; source?: string | null; canvas?: boolean }) => {
@@ -28,6 +29,44 @@ const sendPage = (reply: FastifyReply, html: string) => {
 };
 
 export async function artifactRoutes(app: FastifyInstance) {
+  app.get<{ Params: { id: string } }>('/api/conversations/:id/artifact-copies', async (req) => {
+    const { id } = await conversationOf(req, req.params.id);
+    return db.select({ botId: schema.artifacts.botId, path: schema.artifacts.path, sourcePath: schema.artifacts.sourcePath })
+      .from(schema.artifacts).where(and(eq(schema.artifacts.teamId, tenant(req).teamId), eq(schema.artifacts.conversationId, id), isNotNull(schema.artifacts.sourcePath)))
+      .orderBy(desc(schema.artifacts.createdAt));
+  });
+
+  app.post<{ Params: { id: string } }>('/api/conversations/:id/artifact-copies', async (req, reply) => {
+    const { id } = await conversationOf(req, req.params.id);
+    const { botId, path } = z.object({ botId: z.string().min(1), path: z.string().min(1).max(2000) }).parse(req.body);
+    const bot = await botOf(req, botId);
+    const [registered] = await db.select({ id: schema.artifacts.id }).from(schema.artifacts).where(and(
+      eq(schema.artifacts.teamId, bot.teamId), eq(schema.artifacts.conversationId, id), eq(schema.artifacts.botId, botId),
+      eq(schema.artifacts.kind, 'file'), eq(schema.artifacts.path, path),
+    )).limit(1);
+    if (!registered) {
+      const escaped = JSON.stringify(path).slice(1, -1);
+      const rows = await db.select({ content: schema.messages.content }).from(schema.messages).where(and(
+        eq(schema.messages.conversationId, id), eq(schema.messages.authorBotId, botId), eq(schema.messages.role, 'assistant'),
+        sql`strpos(${schema.messages.content}::text, ${escaped}) > 0`,
+      ));
+      if (!rows.some(({ content }) => {
+        const body = (content as { content?: unknown }).content;
+        const text = typeof body === 'string' ? body : Array.isArray(body) ? body.filter((part) => part?.type === 'text').map((part) => part.text).join('\n') : '';
+        return historicalFilePaths(text).includes(path);
+      })) return reply.code(404).send({ error: '这条对话里找不到该产物' });
+    }
+    try {
+      const file = await copyArtifactToCloud(bot, id, path);
+      await auditReq(req, { action: 'artifact.copy', target: { type: 'artifact', id: file.id }, summary: '复制产物到云电脑' });
+      return { botId, path: file.path, sourcePath: file.sourcePath };
+    } catch (e: any) {
+      if (e?.statusCode) throw e;
+      req.log.warn({ err: e }, 'artifact copy failed');
+      return reply.code(502).send({ error: '云电脑暂时无法接收文件，请重试' });
+    }
+  });
+
   app.get<{ Params: { id: string } }>('/api/conversations/:id/artifacts', async (req) => {
     const { teamId, userId } = tenant(req);
     const { id } = await conversationOf(req, req.params.id);

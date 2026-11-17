@@ -2,11 +2,12 @@
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
 import { kindOf, mediaUrl, toolLabel } from '@/lib/api';
 import { BotFile, FileChip, useBotId } from './media';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
 import { failureOf, readDeliveryResult, ToolCard, type FullSource } from './tool-card';
 import { Elapsed, liveDoing, Spinner, type RunInfo } from './run-status';
+import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } from './cloud-artifacts';
 
 /**
  * 一轮回复 = 过程（中途的说明、思考、工具调用）+ 最终回复。
@@ -52,29 +53,54 @@ function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
 
 /** 运行中只显示最近这么多步 */
 const LIVE_TAIL = 6;
-type DeliveryFile = { botId: string; path: string };
+type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string };
 const basename = (path: string) => path.split('/').pop() || path;
 const deliveryKey = ({ botId, path }: DeliveryFile) => `${botId}:${path}`;
 const deliveryOrder = { video: 0, image: 1, audio: 2, markdown: 3, pdf: 3, file: 5 };
 const deliveryRank = (path: string) => /\.zip$/i.test(path) ? 4 : deliveryOrder[kindOf(path)];
 
-function turnFiles(process: Step[], final: Step[], botId: string | null) {
+function turnFiles(process: Step[], final: Step[], botId: string | null, copies: ReadonlyMap<string, CloudCopy>) {
   const tools = process.filter((step): step is Extract<Step, { kind: 'tool' }> => step.kind === 'tool');
   const writes = writtenPaths(tools.map((tool) => ({ name: tool.name, input: tool.input, failed: !!failureOf(tool.output, tool.isError) })));
   const delivered = new Map<string, DeliveryFile>();
   const deliverySteps = new Set<string>();
   const unavailable = new Set<string>();
+  const local = new Map<string, string | undefined>();
   for (const tool of tools) {
-    if (tool.name !== 'deliver_files' || tool.pending || tool.isError) continue;
+    if ((tool.name !== 'deliver_files' && tool.name !== 'cloud_task') || tool.pending) continue;
     const result = readDeliveryResult(tool.output);
-    if (!Array.isArray(result?.files) || !result.files.length) continue;
-    for (const file of result.files) delivered.set(deliveryKey(file), file);
+    if (!result?.files?.length && !result?.cloudFailures?.length) continue;
+    for (const file of result.files ?? []) delivered.set(deliveryKey(file), file);
+    for (const failure of result.cloudFailures ?? []) local.set(failure.path, failure.message);
     for (const path of result.unavailable ?? []) unavailable.add(path);
     deliverySteps.add(tool.id);
   }
 
-  const files = Array.from(delivered.values());
   const reply = final.map((step) => step.kind === 'text' ? step.text : '').join('\n');
+  if (botId) {
+    // 旧回复可能只给了绝对路径。只有明确引用的文件才提供补传入口。
+    for (const match of reply.matchAll(/\x60(\/[^\x60\n]+)\x60|\]\(<(\/[^>\n]+)>\)|(?<![\w:/])(\/(?:Users|home)\/[^\s\x60'"()<>|（）【】，。；、:：]+\.[a-z0-9]{1,10})(?=[\s\x60'"()<>|（）【】，。；、:：]|$)/gi)) {
+      const path = match[1] ?? match[2] ?? match[3];
+      if (!path.startsWith('/workspace/') && /\.[a-z0-9]{1,10}$/i.test(path) && !local.has(path)) local.set(path, undefined);
+    }
+    for (const [key, file] of delivered) {
+      if (file.botId !== botId) continue;
+      if (file.sourcePath) local.delete(file.sourcePath);
+      if (!file.path.startsWith('/') || file.path.startsWith('/workspace/')) continue;
+      const existing = copies.get(cloudCopyKey(botId, file.path));
+      if (existing) delivered.delete(key);
+      if (!local.has(file.path)) local.set(file.path, undefined);
+    }
+    for (const path of local.keys()) {
+      const copy = copies.get(cloudCopyKey(botId, path));
+      if (copy) {
+        delivered.set(deliveryKey(copy), copy);
+        local.delete(path);
+      }
+    }
+  }
+
+  const files = Array.from(delivered.values());
   const named = files.filter((file) => reply.includes(basename(file.path)));
   const primary = named.length ? named : [...files];
   const additional = named.length ? files.filter((file) => !named.includes(file)) : [];
@@ -92,6 +118,8 @@ function turnFiles(process: Step[], final: Step[], botId: string | null) {
   const localFiles = [...primary, ...additional].filter((file) => file.botId === botId);
   const paths = new Map(localFiles.map((file) => [file.path, file.path]));
   for (const file of localFiles) {
+    if (file.sourcePath) paths.set(file.sourcePath, file.path);
+    if (file.sourceRef) paths.set(file.sourceRef, file.path);
     const name = basename(file.path);
     if (localFiles.filter((other) => basename(other.path) === name).length === 1) {
       paths.set(name, file.path);
@@ -101,13 +129,14 @@ function turnFiles(process: Step[], final: Step[], botId: string | null) {
   for (const path of unavailable) {
     if (paths.has(path)) unavailable.delete(path);
   }
-  return { primary, additional, paths, deliverySteps, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
+  return { primary, additional, paths, deliverySteps, local, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
 }
 
 export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: Step[]; live?: boolean; durationMs?: number | null; streaming?: boolean; runInfo?: RunInfo }) {
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
-  const delivery = live ? null : turnFiles(process, final, botId);
+  const { copies, upload } = useContext(CloudCopiesContext);
+  const delivery = live ? null : turnFiles(process, final, botId, copies);
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const meaningful = process.some((s) => s.kind !== 'text' || s.text.trim());
@@ -161,6 +190,7 @@ export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: S
       })}
       {/* 交付物放在回复下面：先看结论，再看产出 */}
       {delivery && delivery.primary.length > 0 && <DeliveryFiles files={delivery.primary} additional={delivery.additional} unavailable={delivery.unavailable} />}
+      {botId && upload && delivery && [...delivery.local].map(([path, failure]) => <CloudUploadAction key={path} path={path} failure={failure} upload={() => upload(botId, path)} />)}
       {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0} />}
     </div>
   );

@@ -67,11 +67,11 @@ export async function restoreVersion(teamId: string, artifactId: string, version
 }
 
 /** 登记 Bot 产出的文件（同一路径重复写入只更新时间） */
-export async function registerFile(bot: Bot, conversationId: string | null, path: string, size?: number, onlyNew = false) {
+export async function registerFile(bot: Bot, conversationId: string | null, path: string, size?: number, onlyNew = false, sourcePath?: string) {
   if (!path || path.includes('/.browser-profile/')) return;
   const title = path.split('/').pop() || path;
   const insert = db.insert(schema.artifacts).values({
-    id: newId('art'), teamId: bot.teamId, botId: bot.id, conversationId, kind: 'file', title, path, mediaType: mimeOf(path), size: size ?? null,
+    id: newId('art'), teamId: bot.teamId, botId: bot.id, conversationId, kind: 'file', title, path, sourcePath, mediaType: mimeOf(path), size: size ?? null,
   });
   const target = [schema.artifacts.teamId, schema.artifacts.botId, schema.artifacts.path];
   const [file] = await (onlyNew
@@ -110,8 +110,8 @@ export async function verifyDeliverable(bot: Bot, input: string): Promise<{ path
 /** 补登旧对话时只取明确给出的文件路径，目录、压缩包成员名称和外链不会入库。 */
 export function historicalFilePaths(text: string) {
   const paths = new Set<string>();
-  for (const match of text.matchAll(/`(\/[^`\n]+)`|(?<![\w:/])((?:\/workspace\/)[^\s`'"()<>|（）【】，。；、:：]+(?:\.[a-z0-9]{1,10}))(?=[\s`'"()<>|（）【】，。；、:：]|$)/gi)) {
-    const path = match[1] ?? match[2];
+  for (const match of text.matchAll(/`(\/[^`\n]+)`|\]\(<(\/[^>\n]+)>\)|(?<![\w:/])(\/(?:Users|home|workspace)\/[^\s`'"()<>|（）【】，。；、:：]+(?:\.[a-z0-9]{1,10}))(?=[\s`'"()<>|（）【】，。；、:：]|$)/gi)) {
+    const path = match[1] ?? match[2] ?? match[3];
     if (nodePath.extname(path)) paths.add(path);
   }
   return [...paths];
