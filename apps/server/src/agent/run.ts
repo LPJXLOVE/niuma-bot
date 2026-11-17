@@ -9,7 +9,7 @@ import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
+import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, factoryTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -288,9 +288,12 @@ export async function executeRun(runId: string) {
       ...memoryTools(ctx),
       ...skillTools(ctx, skills.map((s) => s.name)),
       ...skillSaveTools(ctx),
+      ...skillInstallTools(ctx),
       // 定时任务自己触发的运行里不给：避免定时任务再去创建定时任务
       ...(run.trigger === 'routine' ? {} : routineTools(ctx)),
       ...emailTools(ctx),
+      // 流水线自己触发的运行里不给：避免流水线再去创建 / 运行流水线
+      ...(run.trigger === 'factory' ? {} : factoryTools(ctx)),
       ...teamTools(ctx),
       ...mcp.tools,
       ...(group ? groupTools(ctx, conv!, members, run) : {}),

@@ -619,6 +619,120 @@ export function skillSaveTools(ctx: RunContext): ToolSet {
   };
 }
 
+/** 在对话里安装技能：写进技能库，设置页才看得到、管得了 */
+export function skillInstallTools(ctx: RunContext): ToolSet {
+  return {
+    install_skill: tool({
+      description:
+        '安装一个技能到你的技能库（设置页「技能」里能看到、可管理）。用户让你“安装 xxx 技能 / skill”时必须用它，不要自己跑 `npx skills add`、git clone 或手动复制文件——那样装的技能不会出现在设置里。来源二选一：url = GitHub 链接（仓库、文件夹 tree 链接或 SKILL.md blob 链接，一个链接装一个技能，例如 https://github.com/owner/repo/tree/main/skills/技能名）；path = 云电脑里已有的技能目录（里面要有 SKILL.md）。同名技能默认覆盖更新。装好后下一次运行开始可以用 use_skill 加载或用 /名字 调用。',
+      inputSchema: z.object({
+        url: z.string().url().optional().describe('GitHub 链接'),
+        path: z.string().optional().describe('云电脑里的技能目录，如 /workspace/.agents/skills/remotion-best-practices'),
+        name: z.string().max(40).optional().describe('技能名，不填就用 SKILL.md 里的名字'),
+        overwrite: z.boolean().default(true),
+      }),
+      execute: async ({ url, path, name, overwrite }) => {
+        try {
+          const { installSkill } = await import('../../lib/skill-install.js');
+          const r = await installSkill(ctx.bot, { url, path }, { name, overwrite, by: ctx.bot.name });
+          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: r.created ? 'skill.create' : 'skill.update', target: { type: 'skill', id: r.skill.id }, summary: `安装技能「${r.skill.name}」`, detail: { runId: ctx.runId } });
+          return { ok: true, name: r.skill.name, created: r.created, files: r.files, warnings: r.warnings, note: `技能「${r.skill.name}」已安装到技能库${r.files ? `（附带 ${r.files} 个文件，使用时会放进云电脑 /workspace/skills/${r.skill.name}/）` : ''}。从下一次运行开始可以用 use_skill 加载，或用 /${r.skill.name} 调用；本次运行里请直接读它的 SKILL.md 内容使用。` };
+        } catch (e: any) {
+          return { error: e?.message ?? String(e) };
+        }
+      },
+    }),
+  };
+}
+
+/** 流水线：Bot 在聊天里替用户建、改、运行、删除（几个 Bot 按固定顺序接力，可定时） */
+export function factoryTools(ctx: RunContext): ToolSet {
+  const F = () => import('../../lib/factories.js');
+  const teamId = ctx.bot.teamId;
+  const who = { type: 'bot' as const, id: ctx.bot.id, name: ctx.bot.name };
+  /** 步骤里的 Bot 可以写名字或 ID；名字必须在团队里唯一对应一位 */
+  const resolveBots = async (steps: { bot: string; instruction: string }[]) => {
+    const bots = await db.select({ id: schema.bots.id, name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.teamId, teamId));
+    const problems: string[] = [];
+    const out = steps.map((s, i) => {
+      const key = s.bot.trim();
+      const hit = bots.filter((b) => b.id === key || b.name.trim().toLowerCase() === key.toLowerCase());
+      if (hit.length !== 1) problems.push(`第 ${i + 1} 步的 Bot「${key}」${hit.length ? '有重名，请改用 ID' : '不在团队里'}（先用 list_bots 查看成员）`);
+      return { botId: hit[0]?.id ?? '', instruction: s.instruction };
+    });
+    return { steps: out, problems };
+  };
+  const stepSchema = z.object({ bot: z.string().min(1).describe('负责这一步的 Bot 名字或 ID'), instruction: z.string().trim().min(1).max(4000).describe('这一步让它做什么；上一步的结果和产出文件会自动交给它') });
+  const view = (f: any) => ({ id: f.id, name: f.name, steps: f.steps.map((s: any) => ({ botId: s.botId, instruction: s.instruction })), cron: f.cron, timezone: f.timezone, enabled: f.enabled, nextRunAt: f.nextRunAt });
+  return {
+    list_factories: tool({
+      description: '列出团队的流水线（几个 Bot 按固定顺序接力完成一件事，可手动或定时运行），以及每条最近一次运行的状态。创建之前先看一下有没有现成的。',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const { listFactories, listRuns } = await F();
+        const [list, runs] = await Promise.all([listFactories(teamId), listRuns(teamId, undefined, 30)]);
+        return { factories: list.map((f) => ({ ...view(f), lastRun: (() => { const r = runs.find((x) => x.factoryId === f.id); return r ? { status: r.status, startedAt: r.startedAt, error: r.error } : null; })() })) };
+      },
+    }),
+    save_factory: tool({
+      description:
+        '创建或修改一条流水线：几个 Bot 按固定顺序接力，每一步把结果和产出文件交给下一步；可以手动运行，也可以按 cron 定时运行。创建前先用 list_bots 确认有哪些 Bot、各自擅长什么，并和用户确认顺序、每步做什么、要不要定时。给 id 就是修改（只传要改的字段；传 steps 会整体替换），不给 id 就是新建。',
+      inputSchema: z.object({
+        id: z.string().optional().describe('要修改的流水线 ID；不填就是新建'),
+        name: z.string().trim().min(1).max(60).optional(),
+        steps: z.array(stepSchema).min(1).max(10).optional(),
+        cron: z.string().trim().max(100).nullish().describe('定时运行的 cron 表达式；null 表示只手动运行'),
+        timezone: z.string().max(60).optional().describe('默认 Asia/Shanghai'),
+        enabled: z.boolean().optional().describe('是否启用定时运行'),
+      }),
+      execute: async (input) => {
+        try {
+          const { createFactory, updateFactory } = await F();
+          const resolved = input.steps ? await resolveBots(input.steps) : null;
+          if (resolved?.problems.length) return { error: '流水线定义有问题：' + resolved.problems.join('；') };
+          const patch = { ...(input.name ? { name: input.name } : {}), ...(resolved ? { steps: resolved.steps } : {}), ...(input.cron !== undefined ? { cron: input.cron } : {}), ...(input.timezone ? { timezone: input.timezone } : {}), ...(input.enabled !== undefined ? { enabled: input.enabled } : {}) };
+          let f;
+          if (input.id) f = await updateFactory(teamId, input.id, patch);
+          else {
+            if (!input.name || !resolved) return { error: '新建流水线需要 name 和 steps' };
+            f = await createFactory(teamId, { name: input.name, steps: resolved.steps, cron: input.cron, timezone: input.timezone, enabled: input.enabled });
+          }
+          await audit({ teamId, actor: who, action: input.id ? 'factory.update' : 'factory.create', target: { type: 'factory', id: f.id }, summary: `${input.id ? '修改' : '创建'}流水线「${f.name}」`, detail: { runId: ctx.runId } });
+          return { ok: true, ...view(f), note: `流水线「${f.name}」已${input.id ? '更新' : '创建'}，用户可以在「流水线」页面看到；${f.cron && f.enabled ? '会按时间自动运行' : '目前只能手动运行（可以用 run_factory 试跑一次）'}。` };
+        } catch (e: any) {
+          return { error: e?.message ?? String(e) };
+        }
+      },
+    }),
+    run_factory: tool({
+      description: '运行一条流水线：从第一步开始依次让各个 Bot 接力。input 是交给第一步的内容（要处理的主题、材料等）。运行在后台进行，结束后会通知用户。',
+      inputSchema: z.object({ id: z.string().min(1), input: z.string().max(20_000).optional() }),
+      execute: async ({ id, input }) => {
+        try {
+          const { runFactory } = await F();
+          const run = await runFactory(teamId, id, input ?? '', 'manual');
+          await audit({ teamId, actor: who, action: 'factory.run', target: { type: 'factory', id }, summary: `运行流水线「${run.factoryName}」`, detail: { runId: ctx.runId } });
+          return { ok: true, runId: run.id, status: run.status, note: '已开始运行，在「流水线」页面可以看到进度；做完或失败都会通知用户。' };
+        } catch (e: any) {
+          return { error: e?.message ?? String(e) };
+        }
+      },
+    }),
+    delete_factory: tool({
+      description: '删除一条流水线（运行记录保留一段时间）。删除前要先和用户确认。',
+      inputSchema: z.object({ id: z.string().min(1) }),
+      execute: async ({ id }) => {
+        const { listFactories, deleteFactory } = await F();
+        const f = (await listFactories(teamId)).find((x) => x.id === id);
+        if (!f) return { error: '流水线不存在' };
+        await deleteFactory(teamId, id);
+        await audit({ teamId, actor: who, action: 'factory.delete', target: { type: 'factory', id }, summary: `删除流水线「${f.name}」`, detail: { runId: ctx.runId } });
+        return { ok: true };
+      },
+    }),
+  };
+}
+
 /** 定时任务：Bot 在对话里替用户创建和管理自己的定时任务 */
 export function imageTools(ctx: RunContext): ToolSet {
   return {

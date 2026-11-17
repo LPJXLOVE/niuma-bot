@@ -154,7 +154,12 @@ async function sweep() {
   }
 }
 
-export type ImportSource = { type: 'github'; url: string } | { type: 'zip'; uploadId: string; file: () => Promise<Buffer> } | { type: 'text'; content: string };
+export type ImportSource =
+  | { type: 'github'; url: string }
+  | { type: 'zip'; uploadId: string; file: () => Promise<Buffer> }
+  | { type: 'text'; content: string }
+  /** 已经读出来的技能：SKILL.md 文本 + 相对路径 → 内容（例如 Bot 在云电脑里装好的技能目录） */
+  | { type: 'raw'; name: string; skillMd: string; files: Map<string, Buffer> };
 
 export async function previewImport(botId: string, src: ImportSource): Promise<ImportPreview> {
   await sweep();
@@ -162,7 +167,11 @@ export async function previewImport(botId: string, src: ImportSource): Promise<I
   let raw: Raw;
   if (src.type === 'github') raw = await fetchGithub(src.url, warnings);
   else if (src.type === 'zip') raw = await fromZip(await src.file(), warnings);
-  else {
+  else if (src.type === 'raw') {
+    if (src.skillMd.length > MAX_SKILL_MD) throw bad('SKILL.md 太大了');
+    if (src.files.size > MAX_FILES) throw bad(`文件太多了：一个技能最多附带 ${MAX_FILES} 个文件`);
+    raw = { name: src.name, files: src.files, skillMd: src.skillMd };
+  } else {
     if (!src.content.trim()) throw bad('内容不能为空');
     if (src.content.length > MAX_SKILL_MD) throw bad('内容太长了');
     raw = { name: '', files: new Map(), skillMd: src.content };

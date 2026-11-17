@@ -1,11 +1,7 @@
 /** 流水线：增删改、运行、停止、看运行记录 */
-import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db, schema } from '../db/index.js';
-import { checkCron } from '../lib/cron.js';
-import { cancelFactoryRun, getRun, listFactories, listRuns, nextAt, runFactory, saveFactories, type Factory } from '../lib/factories.js';
-import { newId } from '../lib/id.js';
+import { cancelFactoryRun, createFactory, deleteFactory, getRun, listFactories, listRuns, runFactory, updateFactory } from '../lib/factories.js';
 import { tenant } from '../lib/tenant.js';
 
 const Body = z.object({
@@ -16,12 +12,6 @@ const Body = z.object({
   enabled: z.boolean().optional(),
 });
 
-async function checkBots(teamId: string, ids: string[]) {
-  const rows = await db.select({ id: schema.bots.id }).from(schema.bots).where(and(eq(schema.bots.teamId, teamId), inArray(schema.bots.id, ids)));
-  const ok = new Set(rows.map((r) => r.id));
-  if (ids.some((id) => !ok.has(id))) throw Object.assign(new Error('步骤里有不在这个团队的 Bot'), { statusCode: 400 });
-}
-
 export async function factoryRoutes(app: FastifyInstance) {
   app.get('/api/factories', async (req) => {
     const { teamId } = tenant(req);
@@ -29,42 +19,12 @@ export async function factoryRoutes(app: FastifyInstance) {
     return list.map((f) => ({ ...f, lastRun: runs.find((r) => r.factoryId === f.id) ?? null }));
   });
 
-  app.post('/api/factories', async (req) => {
-    const { teamId } = tenant(req);
-    const b = Body.parse(req.body);
-    await checkBots(teamId, b.steps.map((s) => s.botId));
-    const timezone = b.timezone ?? 'Asia/Shanghai';
-    if (b.cron) checkCron(b.cron, timezone);
-    const now = new Date().toISOString();
-    const f: Factory = { id: newId('fac'), teamId, name: b.name, steps: b.steps, cron: b.cron || null, timezone, enabled: b.enabled ?? true, nextRunAt: null, createdAt: now, updatedAt: now };
-    f.nextRunAt = nextAt(f);
-    const list = await listFactories(teamId);
-    if (list.length >= 50) throw Object.assign(new Error('最多 50 条流水线'), { statusCode: 400 });
-    await saveFactories(teamId, [...list, f]);
-    return f;
-  });
+  app.post('/api/factories', async (req) => createFactory(tenant(req).teamId, Body.parse(req.body)));
 
-  app.patch<{ Params: { id: string } }>('/api/factories/:id', async (req, reply) => {
-    const { teamId } = tenant(req);
-    const b = Body.partial().parse(req.body);
-    const list = await listFactories(teamId);
-    const f = list.find((x) => x.id === req.params.id);
-    if (!f) return reply.code(404).send({ error: '流水线不存在' });
-    if (b.steps) await checkBots(teamId, b.steps.map((s) => s.botId));
-    Object.assign(f, {
-      ...(b.name !== undefined ? { name: b.name } : {}), ...(b.steps ? { steps: b.steps } : {}),
-      ...(b.cron !== undefined ? { cron: b.cron || null } : {}), ...(b.timezone ? { timezone: b.timezone } : {}),
-      ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), updatedAt: new Date().toISOString(),
-    });
-    if (f.cron) checkCron(f.cron, f.timezone);
-    f.nextRunAt = nextAt(f);
-    await saveFactories(teamId, list);
-    return f;
-  });
+  app.patch<{ Params: { id: string } }>('/api/factories/:id', async (req) => updateFactory(tenant(req).teamId, req.params.id, Body.partial().parse(req.body)));
 
   app.delete<{ Params: { id: string } }>('/api/factories/:id', async (req) => {
-    const { teamId } = tenant(req);
-    await saveFactories(teamId, (await listFactories(teamId)).filter((f) => f.id !== req.params.id));
+    await deleteFactory(tenant(req).teamId, req.params.id);
     return { ok: true };
   });
 

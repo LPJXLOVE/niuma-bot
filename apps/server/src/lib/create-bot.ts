@@ -9,7 +9,7 @@ export async function createBot(teamId: string, input: BotInput, fromChat?: {
   providerId: string | null;
   modelId: string | null;
 }): Promise<{ bot: Bot; created: boolean }> {
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     // 同一个团队的聊天重试、并行调用和手动创建共用这把事务锁。
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'bot.create:' + teamId}, 0))`);
     const inTeam = eq(schema.bots.teamId, teamId);
@@ -34,4 +34,7 @@ export async function createBot(teamId: string, input: BotInput, fromChat?: {
     const [bot] = await tx.insert(schema.bots).values({ ...input, ...model, id: newId('bot'), teamId, isPrimary }).returning();
     return { bot, created: true };
   });
+  // 管理员设为必装的团队技能，新 Bot 一出生就有
+  if (result.created) await import('./skill-install.js').then((m) => m.installRequiredSkills(result.bot.id, teamId)).catch(() => {});
+  return result;
 }

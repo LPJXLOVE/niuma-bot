@@ -23,6 +23,7 @@ export const TOOL_GROUPS = {
   email: { label: '邮件：用团队邮箱发信或回复收到的邮件（发出前用户会确认）', tools: ['send_email'] },
   image: { label: '图片生成：按文字描述生成图片（插画、海报、封面、示意图、头像），保存在工作区并显示在对话里', tools: ['generate_image'] },
   routines: { label: '定时任务和提醒：一次性提醒 / 稍后跟进、按时间重复、Webhook 触发；创建、修改、暂停、删除、测试', tools: ['list_routines', 'create_routine', 'update_routine', 'delete_routine', 'run_routine'] },
+  factories: { label: '流水线：让几个 Bot 按固定顺序接力完成一件事，可手动或定时运行；创建、修改、运行、删除、查看', tools: ['list_factories', 'save_factory', 'run_factory', 'delete_factory'] },
 } as const;
 export type ToolGroup = keyof typeof TOOL_GROUPS;
 const GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
@@ -37,6 +38,7 @@ const HINTS: Record<ToolGroup, RegExp> = {
   team: /create_bot|委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot|(?:创建|新建|建|加)(?:.{0,12})(?:bot|机器人|同事|助理)|\b(?:create|add)\b.{0,24}\b(?:bot|agent|teammate)\b/i,
   email: /邮件|邮箱|发信|回信|回复.{0,4}(邮件|他|她|对方)|e-?mail|【收到邮件】/i,
   image: /生成.{0,8}图|画\s*(一|个|张|幅|下)|画图|绘图|作图|出图|海报|封面|插画|插图|配图|头像|\blogo\b|图标|壁纸|表情包|text.to.image|generate.{0,10}image|illustration|poster|(水彩|油画|漫画|卡通|像素|扁平|写实).{0,4}(风|画)|\bimage\b/i,
+  factories: /流水线|工厂|接力|pipeline|factory|按(固定)?顺序.{0,10}(bot|做|完成|交给)|先.{0,12}再.{0,12}(交给|让|由)/i,
   routines: /定时|提醒|跟进|回头|明天|后天|下周|下个月|\d+\s*(分钟|小时|天)(后|以后|之后)|每天|每日|每周|每月|每小时|每分钟|每隔|每个工作日|工作日|早上\s*\d|晚上\s*\d|点钟|提醒我|自动(执行|运行|跑)|routine|cron|webhook|计划任务/i,
 };
 

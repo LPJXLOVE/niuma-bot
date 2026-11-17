@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type TeamSkill } from '@/lib/api';
+import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillPolicy, type TeamSkill } from '@/lib/api';
 import { Markdown } from '@/components/markdown';
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -14,6 +14,7 @@ export function SkillsTab({ botId }: { botId: string }) {
   const router = useRouter();
   const [list, setList] = useState<Skill[]>([]);
   const [team, setTeam] = useState<TeamSkill[]>([]);
+  const [policy, setPolicy] = useState<SkillPolicy>({ memberPublish: true, canPublish: true, admin: false });
   const [edit, setEdit] = useState<Partial<Skill> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -23,7 +24,8 @@ export function SkillsTab({ botId }: { botId: string }) {
 
   const load = useCallback(() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setList), [botId]);
   const loadTeam = useCallback(() => api<TeamSkill[]>('/api/team-skills').then(setTeam).catch(() => setTeam([])), []);
-  useEffect(() => { load(); loadTeam(); }, [load, loadTeam]);
+  const loadPolicy = useCallback(() => api<SkillPolicy>('/api/team-skills/policy').then(setPolicy).catch(() => {}), []);
+  useEffect(() => { load(); loadTeam(); loadPolicy(); }, [load, loadTeam, loadPolicy]);
 
   async function run<T>(key: string, fn: () => Promise<T>, ok?: string) {
     setBusy(key); setNotice(null); setError(null);
@@ -42,14 +44,12 @@ export function SkillsTab({ botId }: { botId: string }) {
     } catch (e: any) { setError(e.message); }
   }
 
-  const publish = (s: Skill) => {
-    // 团队技能库里已经有同名的（自己发布过的，或从库里装的）：再发布就是更新库里的版本
-    const published = team.some((t) => t.name === s.name) || !!s.source;
-    const msg = published
-      ? `「${s.name}」已在团队技能库里，发布会更新库里的版本。继续吗？`
-      : `把「${s.name}」发布到团队技能库？队友的 Bot 就可以添加它。`;
-    if (!confirm(msg)) return;
-    run('pub' + s.id, async () => { await api('/api/team-skills', { method: 'POST', body: { skillId: s.id } }); await Promise.all([load(), loadTeam()]); }, '已发布到团队');
+  const publish = (s: Skill, scope: 'team' | 'private') => {
+    // 库里已经有同名的（自己发布过的，或从库里装的）：再发布就是更新库里的版本
+    const published = team.some((t) => t.name === s.name && (t.scope === 'private') === (scope === 'private')) || (scope === 'team' && !!s.source);
+    const where = scope === 'private' ? '我的库（只有你自己能看到和使用）' : '团队技能库（队友的 Bot 都可以添加）';
+    if (!confirm(published ? `「${s.name}」已在${scope === 'private' ? '我的库' : '团队技能库'}里，发布会更新库里的版本。继续吗？` : `把「${s.name}」存到${where}？`)) return;
+    run('pub' + s.id + scope, async () => { await api('/api/team-skills', { method: 'POST', body: { skillId: s.id, scope } }); await Promise.all([load(), loadTeam()]); }, scope === 'private' ? '已存到我的库' : '已发布到团队');
   };
   const install = (teamSkillId: string, overwrite = false) =>
     run('ins' + teamSkillId, async () => { await api(`/api/bots/${botId}/skills/install`, { method: 'POST', body: { teamSkillId, overwrite } }); await load(); }, overwrite ? '已更新' : '已添加');
@@ -67,7 +67,7 @@ export function SkillsTab({ botId }: { botId: string }) {
       {notice && <div className="text-sm text-ok">{notice}</div>}
       {error && !edit && !importing && <div className="text-sm text-err">{error}</div>}
 
-      <TeamLibrary team={team} list={list} busy={busy} onInstall={install} onChanged={loadTeam} setError={setError} />
+      <TeamLibrary team={team} list={list} policy={policy} busy={busy} onInstall={install} onChanged={() => { loadTeam(); load(); }} onPolicy={loadPolicy} setError={setError} />
 
       {importing && <ImportPanel botId={botId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       {edit && <Editor edit={edit} setEdit={setEdit} error={error} onSave={save} onCancel={() => setEdit(null)} onFiles={(files) => { setEdit((e) => (e ? { ...e, files } : e)); load(); }} />}
@@ -80,7 +80,7 @@ export function SkillsTab({ botId }: { botId: string }) {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-mono font-medium">/{s.name}</span>
               {!!s.files?.length && <Badge>{s.files.length} 个附件</Badge>}
-              {s.source && <Badge tone="accent">团队技能 v{s.source.version}</Badge>}
+              {s.source && <Badge tone="accent">{s.source.required ? '团队必装' : '库里的技能'} v{s.source.version}</Badge>}
               {newer && <Badge tone="warn">有新版本</Badge>}
               {newer && <button className="btn text-xs" disabled={busy === 'ins' + s.source!.teamSkillId} onClick={() => confirm('更新会覆盖这个技能目前的内容，继续吗？') && install(s.source!.teamSkillId, true)}>更新</button>}
             </div>
@@ -89,9 +89,14 @@ export function SkillsTab({ botId }: { botId: string }) {
             <div className="flex flex-wrap gap-2">
               <button className="btn text-xs" onClick={() => { setEdit(s); setImporting(false); setError(null); }}>编辑</button>
               <button className="btn text-xs" onClick={() => tryRun(s)}>试运行</button>
-              <button className="btn text-xs" disabled={busy === 'pub' + s.id} onClick={() => publish(s)}>发布到团队</button>
+              <button className="btn text-xs" disabled={busy === 'pub' + s.id + 'private'} onClick={() => publish(s, 'private')} title="只有你自己能看到和使用">存到我的库</button>
+              {policy.canPublish
+                ? <button className="btn text-xs" disabled={busy === 'pub' + s.id + 'team'} onClick={() => publish(s, 'team')}>发布到团队</button>
+                : <span className="px-1 text-xs text-muted" title="团队管理员关闭了成员发布">仅管理员可发布到团队</span>}
               <button className="btn text-xs" onClick={() => setHistoryOf(s)}>历史</button>
-              <button className="btn-danger text-xs" onClick={async () => { if (confirm('删除技能？')) { await api(`/api/skills/${s.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
+              {s.source?.required
+                ? <span className="px-1 text-xs text-muted" title="管理员可以在技能库里取消必装">团队必装，不能删除</span>
+                : <button className="btn-danger text-xs" onClick={async () => { if (confirm('删除技能？')) { try { await api(`/api/skills/${s.id}`, { method: 'DELETE' }); load(); } catch (e: any) { setError(e.message); } } }}>删除</button>}
             </div>
           </div>
         );
@@ -101,33 +106,47 @@ export function SkillsTab({ botId }: { botId: string }) {
   );
 }
 
-function TeamLibrary({ team, list, busy, onInstall, onChanged, setError }: { team: TeamSkill[]; list: Skill[]; busy: string | null; onInstall: (id: string, overwrite?: boolean) => void; onChanged: () => void; setError: (e: string | null) => void }) {
+function TeamLibrary({ team, list, policy, busy, onInstall, onChanged, onPolicy, setError }: { team: TeamSkill[]; list: Skill[]; policy: SkillPolicy; busy: string | null; onInstall: (id: string, overwrite?: boolean) => void; onChanged: () => void; onPolicy: () => void; setError: (e: string | null) => void }) {
   const [open, setOpen] = useState(false);
+  const guard = async (fn: () => Promise<unknown>) => { try { setError(null); await fn(); } catch (e: any) { setError(e.message); } };
   return (
     <div className="card p-3">
       <button className="flex w-full items-center justify-between text-left text-sm font-medium" onClick={() => setOpen(!open)}>
-        <span>团队技能库 <span className="font-normal text-muted">({team.length})</span></span>
+        <span>技能库 <span className="font-normal text-muted">({team.length})</span></span>
         <span className="text-muted">{open ? '收起' : '展开'}</span>
       </button>
       {open && (
         <div className="mt-3 space-y-2">
-          {team.length === 0 && <div className="text-sm text-muted">还没有人发布技能。在技能上点「发布到团队」即可。</div>}
+          {policy.admin && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={policy.memberPublish} onChange={(e) => guard(async () => { await api('/api/team-skills/policy', { method: 'PUT', body: { memberPublish: e.target.checked } }); onPolicy(); })} />
+              允许成员发布技能到团队技能库
+            </label>
+          )}
+          {team.length === 0 && <div className="text-sm text-muted">还没有技能。在技能上点「存到我的库」（只有你自己能用）或「发布到团队」。</div>}
           {team.map((t) => {
             const mine = list.find((s) => s.source?.teamSkillId === t.id);
             const outdated = mine?.source && mine.source.version < t.version;
+            const priv = t.scope === 'private';
             return (
               <div key={t.id} className="flex items-start gap-2 rounded-lg border border-line p-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2"><span className="font-mono font-medium">/{t.name}</span><Badge>v{t.version}</Badge>{t.files.length > 0 && <Badge>{t.files.length} 个附件</Badge>}</div>
+                  <div className="flex flex-wrap items-center gap-2"><span className="font-mono font-medium">/{t.name}</span><Badge>v{t.version}</Badge>{priv && <Badge>我的库</Badge>}{t.required && <Badge tone="accent">团队必装</Badge>}{t.files.length > 0 && <Badge>{t.files.length} 个附件</Badge>}</div>
                   {t.description && <div className="text-sm text-muted">{t.description}</div>}
-                  <div className="text-xs text-muted">发布者 {t.publishedBy.botName}</div>
+                  <div className="text-xs text-muted">{priv ? '只有你能看到' : `发布者 ${t.publishedBy.botName}`}</div>
                 </div>
                 {!mine && <button className="btn text-xs" disabled={busy === 'ins' + t.id} onClick={() => onInstall(t.id)}>添加到这个 Bot</button>}
                 {mine && outdated && <button className="btn text-xs" disabled={busy === 'ins' + t.id} onClick={() => confirm('更新会覆盖这个技能目前的内容，继续吗？') && onInstall(t.id, true)}>更新到 v{t.version}</button>}
                 {mine && !outdated && <span className="px-2 py-1 text-xs text-muted">已添加</span>}
-                <button className="btn-danger text-xs" onClick={async () => {
-                  if (!confirm(`从团队技能库删除「${t.name}」？已添加的 Bot 不受影响。`)) return;
-                  try { await api(`/api/team-skills/${t.id}`, { method: 'DELETE' }); onChanged(); } catch (e: any) { setError(e.message); }
+                {policy.admin && !priv && (
+                  <button className="btn text-xs" title="必装：所有 Bot 都有这个技能，Bot 自己删不掉" onClick={() => {
+                    if (!confirm(t.required ? `取消「${t.name}」的团队必装？已添加的 Bot 保留它，之后可以删除。` : `把「${t.name}」设为团队必装？所有 Bot（包括以后新建的）都会添加它，且不能自己删除。`)) return;
+                    guard(async () => { await api(`/api/team-skills/${t.id}/required`, { method: 'PUT', body: { required: !t.required } }); onChanged(); });
+                  }}>{t.required ? '取消必装' : '设为必装'}</button>
+                )}
+                <button className="btn-danger text-xs" onClick={() => {
+                  if (!confirm(`从${priv ? '我的库' : '团队技能库'}删除「${t.name}」？已添加的 Bot 不受影响。`)) return;
+                  guard(async () => { await api(`/api/team-skills/${t.id}`, { method: 'DELETE' }); onChanged(); });
                 }}>删除</button>
               </div>
             );

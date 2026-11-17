@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { API } from './env.js';
-import { Client, mockBot, newTeam, sleep } from './helpers.js';
+import { chat, Client, mockBot, newTeam, sleep, waitRun } from './helpers.js';
 
 const text = (m: any) => {
   const c = m.content.content;
@@ -126,5 +126,43 @@ describe('流水线：几个 Bot 按顺序接力', () => {
     assert.equal((await c.req('POST', '/api/factories', { name: 'x', steps: [{ botId: mine, instruction: 'x' }], cron: '* * * * *' })).status, 400);
     const f = await c.ok<any>('POST', '/api/factories', { name: 'x', steps: [{ botId: mine, instruction: 'x' }] });
     assert.equal((await other.req('POST', `/api/factories/${f.id}/run`, {})).status, 404);
+  });
+
+  it('聊天里创建：Bot 用 save_factory 建、改、运行、删除；Bot 名字写错会被挡下', async () => {
+    const { c } = await newTeam('流水线-聊天');
+    const boss = (await mockBot(c, { approvalMode: 'auto', name: '总管' })).id;
+    await mockBot(c, { approvalMode: 'auto', name: '起草员' });
+    await mockBot(c, { approvalMode: 'auto', name: '润色员' });
+    const call = async (name: string, input: unknown) => {
+      const r = await chat(c, boss, `调用工具 ${name} ${JSON.stringify(input)}`);
+      await waitRun(c, r.conversationId);
+    };
+    // 名字不存在：不会创建
+    await call('save_factory', { name: '写错的', steps: [{ bot: '不存在的人', instruction: '做点什么' }] });
+    assert.equal((await c.ok<any[]>('GET', '/api/factories')).length, 0);
+    // 用名字创建，带定时
+    await call('save_factory', { name: '每周周报', steps: [{ bot: '起草员', instruction: '写草稿' }, { bot: '润色员', instruction: '润色' }], cron: '0 9 * * 1', timezone: 'Asia/Shanghai' });
+    let list = await c.ok<any[]>('GET', '/api/factories');
+    assert.equal(list.length, 1);
+    assert.equal(list[0].name, '每周周报');
+    assert.equal(list[0].steps.length, 2);
+    assert.equal(list[0].cron, '0 9 * * 1');
+    assert.ok(list[0].nextRunAt);
+    // 修改：暂停定时
+    await call('save_factory', { id: list[0].id, enabled: false });
+    list = await c.ok<any[]>('GET', '/api/factories');
+    assert.equal(list[0].enabled, false);
+    assert.equal(list[0].nextRunAt, null);
+    // 运行
+    await call('run_factory', { id: list[0].id, input: '本周的重点' });
+    const run = (await c.ok<any[]>('GET', `/api/factories/${list[0].id}/runs`))[0];
+    assert.ok(run, '开始了一次运行');
+    assert.equal(run.trigger, 'manual');
+    assert.equal(run.input, '本周的重点');
+    const done = await runUntil(c, list[0].id, run.id, (r) => r.status !== 'running');
+    assert.equal(done.status, 'succeeded', JSON.stringify(done));
+    // 删除
+    await call('delete_factory', { id: list[0].id });
+    assert.equal((await c.ok<any[]>('GET', '/api/factories')).length, 0);
   });
 });

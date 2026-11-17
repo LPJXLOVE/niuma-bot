@@ -6,7 +6,7 @@ import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { repoRoot } from './paths.js';
 
-export const MAX_FILES = 50;
+export const MAX_FILES = 200;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 

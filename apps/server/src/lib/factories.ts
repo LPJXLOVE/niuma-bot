@@ -8,7 +8,7 @@
 import { and, asc, eq, inArray, like } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { CronExpressionParser } from 'cron-parser';
-import { nextRunTimes } from './cron.js';
+import { checkCron, nextRunTimes } from './cron.js';
 import { newId } from './id.js';
 import { redis } from './redis.js';
 import { getSetting, setSetting } from './settings.js';
@@ -217,4 +217,51 @@ export async function pollFactories(at = Date.now()) {
     }
     if (changed) await saveFactories(teamId, list);
   }
+}
+
+
+// ---------- 创建 / 修改 / 删除（页面、接口和 Bot 的聊天工具共用同一套校验） ----------
+const bad = (msg: string, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
+
+export interface FactoryInput {
+  name: string; steps: FactoryStep[]; cron?: string | null; timezone?: string; enabled?: boolean;
+}
+
+async function assertTeamBots(teamId: string, ids: string[]) {
+  const rows = await db.select({ id: schema.bots.id }).from(schema.bots).where(and(eq(schema.bots.teamId, teamId), inArray(schema.bots.id, ids)));
+  const ok = new Set(rows.map((r) => r.id));
+  if (ids.some((id) => !ok.has(id))) throw bad('步骤里有不在这个团队的 Bot');
+}
+
+export async function createFactory(teamId: string, b: FactoryInput): Promise<Factory> {
+  await assertTeamBots(teamId, b.steps.map((s) => s.botId));
+  const timezone = b.timezone ?? 'Asia/Shanghai';
+  if (b.cron) checkCron(b.cron, timezone);
+  const now = new Date().toISOString();
+  const f: Factory = { id: newId('fac'), teamId, name: b.name, steps: b.steps, cron: b.cron || null, timezone, enabled: b.enabled ?? true, nextRunAt: null, createdAt: now, updatedAt: now };
+  f.nextRunAt = nextAt(f);
+  const list = await listFactories(teamId);
+  if (list.length >= 50) throw bad('最多 50 条流水线');
+  await saveFactories(teamId, [...list, f]);
+  return f;
+}
+
+export async function updateFactory(teamId: string, id: string, b: Partial<FactoryInput>): Promise<Factory> {
+  const list = await listFactories(teamId);
+  const f = list.find((x) => x.id === id);
+  if (!f) throw bad('流水线不存在', 404);
+  if (b.steps) await assertTeamBots(teamId, b.steps.map((s) => s.botId));
+  Object.assign(f, {
+    ...(b.name !== undefined ? { name: b.name } : {}), ...(b.steps ? { steps: b.steps } : {}),
+    ...(b.cron !== undefined ? { cron: b.cron || null } : {}), ...(b.timezone ? { timezone: b.timezone } : {}),
+    ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), updatedAt: new Date().toISOString(),
+  });
+  if (f.cron) checkCron(f.cron, f.timezone);
+  f.nextRunAt = nextAt(f);
+  await saveFactories(teamId, list);
+  return f;
+}
+
+export async function deleteFactory(teamId: string, id: string) {
+  await saveFactories(teamId, (await listFactories(teamId)).filter((f) => f.id !== id));
 }

@@ -192,7 +192,7 @@ describe('技能：文件、导入、历史、技能库、统计', () => {
     assert.equal(inst.content, '库里的正文');
     assert.deepEqual(inst.files, [{ path: 'f.txt', size: 6 }]);
     let got = (await list(bot2)).find((x) => x.name === '共享技能');
-    assert.deepEqual(got.source, { teamSkillId: item.id, version: 1, latestVersion: 1 });
+    assert.deepEqual(got.source, { teamSkillId: item.id, version: 1, latestVersion: 1, required: false });
 
     // 同名但不是从库里装的 → 409，覆盖才行
     await mk('冲突', '本地', bot2);
@@ -220,6 +220,66 @@ describe('技能：文件、导入、历史、技能库、统计', () => {
     assert.equal((await c.ok<any[]>('GET', '/api/team-skills')).some((x) => x.id === item.id), false);
   });
 
+  it('个人库：存进去只有自己看得到、用得了；团队库不受影响', async () => {
+    const s = await mk('个人用的', '只给我自己用', bot);
+    const mine = await c.ok<any>('POST', '/api/team-skills', { skillId: s.id, scope: 'private' });
+    assert.equal(mine.scope, 'private');
+    const m = await addMember(c, teamId, 'skill-private@test.local');
+    assert.equal((await m.ok<any[]>('GET', '/api/team-skills')).some((x) => x.id === mine.id), false);
+    assert.equal((await c.ok<any[]>('GET', '/api/team-skills')).some((x) => x.id === mine.id), true);
+    assert.equal((await m.req('POST', `/api/bots/${bot2}/skills/install`, { teamSkillId: mine.id })).status, 404);
+    assert.equal((await m.req('DELETE', `/api/team-skills/${mine.id}`)).status, 404);
+    const inst = await c.ok<any>('POST', `/api/bots/${bot2}/skills/install`, { teamSkillId: mine.id });
+    assert.equal(inst.content, '只给我自己用');
+    // 同名的团队版本和个人版本是两个条目
+    const team = await c.ok<any>('POST', '/api/team-skills', { skillId: s.id });
+    assert.notEqual(team.id, mine.id);
+    assert.equal(team.scope, 'team');
+  });
+
+  it('发布权限：管理员可以关掉成员发布到团队库，个人库不受限；只有管理员能改设置', async () => {
+    const m = await addMember(c, teamId, 'skill-publisher@test.local');
+    const s = await mk('成员想发布', '正文', bot);
+    assert.equal((await m.ok<any>('GET', '/api/team-skills/policy')).canPublish, true);
+    assert.equal((await m.req('PUT', '/api/team-skills/policy', { memberPublish: false })).status, 403);
+    await c.ok('PUT', '/api/team-skills/policy', { memberPublish: false });
+    try {
+      assert.equal((await m.ok<any>('GET', '/api/team-skills/policy')).canPublish, false);
+      assert.equal((await m.req('POST', '/api/team-skills', { skillId: s.id })).status, 403);
+      assert.equal((await m.req('POST', '/api/team-skills', { skillId: s.id, scope: 'private' })).status, 200);
+      assert.equal((await c.req('POST', '/api/team-skills', { skillId: s.id })).status, 200);
+    } finally {
+      await c.ok('PUT', '/api/team-skills/policy', { memberPublish: true });
+    }
+    assert.equal((await m.req('POST', '/api/team-skills', { skillId: s.id })).status, 200);
+  });
+
+  it('必装：设为必装后所有 Bot 都有、删不掉，新 Bot 自动带上，版本更新跟着走；取消后恢复', async () => {
+    const s = await mk('团队必装', '必装正文 v1', bot);
+    const item = await c.ok<any>('POST', '/api/team-skills', { skillId: s.id });
+    const m = await addMember(c, teamId, 'skill-required@test.local');
+    assert.equal((await m.req('PUT', `/api/team-skills/${item.id}/required`, { required: true })).status, 403);
+    const r = await c.ok<any>('PUT', `/api/team-skills/${item.id}/required`, { required: true });
+    assert.ok(r.installed >= 2);
+    const onBot2 = (await list(bot2)).find((x) => x.name === '团队必装');
+    assert.ok(onBot2, '别的 Bot 自动有了');
+    assert.equal(onBot2.source.required, true);
+    assert.equal((await c.req('DELETE', `/api/skills/${onBot2.id}`)).status, 409);
+    // 新建的 Bot 一出生就有
+    const fresh = (await mockBot(c, { name: '新来的', approvalMode: 'auto' })).id;
+    assert.ok((await list(fresh)).some((x) => x.name === '团队必装'));
+    // 发布新版本：必装的跟着更新
+    await c.ok('PATCH', `/api/skills/${s.id}`, { content: '必装正文 v2' });
+    await c.ok('POST', '/api/team-skills', { skillId: s.id });
+    assert.equal((await list(bot2)).find((x) => x.name === '团队必装').content, '必装正文 v2');
+    // 取消必装：可以删了
+    await c.ok('PUT', `/api/team-skills/${item.id}/required`, { required: false });
+    assert.equal((await c.req('DELETE', `/api/skills/${onBot2.id}`)).status, 200);
+    // 个人库的条目不能设必装
+    const priv = await c.ok<any>('POST', '/api/team-skills', { skillId: (await mk('个人不能必装', 'x', bot)).id, scope: 'private' });
+    assert.equal((await c.req('PUT', `/api/team-skills/${priv.id}/required`, { required: true })).status, 404);
+  });
+
   it('使用统计：use_skill 调用和 /技能名 都计数', async () => {
     const s = await mk('统计技能', '做三件事：一二三，写得长一点。');
     assert.equal((await list()).find((x) => x.id === s.id).usage, null);
@@ -245,6 +305,24 @@ describe('技能：文件、导入、历史、技能库、统计', () => {
     assert.equal((await c.req('GET', `/api/skills/${s.id}/history`)).status, 404);
     // 副本不受影响
     assert.equal((await list(dup.botId)).find((x) => x.name === '要删的').files.length, 1);
+  });
+
+  it('安装技能（对话里 install_skill 用同一套逻辑）：GitHub 来源写进技能库、带文件；同名覆盖更新原技能；来源不对报错', async () => {
+    const url = 'https://github.com/acme/skills/tree/main/skills/review';
+    const r = await c.ok<any>('POST', `/api/bots/${bot}/skills/install-source`, { url, name: '装好的审代码' });
+    assert.equal(r.created, true);
+    assert.equal(r.skill.name, '装好的审代码');
+    assert.equal(r.files, 2);
+    const listed = (await list()).find((x) => x.name === '装好的审代码');
+    assert.ok(listed, '设置页的技能列表里能看到');
+    assert.equal(listed.files.length, 2);
+    const again = await c.ok<any>('POST', `/api/bots/${bot}/skills/install-source`, { url, name: '装好的审代码' });
+    assert.equal(again.created, false);
+    assert.equal(again.skill.id, r.skill.id);
+    assert.equal((await c.req('POST', `/api/bots/${bot}/skills/install-source`, {})).status, 400);
+    const noMd = await c.req('POST', `/api/bots/${bot}/skills/install-source`, { url: 'https://github.com/acme/skills/tree/main/skills/empty' });
+    assert.equal(noMd.status, 400);
+    assert.match(noMd.json.error, /SKILL\.md/);
   });
 });
 

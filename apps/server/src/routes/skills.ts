@@ -9,8 +9,9 @@ import { newId } from '../lib/id.js';
 import { uploadsDir } from '../lib/paths.js';
 import { finishImport, importDirOf, normalizeName, previewImport, takeImport } from '../lib/skill-import.js';
 import { contentTypeOf, listFiles, readSkillFile, removeSkillFile, replaceDir, skillDir, teamSkillDir, writeSkillFile } from '../lib/skill-files.js';
-import { deleteTeamSkill, filesOf, getHistory, getSource, getTeamSkills, publishTeamSkill, purgeSkill, recordHistory, setSource, skillUsage } from '../lib/skills.js';
-import { botOf, childOf, tenant } from '../lib/tenant.js';
+import { deleteTeamSkill, filesOf, getHistory, getPublishPolicy, getSource, getTeamSkills, isPrivate, publishTeamSkill, purgeSkill, recordHistory, saveTeamSkills, setPublishPolicy, setSource, skillUsage, visibleTo } from '../lib/skills.js';
+import { botOf, childOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
+import { applyTeamSkill } from '../lib/skill-install.js';
 
 const skillBody = z.object({
   name: z.string().regex(/^[a-zA-Z0-9_\-一-龥]+$/, '技能名只能包含字母、数字、下划线、短横线或中文'),
@@ -53,7 +54,7 @@ export async function skillRoutes(app: FastifyInstance) {
         return {
           ...s,
           files: await filesOf(s.id),
-          source: src ? { teamSkillId: src.teamSkillId, version: src.version, latestVersion: lib.find((x) => x.id === src.teamSkillId)?.version ?? src.version } : null,
+          source: src ? { teamSkillId: src.teamSkillId, version: src.version, latestVersion: lib.find((x) => x.id === src.teamSkillId)?.version ?? src.version, required: !!lib.find((x) => x.id === src.teamSkillId)?.required } : null,
           usage: usage[s.name] ?? null,
         };
       }),
@@ -76,7 +77,9 @@ export async function skillRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {
-    await childOf(req, schema.skills, req.params.sid, '技能');
+    const cur = await childOf(req, schema.skills, req.params.sid, '技能');
+    const src = await getSource(cur.id);
+    if (src && (await getTeamSkills(tenant(req).teamId)).some((x) => x.id === src.teamSkillId && x.required)) throw err('这是团队必装的技能，不能从 Bot 上删除（管理员可以取消必装）', 409);
     await db.delete(schema.skills).where(eq(schema.skills.id, req.params.sid));
     await purgeSkill(req.params.sid);
     return { ok: true };
@@ -160,6 +163,16 @@ export async function skillRoutes(app: FastifyInstance) {
     return detail(skill);
   });
 
+  /** 直接安装：GitHub 链接，或云电脑里的技能目录（Bot 的 install_skill 也走这套逻辑） */
+  app.post<{ Params: { id: string } }>('/api/bots/:id/skills/install-source', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const b = z.object({ url: z.string().optional(), path: z.string().optional(), name: z.string().optional(), overwrite: z.boolean().optional() }).parse(req.body);
+    const { installSkill } = await import('../lib/skill-install.js');
+    const r = await installSkill(bot, b, { name: b.name, overwrite: b.overwrite, by: byOf(req) });
+    await auditReq(req, { action: r.created ? 'skill.create' : 'skill.update', target: { type: 'skill', id: r.skill.id }, summary: `安装技能「${r.skill.name}」` });
+    return { ...r, skill: await detail(r.skill) };
+  });
+
   // ---------- 历史版本 ----------
   app.get<{ Params: { sid: string } }>('/api/skills/:sid/history', async (req) => {
     await childOf(req, schema.skills, req.params.sid, '技能');
@@ -176,41 +189,87 @@ export async function skillRoutes(app: FastifyInstance) {
     return s;
   });
 
-  // ---------- 团队技能库 ----------
-  app.get('/api/team-skills', async (req) => getTeamSkills(tenant(req).teamId));
+  // ---------- 团队技能库 / 个人库 ----------
+  const isAdmin = (t: ReturnType<typeof tenant>) => t.teamRole === 'owner' || t.teamRole === 'admin';
+  /** 个人库只有本人能看、能用；团队库所有人可见 */
+  const findVisible = async (t: ReturnType<typeof tenant>, id: string) => visibleTo(await getTeamSkills(t.teamId), t.userId).find((x) => x.id === id);
+
+  app.get('/api/team-skills', async (req) => {
+    const t = tenant(req);
+    return visibleTo(await getTeamSkills(t.teamId), t.userId);
+  });
+
+  /** 成员能不能发布到团队库（管理员始终可以） */
+  app.get('/api/team-skills/policy', async (req) => {
+    const t = tenant(req);
+    const p = await getPublishPolicy(t.teamId);
+    return { ...p, canPublish: isAdmin(t) || p.memberPublish, admin: isAdmin(t) };
+  });
+  app.put('/api/team-skills/policy', async (req) => {
+    const t = requireTeamAdmin(req);
+    const { memberPublish } = z.object({ memberPublish: z.boolean() }).parse(req.body);
+    await setPublishPolicy(t.teamId, { memberPublish });
+    await auditReq(req, { action: 'skill.policy', target: { type: 'team', id: t.teamId }, summary: memberPublish ? '允许成员发布技能到团队技能库' : '不再允许成员发布技能到团队技能库（只有管理员可以发布）' });
+    return { memberPublish };
+  });
 
   app.post('/api/team-skills', async (req) => {
-    const { skillId } = z.object({ skillId: z.string().min(1) }).parse(req.body);
+    const t = tenant(req);
+    const { skillId, scope } = z.object({ skillId: z.string().min(1), scope: z.enum(['team', 'private']).default('team') }).parse(req.body);
     const skill = await childOf(req, schema.skills, skillId, '技能');
     const bot = await botOf(req, skill.botId);
-    const item = await publishTeamSkill(bot.teamId, skill, { userId: tenant(req).userId, botId: bot.id, botName: bot.name });
-    await auditReq(req, { action: 'skill.publish', target: { type: 'skill', id: skill.id }, summary: `把技能「${skill.name}」发布到团队技能库（v${item.version}）` });
+    if (scope === 'private' && !t.userId) throw err('个人库需要登录账号', 403);
+    if (scope === 'team' && !isAdmin(t) && !(await getPublishPolicy(t.teamId)).memberPublish) throw err('团队管理员关闭了成员发布，请让管理员发布这个技能', 403);
+    const item = await publishTeamSkill(bot.teamId, skill, { userId: t.userId, botId: bot.id, botName: bot.name }, scope);
+    // 必装技能更新了版本：所有 Bot 跟着更新
+    if (item.required) await syncRequired(bot.teamId, item.id);
+    await auditReq(req, { action: 'skill.publish', target: { type: 'skill', id: skill.id }, summary: scope === 'private' ? `把技能「${skill.name}」存到个人库（v${item.version}）` : `把技能「${skill.name}」发布到团队技能库（v${item.version}）` });
     return item;
+  });
+
+  /** 管理员：设为必装 / 取消。必装的技能所有 Bot 都有，Bot 自己删不掉 */
+  app.put<{ Params: { id: string } }>('/api/team-skills/:id/required', async (req) => {
+    const t = requireTeamAdmin(req);
+    const { required } = z.object({ required: z.boolean() }).parse(req.body);
+    const list = await getTeamSkills(t.teamId);
+    const item = list.find((x) => x.id === req.params.id);
+    if (!item || isPrivate(item)) throw err('团队技能库里没有这个技能', 404);
+    await saveTeamSkills(t.teamId, list.map((x) => (x.id === item.id ? { ...x, required } : x)));
+    const installed = required ? await syncRequired(t.teamId, item.id) : 0;
+    await auditReq(req, { action: 'skill.required', target: { type: 'skill', id: item.id }, summary: required ? `把「${item.name}」设为团队必装（已添加到 ${installed} 个 Bot）` : `取消「${item.name}」的团队必装` });
+    return { ok: true, required, installed };
   });
 
   app.delete<{ Params: { id: string } }>('/api/team-skills/:id', async (req) => {
     const t = tenant(req);
-    const item = (await getTeamSkills(t.teamId)).find((x) => x.id === req.params.id);
+    const item = await findVisible(t, req.params.id);
     if (!item) throw err('技能库里没有这个技能', 404);
-    const admin = t.teamRole === 'owner' || t.teamRole === 'admin';
-    if (!admin && !(t.userId && item.publishedBy.userId === t.userId)) throw err('只有团队管理员或发布者可以删除', 403);
+    const own = !!t.userId && (isPrivate(item) ? item.ownerUserId === t.userId : item.publishedBy.userId === t.userId);
+    if (!isAdmin(t) && !own) throw err('只有团队管理员或发布者可以删除', 403);
     await deleteTeamSkill(t.teamId, item.id);
-    await auditReq(req, { action: 'skill.unpublish', target: { type: 'skill', id: item.id }, summary: `从团队技能库删除「${item.name}」` });
+    await auditReq(req, { action: 'skill.unpublish', target: { type: 'skill', id: item.id }, summary: `从${isPrivate(item) ? '个人库' : '团队技能库'}删除「${item.name}」` });
     return { ok: true };
   });
 
+  /** 把必装技能装到（或更新到）团队里的每个 Bot */
+  async function syncRequired(teamId: string, only: string) {
+    const bots = await db.select().from(schema.bots).where(eq(schema.bots.teamId, teamId));
+    const { installRequiredSkills } = await import('../lib/skill-install.js');
+    for (const b of bots) await installRequiredSkills(b.id, teamId, only);
+    return bots.length;
+  }
+
   app.post<{ Params: { id: string } }>('/api/bots/:id/skills/install', async (req) => {
     const bot = await botOf(req, req.params.id);
+    const t = tenant(req);
     const b = z.object({ teamSkillId: z.string().min(1), overwrite: z.boolean().optional() }).parse(req.body);
-    const item = (await getTeamSkills(bot.teamId)).find((x) => x.id === b.teamSkillId);
+    const item = await findVisible(t, b.teamSkillId);
     if (!item) throw err('技能库里没有这个技能', 404);
-    // 已经从这个库技能安装过的：直接更新
+    // 同名但不是从这个库技能装的：要用户明确选择覆盖
     const [old] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, bot.id), eq(schema.skills.name, item.name)));
-    const sameSource = old ? (await getSource(old.id))?.teamSkillId === item.id : false;
-    const { skill } = await upsertSkill(bot.id, { name: item.name, description: item.description, content: item.content }, !!b.overwrite, byOf(req), sameSource);
-    await replaceDir(teamSkillDir(item.id), skillDir(skill.id));
-    await setSource(skill.id, { teamSkillId: item.id, version: item.version });
-    await auditReq(req, { action: 'skill.create', target: { type: 'skill', id: skill.id }, summary: `从团队技能库安装「${item.name}」（v${item.version}）` });
+    if (old && !b.overwrite && (await getSource(old.id))?.teamSkillId !== item.id) throw err(`已经有一个叫「${item.name}」的技能了，可以选择覆盖，或者换个名字`, 409);
+    const { skill } = await applyTeamSkill(bot.id, item, !!b.overwrite, byOf(req));
+    await auditReq(req, { action: 'skill.create', target: { type: 'skill', id: skill.id }, summary: `从${isPrivate(item) ? '个人库' : '团队技能库'}安装「${item.name}」（v${item.version}）` });
     return detail(skill);
   });
 }

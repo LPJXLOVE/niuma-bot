@@ -37,18 +37,32 @@ export async function purgeSkill(skillId: string) {
 export interface TeamSkill {
   id: string; name: string; description: string; content: string; files: SkillFile[]; version: number;
   publishedBy: { userId: string | null; botId: string; botName: string }; updatedAt: string;
+  /** private = 个人库（只有 ownerUserId 看得到、能用）；缺省 = 团队 */
+  scope?: 'team' | 'private'; ownerUserId?: string | null;
+  /** 管理员设为必装：所有 Bot 都有这个技能，Bot 自己删不掉 */
+  required?: boolean;
 }
+export const isPrivate = (x: TeamSkill) => x.scope === 'private';
+/** 这个人能看到的：团队的 + 自己个人库里的 */
+export const visibleTo = (list: TeamSkill[], userId: string | null) => list.filter((x) => !isPrivate(x) || (!!userId && x.ownerUserId === userId));
+
+/** 团队设置：成员能不能发布到团队技能库（默认可以；管理员始终可以） */
+export interface PublishPolicy { memberPublish: boolean }
+export const getPublishPolicy = async (teamId: string): Promise<PublishPolicy> => ({ memberPublish: true, ...(await getSetting<Partial<PublishPolicy>>(`skill-publish:${teamId}`)) });
+export const setPublishPolicy = (teamId: string, p: PublishPolicy) => setSetting(`skill-publish:${teamId}`, p);
 const teamKey = (teamId: string) => `team-skills:${teamId}`;
 export const getTeamSkills = async (teamId: string) => (await getSetting<TeamSkill[]>(teamKey(teamId))) ?? [];
 export const saveTeamSkills = (teamId: string, list: TeamSkill[]) => setSetting(teamKey(teamId), list);
 
 /** 把一个 Bot 技能发布到团队库；同名则更新并升版本 */
-export async function publishTeamSkill(teamId: string, skill: { id: string; name: string; description: string; content: string }, by: TeamSkill['publishedBy']) {
+export async function publishTeamSkill(teamId: string, skill: { id: string; name: string; description: string; content: string }, by: TeamSkill['publishedBy'], scope: 'team' | 'private' = 'team') {
   const list = await getTeamSkills(teamId);
-  const old = list.find((x) => x.name === skill.name);
+  const priv = scope === 'private';
+  // 同名同范围才算更新；个人库里的只匹配自己的
+  const old = list.find((x) => x.name === skill.name && isPrivate(x) === priv && (!priv || x.ownerUserId === by.userId));
   const id = old?.id ?? newId('tskill');
   const files = await replaceDir(skillDir(skill.id), teamSkillDir(id));
-  const item: TeamSkill = { id, name: skill.name, description: skill.description, content: skill.content, files, version: (old?.version ?? 0) + 1, publishedBy: by, updatedAt: new Date().toISOString() };
+  const item: TeamSkill = { id, name: skill.name, description: skill.description, content: skill.content, files, version: (old?.version ?? 0) + 1, publishedBy: by, updatedAt: new Date().toISOString(), scope, ...(priv ? { ownerUserId: by.userId } : {}), ...(old?.required ? { required: true } : {}) };
   await saveTeamSkills(teamId, old ? list.map((x) => (x.id === id ? item : x)) : [...list, item]);
   return item;
 }
