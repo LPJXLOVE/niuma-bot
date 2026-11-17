@@ -71,7 +71,7 @@ export async function connectorRoutes(app: FastifyInstance) {
       const transport = new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: t.headers }, ...(t.authProvider ? { authProvider: t.authProvider } : {}) });
       await client.connect(transport, { timeout: 20_000 });
       const { tools } = await client.listTools(undefined, { timeout: 20_000 });
-      return { ok: true, tools: tools.map((x) => ({ name: x.name, description: (x.description ?? '').slice(0, 300), key: mcpToolKey(c.name, x.name) })), ms: Date.now() - started };
+      return { ok: true, tools: tools.map((x) => ({ name: x.name, description: (x.description ?? '').slice(0, 300), key: mcpToolKey(c.name, x.name), readOnly: x.annotations?.readOnlyHint === true, inputSchema: x.inputSchema })), ms: Date.now() - started };
     } catch (e: any) {
       const msg = String(e?.message ?? e);
       const error = /401|unauthori[sz]ed/i.test(msg) || e?.name === 'UnauthorizedError' ? `${c.name} 需要重新授权` : /timed? ?out|timeout/i.test(msg) ? '20 秒内没有响应' : `连接失败：${msg.slice(0, 200)}`;

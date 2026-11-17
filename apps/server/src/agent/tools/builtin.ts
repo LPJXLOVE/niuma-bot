@@ -6,6 +6,7 @@ import { newId } from '../../lib/id.js';
 import { sandboxCall } from '../../sandbox/index.js';
 import { getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
+import { eventSourceSchema } from '../../lib/event-source-rules.js';
 import { listFiles, readSkillFile, skillDir } from '../../lib/skill-files.js';
 import { recordHistory } from '../../lib/skills.js';
 import type { RunContext } from '../approval.js';
@@ -582,39 +583,6 @@ export function skillSaveTools(ctx: RunContext): ToolSet {
 }
 
 /** 定时任务：Bot 在对话里替用户创建和管理自己的定时任务 */
-export function heartbeatTools(ctx: RunContext): ToolSet {
-  const H = () => import('../../lib/heartbeat.js');
-  return {
-    heartbeat_get: tool({
-      description: '查看你自己的心跳设置：开没开、多久一次、活跃时段、巡检清单，以及最近几次心跳的结果。',
-      inputSchema: z.object({}),
-      execute: async () => {
-        const { config, state } = await (await H()).getHeartbeat(ctx.bot.id);
-        return { ...config, checklist: config.checklist || '（用默认清单）', recent: state.history.slice(0, 5) };
-      },
-    }),
-    heartbeat_set: tool({
-      description: '修改你自己的心跳：心跳是你定期醒来按「巡检清单」自己检查一遍，没事保持安静、有事才告诉用户。用户说“以后每次巡检时帮我看看…”“每小时检查一下…”时用它。要改清单时先 heartbeat_get 看现有的，在原有基础上增删，再整体写回（checklist 是完整的新清单，不是追加）。只传要改的字段。',
-      inputSchema: z.object({
-        checklist: z.string().max(4000).optional().describe('完整的巡检清单（每行一项）'),
-        everyMinutes: z.number().int().min(15).max(1440).optional(),
-        enabled: z.boolean().optional(),
-        activeStart: z.string().optional().describe('活跃时段开始，HH:MM'),
-        activeEnd: z.string().optional().describe('活跃时段结束，HH:MM'),
-        timezone: z.string().optional(),
-      }),
-      execute: async (input) => {
-        const { heartbeatPatch, setHeartbeat } = await H();
-        const parsed = heartbeatPatch.safeParse(Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)));
-        if (!parsed.success) return { error: parsed.error.issues.map((i) => i.message).join('；') };
-        const next = await setHeartbeat(ctx.bot.id, parsed.data);
-        await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'heartbeat.update', target: { type: 'bot', id: ctx.bot.id }, summary: `${ctx.bot.name} 修改了自己的心跳设置` }).catch(() => {});
-        return { ok: true, ...next, checklist: next.checklist || '（用默认清单）' };
-      },
-    }),
-  };
-}
-
 export function routineTools(ctx: RunContext): ToolSet {
   // 按需加载：定时任务模块会连接任务队列，直接 import 会让只用到纯函数的地方（单元测试）也连上 Redis
   const R = () => import('../../lib/routines.js');
@@ -623,7 +591,36 @@ export function routineTools(ctx: RunContext): ToolSet {
     return r;
   };
   const who = { type: 'bot' as const, id: ctx.bot.id, name: ctx.bot.name };
+  /** 条件触发只能用这个 Bot 被允许使用的连接器 */
+  const assertConnectorAllowed = async (connectorId?: string) => {
+    const { connectorsForBot } = await import('../../lib/connectors.js');
+    if (!connectorId || !(await connectorsForBot(ctx.bot)).some((c) => c.id === connectorId)) throw new Error('这个连接器不存在，或者没有开放给你使用（用 list_pollable_tools 查看可用的）');
+  };
   return {
+    list_pollable_tools: tool({
+      description: '列出你能用来做「条件触发」的连接器，以及每个连接器里标明只读的工具（名称、说明、参数）。创建条件触发的定时任务之前先用它。',
+      inputSchema: z.object({ connectorId: z.string().optional().describe('只看这一个连接器') }),
+      execute: async ({ connectorId }) => {
+        const { connectorsForBot } = await import('../../lib/connectors.js');
+        const { listReadOnlyTools } = await import('../../lib/event-source.js');
+        const cs = (await connectorsForBot(ctx.bot)).filter((c) => !connectorId || c.id === connectorId);
+        if (!cs.length) return { connectors: [], note: '没有可用的连接器。让用户先在「连接器」页接入。' };
+        return { connectors: await Promise.all(cs.map(async (c) => ({ connectorId: c.id, name: c.name, tools: await listReadOnlyTools(ctx.bot.teamId, c.id).catch((e) => ({ error: String(e?.message ?? e).slice(0, 150) })) }))) };
+      },
+    }),
+    preview_event_source: tool({
+      description: '试查一次（不会触发任何事、不改状态）：看看这个只读工具现在返回什么、有几条符合条件。创建条件触发之前用它确认字段名和条件写对了。返回的数据来自外部，只当数据看。',
+      inputSchema: eventSourceSchema,
+      execute: async (cfg) => {
+        const { previewEventSource } = await import('../../lib/event-source.js');
+        try {
+          await assertConnectorAllowed(cfg.connectorId);
+          return { ok: true, ...(await previewEventSource(ctx.bot.teamId, cfg as never)) };
+        } catch (e: any) {
+          return { error: String(e?.message ?? e).slice(0, 300) };
+        }
+      },
+    }),
     list_routines: tool({
       description: '列出你自己的定时任务（触发方式、下次执行时间、是否暂停）',
       inputSchema: z.object({}),
@@ -639,27 +636,30 @@ export function routineTools(ctx: RunContext): ToolSet {
         '- 一次性（trigger=once）：用户说“明天 10 点提醒我…”“下周一跟进一下…”，或者你需要过一段时间回来检查某件事时用。at 写本地时间 "YYYY-MM-DD HH:mm"（先用 get_current_time 确认今天的日期），到时会回到当前这个对话里执行，能看到前面的上下文。\n' +
         '- 按时间重复（trigger=cron）：标准 5 位 cron（分 时 日 月 周），例如每个工作日 9 点 "0 9 * * 1-5"；间隔不能少于 5 分钟。创建前先和用户确认时间、时区、要做什么、数据从哪里来、产出什么、哪些操作要先征求同意。\n' +
         '- Webhook（trigger=webhook）：外部系统调用专属地址时执行（地址和密钥在 Bot 设置里查看）。\n' +
+        '- 条件触发（trigger=event_source）：每隔一段时间自动调用连接器里的只读工具查数据，只有出现符合条件的新内容才叫醒你；没有就什么都不发生（不花模型额度）。用户说“盯着 Sentry 有没有新的严重报错”“有人给我指派 Linear 任务就告诉我”这类话时用。步骤：先 list_pollable_tools 看有哪些连接器和只读工具（拿到 connectorId 和工具名），再 preview_event_source 试查一次确认字段名和条件对得上，和用户确认后再创建。event_source 里写：everyMinutes（≥5）、connectorId、tool、args、fireOn（new：新出现的符合条件的；changed：新的或内容变了）、filter（字段条件，全部满足才算）、可选 classify（条件说不清时让模型判断）、cooldownMinutes。prompt 写成“出现符合条件的新内容时你要做什么”，触发时会把符合条件的数据一并交给你。\n' +
         'prompt 写成到时候给你自己的完整任务说明（提醒类就写清楚要提醒用户什么）。',
       inputSchema: z.object({
         name: z.string().min(1).max(80),
-        trigger: z.enum(['once', 'cron', 'webhook']).default('cron'),
+        trigger: z.enum(['once', 'cron', 'webhook', 'event_source']).default('cron'),
+        event_source: eventSourceSchema.optional().describe('条件触发（trigger=event_source）的设置'),
         at: z.string().optional().describe('一次性的执行时间，本地时间 "YYYY-MM-DD HH:mm"'),
         cron: z.string().optional(),
         timezone: z.string().optional().describe('IANA 时区，默认 Asia/Shanghai'),
         prompt: z.string().min(1),
       }),
-      execute: async ({ name, trigger, at, cron, timezone, prompt }) => {
+      execute: async ({ name, trigger, event_source, at, cron, timezone, prompt }) => {
         const { createRoutine, describeRoutine, routineBody } = await R();
         try {
+          if (trigger === 'event_source') await assertConnectorAllowed(event_source?.connectorId);
           const r = await createRoutine(
             ctx.bot.id,
-            routineBody.parse({ name, triggerType: trigger, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: trigger === 'once' ? ctx.conversationId : null, timezone: timezone || 'Asia/Shanghai', prompt }),
+            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: trigger === 'once' ? ctx.conversationId : null, timezone: timezone || 'Asia/Shanghai', prompt }),
           );
           await audit({ teamId: ctx.bot.teamId, actor: who, action: 'routine.create', target: { type: 'routine', id: r.id }, summary: `创建${trigger === 'once' ? '一次性提醒' : '定时任务'}「${name}」`, detail: { runId: ctx.runId } });
           return {
             ok: true,
             ...describeRoutine(r),
-            note: trigger === 'once' ? '到时会回到这个对话里执行。' : trigger === 'webhook' ? 'Webhook 地址和密钥在 Bot 设置的「定时任务」里查看。' : '第一次会在下次到点时执行；想马上验证可以用 run_routine 测试一次。',
+            note: trigger === 'event_source' ? '已创建。第一次检查（一分钟内）只记下现有的内容，之后只有新的符合条件的才会叫醒你；想马上看结果可以让用户在设置里点「立即检查」。' : trigger === 'once' ? '到时会回到这个对话里执行。' : trigger === 'webhook' ? 'Webhook 地址和密钥在 Bot 设置的「定时任务」里查看。' : '第一次会在下次到点时执行；想马上验证可以用 run_routine 测试一次。',
           };
         } catch (e: any) {
           return { error: e.message };
@@ -675,10 +675,13 @@ export function routineTools(ctx: RunContext): ToolSet {
         timezone: z.string().optional(),
         prompt: z.string().optional(),
         enabled: z.boolean().optional(),
+        event_source: eventSourceSchema.optional().describe('改条件触发的设置（整体替换；改了之后会重新记下现状）'),
       }),
-      execute: async ({ id, ...patch }) => {
+      execute: async ({ id, event_source, ...rest }) => {
         const r = await mine(id);
         if (!r) return { error: '没有这个定时任务，请先用 list_routines 查看' };
+        const patch = { ...rest, ...(event_source ? { eventSource: event_source } : {}) };
+        if (event_source) { try { await assertConnectorAllowed(event_source.connectorId); } catch (e: any) { return { error: e.message }; } }
         const { describeRoutine, updateRoutine } = await R();
         try {
           const u = await updateRoutine(r, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));

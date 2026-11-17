@@ -17,8 +17,10 @@ export const publishTeam = (teamId: string, e: GlobalEvent) => redis.publish(tea
 
 /** 生成一条通知：写入收件箱、实时推给页面、转发到外部渠道 */
 export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion'; title: string; body?: string; approvalId?: string }) {
-  const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar, teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, n.botId));
+  const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar, teamId: schema.bots.teamId, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.id, n.botId));
   if (!bot) return;
+  // 静音的 Bot：完成、建议类不通知；要你处理的（审批、接管、失败）照常
+  if (bot.agentConfig?.notifyOnUpdates === false && (n.kind === 'done' || n.kind === 'suggestion')) return;
   const [row] = await db
     .insert(schema.notifications)
     .values({ id: newId('ntf'), teamId: bot.teamId, botId: n.botId, conversationId: n.conversationId ?? null, runId: n.runId ?? null, kind: n.kind, title: n.title, body: (n.body ?? '').slice(0, 500) })

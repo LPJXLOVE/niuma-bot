@@ -9,6 +9,7 @@ import { deleteSetting, getSetting, setSetting } from '../lib/settings.js';
 import { newId } from '../lib/id.js';
 import { removeRoutineSchedule } from '../queue/index.js';
 import { checkCron, nextRunTimes } from '../lib/cron.js';
+import { eventSourceSchema, eventSourceStatus, pollEventSource, previewEventSource } from '../lib/event-source.js';
 import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBody, routineHistory, routinePatch, updateRoutine, webhookKeyOf, type Routine } from '../lib/routines.js';
 import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
 import { listFiles, replaceDir, skillDir } from '../lib/skill-files.js';
@@ -47,6 +48,7 @@ const botBody = z.object({
       cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
       connectors: z.array(z.string()).nullish(),
       oneAtATime: z.boolean().optional(),
+      notifyOnUpdates: z.boolean().optional(),
       mcpToolPolicy: z.record(z.string().max(120), z.enum(['allow', 'ask', 'block'])).refine((r) => Object.keys(r).length <= 500, '最多 500 个工具').nullish(),
     })
     .optional(),
@@ -271,7 +273,6 @@ export async function botRoutes(app: FastifyInstance) {
     await auditReq(req, { action: 'bot.delete', target: { type: 'bot', id: gone.id }, summary: `删除 Bot「${gone.name}」` });
     const rs = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id));
     await Promise.all(rs.map((r) => removeRoutineSchedule(r.id)));
-    await (await import('../lib/heartbeat.js')).clearHeartbeat(req.params.id).catch(() => {});
     const sk = await db.select({ id: schema.skills.id }).from(schema.skills).where(eq(schema.skills.botId, req.params.id));
     await Promise.all(sk.map((x) => purgeSkill(x.id).catch(() => {})));
     await db.delete(schema.bots).where(eq(schema.bots.id, req.params.id));
@@ -327,6 +328,27 @@ export async function botRoutes(app: FastifyInstance) {
     webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null,
     // 下次运行时间：列表里直接显示
     nextRunAt: r.enabled ? (r.triggerType === 'cron' ? (nextRunTimes(r.cron, r.timezone, 1)[0] ?? null) : r.triggerType === 'once' ? (r.runAt?.toISOString() ?? null) : null) : null,
+  });
+  /** 条件触发：试跑一次（不触发、不改状态），看看查到什么、哪些符合条件 */
+  app.post('/api/routines/event-source/preview', async (req, reply) => {
+    const { eventSource } = z.object({ eventSource: eventSourceSchema }).parse(req.body);
+    const { teamId } = tenant(req);
+    try {
+      return { ok: true, ...(await previewEventSource(teamId, eventSource)) };
+    } catch (e: any) {
+      return reply.code(200).send({ ok: false, error: String(e?.message ?? e).slice(0, 300) });
+    }
+  });
+  /** 条件触发：现在就检查一次（真的会触发）和最近一次检查的情况 */
+  app.post<{ Params: { rid: string } }>('/api/routines/:rid/poll', async (req, reply) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    if (r.triggerType !== 'event_source') return reply.code(400).send({ error: '只有条件触发可以这样检查' });
+    await pollEventSource(r, { force: true });
+    return eventSourceStatus(r.id);
+  });
+  app.get<{ Params: { rid: string } }>('/api/routines/:rid/event-status', async (req) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    return eventSourceStatus(r.id);
   });
   /** 编辑时实时检查：表达式对不对、间隔够不够，接下来几次什么时候跑 */
   app.post('/api/routines/preview', async (req) => {

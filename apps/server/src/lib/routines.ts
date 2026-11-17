@@ -13,6 +13,7 @@ import { newId } from './id.js';
 import { redis } from './redis.js';
 import { decrypt, encrypt } from './crypto.js';
 import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
+import { eventSourceSchema } from './event-source-rules.js';
 
 export type Routine = typeof schema.routines.$inferSelect;
 
@@ -23,7 +24,8 @@ const PER_TEAM_HOURLY = 300;
 
 export const routineBody = z.object({
   name: z.string().trim().min(1).max(80),
-  triggerType: z.enum(['cron', 'email', 'webhook', 'once', 'github']).default('cron'),
+  triggerType: z.enum(['cron', 'email', 'webhook', 'once', 'github', 'event_source']).default('cron'),
+  eventSource: eventSourceSchema.nullish(),
   cron: z.string().default(''),
   /** 一次性：ISO 时间（带时区），或本地时间 "YYYY-MM-DD HH:mm"（按 timezone 换算） */
   runAt: z.union([z.string(), z.date()]).nullish(),
@@ -39,7 +41,8 @@ export type RoutineInput = z.infer<typeof routineBody>;
 /** 修改用：不能带默认值，否则只改 enabled 时也会把触发方式重置成 cron */
 export const routinePatch = z.object({
   name: z.string().trim().min(1).max(80),
-  triggerType: z.enum(['cron', 'email', 'webhook', 'once', 'github']),
+  triggerType: z.enum(['cron', 'email', 'webhook', 'once', 'github', 'event_source']),
+  eventSource: eventSourceSchema.nullish(),
   cron: z.string(),
   runAt: z.union([z.string(), z.date()]).nullish(),
   emailFilter: z.object({ from: z.string().optional(), subject: z.string().optional() }).nullish(),
@@ -60,16 +63,24 @@ function toDate(v: string | Date | null | undefined, timezone: string): Date | n
 
 const bad = (msg: string) => Object.assign(new Error(msg), { statusCode: 400 });
 
-function validate(b: { triggerType: string; cron: string; timezone: string; runAt?: Date | null; githubFilter?: unknown }) {
+function validate(b: { triggerType: string; cron: string; timezone: string; runAt?: Date | null; githubFilter?: unknown; eventSource?: unknown }) {
   if (b.triggerType === 'cron') {
     if (!b.cron.trim()) throw bad('请填写执行时间（cron 表达式）');
     checkCron(b.cron, b.timezone);
   }
+  if (b.triggerType === 'event_source' && !b.eventSource) throw bad('请填写条件触发的设置');
   if (b.triggerType === 'github' && !b.githubFilter) throw bad('请填写 GitHub 仓库、事件和令牌');
   if (b.triggerType === 'once') {
     if (!b.runAt) throw bad('请填写提醒时间');
     checkRunAt(b.runAt);
   }
+}
+
+/** 条件触发：连接器要在这个团队里，工具必须是只读的 */
+async function checkEventSource(botId: string, cfg: NonNullable<RoutineInput['eventSource']>) {
+  const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, botId));
+  if (!bot) throw bad('Bot 不存在');
+  await (await import('./event-source.js')).assertReadOnlyTool(bot.teamId, cfg.connectorId, cfg.tool);
 }
 
 /** GitHub 触发用的令牌要在这个团队的保险箱里 */
@@ -83,11 +94,12 @@ export async function createRoutine(botId: string, raw: RoutineInput): Promise<R
   const input = { ...raw, runAt: raw.triggerType === 'once' ? toDate(raw.runAt, raw.timezone) : null };
   validate(input);
   if (input.triggerType === 'github') await checkGithubSecret(botId, input.githubFilter?.secret);
+  if (input.triggerType === 'event_source') await checkEventSource(botId, input.eventSource!);
   const count = (await db.select({ id: schema.routines.id }).from(schema.routines).where(eq(schema.routines.botId, botId))).length;
   if (count >= MAX_ROUTINES_PER_BOT) throw bad(`每个 Bot 最多 ${MAX_ROUTINES_PER_BOT} 个定时任务`);
   const [r] = await db
     .insert(schema.routines)
-    .values({ id: newId('rtn'), botId, ...input, cron: input.triggerType === 'cron' ? input.cron.trim() : '', webhookKey: input.triggerType === 'webhook' ? encrypt(newWebhookKey()) : null })
+    .values({ id: newId('rtn'), botId, ...input, cron: input.triggerType === 'cron' ? input.cron.trim() : '', eventSource: input.triggerType === 'event_source' ? input.eventSource : null, webhookKey: input.triggerType === 'webhook' ? encrypt(newWebhookKey()) : null })
     .returning();
   try {
     await syncRoutine(r);
@@ -105,16 +117,21 @@ export async function updateRoutine(r: Routine, raw: Partial<RoutineInput>): Pro
   // 已经执行过（自动关闭）的一次性提醒，只改别的字段时不再检查时间
   if (!(next.triggerType === 'once' && raw.runAt === undefined && !raw.enabled)) validate(next);
   if (next.triggerType === 'github' && raw.githubFilter) await checkGithubSecret(r.botId, raw.githubFilter.secret);
+  const esChanged = raw.eventSource !== undefined || (raw.triggerType !== undefined && raw.triggerType !== r.triggerType);
+  if (next.triggerType === 'event_source' && esChanged && next.eventSource) await checkEventSource(r.botId, next.eventSource as NonNullable<RoutineInput['eventSource']>);
   const set: Partial<Routine> = { ...patch } as Partial<Routine>;
   if (next.triggerType === 'webhook' && !r.webhookKey) set.webhookKey = encrypt(newWebhookKey());
   if (patch.cron !== undefined) set.cron = patch.cron.trim();
   const [u] = await db.update(schema.routines).set(set).where(eq(schema.routines.id, r.id)).returning();
   await syncRoutine(u);
+  // 条件触发改了设置：重新建立基线
+  if (esChanged || raw.enabled === true) await (await import('./event-source.js')).resetEventState(r.id);
   return u;
 }
 
 export async function deleteRoutine(id: string) {
   await removeRoutineSchedule(id);
+  await (await import('./event-source.js')).resetEventState(id).catch(() => {});
   await db.delete(schema.routines).where(eq(schema.routines.id, id));
 }
 
@@ -159,11 +176,11 @@ async function takeQuota(r: Routine, teamId: string) {
 }
 
 /** 运行一次定时任务（定时、测试、Webhook、邮件都走这里），结果进入它自己的对话 */
-export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 'webhook' | 'email' | 'github'; extra?: string; title?: string; attachments?: any[] }) {
+export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 'webhook' | 'email' | 'github' | 'event'; extra?: string; title?: string; attachments?: any[] }) {
   const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, r.botId));
   if (!bot) throw bad('Bot 不存在');
   await takeQuota(r, bot.teamId);
-  const label = { cron: r.triggerType === 'once' ? '（到了你约定的时间）' : '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）', github: '（GitHub 事件）' }[opts.source];
+  const label = { cron: r.triggerType === 'once' ? '（到了你约定的时间）' : '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）', github: '（GitHub 事件）', event: '（条件触发）' }[opts.source];
   const res = await startRun({
     botId: r.botId,
     // 邮件、GitHub 触发每个事件一个对话（可能接连到来）；其他都进同一个对话，方便看历史
@@ -209,6 +226,8 @@ export function describeRoutine(r: Routine) {
         ? `按时间：${r.cron}（${r.timezone}）`
         : r.triggerType === 'once'
           ? `一次性：${r.runAt ? localTime(r.runAt, r.timezone) : '未设置'}（${r.timezone}）${r.enabled ? '' : '，已执行或已暂停'}`
+          : r.triggerType === 'event_source'
+          ? `条件触发：每 ${r.eventSource?.everyMinutes ?? '?'} 分钟查一次「${r.eventSource?.tool ?? ''}」，有符合条件的${r.eventSource?.fireOn === 'changed' ? '新内容或变化' : '新内容'}才执行`
           : r.triggerType === 'github'
           ? `GitHub 事件：${r.githubFilter?.repo}（${r.githubFilter?.events.join('、')}）`
           : r.triggerType === 'email'

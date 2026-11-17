@@ -19,7 +19,7 @@ export const MAX_RULES_PER_EFFECT = 20;
 export const SAFE_TOOLS = new Set([
   'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
   'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'remember', 'forget', 'use_skill',
-  'list_bots', 'heartbeat_get', 'get_current_time', 'delegate_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_routines', 'run_routine',
+  'list_bots', 'list_pollable_tools', 'preview_event_source', 'get_current_time', 'delegate_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_routines', 'run_routine',
 ]);
 
 /** 规则匹配的“主参数”：命令、网址、路径、元素名称 */
@@ -127,11 +127,10 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
     case 'create_routine':
     case 'update_routine': {
       if (tool === 'update_routine' && input?.enabled === false && Object.keys(input).every((k) => k === 'id' || k === 'enabled')) return { action: 'allow', reason: '只是暂停定时任务' };
-      const when = input?.trigger === 'webhook' ? '外部系统调用 Webhook 时' : input?.trigger === 'once' && input?.at ? `在 ${input.at}${input.timezone ? `（${input.timezone}）` : ''} 执行一次` : input?.cron ? `按「${input.cron}」${input.timezone ? `（${input.timezone}）` : ''}` : '';
+      const es = input?.event_source;
+      const when = input?.trigger === 'event_source' || es ? `每 ${es?.everyMinutes ?? '?'} 分钟查询连接器工具「${es?.tool ?? ''}」，有符合条件的新内容时自动执行` : input?.trigger === 'webhook' ? '外部系统调用 Webhook 时' : input?.trigger === 'once' && input?.at ? `在 ${input.at}${input.timezone ? `（${input.timezone}）` : ''} 执行一次` : input?.cron ? `按「${input.cron}」${input.timezone ? `（${input.timezone}）` : ''}` : '';
       return { action: 'ask', reason: `${tool === 'create_routine' ? '新建' : '修改'}的定时任务会在你不在时自动执行${when ? `：${when}` : ''}` };
     }
-    case 'heartbeat_set':
-      return { action: 'ask', reason: '心跳会让这个 Bot 定期自动醒来执行巡检（会消耗额度）' };
     case 'delete_routine':
       return { action: 'ask', reason: '删除定时任务不能恢复' };
     case 'browser_fill_secret':

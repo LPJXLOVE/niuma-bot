@@ -83,7 +83,7 @@ export function activityParts(tools: ToolStep[]): string[] {
   const apps = [...new Set(tools.filter((t) => t.name.startsWith('mcp__') && !isComputer(t.name)).map((t) => t.name.split('__')[1]))];
   if (apps.length) parts.push(`用了 ${apps.slice(0, 2).join('、')}${apps.length > 2 ? ' 等' : ''}`);
   // 其余没归类的
-  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'heartbeat_get', 'heartbeat_set', 'canvas_write', 'canvas_edit', 'canvas_read', 'remember', 'forget'].includes(name);
+  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'remember', 'forget'].includes(name);
   const other = [...new Set(tools.filter((t) => !known(t.name)).map((t) => toolLabel(t.name)))];
   if (other.length) parts.push(other.slice(0, 2).join('、'));
   return parts;

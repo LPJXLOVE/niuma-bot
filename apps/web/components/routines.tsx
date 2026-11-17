@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { API_URL, api, type GithubEvent, type Routine } from '@/lib/api';
+import { EventSourceEditor, emptyEventSource, eventSourceReady } from '@/components/event-source-editor';
 import { Field, Segmented, Switch } from '@/components/settings-ui';
 
 // ---------------- 时间规则：可视化选择 ↔ cron ----------------
@@ -195,7 +196,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
   const trigger: Trigger = e.triggerType ?? 'cron';
 
   const gf = e.githubFilter ?? { repo: '', events: ['pull_request', 'issues', 'comment'] as GithubEvent[], secret: '' };
-  const ready = !!e.prompt?.trim() && (trigger !== 'cron' || !!e.cron?.trim()) && (trigger !== 'once' || !!e.runAt) && (trigger !== 'github' || (!!gf.repo.trim() && gf.events.length > 0 && !!gf.secret));
+  const ready = !!e.prompt?.trim() && (trigger !== 'cron' || !!e.cron?.trim()) && (trigger !== 'once' || !!e.runAt) && (trigger !== 'event_source' || eventSourceReady(e.eventSource)) && (trigger !== 'github' || (!!gf.repo.trim() && gf.events.length > 0 && !!gf.secret));
   const [tokens, setTokens] = useState<string[] | null>(null);
   useEffect(() => {
     if (trigger === 'github' && tokens === null) api<{ name: string; kind: string }[]>('/api/secrets').then((l) => setTokens(l.filter((x) => x.kind === 'token').map((x) => x.name))).catch(() => setTokens([]));
@@ -214,6 +215,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
         runAt: trigger === 'once' ? e.runAt : null,
         emailFilter: trigger === 'email' ? { from: e.emailFilter?.from ?? '', subject: e.emailFilter?.subject ?? '' } : null,
         githubFilter: trigger === 'github' ? e.githubFilter : null,
+        eventSource: trigger === 'event_source' ? e.eventSource : null,
         prompt,
         timezone: e.timezone ?? 'Asia/Shanghai',
         enabled: e.enabled ?? true,
@@ -244,12 +246,13 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
         <span className="label">什么时候</span>
         <Segmented
           value={trigger}
-          onChange={(t) => setE({ ...e, triggerType: t, ...(t === 'once' && !e.runAt ? { runAt: at(1, 9).toISOString() } : {}) })}
+          onChange={(t) => setE({ ...e, triggerType: t, ...(t === 'once' && !e.runAt ? { runAt: at(1, 9).toISOString() } : {}), ...(t === 'event_source' && !e.eventSource ? { eventSource: emptyEventSource() } : {}) })}
           options={[
             { value: 'cron', label: '重复' },
             { value: 'once', label: '一次' },
             { value: 'email', label: '收到邮件' },
             { value: 'github', label: 'GitHub' },
+            { value: 'event_source', label: '条件触发' },
             { value: 'webhook', label: 'Webhook' },
           ]}
         />
@@ -284,6 +287,12 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
             </div>
           )}
           {trigger === 'webhook' && <p className="text-xs text-muted">保存后生成调用地址和密钥。</p>}
+          {trigger === 'event_source' && e.eventSource && (
+            <div className="space-y-2">
+              <p className="text-xs text-muted">每隔一段时间自动查一次连接器里的数据，<b>只有出现符合条件的新内容时才叫醒 Bot</b>；没有的时候什么都不发生（不调用模型、不产生消息）。</p>
+              <EventSourceEditor value={e.eventSource} onChange={(eventSource) => setE((cur) => ({ ...cur, eventSource }))} />
+            </div>
+          )}
           {trigger === 'github' && (
             <div className="space-y-2.5">
               <div className="grid gap-2 sm:grid-cols-2">
@@ -336,8 +345,28 @@ function triggerText(r: Routine) {
       return cond ? `收到邮件：${cond}` : '收到任意邮件';
     }
     case 'github': return `GitHub ${r.githubFilter?.repo ?? ''}：${(r.githubFilter?.events ?? []).map((k) => GH_EVENTS.find((x) => x[0] === k)?.[1] ?? k).join('、')}`;
+    case 'event_source': return `条件触发：每 ${r.eventSource ? (r.eventSource.everyMinutes < 60 ? `${r.eventSource.everyMinutes} 分钟` : r.eventSource.everyMinutes < 1440 ? `${r.eventSource.everyMinutes / 60} 小时` : '天') : '?'}查「${r.eventSource?.tool ?? ''}」，有符合条件的${r.eventSource?.fireOn === 'changed' ? '新内容或变化' : '新内容'}时`;
     default: return 'Webhook 调用时';
   }
+}
+
+/** 条件触发：最近一次检查的情况 + 立即检查 */
+function EventStatus({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean, text: string) => void; onChanged: () => void }) {
+  const [s, setS] = useState<{ nextAt: number | null; lastFireAt: number | null; last: { at: number; items: number; matched: number; fired: number; error?: string | null; note?: string } | null } | null>(null);
+  const load = useCallback(() => api<typeof s>(`/api/routines/${r.id}/event-status`).then(setS).catch(() => {}), [r.id]);
+  useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 15_000); return () => clearInterval(t); }, [load]);
+  const last = s?.last;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-hover px-2.5 py-1.5 text-xs">
+      {!last ? <span className="text-muted">{r.enabled ? '还没有检查过，一分钟内会第一次检查（只记下现状）' : '已暂停'}</span> : last.error ? (
+        <span className="text-err">上次检查失败（{fmt(new Date(last.at).toISOString())}）：{last.error}</span>
+      ) : (
+        <span className="text-muted">上次检查 {fmt(new Date(last.at).toISOString())}：查到 {last.items} 条，{last.fired ? <b className="text-accent">触发了 {last.fired} 条</b> : '没有新的符合条件的'}{last.note ? ` · ${last.note}` : ''}</span>
+      )}
+      {r.enabled && s?.nextAt && <span className="text-muted">下次 {fmt(new Date(s.nextAt).toISOString())}</span>}
+      <button className="ml-auto hover:text-fg" title="现在就检查一次（有符合条件的会真的叫醒 Bot）" onClick={() => api(`/api/routines/${r.id}/poll`, { method: 'POST' }).then(() => { flash(true, '已检查'); load(); onChanged(); }).catch((x) => flash(false, x.message))}>立即检查</button>
+    </div>
+  );
 }
 
 export function RoutinesTab({ botId }: { botId: string }) {
@@ -406,6 +435,7 @@ export function RoutinesTab({ botId }: { botId: string }) {
                 <button className="hover:text-err" onClick={async () => { if (confirm(`删除「${r.name}」？`)) { await api(`/api/routines/${r.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
               </span>
             </div>
+            {r.triggerType === 'event_source' && <EventStatus r={r} flash={flash} onChanged={load} />}
             <RoutineDetails r={r} />
           </div>
         ),

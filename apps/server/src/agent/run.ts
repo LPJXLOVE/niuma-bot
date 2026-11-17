@@ -9,7 +9,7 @@ import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { deliveryTools, emailTools, heartbeatTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
+import { deliveryTools, emailTools, memoryTools, pageTools, reviewTools, routineTools, sandboxTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, dispatchFanout, groupHistoryFor, groupMembers, groupPromptForAgent, markOrigin, renderBoard, requestHandoff, updateBoard } from '../lib/groups.js';
 import { tool } from 'ai';
@@ -211,7 +211,7 @@ export async function executeRun(runId: string) {
       const c = (last?.content as any)?.content;
       const t = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: any) => p.text ?? '').join('') : '';
       if (run.trigger === 'email') await markTainted(runId, '邮件');
-      else if (run.trigger === 'routine' && t.includes('\n\n---\n')) await markTainted(runId, t.includes('（收到邮件）') ? '邮件' : t.includes('（GitHub 事件）') ? 'GitHub' : 'Webhook');
+      else if (run.trigger === 'routine' && t.includes('\n\n---\n')) await markTainted(runId, t.includes('（收到邮件）') ? '邮件' : t.includes('（GitHub 事件）') ? 'GitHub' : t.includes('（条件触发）') ? '连接器数据' : 'Webhook');
     }
 
     const delegationEnabled = !bot.enabledTools || bot.enabledTools.includes('delegate_task');
@@ -286,7 +286,6 @@ export async function executeRun(runId: string) {
       ...skillSaveTools(ctx),
       // 定时任务自己触发的运行里不给：避免定时任务再去创建定时任务
       ...(run.trigger === 'routine' ? {} : routineTools(ctx)),
-      ...heartbeatTools(ctx),
       ...emailTools(ctx),
       ...teamTools(ctx),
       ...mcp.tools,
@@ -494,23 +493,17 @@ export async function executeRun(runId: string) {
         await deliverDelegation(run, bot.name, status, status === 'succeeded' ? result : (error ?? '未知错误'))
           .catch((e) => console.error('[deliver]', e));
       }
-      const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'heartbeat' ? '心跳' : run.trigger === 'delegate' ? '委派任务' : '任务';
-      // 心跳：一切正常就悄悄抹掉这一轮；有事才通知
-      let heartbeatQuiet = false;
-      if (run.trigger === 'heartbeat') {
-        const { finishHeartbeat } = await import('../lib/heartbeat.js');
-        heartbeatQuiet = (await finishHeartbeat(run, status as 'succeeded' | 'failed', fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => { console.error('[heartbeat]', e); return { quiet: false, alert: false }; })).quiet;
-      }
+      const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
       // 并行分派的子任务不单独通知（结果会汇总回群里）；委派任务做完了也不单独通知，结果交给委派方汇报（失败照常通知）
       // 回答别的 Bot 的问题（exchange）也不单独通知
       // 流水线的每一步也不单独通知（整条结束或停下时通知一次）
-      const quiet = heartbeatQuiet || !!run.fanoutId || run.trigger === 'exchange' || run.trigger === 'factory' || (run.trigger === 'delegate' && status === 'succeeded');
+      const quiet = !!run.fanoutId || run.trigger === 'exchange' || run.trigger === 'factory' || (run.trigger === 'delegate' && status === 'succeeded');
       if (!quiet) await notify({
         botId: bot.id,
         conversationId,
         runId,
         kind: status === 'succeeded' ? 'done' : 'failed',
-        title: run.trigger === 'heartbeat' && status === 'succeeded' ? '心跳发现了需要你看的事' : status === 'succeeded' ? `${label}完成` : `${label}失败`,
+        title: status === 'succeeded' ? `${label}完成` : `${label}失败`,
         body: status === 'succeeded' ? summarizeReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : (error ?? ''),
       }).catch((e) => console.error('[notify]', e));
     }

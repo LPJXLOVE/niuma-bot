@@ -48,6 +48,30 @@ export interface AgentConfig {
   connectors?: string[] | null;
   /** 每个 MCP 工具（mcp__服务__工具）的处理方式：自动执行 / 每次询问 / 禁用；没写的按审批模式 */
   mcpToolPolicy?: Record<string, 'allow' | 'ask' | 'block'> | null;
+  /** 接收「完成」「建议」类通知；设为 false 就是静音（需要你处理的审批、接管、失败照常通知）。默认接收 */
+  notifyOnUpdates?: boolean;
+}
+
+/** 条件触发（对应 Grok Bot 的 event_source）：每隔一段时间调用连接器的只读工具，按条件过滤，有符合的新内容才叫醒 Bot；没有就什么都不发生（不调用模型、不留消息） */
+export interface EventFilter { field: string; op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'in' | 'exists' | 'older_than'; value?: string | number | boolean | (string | number)[] }
+export interface EventSourceConfig {
+  everyMinutes: number;
+  connectorId: string;
+  /** 只能是标明「只读」的工具 */
+  tool: string;
+  args?: Record<string, unknown>;
+  /** 结果里条目列表的位置（点号路径）；不填自动找 */
+  itemsPath?: string;
+  /** 用哪个字段区分条目；不填自动找 id / key / number / url / name / title */
+  idField?: string;
+  /** new：新出现的符合条件的条目；changed：新出现，或者内容变了 */
+  fireOn: 'new' | 'changed';
+  /** 全部满足才算 */
+  filter?: EventFilter[];
+  /** 条件不好写成字段比较时，让模型判断：fire 是一句话描述「什么情况下要叫醒 Bot」，置信度低于 minConfidence（默认 0.8）不触发 */
+  classify?: { fire: string; minConfidence?: number };
+  /** 触发后多久内不再触发 */
+  cooldownMinutes?: number;
 }
 
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
@@ -133,7 +157,7 @@ export const runs = pgTable('runs', {
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   botId: text('bot_id').notNull(),
   /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'heartbeat', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange', 'factory'] }).notNull(),
+  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange', 'factory'] }).notNull(),
   /** 属于哪次并行分派 */
   fanoutId: text('fanout_id'),
   /** 委派链：这个任务是谁委派的、委派深度 */
@@ -233,7 +257,7 @@ export const routines = pgTable('routines', {
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   /** cron：按时间；email：收到符合条件的邮件时；webhook：外部系统调用专属地址时 */
-  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook', 'once', 'github'] }).notNull().default('cron'),
+  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook', 'once', 'github', 'event_source'] }).notNull().default('cron'),
   /** 一次性（once）：什么时候执行；执行后自动关闭 */
   runAt: timestamp('run_at', { withTimezone: true }),
   /** 标准 cron 表达式，例如 "0 9 * * 1-5"（邮件触发时为空） */
@@ -242,6 +266,8 @@ export const routines = pgTable('routines', {
   emailFilter: jsonb('email_filter').$type<{ from?: string; subject?: string }>(),
   /** GitHub 触发：仓库、关心的事件、用保险箱里哪个令牌；默认忽略令牌主人自己的操作 */
   githubFilter: jsonb('github_filter').$type<GithubFilter>(),
+  /** 条件触发：轮询连接器的只读工具，符合条件才触发 */
+  eventSource: jsonb('event_source').$type<EventSourceConfig>(),
   /** Webhook 触发的密钥（加密存储） */
   webhookKey: text('webhook_key'),
   timezone: text('timezone').notNull().default('Asia/Shanghai'),

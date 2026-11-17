@@ -12,8 +12,6 @@ import { assertWithinLimit } from '../lib/usage.js';
 export const connection = createRedis();
 export const runQueue = new Queue<{ runId: string }>('runs', { connection });
 export const routineQueue = new Queue<{ routineId: string }>('routines', { connection });
-/** 心跳：Bot 定期醒来巡检 */
-export const heartbeatQueue = new Queue<{ botId: string }>('heartbeats', { connection });
 /** 委派结果回流：把子任务的结果送回委派方的对话 */
 export interface Delivery {
   parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number;
@@ -97,7 +95,7 @@ export async function startRun(opts: {
   botId: string;
   conversationId?: string | null;
   text: string;
-  trigger: 'user' | 'routine' | 'heartbeat' | 'delegate' | 'callback' | 'group' | 'email' | 'exchange' | 'factory';
+  trigger: 'user' | 'routine' | 'delegate' | 'callback' | 'group' | 'email' | 'exchange' | 'factory';
   /** 群聊里轮到下一个 Bot 发言：不新增用户消息 */
   noMessage?: boolean;
   /** 回流重试时复用同一条记录 */
