@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { api, toolLabel } from '@/lib/api';
 import { Avatar } from './avatar';
 import { StopIcon } from './icons';
@@ -35,15 +35,31 @@ function elapsed(from: string, to: string | null) {
   return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
 }
 
+export function DelegationToggle({ open, controls, onClick }: { open: boolean; controls: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={controls}
+      className="shrink-0 whitespace-nowrap rounded-sm px-1 py-1 text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+      onClick={onClick}
+    >
+      {open ? '收起' : '展开任务'}
+    </button>
+  );
+}
+
 /**
  * 委派出去的任务：在原对话里实时看到对方在干什么（排队 / 正在做哪一步 / 等批准 / 完成），
  * 可以直接停止或点进去看。
  */
-export function DelegationCard({ runId, botId, conversationId, name }: { runId?: string; botId: string; conversationId: string; name?: string }) {
+export function DelegationCard({ runId, botId, conversationId, name, task, onOpenTask }: { runId?: string; botId: string; conversationId: string; name?: string; task?: string; onOpenTask?: () => void }) {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [, tick] = useState(0);
   const [stopping, setStopping] = useState(false);
   const [deciding, setDeciding] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const taskId = useId();
   const active = !brief || ACTIVE.has(brief.status);
 
   useEffect(() => {
@@ -69,11 +85,26 @@ export function DelegationCard({ runId, botId, conversationId, name }: { runId?:
   }, [brief]);
 
   const href = `/b/${botId}?c=${conversationId}`;
+  const toggle = task?.trim() ? <DelegationToggle open={taskOpen} controls={taskId} onClick={() => {
+    if (!taskOpen) onOpenTask?.();
+    setTaskOpen(!taskOpen);
+  }} /> : null;
+  const details = toggle && (
+    <div id={taskId} hidden={!taskOpen} className="max-w-md border-t border-line px-3 py-2 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {task?.trim()}
+    </div>
+  );
   if (!runId || !brief) {
     return (
-      <Link href={href} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs text-accent hover:bg-hover">
-        已交给 {name} <span aria-hidden="true">→</span>
-      </Link>
+      <div>
+        <div className="flex items-center gap-1">
+          <Link href={href} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs text-accent hover:bg-hover">
+            已交给 {name} <span aria-hidden="true">→</span>
+          </Link>
+          {toggle}
+        </div>
+        {details}
+      </div>
     );
   }
   const step = brief.waitingApproval
@@ -121,7 +152,9 @@ export function DelegationCard({ runId, botId, conversationId, name }: { runId?:
         </button>
       )}
       <Link href={href} className="shrink-0 rounded-full px-2 py-1 text-xs text-accent hover:bg-hover">查看 →</Link>
+      {toggle}
     </div>
+    {details}
     {approval && (
       // 子任务在等批准：不用点进去，就在这里处理
       <div className="border-t border-line px-3 py-2 text-xs">

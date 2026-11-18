@@ -34,7 +34,7 @@ export function splitFinal(steps: Step[]): { process: Step[]; final: Step[] } {
 }
 
 /** 这些工具的产出（网页报告、审阅、委派）折叠时也要看得到 */
-const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot', 'delegate_task', 'ask_bot']);
+const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot', 'delegate_task', 'transfer_task', 'ask_bot']);
 
 function summary(process: Step[]) {
   const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
@@ -181,7 +181,7 @@ export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: S
             {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}</div>}
           </div>
         ))}
-      {!open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} pending={t.pending} extrasOnly />)}
+      {!open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} pending={t.pending} full={t.full} extrasOnly />)}
       {final.map((x, i) => {
         if (x.kind !== 'text' || !x.text.trim()) return null;
         const fail = /^⚠️ 任务(?:失败：([\s\S]*)|已停止)$/.exec(x.text.trim());

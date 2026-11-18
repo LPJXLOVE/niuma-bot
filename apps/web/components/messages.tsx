@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { useId, useState } from 'react';
 import { findMediaPaths, kindOf, uploadUrl, type Attachment, type ConversationDetail, type StoredMessage } from '@/lib/api';
 import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
@@ -12,6 +13,7 @@ import { FeedbackBar, type Feedback } from './learning';
 import { splitFinal, Turn, type Step } from './turn';
 import { CopyButton } from './tool-card';
 import { DelegationResult, resultPreview } from './delegation-result';
+import { DelegationToggle } from './delegation-card';
 import { EditIcon, QuoteIcon, RefreshIcon } from './icons';
 
 function unwrapOutput(o: any): { value: unknown; isError: boolean } {
@@ -53,6 +55,23 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
       {icon}
       <span className="truncate">{children}</span>
     </div>
+  );
+}
+
+function ReceivedDelegation({ sender, kind, text, source }: { sender: string; kind: string; text: string; source?: string }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <SystemLine icon={<BoltIcon className="size-3.5 shrink-0" />}>
+        <span className="inline-flex max-w-full items-center gap-1 align-middle">
+          <span className="min-w-0 truncate">{sender} {kind}了一个任务</span>
+          {source && <Link className="shrink-0 text-accent hover:underline" href={source}>查看来源 →</Link>}
+          {text && <DelegationToggle open={open} controls={id} onClick={() => setOpen(!open)} />}
+        </span>
+      </SystemLine>
+      {text && <div id={id} hidden={!open} className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{text}</div>}
+    </>
   );
 }
 
@@ -302,21 +321,19 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
             );
           }
           const routine = text.match(/^【定时任务：(.+?)】\n?([\s\S]*)$/);
-          const delegated = text.match(/^【来自 (.+?) 的委派任务】\n?([\s\S]*)$/);
+          const delegated = text.match(/^【来自 (.+?) 的(委派|转交)任务】\n?([\s\S]*)$/);
           if (routine || delegated) {
             return (
               <div key={m.id}>
                 {divider}
-                <SystemLine icon={routine ? <ClockIcon className="size-3.5" /> : <BoltIcon className="size-3.5" />}>
-                  {routine ? `${routine[2].startsWith('（收到邮件）') ? '📧 邮件触发' : routine[2].startsWith('（到了你约定的时间）') ? '⏰ 约定的时间到了' : routine[2].startsWith('（Webhook 触发）') ? '🔗 Webhook 触发' : '定时任务'} · ${routine[1]}` : `${delegated![1]} 委派了一个任务`}
-                  {delegated && delegatedFrom && (
-                    <Link className="ml-1.5 text-accent hover:underline" href={delegatedFrom.kind === 'group'
-                      ? `/g/${delegatedFrom.conversationId}` : `/b/${delegatedFrom.botId}?c=${delegatedFrom.conversationId}`}>
-                      查看来源 →
-                    </Link>
-                  )}
-                </SystemLine>
-                <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{(routine ?? delegated)![2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '').trim()}</div>
+                {routine && <>
+                  <SystemLine icon={<ClockIcon className="size-3.5" />}>
+                    {`${routine[2].startsWith('（收到邮件）') ? '📧 邮件触发' : routine[2].startsWith('（到了你约定的时间）') ? '⏰ 约定的时间到了' : routine[2].startsWith('（Webhook 触发）') ? '🔗 Webhook 触发' : '定时任务'} · ${routine[1]}`}
+                  </SystemLine>
+                  <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{routine[2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '').trim()}</div>
+                </>}
+                {delegated && <ReceivedDelegation sender={delegated[1]} kind={delegated[2]} text={delegated[3].trim()}
+                  source={delegatedFrom && (delegatedFrom.kind === 'group' ? `/g/${delegatedFrom.conversationId}` : `/b/${delegatedFrom.botId}?c=${delegatedFrom.conversationId}`)} />}
                 {userAttachments(m.content.content).length > 0 && (
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
                     {userAttachments(m.content.content).map((a) => {

@@ -25,7 +25,6 @@ export function summarize(name: string, input: any): string {
   if (name === 'use_skill' || name === 'save_skill' || name === 'install_skill' || name === 'create_routine' || name === 'create_bot') return input.name;
   if (name === 'publish_page' || name === 'canvas_write') return input.title;
   if (name === 'canvas_edit') return `${input.edits?.length ?? 0} 处修改`;
-  if (name === 'delegate_task') return input.task;
   if (name === 'ask_bot') return input.question;
   return '';
 }
@@ -161,11 +160,17 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
   const [loaded, setLoaded] = useState<{ input?: unknown; output?: unknown } | null>(null);
   const input = loaded?.input ?? rawInput;
   const output = loaded?.output ?? rawOutput;
+  const loadDetails = () => {
+    if (full && !loaded) loadFull(full).then(setLoaded).catch(() => {});
+  };
   const toggle = () => {
-    if (!open && full && !loaded) loadFull(full).then(setLoaded).catch(() => {});
+    if (!open) loadDetails();
     setOpen(!open);
   };
-  let delegation = name === 'delegate_task' ? output as { botId?: string; conversationId?: string; runId?: string; delegatedTo?: string } | null : null;
+  const isDelegation = name === 'delegate_task' || name === 'transfer_task';
+  const taskInput = isDelegation ? (input as { task?: unknown } | null)?.task : undefined;
+  const task = typeof taskInput === 'string' ? taskInput : undefined;
+  let delegation = isDelegation ? output as { botId?: string; conversationId?: string; runId?: string; delegatedTo?: string; transferredTo?: string } | null : null;
   if (typeof delegation === 'string') {
     try { delegation = JSON.parse(delegation); } catch { delegation = null; }
   }
@@ -227,7 +232,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       )}
       {delegation?.botId && delegation.conversationId && (
         <div className="mt-1 mb-1 ml-6">
-          <DelegationCard runId={delegation.runId} botId={delegation.botId} conversationId={delegation.conversationId} name={delegation.delegatedTo} />
+          <DelegationCard runId={delegation.runId} botId={delegation.botId} conversationId={delegation.conversationId} name={delegation.delegatedTo ?? delegation.transferredTo} task={task} onOpenTask={full?.callMsg ? loadDetails : undefined} />
         </div>
       )}
       {media.length > 0 && !extrasOnly && (
