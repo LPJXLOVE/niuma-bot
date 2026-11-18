@@ -135,3 +135,59 @@ describe('转交（transfer_task）', () => {
     assert.ok(!msgs.some((m) => /这件事已转交给/.test(textOf(m))));
   });
 });
+
+
+describe('群聊并行分派（ask_members）也按资源串行', () => {
+  let c: Client, boss: string, y: string, z: string, group: string;
+  const active = async (conversationId: string) => (await c.ok<any>('GET', `/api/conversations/${conversationId}`)).activeRun as { status: string; reason?: string } | null;
+  // 子任务全做完后组长会被唤醒汇总：等群聊连续几次都没有进行中的任务，再发下一条
+  const settle = async () => {
+    let quiet = 0;
+    for (const end = Date.now() + 90_000; Date.now() < end && quiet < 6; ) {
+      quiet = (await active(group)) ? 0 : quiet + 1;
+      await sleep(500);
+    }
+    assert.ok(quiet >= 6, '群聊没有安静下来');
+  };
+  const askMembers = async (tasks: unknown[]) => {
+    await settle();
+    const r = await c.ok<any>('POST', '/api/chat', { conversationId: group, text: `调用工具 ask_members ${JSON.stringify({ tasks })}` });
+    return lastToolOutput(await waitRun(c, r.conversationId ?? group));
+  };
+
+  before(async () => {
+    ({ c } = await newTeam('群聊资源串行'));
+    boss = (await mockBot(c, { name: '组长', approvalMode: 'auto' })).id;
+    y = (await mockBot(c, { name: '成员甲', approvalMode: 'auto' })).id;
+    z = (await mockBot(c, { name: '成员乙', approvalMode: 'auto' })).id;
+    group = (await c.ok<any>('POST', '/api/groups', { title: '资源测试', botIds: [boss, y, z] })).id;
+  });
+
+  it('同一批里声明了同一个资源的子任务排队，说明在等什么，轮到后都能做完', async () => {
+    const out = await askMembers([
+      { member: '成员甲', task: '耗时任务-G1', resources: ['browser'] },
+      { member: '成员乙', task: '耗时任务-G2', resources: ['browser'] },
+    ]);
+    assert.ok(out.dispatched?.length === 2, JSON.stringify(out));
+    const [t1, t2] = out.dispatched.map((d: any) => d.threadId);
+    let seen: { reason?: string } | null = null;
+    for (const end = Date.now() + 15_000; Date.now() < end; ) {
+      const [s1, s2] = await Promise.all([active(t1), active(t2)]);
+      if (s1?.status === 'running' && s2?.status === 'queued') { seen = { reason: s2.reason }; break; }
+      await sleep(150);
+    }
+    assert.ok(seen, '一个在做，另一个在排队');
+    assert.match(seen!.reason ?? '', /成员甲.*正在用浏览器/);
+    // 都会做完（排队的轮到之后做）
+    for (const t of [t1, t2]) assert.match(JSON.stringify(await waitRun(c, t, 'idle', 60_000)), /耗时任务完成/);
+  });
+
+  it('有一个子任务的资源写法不对：整批都不派', async () => {
+    const out = await askMembers([
+      { member: '成员甲', task: '耗时任务-H1', resources: ['browser'] },
+      { member: '成员乙', task: '耗时任务-H2', resources: ['printer'] },
+    ]);
+    assert.match(out.error, /成员乙.*写法不对/);
+    assert.equal(out.dispatched, undefined);
+  });
+});

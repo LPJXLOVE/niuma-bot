@@ -25,6 +25,7 @@ import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
 import { splitMemories } from '../lib/memory.js';
 import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
+import { normalizeResources } from '../lib/collab.js';
 import { runExternalAgent } from './external.js';
 import { guardTools } from './guard.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
@@ -637,14 +638,27 @@ function groupTools(ctx: RunContext, conv: typeof schema.conversations.$inferSel
     },
   });
   tools.ask_members = tool({
-    description: `同时给多个成员派子任务（并行执行，各自在子线程里做），全部完成后结果会自动发回群里，你会被唤醒来汇总。适合可以拆开同时做的工作，比如分别调研几家竞品。可选成员：${others.map((m) => m.name).join('、')}`,
-    inputSchema: z.object({ tasks: z.array(z.object({ member: z.string(), task: z.string().describe('清楚完整的子任务说明') })).min(1).max(5) }),
+    description: `同时给多个成员派子任务（并行执行，各自在子线程里做），全部完成后结果会自动发回群里，你会被唤醒来汇总。适合可以拆开同时做的工作，比如分别调研几家竞品。几个子任务会碰同一个东西（用云电脑浏览器、改同一个目录）时，给这些子任务写 resources 声明（browser，或 workspace:/workspace/目录）：声明了冲突资源的子任务会排队，一个做完再做下一个，没声明的照常并行。可选成员：${others.map((m) => m.name).join('、')}`,
+    inputSchema: z.object({
+      tasks: z.array(z.object({
+        member: z.string(),
+        task: z.string().describe('清楚完整的子任务说明'),
+        resources: z.array(z.string()).max(5).optional().describe('这个子任务要独占的资源：browser，或 workspace:/workspace/目录；不碰共享资源就不用写'),
+      })).min(1).max(5),
+    }),
     execute: async ({ tasks }) => {
-      const resolved = [];
+      const resolved: { botId: string; task: string; resources: string[] }[] = [];
       for (const t of tasks) {
         const m = find(t.member);
         if (!m) return { error: `群里没有「${t.member}」，可选：${others.map((x) => x.name).join('、')}` };
-        resolved.push({ botId: m.id, task: t.task });
+        // 先全部校验再派：有一个资源写法不对就整批不派
+        let resources: string[];
+        try {
+          resources = normalizeResources(t.resources);
+        } catch (e: any) {
+          return { error: `给「${t.member}」的任务：${String(e?.message ?? e)}` };
+        }
+        resolved.push({ botId: m.id, task: t.task, resources });
       }
       const r = await dispatchFanout(conv, ctx.bot, run, resolved, startRun);
       return { ok: true, dispatched: r.threads, note: '它们已经同时开始处理，全部完成后结果会自动发回群里，届时你再汇总。现在先简短告诉用户你的安排，不要等待。' };

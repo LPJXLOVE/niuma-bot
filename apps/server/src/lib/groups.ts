@@ -262,7 +262,7 @@ export async function dispatchFanout(
   conv: Conv,
   asker: Bot,
   askerRun: { id: string; delegationDepth: number },
-  tasks: { botId: string; task: string }[],
+  tasks: { botId: string; task: string; resources?: string[] }[],
   startRun: StartRun,
 ) {
   const members = await groupMembers(conv);
@@ -290,6 +290,7 @@ export async function dispatchFanout(
       trigger: 'delegate',
       parent: { runId: askerRun.id, conversationId: conv.id, botId: asker.id, depth: askerRun.delegationDepth },
       fanoutId,
+      resources: tasks[records.indexOf(r)]?.resources ?? [],
     });
     r.runId = res.runId;
   }
