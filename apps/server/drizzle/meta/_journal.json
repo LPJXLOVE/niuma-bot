@@ -162,6 +162,27 @@
       "when": 1794929852574,
       "tag": "0022_memory_kind_title",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1794930654545,
+      "tag": "0023_memory_trust",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1794932230807,
+      "tag": "0024_memory_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1794970769521,
+      "tag": "0025_run_resources_transfer",
+      "breakpoints": true
     }
   ]
 }

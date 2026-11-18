@@ -24,6 +24,7 @@ import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
 import { splitMemories } from '../lib/memory.js';
+import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
 import { runExternalAgent } from './external.js';
 import { guardTools } from './guard.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
@@ -137,6 +138,8 @@ export async function executeRun(runId: string) {
     }
   }
   const releaseLock = async () => {
+    // 这个任务占着的资源（浏览器、目录）：放掉，并让在等的任务马上重试
+    if (bot && run.resources?.length) await import('../lib/collab.js').then((m) => m.releaseResources(run, bot.teamId)).catch(() => {});
     if (!local) return;
     const { releaseBotLock } = await import('../lib/run-control.js');
     await releaseBotLock(bot!.id, runId).catch(() => {});
@@ -147,6 +150,24 @@ export async function executeRun(runId: string) {
       await runQueue.add('run', { runId: next.id }, { jobId: `${next.id}-next-${Date.now()}`, removeOnComplete: true, removeOnFail: 100 }).catch(() => {});
     }
   };
+
+  // 声明了要独占资源的任务（浏览器、某个目录）：和占着冲突资源的任务排队，一个做完再做下一个
+  if (bot && run.resources?.length) {
+    const { tryLockResources } = await import('../lib/collab.js');
+    const locked = await tryLockResources(run, bot.teamId);
+    if (!locked.ok) {
+      // 先把 Bot 自己的锁让出来（不唤醒自己），免得占着 Bot 却在等资源
+      if (local) await import('../lib/run-control.js').then((m) => m.releaseBotLock(bot.id, runId)).catch(() => {});
+      // 告诉前端在等什么（只说一次），3 秒后再试；排队期间可以照常停止
+      if (await redis.set(`run:waitnote:${runId}`, '1', 'EX', 3600, 'NX')) {
+        await redis.set(`run:waitreason:${runId}`, locked.reason, 'EX', 3600);
+        await publish(conversationId, { type: 'run-queued', runId, botId: run.botId, createdAt: run.createdAt.toISOString(), reason: locked.reason });
+      }
+      const { runQueue } = await import('../queue/index.js');
+      await runQueue.add('run', { runId }, { jobId: `${runId}-wait-${Date.now()}`, delay: 3000, removeOnComplete: true, removeOnFail: 100 });
+      return;
+    }
+  }
 
   // 运行名额：等待审批时让出，结束等待后拿回
   const slots = getSlots();
@@ -203,7 +224,7 @@ export async function executeRun(runId: string) {
     const [history, memories, skills, roster] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
       // 最多取 300 条；提示词里按预算放全文或只放标题，其余用 recall 读
-      db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id)).orderBy(desc(schema.memories.updatedAt)).limit(300),
+      db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'))).orderBy(desc(schema.memories.updatedAt)).limit(300),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
       teamRoster(bot),
     ]);
@@ -212,8 +233,8 @@ export async function executeRun(runId: string) {
       const last = [...history].reverse().find((m) => m.role === 'user');
       const c = (last?.content as any)?.content;
       const t = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: any) => p.text ?? '').join('') : '';
-      if (run.trigger === 'email') await markTainted(runId, '邮件');
-      else if (run.trigger === 'routine' && t.includes('\n\n---\n')) await markTainted(runId, t.includes('（收到邮件）') ? '邮件' : t.includes('（GitHub 事件）') ? 'GitHub' : t.includes('（条件触发）') ? '连接器数据' : 'Webhook');
+      if (run.trigger === 'email') await markTainted(runId, '邮件', bot.id);
+      else if (run.trigger === 'routine' && t.includes('\n\n---\n')) await markTainted(runId, t.includes('（收到邮件）') ? '邮件' : t.includes('（GitHub 事件）') ? 'GitHub' : t.includes('（条件触发）') ? '连接器数据' : 'Webhook', bot.id);
     }
 
     const delegationEnabled = !bot.enabledTools || bot.enabledTools.includes('delegate_task');
@@ -490,6 +511,8 @@ export async function executeRun(runId: string) {
     await releaseLock();
     if (slots && holding) slots.release();
     await mcp.close();
+    // Bot 在云电脑里改过的记忆文件：校验后回写数据库（在结束通知之前，下一次运行立刻能用上）
+    if (bot) await syncMemoryAtRunEnd(bot, userId, runId).catch((e) => console.error('[memory-files]', e?.message ?? e));
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
     await publish(conversationId, { type: 'run-end', runId, status, error });
     import('../lib/delegation.js').then((m) => m.promoteDeliveries(conversationId)).catch((e) => console.error('[deliver]', e));

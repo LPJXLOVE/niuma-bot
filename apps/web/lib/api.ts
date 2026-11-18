@@ -80,7 +80,7 @@ export interface ConversationDetail extends Conversation {
   /** 发消息的成员：账号 ID → 名字 */
   authors?: Record<string, string>;
 }
-export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null; kind?: MemoryKind | null; title?: string | null }
+export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null; kind?: MemoryKind | null; title?: string | null; trust?: 'trusted' | 'pending'; trustNote?: string | null }
 export type MemoryKind = 'user' | 'feedback' | 'project' | 'reference'
 export const MEMORY_KIND_LABEL: Record<MemoryKind, string> = { user: '关于用户', feedback: '做法反馈', project: '项目进展', reference: '外部资源' }
 export interface SkillFile { path: string; size: number }

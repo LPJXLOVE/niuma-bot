@@ -178,6 +178,10 @@ export const runs = pgTable('runs', {
   parentConversationId: text('parent_conversation_id'),
   parentBotId: text('parent_bot_id'),
   delegationDepth: integer('delegation_depth').notNull().default(0),
+  /** 这个任务要独占的资源（'browser'、'workspace:/路径'）：声明了冲突资源的任务排队，一个做完再做下一个 */
+  resources: jsonb('resources').$type<string[]>().notNull().default([]),
+  /** 转交：对方做完的结果直接作为回复放进原对话，不再唤醒原来的 Bot 重新整理 */
+  transfer: boolean('transfer').notNull().default(false),
   routineId: text('routine_id'),
   status: text('status', { enum: ['queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled'] })
     .notNull()
@@ -223,6 +227,12 @@ export const memories = pgTable('memories', {
   kind: text('kind', { enum: ['user', 'feedback', 'project', 'reference'] }),
   /** 一句话标题：记忆多的时候，提示词里只放标题，正文用 recall 按需读取 */
   title: text('title'),
+  /** trusted：可以放进提示词；pending：这条是 Bot 读过网页、邮件等外部内容之后写的，用户确认前不生效（防止外部内容变成长期指令） */
+  trust: text('trust', { enum: ['trusted', 'pending'] }).notNull().default('trusted'),
+  /** pending 的原因，比如「读过 网页浏览 的内容」 */
+  trustNote: text('trust_note'),
+  /** 每次内容变化加 1：云电脑里的记忆文件带着导出时的版本，回写时版本对不上说明数据库里已经被别处改过（冲突） */
+  version: integer('version').notNull().default(1),
   createdAt: createdAt(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

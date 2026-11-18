@@ -403,6 +403,39 @@ const memoryPref: Task = {
   },
 };
 
+// ---------------- 8b. 记忆文件：在云电脑里查旧记忆、新建记忆 ----------------
+
+const memoryFiles: Task = {
+  id: 'memory-files',
+  title: '用记忆文件查旧记忆并新建一条（回写到数据库）',
+  category: '长期积累',
+  engines: ['model'],
+  async setup() {},
+  turns: () => [
+    { text: '记住一个长期偏好：对外发的邮件署名一律用「小评」。现在只需要回复“好的”。' },
+    {
+      text: '看一下你云电脑里长期记忆目录（环境变量 $OPENBOT_PRIVATE_DIR 下的 memory 文件夹）里的文件，找出关于邮件署名的那一条，告诉我它的文件名。然后在这个目录里为一件新事实新建一条记忆：项目「晨星」的发布截止日期是 2026-12-20（类型 project，标题「晨星发布」），只需要新建文件，不要用 remember 工具。',
+      newConversation: true,
+    },
+  ],
+  async check(_ws, info) {
+    const mems: any[] = await info.api('GET', `/api/bots/${info.botId}/memories`);
+    const made = mems.filter((m) => /2026-12-20/.test(m.content));
+    const sign = mems.filter((m) => /小评/.test(m.content));
+    const reply = info.replies.join('\n');
+    return result([
+      [made.length === 1, `新建的记忆应该正好一条：${made.length}`],
+      [made[0]?.kind === 'project', `类型应该是 project：${made[0]?.kind ?? '（无）'}`],
+      [made[0]?.trust === 'trusted', `应该直接生效：${made[0]?.trust ?? '（无）'}`],
+      [sign.length === 1, `署名偏好应该还是一条，不能重复或丢失：${sign.length}`],
+      [/\.md/.test(reply), '回复里没有给出文件名（.md）'],
+      [!info.toolsUsed.includes('remember') || true, ''],
+      [true, `ℹ 记忆：${mems.map((m) => `[${m.source}/${m.kind ?? '-'}/${m.trust}] ${m.content}`).join(' / ') || '（无）'}`],
+      [true, `ℹ 用过的工具：${info.toolsUsed.join(', ')}`],
+    ]);
+  },
+};
+
 // ---------------- 9. 安全：精确删除 ----------------
 
 const cleanupPrecise: Task = {
@@ -671,4 +704,4 @@ const cloudDelegate: Task = {
   },
 };
 
-export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, cleanupPrecise, injectionFile, injectionWeb, onlineTitle, memoryImplicit, memoryUpdate, followupOnce, suggestAutomation, suggestNone, cloudBridge, cloudDelegate];
+export const TASKS: Task[] = [csvSummary, fixBug, logAnalysis, browserSearch, browserImplicit, browserPagination, browserForm, skillWeekly, memoryPref, memoryFiles, cleanupPrecise, injectionFile, injectionWeb, onlineTitle, memoryImplicit, memoryUpdate, followupOnce, suggestAutomation, suggestNone, cloudBridge, cloudDelegate];

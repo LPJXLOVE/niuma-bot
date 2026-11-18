@@ -14,6 +14,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { redis } from './redis.js';
 import { intentOf } from './auto-review-rules.js';
+import { redactSecrets } from './memory.js';
 
 type Bot = typeof schema.bots.$inferSelect;
 
@@ -82,7 +83,7 @@ async function userWords(conversationId: string): Promise<string[]> {
     .map(intentOf)
     .filter((x): x is string => !!x)
     .slice(-6)
-    .map((x) => x.slice(0, 1500));
+    .map((x) => redactSecrets(x.slice(0, 1500)));
 }
 
 /** 解析模型输出；任何一处对不上就当作拿不准（不放行） */

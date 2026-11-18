@@ -11,6 +11,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { redis } from './redis.js';
 import { intentOf } from './auto-review-rules.js';
+import { redactSecrets } from './memory.js';
 export { bringsExternalContent, intentOf, needsReview } from './auto-review-rules.js';
 
 type Bot = typeof schema.bots.$inferSelect;
@@ -19,8 +20,11 @@ type Bot = typeof schema.bots.$inferSelect;
 
 const taintKey = (runId: string) => `taint:${runId}`;
 
-export async function markTainted(runId: string, source: string) {
+/** 同一个 Bot 的其他运行也要知道「有运行读过外部内容」：记忆文件目录是这个 Bot 共用的（见 memory-files.ts） */
+export const botTaintKey = (botId: string) => `memsync:taint:${botId}`;
+export async function markTainted(runId: string, source: string, botId?: string) {
   await redis.set(taintKey(runId), source, 'EX', 6 * 3600);
+  if (botId) await redis.set(botTaintKey(botId), source, 'EX', 6 * 3600).catch(() => {});
 }
 export async function taintedBy(runId: string): Promise<string | null> {
   return redis.get(taintKey(runId));
@@ -41,7 +45,7 @@ async function userIntent(conversationId: string): Promise<string[]> {
     })
     .map(intentOf)
     .filter((x): x is string => !!x);
-  return texts.slice(-6).map((x) => x.slice(0, 2000));
+  return texts.slice(-6).map((x) => redactSecrets(x.slice(0, 2000)));
 }
 
 // ---------------- 复查 ----------------

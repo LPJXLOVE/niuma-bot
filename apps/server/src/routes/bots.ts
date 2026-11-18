@@ -340,10 +340,31 @@ export async function botRoutes(app: FastifyInstance) {
     const [m] = await db.insert(schema.memories).values({ id: newId('mem'), botId: req.params.id, content: clean.content, title: clean.title, kind: clean.kind, source: 'user' }).returning();
     return m;
   });
-  app.delete<{ Params: { mid: string } }>('/api/memories/:mid', async (req) => {
+  /** 手动整理记忆：合并重复、清掉过时的（手动添加的不动）；改动写进审计日志 */
+  app.post<{ Params: { id: string } }>('/api/bots/:id/memories/consolidate', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const { consolidateMemories } = await import('../lib/memory-consolidate.js');
+    return consolidateMemories(bot, { manual: true });
+  });
+  /** 用户确认一条「读过外部内容之后写的」记忆，从此生效 */
+  app.post<{ Params: { mid: string } }>('/api/memories/:mid/approve', async (req) => {
     await childOf(req, schema.memories, req.params.mid, '记忆');
-    await db.delete(schema.memories).where(eq(schema.memories.id, req.params.mid));
+    await db.update(schema.memories).set({ trust: 'trusted', trustNote: null, updatedAt: new Date() }).where(eq(schema.memories.id, req.params.mid));
     return { ok: true };
+  });
+  app.delete<{ Params: { mid: string } }>('/api/memories/:mid', async (req) => {
+    const m = await childOf(req, schema.memories, req.params.mid, '记忆');
+    await db.delete(schema.memories).where(eq(schema.memories.id, req.params.mid));
+    // 用户自己删除 = 真的忘记：回收站里这条记忆的副本一并清掉
+    const { purgeTrash } = await import('../lib/memory-trash.js');
+    await purgeTrash(m.botId, m.id).catch(() => {});
+    return { ok: true };
+  });
+  /** 回收站：最近 7 天被自动整理、复盘、文件回写改写或删除的记忆（原文），想找回的话自己再添加一条 */
+  app.get<{ Params: { id: string } }>('/api/bots/:id/memories/trash', async (req) => {
+    await botOf(req, req.params.id);
+    const { listTrash } = await import('../lib/memory-trash.js');
+    return listTrash(req.params.id);
   });
 
   // ---------- MCP：测试连接（列出工具） ----------

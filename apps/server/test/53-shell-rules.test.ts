@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+import './unit-env.js';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseShell } from '../src/lib/shell-parse.js';
 import { decide } from '../src/lib/policy.js';
@@ -62,3 +63,7 @@ test('保存起草的规则：替换、追加、去重、上限 20', () => {
   assert.equal(cleanInstructions(['  a ', 'A', '', 5, 'x'.repeat(1500)]).length, 2);
   assert.equal(cleanInstructions(['x'.repeat(1500)])[0].length, 1000);
 });
+
+
+import { redis } from '../src/lib/redis.js';
+after(() => { redis.disconnect(); });

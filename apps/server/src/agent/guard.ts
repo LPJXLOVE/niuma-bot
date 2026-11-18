@@ -13,6 +13,13 @@ import { autoReview, bringsExternalContent, markTainted, needsReview, taintedBy 
 import { classifyAction, cleanInstructions } from '../lib/rule-classifier.js';
 import type { McpToolAccess } from '../lib/mcp-approval.js';
 
+/** 记忆工具的调用记录不放记忆原文（用户删除记忆后，原文不能还留在审计日志里）：只记类型、标题长度和内容长度 */
+function memoryToolInput(tool: string, input: unknown) {
+  if (tool !== 'remember' || !input || typeof input !== 'object') return input;
+  const i = input as { content?: unknown; type?: unknown; title?: unknown };
+  return { type: i.type, titleChars: typeof i.title === 'string' ? i.title.length : 0, contentChars: typeof i.content === 'string' ? i.content.length : 0 };
+}
+
 /** 给工具加上审批、取消检查，并把输出里的凭据明文抹掉 */
 export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], toolAccess?: ReadonlyMap<string, McpToolAccess>): ToolSet {
   const out: ToolSet = {};
@@ -40,7 +47,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         action: 'tool.call',
         target: { type: 'conversation', id: ctx.conversationId },
         summary: `${toolTitle(name)}${status === 'denied' ? '（未获批准）' : status === 'error' ? '（失败）' : ''}`,
-        detail: { tool: name, runId: ctx.runId, input: scrub(input, needles), ...(extra ? { error: extra } : {}), ...(decision ? { approval: decision.action === 'allow' ? `自动放行：${decision.reason}` : `经用户批准（${decision.reason}）` } : {}) },
+        detail: { tool: name, runId: ctx.runId, input: memoryToolInput(name, scrub(input, needles)), ...(extra ? { error: extra } : {}), ...(decision ? { approval: decision.action === 'allow' ? `自动放行：${decision.reason}` : `经用户批准（${decision.reason}）` } : {}) },
         status,
       });
     out[name] = {
@@ -110,7 +117,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         try {
           const result = scrub(await orig(input, opts), needles);
           learn(result);
-          if (bringsExternalContent(name, input)) await markTainted(ctx.runId, toolTitle(name)).catch(() => {});
+          if (bringsExternalContent(name, input)) await markTainted(ctx.runId, toolTitle(name), ctx.bot.id).catch(() => {});
           await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input, undefined, decision);
           // 产出的文件登记到「成果」
           const r = result as any;

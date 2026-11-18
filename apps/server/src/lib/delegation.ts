@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
  */
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
+import { newId } from './id.js';
+import { publish } from './events.js';
 import { redis } from './redis.js';
 import { deliveryQueue, startRun, type Delivery } from '../queue/index.js';
 
@@ -65,8 +67,36 @@ async function reportProgress(d: Delivery) {
   await send(d, `【委派进度：${d.fromBotName}】已经 ${minutes} 分钟还没做完（超过了你设的 ${d.waitMinutes ?? 30} 分钟），${state}。任务 ID：${child.id}。做完后结果会照常送回；不需要了可以用 stop_delegation 停掉。\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`);
 }
 
+/**
+ * 转交成功：对方做完的结果直接作为回复放进原对话（署名是接手的 Bot），不唤醒原来的 Bot。
+ * 原来的 Bot 这一轮还没结束时先等（和普通委派结果一样，409 之后会重试）。
+ */
+async function postTransferred(d: Delivery) {
+  const [parent] = await db.select({ id: schema.runs.id, status: schema.runs.status }).from(schema.runs)
+    .where(eq(schema.runs.id, d.parentRunId ?? ''));
+  if (parent && (ACTIVE as readonly string[]).includes(parent.status)) {
+    throw Object.assign(new Error('委派方还在执行这一轮'), { statusCode: 409 });
+  }
+  const [conv] = await db.select({ id: schema.conversations.id }).from(schema.conversations).where(eq(schema.conversations.id, d.parentConversationId));
+  if (!conv) return; // 原对话已经删掉了：结果没地方送
+  const key = `deleg:transferred:${d.childRunId ?? d.childConversationId}`;
+  if (!(await redis.set(key, '1', 'EX', 86_400, 'NX'))) return; // 已经放过了（重试）
+  const { nextSeq } = await import('../queue/index.js');
+  const text = `（这件事已转交给「${d.fromBotName}」，下面是 ta 的结果）\n\n${d.result || '（没有文字结果）'}`;
+  await db.insert(schema.messages).values({
+    id: newId('msg'), conversationId: d.parentConversationId, role: 'assistant', authorBotId: d.fromBotId,
+    content: { role: 'assistant', content: text } as any, seq: await nextSeq(d.parentConversationId),
+  });
+  await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, d.parentConversationId));
+  await publish(d.parentConversationId, { type: 'conversation-updated', conversationId: d.parentConversationId });
+  const { notify } = await import('./notify.js');
+  await notify({ botId: d.parentBotId, conversationId: d.parentConversationId, kind: 'done', title: `「${d.fromBotName}」接手的任务完成`, body: (d.result || '').slice(0, 200) }).catch(() => {});
+}
+
 export async function handleDelivery(d: Delivery) {
   if (d.deadline) return reportProgress(d);
+  // 转交成功：结果直接放进原对话。失败 / 停止的照常交回给原来的 Bot，由它告诉用户怎么办
+  if (d.transfer && d.status === 'succeeded') return postTransferred(d);
   // 审阅结果等现成文字、旧格式的任务：直接送回
   if (d.text || !d.parentRunId) return send(d, d.text ?? resultText(d));
   const parentRunId = d.parentRunId;

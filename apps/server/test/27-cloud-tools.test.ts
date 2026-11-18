@@ -187,8 +187,8 @@ describe('停止运行：结束云电脑上的命令', () => {
   it('前台命令和后台进程都被结束', async () => {
     const run = await pausedRun(c, bot);
     const hb = '/workspace/stop-test/hb';
-    // 后台每 0.3 秒写一次心跳，前台睡 5 分钟
-    const cmd = `mkdir -p /workspace/stop-test; (while true; do date +%s%N > ${hb}; sleep 0.3; done) & sleep 300`;
+    // 后台每 0.3 秒写一次心跳，前台一直不返回（用 tail -f 而不是 sleep：超过 5 分钟的 sleep 会被策略直接拒绝，见 policy.ts 的 longWaitIn）
+    const cmd = `mkdir -p /workspace/stop-test; (while true; do date +%s%N > ${hb}; sleep 0.3; done) & tail -f /dev/null`;
     const pending = internal('/tools/call', run.runId, { name: 'cloud_bash', input: { command: cmd, timeoutSec: 600 } }).then((r) => r.json());
     // 在 ask 模式下这条命令也要审批
     let apr: any;

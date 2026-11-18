@@ -22,6 +22,8 @@ export interface Delivery {
   flush?: boolean;
   /** 到了委派方愿意等的时间：子任务还没做完就先报告进展 */
   deadline?: boolean; waitMinutes?: number;
+  /** 转交：结果直接放进原对话，不再唤醒委派方 */
+  transfer?: boolean;
 }
 export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
 export async function deliverDelegation(
@@ -36,11 +38,13 @@ export async function deliverDelegation(
     if (nested) return;
   }
   let childRunId = run.id;
+  let transfer = run.trigger === 'delegate' && run.transfer;
   if (run.trigger === 'callback' && run.parentRunId) {
-    const [original] = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(
+    const [original] = await db.select({ id: schema.runs.id, transfer: schema.runs.transfer }).from(schema.runs).where(and(
       eq(schema.runs.conversationId, run.conversationId), eq(schema.runs.parentRunId, run.parentRunId), eq(schema.runs.trigger, 'delegate'),
     )).limit(1);
     childRunId = original?.id ?? run.id;
+    transfer = !!original?.transfer;
   }
   const jobId = `delegate-${childRunId}`;
   if (await deliveryQueue.getJob(jobId)) return;
@@ -65,7 +69,7 @@ export async function deliverDelegation(
     parentBotId: run.parentBotId, parentConversationId: run.parentConversationId,
     fromBotId: run.botId, fromBotName: botName, childConversationId: run.conversationId,
     status, result: `${result}${produced}`, depth: run.delegationDepth,
-    parentRunId: run.parentRunId ?? undefined, childRunId,
+    parentRunId: run.parentRunId ?? undefined, childRunId, ...(transfer ? { transfer: true } : {}),
   }, {
     jobId, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500,
   });
@@ -105,6 +109,10 @@ export async function startRun(opts: {
   /** 群聊并行分派的子任务 */
   fanoutId?: string;
   title?: string;
+  /** 要独占的资源（见 lib/collab.ts）：声明了冲突资源的任务排队 */
+  resources?: string[];
+  /** 转交给对方：对方做完的结果直接作为回复放进原对话 */
+  transfer?: boolean;
   attachments?: Attachment[];
   /** 发消息的账号（群聊里区分是谁说的） */
   authorUserId?: string | null;
@@ -151,7 +159,7 @@ export async function startRun(opts: {
     await tx.insert(schema.runs).values({
       id: runId, conversationId, botId: opts.botId, trigger: opts.trigger, routineId: opts.routineId,
       parentRunId: opts.parent?.runId, parentConversationId: opts.parent?.conversationId, parentBotId: opts.parent?.botId,
-      delegationDepth: opts.parent ? opts.parent.depth + 1 : 0, fanoutId: opts.fanoutId ?? null, createdAt,
+      delegationDepth: opts.parent ? opts.parent.depth + 1 : 0, fanoutId: opts.fanoutId ?? null, resources: opts.resources ?? [], transfer: !!opts.transfer, createdAt,
     });
     if (!opts.noMessage) {
       const [last] = await tx.select({ seq: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, conversationId));

@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { cleanMemory, looksSensitive } from '../lib/memory.js';
+import { cleanMemory, looksSensitive, trustFor } from '../lib/memory.js';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -59,7 +59,7 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!m) return { ok: false };
     if (looksSensitive(m.content)) return { ok: false, error: '看起来包含密码或密钥，不能写进长期记忆' };
     const existing = await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, run.botId));
-    if (!existing.some((x) => x.content === m.content)) await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: m.content, title: m.title, kind: m.kind });
+    if (!existing.some((x) => x.content === m.content)) await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: m.content, title: m.title, kind: m.kind, ...trustFor(await taintedBy(run.id)) });
     return { ok: true };
   });
 
@@ -120,7 +120,7 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
     const ctx = await runContextFor(b.runId);
     if (!ctx) return reply.code(409).send({ error: '任务已结束' });
-    const r = await sandboxCall(ctx.userId, '/fs/write', { path: b.path, content: b.base64, encoding: 'base64' });
+    const r = await sandboxCall(ctx.userId, '/fs/write', { path: b.path, content: b.base64, encoding: 'base64', as: ctx.bot.id });
     await registerFile(ctx.bot, ctx.conversationId, r.path, r.bytes).catch(() => {});
     await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'tool.call', target: { type: 'conversation', id: ctx.conversationId }, summary: '把本机文件传到云电脑', detail: { tool: 'copy_to_cloud', runId: ctx.runId, input: { from: b.localPath, to: r.path, bytes: r.bytes } }, status: 'ok' });
     return r;
@@ -132,7 +132,7 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
     const ctx = await runContextFor(b.runId);
     if (!ctx) return reply.code(409).send({ error: '任务已结束' });
-    const res = await (await getSandbox(ctx.userId)).raw(b.path);
+    const res = await (await getSandbox(ctx.userId)).raw(b.path, undefined, ctx.bot.id);
     if (!res.ok) return reply.code(404).send({ error: `云电脑上没有这个文件：${b.path}` });
     const size = Number(res.headers.get('content-length') ?? 0);
     if (size > MAX_TRANSFER) return reply.code(413).send({ error: `文件太大（${Math.round(size / 1048576)} MB），上限 50 MB` });

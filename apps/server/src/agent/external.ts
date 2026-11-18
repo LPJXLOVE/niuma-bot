@@ -284,7 +284,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
               t.toolCall(it.id, call.name, call.input);
               await emit({ type: 'tool-call', runId, toolCallId: it.id, toolName: call.name, input: call.input });
               streamedText = false;
-              if (bringsExternalContent(call.name, call.input)) await markTainted(runId, toolTitle(call.name)).catch(() => {});
+              if (bringsExternalContent(call.name, call.input)) await markTainted(runId, toolTitle(call.name), bot.id).catch(() => {});
             }
             else if (done && callInputs.get(it.id) !== JSON.stringify(call.input)) {
               // 结束时参数才完整（比如网页搜索的搜索词）：更新记录，界面上同一行也跟着更新
@@ -365,7 +365,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
             } else if (p.type === 'tool_use' && p.name !== 'mcp__openbot__approve') {
               const name = displayName(p.name);
               toolNames.set(p.id, name);
-              if (bringsExternalContent(name, p.input)) await markTainted(runId, toolTitle(name)).catch(() => {});
+              if (bringsExternalContent(name, p.input)) await markTainted(runId, toolTitle(name), bot.id).catch(() => {});
               t.toolCall(p.id, name, p.input);
               await emit({ type: 'tool-call', runId, toolCallId: p.id, toolName: name, input: p.input });
             }

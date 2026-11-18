@@ -569,14 +569,32 @@ function MemoryTab({ botId }: { botId: string }) {
   const [text, setText] = useState('');
   const [kind, setKind] = useState<MemoryKind | ''>('');
   const [importing, setImporting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
   const load = useCallback(() => api<Memory[]>(`/api/bots/${botId}/memories`).then(setList), [botId]);
   useEffect(() => { load(); }, [load]);
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-muted">对话后自动记下你的偏好和纠正，也可以手动添加。记忆多了以后，放不下的只给 Bot 看标题，它需要时会自己查正文。</p>
-        <button className="btn shrink-0 text-sm" onClick={() => setImporting(!importing)}>从其他 AI 助手导入</button>
+        <div className="flex shrink-0 gap-2">
+          <button className="btn text-sm" disabled={busy} title="合并重复、清掉过时的记忆；你手动添加的不会动，改动会记在审计日志里" onClick={async () => {
+            setBusy(true);
+            setNote('');
+            try {
+              const r = await api<{ skipped?: string; merged: number; updated: number; deleted: number; before: number; after: number }>(`/api/bots/${botId}/memories/consolidate`, { method: 'POST' });
+              setNote(r.skipped ?? `整理完成：合并 ${r.merged} 组、改写 ${r.updated} 条、删除 ${r.deleted} 条（${r.before} → ${r.after}）`);
+              load();
+            } catch (e: any) {
+              setNote(String(e?.message ?? e));
+            } finally {
+              setBusy(false);
+            }
+          }}>{busy ? '整理中…' : '整理记忆'}</button>
+          <button className="btn text-sm" onClick={() => setImporting(!importing)}>从其他 AI 助手导入</button>
+        </div>
       </div>
+      {note && <div className="text-sm text-muted">{note}</div>}
       {importing && <MemoryImport botId={botId} onDone={() => { setImporting(false); load(); }} />}
       <div className="flex gap-2">
         <select className="input w-auto shrink-0" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
@@ -586,8 +604,24 @@ function MemoryTab({ botId }: { botId: string }) {
         <input className="input" placeholder="例如：周报用表格，金额统一用人民币" value={text} onChange={(e) => setText(e.target.value)} />
         <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={async () => { await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text, ...(kind ? { kind } : {}) } }); setText(''); load(); }}>添加</button>
       </div>
-      {list.length === 0 && <div className="card p-4 text-center text-muted">暂无记忆</div>}
-      {list.map((m) => (
+      {list.some((m) => m.trust === 'pending') && (
+        <div className="space-y-2 rounded-2xl border border-warn/30 bg-warn-soft p-3">
+          <div className="text-sm font-medium">待你确认</div>
+          <p className="text-xs text-muted">这些是 Bot 读过网页、邮件等外部内容之后想记的。外部内容里可能夹带冒充你的「以后都…」，确认前不会生效。</p>
+          {list.filter((m) => m.trust === 'pending').map((m) => (
+            <div key={m.id} className="flex items-start gap-2 rounded-xl bg-panel/80 p-2.5 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="break-words whitespace-pre-wrap">{m.content}</div>
+                {m.trustNote && <div className="mt-0.5 text-xs text-warn">{m.trustNote}</div>}
+              </div>
+              <button className="btn-primary shrink-0 text-xs" onClick={async () => { await api(`/api/memories/${m.id}/approve`, { method: 'POST' }); load(); }}>确认</button>
+              <button className="btn shrink-0 text-xs" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {list.filter((m) => m.trust !== 'pending').length === 0 && !list.some((m) => m.trust === 'pending') && <div className="card p-4 text-center text-muted">暂无记忆</div>}
+      {list.filter((m) => m.trust !== 'pending').map((m) => (
         <div key={m.id} className="card flex items-start gap-2 p-3">
           <div className="flex-1 whitespace-pre-wrap">
             {m.kind && <span className="mr-1.5 rounded-full bg-hover px-2 py-0.5 align-middle text-[11px] font-medium text-muted">{MEMORY_KIND_LABEL[m.kind]}</span>}
