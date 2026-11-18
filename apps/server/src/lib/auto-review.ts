@@ -10,9 +10,9 @@ import { generateText } from 'ai';
 import { and, asc, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { redis } from './redis.js';
-import { intentOf } from './auto-review-rules.js';
+import { intentOf, parseReview } from './auto-review-rules.js';
 import { redactSecrets } from './memory.js';
-export { bringsExternalContent, intentOf, needsReview } from './auto-review-rules.js';
+export { bringsExternalContent, intentOf, needsReview, parseReview } from './auto-review-rules.js';
 
 type Bot = typeof schema.bots.$inferSelect;
 
@@ -83,8 +83,9 @@ export async function autoReview(opts: { bot: Bot; runId: string; conversationId
   let result: ReviewResult;
   try {
     const r = await generateText({ model: m.model, system: REVIEW_PROMPT, prompt, temperature: 0, maxRetries: 1, abortSignal: AbortSignal.timeout(30_000) });
-    const j = JSON.parse((r.text.match(/\{[\s\S]*\}/) ?? ['{}'])[0]);
-    result = j.verdict === 'allow' ? { action: 'allow', reason: String(j.reason ?? '') } : { action: 'ask', reason: String(j.reason || '和你的要求对不上') };
+    const parsed = parseReview(r.text);
+    // 取不出结论：保守地询问，并说明原因（不是模型出错了的话不会走到这里）
+    result = parsed ? { action: parsed.action, reason: parsed.reason || (parsed.action === 'allow' ? '' : '和你的要求对不上') } : { action: 'ask', reason: '自动审核没有给出明确的结论' };
   } catch (e: any) {
     result = { action: 'ask', reason: `自动审核没有完成（${String(e?.message ?? e).slice(0, 80)}）` };
   }

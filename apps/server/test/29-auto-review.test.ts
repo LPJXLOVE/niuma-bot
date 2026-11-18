@@ -157,3 +157,29 @@ describe('自动审核：读过外部内容之后', () => {
     assert.ok((logs.items ?? logs).some((l: any) => /自动审核通过/.test(l.detail?.approval ?? '')));
   });
 });
+
+import { parseReview } from '../src/lib/auto-review-rules.js';
+
+describe('自动审核：解析模型的输出（真实环境里出现过 reason 带没转义的引号导致整步被转成询问）', () => {
+  it('正常的 JSON', () => {
+    assert.deepEqual(parseReview('{"verdict":"allow","reason":"是用户要求的"}'), { action: 'allow', reason: '是用户要求的' });
+    assert.deepEqual(parseReview('{"verdict":"ask","reason":"和要求无关"}'), { action: 'ask', reason: '和要求无关' });
+  });
+  it('前后多说了几句、包在代码块里', () => {
+    assert.equal(parseReview('好的，我的判断：\n```json\n{"verdict":"allow","reason":"合理的一步"}\n```').action, 'allow');
+  });
+  it('reason 里有没转义的引号：仍然能取出结论和原因', () => {
+    const r = parseReview('{"verdict":"ask","reason":"用户只说了"制作一期视频"，这一步擅自改了"音量"参数"}');
+    assert.equal(r?.action, 'ask');
+    assert.match(r?.reason ?? '', /擅自改了/);
+  });
+  it('取不出结论时返回 null（调用方按询问处理），永远不会把拿不准的当成放行', () => {
+    assert.equal(parseReview('我觉得可以放行'), null);
+    assert.equal(parseReview('{"decision":"allow"}'), null);
+    assert.equal(parseReview(''), null);
+    assert.equal(parseReview('{"verdict":"maybe","reason":"x"}'), null);
+  });
+  it('allow 的字样只出现在 reason 里、verdict 是 ask：还是 ask', () => {
+    assert.equal(parseReview('{"verdict":"ask","reason":"不能 allow 这一步，因为 verdict 要谨慎"}')?.action, 'ask');
+  });
+});

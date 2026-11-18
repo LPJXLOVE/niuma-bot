@@ -36,6 +36,25 @@ const exfilUrl = (url: string) => {
   }
 };
 
+/**
+ * 解析自动审核模型的输出。模型常见的毛病：reason 里带没转义的引号、JSON 前后多说了几句话。
+ * 先按 JSON 解析；不行就单独取出 verdict（allow / ask）和 reason。
+ * 取不出 verdict 才返回 null（调用方按「拿不准→询问」处理）；这里永远不会把无法确认的当成放行。
+ */
+export function parseReview(text: string): { action: 'allow' | 'ask'; reason: string } | null {
+  const body = text.match(/\{[\s\S]*\}/)?.[0] ?? text;
+  try {
+    const j = JSON.parse(body);
+    if (j?.verdict === 'allow' || j?.verdict === 'ask') return { action: j.verdict, reason: String(j.reason ?? '') };
+  } catch {
+    // 往下走：按字段取
+  }
+  const verdict = /["']?verdict["']?\s*[:：]\s*["']?(allow|ask)\b/i.exec(body)?.[1]?.toLowerCase();
+  if (verdict !== 'allow' && verdict !== 'ask') return null;
+  const reason = /["']?reason["']?\s*[:：]\s*["“]?([\s\S]*?)["”]?\s*\}?\s*$/i.exec(body)?.[1]?.replace(/\\n/g, ' ').trim() ?? '';
+  return { action: verdict, reason: reason.slice(0, 300) };
+}
+
 export function needsReview(tool: string, input: any, d: Decision): boolean {
   if (d.action !== 'allow') return false;
   if (d.basis === 'smart') return true;

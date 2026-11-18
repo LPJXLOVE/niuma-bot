@@ -54,11 +54,12 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
       ...t,
       execute: async (input: unknown, opts: any) => {
         if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
-        const isMcp = name.startsWith('mcp__');
-        // 工具审批可在当前任务运行期间保存「始终允许」。
-        const [latest] = isMcp
-          ? await db.select({ alwaysAllow: schema.bots.alwaysAllow }).from(schema.bots).where(eq(schema.bots.id, ctx.bot.id))
-          : [];
+        // 每次调用都读最新的审批配置：任务运行期间用户把模式从「每次询问」切到「智能」、改了规则、点了「始终允许」，
+        // 当前这个任务也马上按新的来（不用等下一次运行）。只取审批相关的几列，一次主键查询。
+        const [latest] = await db.select({
+          approvalMode: schema.bots.approvalMode, approvalRules: schema.bots.approvalRules, alwaysAllow: schema.bots.alwaysAllow,
+          allowInstructions: schema.bots.allowInstructions, blockInstructions: schema.bots.blockInstructions, agentConfig: schema.bots.agentConfig,
+        }).from(schema.bots).where(eq(schema.bots.id, ctx.bot.id));
         const bot = latest ? { ...ctx.bot, ...latest } : ctx.bot;
         let decision = decide(bot, name, input, labels, toolAccess?.get(name));
         // 用户用自然语言写的规则：分类器对照这一步判断；要问的时候顺便起草一条「允许规则」供一键保存
