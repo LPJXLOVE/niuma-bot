@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# 以某个 Bot 的身份运行命令。只能通过 sudo 由守护进程（pwuser）调用，Bot 自己没有 sudo 权限。
+#   run-as prepare <uid> <私有目录>      创建并交给这个 Bot（home、tmp、memory）
+#   run-as exec <uid> <工作目录> <命令…>  切换到 uid 后执行（组只有共享组 bots，没有 pwuser 的组）
+#   run-as killgroup <uid> <pgid>       结束这个 Bot 启动的一个进程组
+set -euo pipefail
+SHARED_GID=2000
+PW_GID=$(id -g pwuser)
+mode="${1:-}"; uid="${2:-}"
+[[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= 20000 && uid < 60000 )) || { echo "bad uid" >&2; exit 64; }
+case "$mode" in
+  prepare)
+    dir="${3:-}"
+    [[ "$dir" =~ ^/workspace/\.bots/[A-Za-z0-9_-]{1,64}$ ]] || { echo "bad dir" >&2; exit 64; }
+    [ -L "$dir" ] && { echo "symlink" >&2; exit 64; }
+    mkdir -p "$dir/home" "$dir/tmp" "$dir/memory"
+    # 目录归这个 Bot，组是 pwuser 的组（守护进程要能读），其他 Bot 没有任何权限；setgid 让新文件继承这个组
+    chown -R "$uid:$PW_GID" "$dir"
+    chmod 2770 "$dir" "$dir/home" "$dir/tmp" "$dir/memory"
+    ;;
+  exec)
+    cwd="${3:-}"; shift 3
+    # 先降权再 cd：别人的私有目录没有权限进去，不能靠 root 的身份「站」进去
+    exec setpriv --reuid="$uid" --regid="$SHARED_GID" --clear-groups -- sh -c 'cd -- "$1" && shift && exec "$@"' _ "$cwd" "$@"
+    ;;
+  killgroup)
+    # 结束一个进程组：这个组里必须有属于这个 Bot 的进程（只能结束 Bot 的命令，不能借它结束别的东西）
+    pgid="${3:-}"
+    [[ "$pgid" =~ ^[0-9]+$ ]] && (( pgid > 1 )) || { echo "bad pgid" >&2; exit 64; }
+    ps -o uid= -g "$pgid" 2>/dev/null | tr -d ' ' | grep -qx "$uid" || exit 0
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+    ;;
+  *) echo "usage" >&2; exit 64 ;;
+esac

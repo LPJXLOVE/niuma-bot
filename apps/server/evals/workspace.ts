@@ -25,7 +25,8 @@ export class SandboxWorkspace implements Workspace {
   }
   async write(rel: string, content: string) {
     const p = path.posix.join(this.dir, rel);
-    const r = this.run(['bash', '-c', `mkdir -p "$(dirname '${p}')" && cat > '${p}'`], content);
+    // umask 0002：Bot 在云电脑里是独立的用户（组 bots），评测准备的目录和文件要组可写，Bot 才能往里写
+    const r = this.run(['bash', '-c', `umask 0002; mkdir -p "$(dirname '${p}')" && cat > '${p}'`], content);
     if (r.code) throw new Error(`写入 ${p} 失败：${r.out}`);
   }
   async read(rel: string) {

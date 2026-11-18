@@ -1,42 +1,143 @@
 // OpenBot sandbox daemon：在执行环境（Docker 容器或本机目录）里提供命令、文件、浏览器能力。
 // 只依赖 Node 内置模块；浏览器功能需要 playwright（容器镜像里已安装）。
 import { spawn } from 'node:child_process';
-import { createReadStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { chmodSync, createReadStream, existsSync } from 'node:fs';
+import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as statP } from 'node:fs/promises';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
 import http from 'node:http';
 import path from 'node:path';
 
 const PORT = Number(process.env.PORT || 7070);
 const HOST = process.env.HOST || '0.0.0.0';
 const TOKEN = process.env.SANDBOX_TOKEN || '';
-const ROOT = path.resolve(process.env.WORKSPACE || '/workspace');
-const STRICT_ROOT = process.env.STRICT_ROOT === '1';
-const MAX_OUTPUT = 60_000;
-
 await mkdir(ROOT, { recursive: true });
 
-function resolvePath(p = '.') {
-  const abs = path.resolve(ROOT, p);
-  if (STRICT_ROOT && abs !== ROOT && !abs.startsWith(ROOT + path.sep)) throw new Error(`路径必须在工作区 ${ROOT} 内`);
-  return abs;
+// ---------------- Bot 之间的隔离（同一台云电脑里，每个 Bot 一个 Linux 用户） ----------------
+// 容器里：守护进程是 pwuser（也是浏览器的用户），只能通过 sudo 调用 run-as 来「以某个 Bot 的 uid」执行命令和文件操作。
+// - 每个 Bot 有私有目录 /workspace/.bots/<botId>/（0770，归这个 Bot）：其他 Bot 没有任何权限
+// - /workspace 本身是共享区（组 bots，setgid、组可写）：Bot 之间交接文件
+// - 浏览器登录状态（.browser-profile）归 pwuser、0700：Bot 读不到 cookie 文件
+// 本机开发驱动（不是容器、没有 run-as）：不隔离，行为和以前一样。
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const RUN_AS = process.env.RUN_AS || '/opt/openbot/run-as';
+const ISOLATE = process.env.ISOLATE === '1' && existsSync(RUN_AS);
+const BOTS_DIR = path.join(ROOT, '.bots');
+const REGISTRY = path.join(BOTS_DIR, '.registry.json');
+const SHARED_GID = 2000;
+const UID_BASE = 20000;
+const UID_MAX = 60000;
+const botDirName = (as) => String(as).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
+
+let registry = null; // botId → uid
+let registryLock = Promise.resolve();
+async function loadRegistry() {
+  if (registry) return registry;
+  try { registry = JSON.parse(await readFileP(REGISTRY, 'utf8')); } catch { registry = {}; }
+  return registry;
+}
+/** 给 Bot 分配（或取回）固定的 uid，并保证私有目录已经建好。所有分配串行执行，避免两个 Bot 拿到同一个 uid。 */
+function identityFor(as) {
+  const run = registryLock.then(async () => {
+    const reg = await loadRegistry();
+    const key = botDirName(as);
+    if (reg[key] === undefined) {
+      const used = new Set(Object.values(reg));
+      let uid = UID_BASE;
+      while (used.has(uid)) uid++;
+      if (uid >= UID_MAX) throw new Error('Bot 太多，没有可分配的用户');
+      reg[key] = uid;
+      await mkdir(BOTS_DIR, { recursive: true });
+      await writeFile(REGISTRY + '.tmp', JSON.stringify(reg), { mode: 0o600 });
+      await rename(REGISTRY + '.tmp', REGISTRY);
+    }
+    const dir = path.join(BOTS_DIR, key);
+    if (!prepared.has(key)) {
+      await sudoRun(['prepare', String(reg[key]), dir]);
+      prepared.add(key);
+    }
+    return { uid: reg[key], dir };
+  });
+  registryLock = run.catch(() => {});
+  return run;
+}
+const prepared = new Set();
+
+function sudoRun(args, input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('sudo', ['-n', RUN_AS, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim() || `run-as 退出码 ${code}`))));
+    child.stdin.end(input ?? '');
+  });
 }
 
-const clip = (s) => (s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT / 2) + `\n…[已截断 ${s.length - MAX_OUTPUT} 字符]…\n` + s.slice(-MAX_OUTPUT / 2) : s);
+/** 以 Bot 的身份做文件操作：在那个 uid 下跑 fs-helper，权限由系统判断 */
+async function fsAs(as, op, args) {
+  const { uid } = await identityFor(as);
+  const out = await sudoRun(['exec', String(uid), ROOT, 'env', `WORKSPACE=${ROOT}`, 'STRICT_ROOT=1', process.execPath, path.join(HERE, 'fs-helper.mjs')], JSON.stringify({ op, args }));
+  const j = JSON.parse(out || '{}');
+  if (j.error) throw Object.assign(new Error(j.code === 'EACCES' || j.code === 'EPERM' ? `没有权限访问：${args?.path ?? ''}（这是其他 Bot 的私有目录或受保护的文件）` : j.error), { code: j.code });
+  return j.ok;
+}
+
+/** 第一次以隔离模式启动：把已有的工作区文件交给共享组，并保护浏览器登录状态 */
+async function migrateLayout() {
+  if (!ISOLATE) return;
+  const marker = path.join(BOTS_DIR, '.layout-v2');
+  await mkdir(BOTS_DIR, { recursive: true });
+  chmodSync(BOTS_DIR, 0o711); // 别的 Bot 只能「穿过」这个目录，列不出里面有谁
+  if (!existsSync(marker)) {
+    await new Promise((resolve) => {
+      const c = spawn('bash', ['-c', `find "${ROOT}" \( -path "${ROOT}/.browser-profile" -o -path "${BOTS_DIR}" \) -prune -o -exec chgrp ${SHARED_GID} {} + 2>/dev/null; find "${ROOT}" \( -path "${ROOT}/.browser-profile" -o -path "${BOTS_DIR}" \) -prune -o -type d -exec chmod g+rwxs {} + 2>/dev/null; find "${ROOT}" \( -path "${ROOT}/.browser-profile" -o -path "${BOTS_DIR}" \) -prune -o -type f -exec chmod g+rw {} + 2>/dev/null; true`], { stdio: 'ignore' });
+      c.on('close', resolve);
+    });
+    await writeFile(marker, new Date().toISOString());
+  }
+  try { chmodSync(ROOT, 0o2775); } catch {}
+  try { chmodSync(path.join(ROOT, '.browser-profile'), 0o700); } catch {}
+}
+await migrateLayout();
+// 守护进程自己（和它启动的浏览器）在共享区创建的文件、目录也要组可写：截图、下载、上传的附件，Bot 都要能读、能往里面写
+if (ISOLATE) process.umask(0o002);
 
 /** 按运行（tag）记录正在跑的命令：用户点“停止”时把这次运行启动的命令连同后台子进程一起结束 */
 const running = new Map();
 /** tag → 进程组 ID：命令返回后还留在后台的进程（比如 http.server &）也要能结束 */
 const groups = new Map();
-const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch { return false; } };
+/** 进程组 ID → 这个组里命令所属 Bot 的 uid（隔离模式）：给别的用户的进程发信号要通过 run-as */
+const pgUid = new Map();
+const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
+const killPg = (pgid) => {
+  const uid = pgUid.get(pgid);
+  if (uid !== undefined) { sudoRun(['killgroup', String(uid), String(pgid)]).catch(() => {}); return; }
+  try { process.kill(-pgid, 'SIGKILL'); } catch {}
+};
 const killGroup = (child) => {
+  if (pgUid.has(child.pid)) return killPg(child.pid);
   try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} }
 };
 
-function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag }) {
+async function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag, as }) {
+  // 隔离模式下，带 as（Bot）的命令用那个 Bot 的 uid 跑；不带 as 的（服务端自己的操作）用 pwuser
+  const ident = ISOLATE && as ? await identityFor(as) : null;
   return new Promise((resolve) => {
-    // detached：自成一个进程组，结束时能连带它启动的后台进程
-    const child = spawn('bash', ['-lc', command], { cwd: resolvePath(cwd), env: { ...process.env, SANDBOX_TOKEN: '', ...env }, detached: true });
+    let child;
+    if (ident) {
+      // 不把显示器、守护进程令牌交给 Bot；HOME 和临时目录都在它自己的私有目录里；umask 0002 让共享区里的文件组可写
+      const clean = { ...process.env, ...env };
+      for (const k of ['SANDBOX_TOKEN', 'DISPLAY', 'XAUTHORITY']) delete clean[k];
+      const envArgs = Object.entries({ ...clean, HOME: path.join(ident.dir, 'home'), TMPDIR: path.join(ident.dir, 'tmp'), OPENBOT_PRIVATE_DIR: ident.dir }).map(([k, v]) => `${k}=${v}`);
+      child = spawn('sudo', ['-n', RUN_AS, 'exec', String(ident.uid), resolvePath(cwd), 'env', '-i', ...envArgs, 'bash', '-lc', `umask 0002; ${command}`], { detached: true });
+      if (child.pid) pgUid.set(child.pid, ident.uid);
+    } else {
+      // detached：自成一个进程组，结束时能连带它启动的后台进程
+      child = spawn('bash', ['-lc', command], { cwd: resolvePath(cwd), env: { ...process.env, SANDBOX_TOKEN: '', ...env }, detached: true });
+    }
     if (tag) {
       if (!running.has(tag)) running.set(tag, new Set());
       running.get(tag).add(child);
@@ -66,6 +167,7 @@ function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag }) {
       running.get(tag)?.delete(child);
       if (tag && !running.get(tag)?.size) running.delete(tag);
       // 进程组里没有后台进程了就不再记（避免进程组 ID 被复用后误杀别的命令）
+      if (!groupAlive(child.pid)) pgUid.delete(child.pid);
       if (tag && !groupAlive(child.pid)) {
         groups.get(tag)?.delete(child.pid);
         if (!groups.get(tag)?.size) groups.delete(tag);
@@ -83,7 +185,8 @@ async function execKill({ tag }) {
   // 每条命令自成一个进程组；已经返回、但留在后台的进程也在各自的组里
   let killed = 0;
   for (const pgid of groups.get(tag) ?? []) {
-    try { process.kill(-pgid, 'SIGKILL'); killed++; } catch {}
+    killPg(pgid);
+    killed++;
   }
   groups.delete(tag);
   return { killed };
@@ -464,6 +567,28 @@ async function tableMarkdown(p, handle) {
   }, handle);
 }
 
+/**
+ * 浏览器是 pwuser 运行的，系统权限上读得到所有 Bot 的私有目录：不能让一个 Bot 借浏览器去读（file://）或上传（setInputFiles）别的 Bot 的文件。
+ * 路径按真实路径（跟着符号链接）判断；owner 是发起操作的 Bot，自己的私有目录可以。
+ */
+async function assertNotOthersPrivate(file, owner) {
+  if (!ISOLATE) return;
+  const real = await realpath(file).catch(() => path.resolve(file));
+  const profile = path.join(ROOT, '.browser-profile');
+  if (real === profile || real.startsWith(profile + path.sep)) throw new Error('不能访问浏览器的登录状态目录');
+  if (real === BOTS_DIR || real.startsWith(BOTS_DIR + path.sep)) {
+    const mine = owner ? path.join(BOTS_DIR, botDirName(owner)) : null;
+    if (!mine || !(real === mine || real.startsWith(mine + path.sep))) throw new Error('不能访问别的 Bot 的私有目录');
+  }
+}
+async function assertBrowsable(url, owner) {
+  const m = /^(?:view-source:)?(file:\/\/[^\s]*)/i.exec(String(url ?? '').trim());
+  if (!m) return;
+  let file;
+  try { file = fileURLToPath(m[1]); } catch { return; }
+  await assertNotOthersPrivate(file, owner);
+}
+
 async function browser(body) {
   if (String(body.action).startsWith('record_')) return record(body);
   const owner = body.owner ? String(body.owner) : '';
@@ -475,6 +600,7 @@ async function browser(body) {
   const count = () => new Set(ctx?.pages() ?? []);
   switch (body.action) {
     case 'navigate':
+      await assertBrowsable(body.url, owner);
       await p.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       await p.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
       return snapshot(p, body);
@@ -519,10 +645,13 @@ async function browser(body) {
       await locate(p, body.from).dragTo(locate(p, body.to), { timeout: 15_000 });
       await p.waitForTimeout(500);
       return snapshot(p);
-    case 'upload':
-      await locate(p, body.ref).setInputFiles([].concat(body.paths).map((x) => resolvePath(x)), { timeout: 15_000 });
+    case 'upload': {
+      const files = [].concat(body.paths).map((x) => resolvePath(x));
+      for (const f of files) await assertNotOthersPrivate(f, owner);
+      await locate(p, body.ref).setInputFiles(files, { timeout: 15_000 });
       await p.waitForTimeout(500);
       return snapshot(p);
+    }
     case 'download': {
       const dir = path.join(ROOT, 'downloads');
       await mkdir(dir, { recursive: true });
@@ -592,18 +721,12 @@ async function browser(body) {
 }
 
 // ---------------- 文件 ----------------
-async function fsRead({ path: p, offset = 0, limit = 2000 }) {
-  const text = await readFile(resolvePath(p), 'utf8');
-  const lines = text.split('\n');
-  return { path: resolvePath(p), totalLines: lines.length, content: clip(lines.slice(offset, offset + limit).join('\n')) };
-}
-async function fsWrite({ path: p, content, encoding }) {
-  const abs = resolvePath(p);
-  await mkdir(path.dirname(abs), { recursive: true });
-  const data = encoding === 'base64' ? Buffer.from(content ?? '', 'base64') : (content ?? '');
-  await writeFile(abs, data);
-  return { path: abs, bytes: Buffer.byteLength(data) };
-}
+// 读、写、列目录的实现在 fs-ops.mjs；带 as（Bot）时在那个 Bot 的 uid 下执行
+const fsRead = ({ as, ...a }) => (ISOLATE && as ? fsAs(as, 'read', a) : OPS.read(a));
+const fsWrite = ({ as, ...a }) => (ISOLATE && as ? fsAs(as, 'write', a) : OPS.write(a));
+const fsList = ({ as, ...a }) => (ISOLATE && as ? fsAs(as, 'list', a) : OPS.list(a));
+const fsExportDir = ({ as, ...a }) => (ISOLATE && as ? fsAs(as, 'exportDir', a) : OPS.exportDir(a));
+const fsReadDir = ({ as, ...a }) => (ISOLATE && as ? fsAs(as, 'readDir', a) : OPS.readDir(a));
 
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif',
@@ -616,6 +739,29 @@ const MIME = {
 async function fsRaw(req, res) {
   const url = new URL(req.url, 'http://x');
   const abs = resolvePath(url.searchParams.get('path') || '');
+  const as = url.searchParams.get('as');
+  // 以 Bot 的身份读：在那个 uid 下 cat，能不能读由系统权限决定（符号链接、别人的私有目录都绕不过）；不支持 Range
+  if (ISOLATE && as) {
+    const ident = await identityFor(as);
+    const type = MIME[path.extname(abs).slice(1).toLowerCase()] || 'application/octet-stream';
+    const child = spawn('sudo', ['-n', RUN_AS, 'exec', String(ident.uid), ROOT, 'cat', '--', abs], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let started = false;
+    let err = '';
+    child.stderr.on('data', (d) => (err += d));
+    child.stdout.once('data', (first) => {
+      started = true;
+      res.writeHead(200, { 'content-type': type, 'accept-ranges': 'none' });
+      res.write(first);
+      child.stdout.pipe(res);
+    });
+    child.on('close', (code) => {
+      if (started) return;
+      const denied = /denied|Permission/i.test(err);
+      res.writeHead(code === 0 ? 200 : denied ? 403 : 404, { 'content-type': code === 0 ? type : 'application/json' });
+      res.end(code === 0 ? '' : JSON.stringify({ error: denied ? '没有权限读取这个文件' : '找不到这个文件' }));
+    });
+    return;
+  }
   const st = await stat(abs);
   if (!st.isFile()) throw new Error('不是文件');
   const type = MIME[path.extname(abs).slice(1).toLowerCase()] || 'application/octet-stream';
@@ -630,18 +776,6 @@ async function fsRaw(req, res) {
     createReadStream(abs).pipe(res);
   }
 }
-async function fsList({ path: p = '.' }) {
-  const abs = resolvePath(p);
-  const entries = await readdir(abs, { withFileTypes: true });
-  const items = await Promise.all(
-    entries.filter((e) => e.name !== '.browser-profile').slice(0, 500).map(async (e) => {
-      const s = await stat(path.join(abs, e.name)).catch(() => null);
-      return { name: e.name, type: e.isDirectory() ? 'dir' : 'file', size: s?.size ?? 0, modified: s?.mtime.toISOString() };
-    }),
-  );
-  return { path: abs, items };
-}
-
 /** POST /cookies {cookies}：把从本机浏览器导入的登录状态写进云电脑的浏览器 */
 async function addCookies({ cookies }) {
   if (!Array.isArray(cookies)) throw new Error('缺少 cookies');
@@ -655,13 +789,15 @@ async function addCookies({ cookies }) {
 }
 
 const routes = {
-  '/health': async () => ({ ok: true, root: ROOT }),
+  '/health': async () => ({ ok: true, root: ROOT, isolation: ISOLATE }),
   '/cookies': addCookies,
   '/exec': exec,
   '/exec/kill': execKill,
   '/fs/read': fsRead,
   '/fs/write': fsWrite,
   '/fs/list': fsList,
+  '/fs/export-dir': fsExportDir,
+  '/fs/read-dir': fsReadDir,
   '/browser': browser,
 };
 

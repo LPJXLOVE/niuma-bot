@@ -7,17 +7,21 @@ import { fileURLToPath } from 'node:url';
 import Docker from 'dockerode';
 import { config } from '../config.js';
 
-/** 一个用户的执行环境（云电脑）。所有 Bot 共享同一个，文件和浏览器登录状态都会持久保存。 */
+/**
+ * 一个团队的执行环境（云电脑）。团队里的 Bot 共用同一台：共享工作区和浏览器登录状态，文件和浏览器登录状态都会持久保存；
+ * 每个 Bot 又是容器里独立的 Linux 用户，私有目录 /workspace/.bots/<botId> 其他 Bot 读不到（见 sandbox/daemon.mjs）。
+ */
 export interface Sandbox {
-  raw(filePath: string, range?: string): Promise<Response>;
-  call<T = any>(route: '/exec' | '/exec/kill' | '/cookies' | '/fs/read' | '/fs/write' | '/fs/list' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
+  /** as：以这个 Bot 的身份读（由系统权限决定能不能读）；不带 as 是服务端自己读（用户操作、服务端管理的文件） */
+  raw(filePath: string, range?: string, as?: string): Promise<Response>;
+  call<T = any>(route: '/exec' | '/exec/kill' | '/cookies' | '/fs/read' | '/fs/write' | '/fs/list' | '/fs/export-dir' | '/fs/read-dir' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
 }
 
 class HttpSandbox implements Sandbox {
   constructor(private baseUrl: string, private token: string) {}
   /** 直接取文件原始字节（流式），用于在聊天里显示图片/视频 */
-  raw(filePath: string, range?: string) {
-    return fetch(`${this.baseUrl}/fs/raw?path=${encodeURIComponent(filePath)}`, {
+  raw(filePath: string, range?: string, as?: string) {
+    return fetch(`${this.baseUrl}/fs/raw?path=${encodeURIComponent(filePath)}${as ? `&as=${encodeURIComponent(as)}` : ''}`, {
       headers: { authorization: `Bearer ${this.token}`, ...(range ? { range } : {}) },
     });
   }
@@ -51,7 +55,7 @@ async function waitHealthy(sb: Sandbox) {
 const docker = new Docker();
 
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
-const SANDBOX_VERSION = '14';
+const SANDBOX_VERSION = '15';
 
 /** 远程画面（VNC over WebSocket）的连接信息 */
 export interface VncTarget { host: string; port: number; password: string }
