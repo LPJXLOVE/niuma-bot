@@ -90,6 +90,26 @@ describe('云电脑：Bot 之间的隔离', () => {
     assert.ok(!list.items.some((i: any) => i.name === '.bots' || i.name === '.browser-profile'), '列表里不显示内部目录');
   });
 
+  t('已经有数据的旧工作区：启动时迁移，Bot 能往已有的目录里写，符号链接指向的系统文件不被改动', async () => {
+    // 造一个旧卷的样子：文件归 pwuser:pwuser、目录 755、文件 644、没有迁移标记（真实的开发环境就是这样，新建的空卷测不出来）
+    sh('exec', NAME, 'bash', '-c', 'rm -f /workspace/.bots/.layout-v3; mkdir -p /workspace/legacy/sub; echo old > /workspace/legacy/a.txt; ln -sf /etc/hostname /workspace/legacy/link; chgrp -R pwuser /workspace/legacy; chmod -R go-w /workspace/legacy; chmod g-s /workspace/legacy /workspace/legacy/sub');
+    assert.notEqual((await run(B, 'echo x > /workspace/legacy/b.txt')).exitCode, 0, '迁移之前 Bot 写不进旧目录（就是用户遇到的问题）');
+    const groupBefore = sh('exec', NAME, 'stat', '-c', '%G', '/etc/hostname');
+    sh('restart', NAME);
+    base = `http://127.0.0.1:${sh('port', NAME, '7070/tcp').split('\n')[0].split(':').pop()}`;
+    let up = false;
+    for (let i = 0; i < 80 && !up; i++) {
+      try { up = (await call('/health')).isolation === true; } catch {}
+      if (!up) await new Promise((r) => setTimeout(r, 500));
+    }
+    assert.ok(up, '重启后守护进程起来了');
+    const w = await run(B, 'echo b > /workspace/legacy/b.txt && echo more >> /workspace/legacy/a.txt && mkdir /workspace/legacy/sub/new && echo c > /workspace/legacy/sub/new/c.txt');
+    assert.equal(w.exitCode, 0, `迁移之后 Bot 能写旧目录：${w.stderr}`);
+    assert.equal((await run(A, 'cat /workspace/legacy/a.txt')).stdout.trim(), 'old\nmore');
+    assert.equal(sh('exec', NAME, 'stat', '-c', '%G', '/etc/hostname'), groupBefore, '符号链接指向的系统文件的组没有被改');
+    assert.match(sh('exec', NAME, 'bash', '-c', 'ls /workspace/.bots/.layout-v3 2>&1'), /layout-v3/, '迁移成功才写完成标记');
+  });
+
   t('共享区里新建的目录，别的 Bot 也能往里写（不管是 Bot 还是服务端建的）', async () => {
     // 甲通过文件接口建的目录，乙往里写
     await call('/fs/write', { path: '/workspace/by-a/a.txt', content: 'a', as: A });

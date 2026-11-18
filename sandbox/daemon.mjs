@@ -85,18 +85,37 @@ async function fsAs(as, op, args) {
   return j.ok;
 }
 
-/** 第一次以隔离模式启动：把已有的工作区文件交给共享组，并保护浏览器登录状态 */
+/**
+ * 第一次以隔离模式启动：把已有的工作区文件交给共享组（目录组可写 + setgid，文件组可读写），并保护浏览器登录状态。
+ * 新建的卷是空的，没有什么要迁；已经有数据的旧卷（文件是 pwuser:pwuser、755）不迁的话，Bot 写不进任何已有目录。
+ * 用参数数组调用 find，不经过 shell（括号、引号都不会被吃掉）；chgrp -h 不跟着符号链接去改目标；
+ * 三步都成功才写完成标记，失败了下次启动再试。
+ */
+const MIGRATION_MARKER = '.layout-v3';
+const run = (cmd, args) => new Promise((resolve) => {
+  const c = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = '';
+  c.stderr.on('data', (d) => (err += d));
+  c.on('error', (e) => resolve({ code: 1, err: String(e) }));
+  c.on('close', (code) => resolve({ code, err }));
+});
 async function migrateLayout() {
   if (!ISOLATE) return;
-  const marker = path.join(BOTS_DIR, '.layout-v2');
+  const marker = path.join(BOTS_DIR, MIGRATION_MARKER);
   await mkdir(BOTS_DIR, { recursive: true });
   chmodSync(BOTS_DIR, 0o711); // 别的 Bot 只能「穿过」这个目录，列不出里面有谁
   if (!existsSync(marker)) {
-    await new Promise((resolve) => {
-      const c = spawn('bash', ['-c', `find "${ROOT}" \( -path "${ROOT}/.browser-profile" -o -path "${BOTS_DIR}" \) -prune -o -exec chgrp ${SHARED_GID} {} + 2>/dev/null; find "${ROOT}" \( -path "${ROOT}/.browser-profile" -o -path "${BOTS_DIR}" \) -prune -o -type d -exec chmod g+rwxs {} + 2>/dev/null; find "${ROOT}" \( -path "${ROOT}/.browser-profile" -o -path "${BOTS_DIR}" \) -prune -o -type f -exec chmod g+rw {} + 2>/dev/null; true`], { stdio: 'ignore' });
-      c.on('close', resolve);
-    });
-    await writeFile(marker, new Date().toISOString());
+    const skip = ['(', '-path', path.join(ROOT, '.browser-profile'), '-o', '-path', BOTS_DIR, ')', '-prune', '-o'];
+    // 只处理 pwuser 自己的文件（别的用户的文件 pwuser 本来就改不了，而且它们是 Bot 在共享区里建的，组已经是 bots）。
+    // 每一步：改组（-h 不跟符号链接）；目录组可写 + setgid；普通文件组可读写（-type 过滤掉符号链接）。
+    const results = [
+      await run('find', [ROOT, ...skip, '-user', 'pwuser', '-exec', 'chgrp', '-h', String(SHARED_GID), '{}', '+']),
+      await run('find', [ROOT, ...skip, '-user', 'pwuser', '-type', 'd', '-exec', 'chmod', 'g+rwxs', '{}', '+']),
+      await run('find', [ROOT, ...skip, '-user', 'pwuser', '-type', 'f', '-exec', 'chmod', 'g+rw', '{}', '+']),
+    ];
+    const failed = results.filter((r) => r.code !== 0);
+    if (failed.length) console.error('[sandbox] 工作区迁移没有全部成功，下次启动再试：', failed.map((r) => r.err.split('\n')[0]).join(' | '));
+    else await writeFile(marker, new Date().toISOString());
   }
   try { chmodSync(ROOT, 0o2775); } catch {}
   try { chmodSync(path.join(ROOT, '.browser-profile'), 0o700); } catch {}

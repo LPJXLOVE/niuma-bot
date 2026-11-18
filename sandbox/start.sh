@@ -5,6 +5,8 @@ set -e
 export XAUTHORITY="$HOME/.Xauthority"
 rm -f "$XAUTHORITY"; touch "$XAUTHORITY"; chmod 600 "$XAUTHORITY"
 xauth add "$DISPLAY" . "$(mcookie)" >/dev/null 2>&1 || true
+# 容器重启（docker restart、Docker 或宿主机重启后自动拉起）时，上次留下的锁文件会让 Xvfb 拒绝启动，浏览器就不能用了
+rm -f "/tmp/.X${DISPLAY#:}-lock" "/tmp/.X11-unix/X${DISPLAY#:}"
 Xvfb "$DISPLAY" -screen 0 "$SCREEN_SIZE" -nolisten tcp -auth "$XAUTHORITY" &
 for i in $(seq 1 50); do [ -e /tmp/.X11-unix/X${DISPLAY#:} ] && break; sleep 0.1; done
 xsetroot -solid "#f6f6f7" 2>/dev/null || true
