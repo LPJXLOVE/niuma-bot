@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { matchSkills, skillMatchHint } from '../src/lib/skill-match.js';
 import { buildTaskContext, teamContext } from '../src/agent/prompt.js';
-import { matchProviderAndModel } from '../src/lib/create-bot.js';
+import { BUILTIN_BOT_AVATARS, matchProviderAndModel, pickDistinctAvatar } from '../src/lib/create-bot.js';
 
 const SKILLS = [
   { name: '抖音口播', description: '制作竖屏抖音口播短视频，含字幕与响度规范' },
@@ -86,4 +86,14 @@ it('create_bot 模型与服务商匹配：支持按服务商名、模型精确�
 
   // 指定尚未配置的服务商或模型（如 Claude / Opus 5.5）→ 返回 null 以便向主 Bot 返回可用清单
   assert.equal(matchProviderAndModel(providers, 'Claude', 'opus-5.5'), null);
+});
+
+it('pickDistinctAvatar 自动轮换团队内使用最少的内置头像，连续创建不会全部落成同一个灰色头像', () => {
+  const used: string[] = [];
+  for (let i = 0; i < BUILTIN_BOT_AVATARS.length; i++) {
+    const next = pickDistinctAvatar(used, `Bot-${i}`);
+    assert.equal(used.includes(next), false);
+    used.push(next);
+  }
+  assert.equal(new Set(used).size, BUILTIN_BOT_AVATARS.length);
 });

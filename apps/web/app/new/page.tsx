@@ -53,7 +53,7 @@ export default function NewBotPage() {
   async function blank() {
     const p = providers.find((x) => x.models.length) ?? providers[0];
     try {
-      const bot = await api<Bot>('/api/bots', { method: 'POST', body: { name: '新 Bot', avatar: 'img:bot-gray', role: '', approvalMode: 'smart', providerId: p?.id ?? null, modelId: p?.models[0] ?? null } });
+      const bot = await api<Bot>('/api/bots', { method: 'POST', body: { name: '新 Bot', role: '', approvalMode: 'smart', providerId: p?.id ?? null, modelId: p?.models[0] ?? null } });
       done({ bot, notes: [] });
     } catch (e: any) {
       setError(e.message);

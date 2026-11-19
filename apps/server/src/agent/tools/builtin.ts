@@ -727,7 +727,7 @@ export function teamTools(ctx: RunContext): ToolSet {
           try {
             const { bot, created, updated, providerName } = await createBot(
               ctx.bot.teamId,
-              { name, role, avatar: 'img:bot-gray', approvalMode: 'ask' },
+              { name, role, approvalMode: 'ask' },
               {
                 providerId: ctx.bot.engine === 'model' ? ctx.bot.providerId : null,
                 modelId: ctx.bot.engine === 'model' ? ctx.bot.modelId : null,

@@ -5,6 +5,29 @@ import { newId } from './id.js';
 type BotInput = Omit<typeof schema.bots.$inferInsert, 'id' | 'teamId' | 'createdAt'>;
 type Bot = typeof schema.bots.$inferSelect;
 
+export const BUILTIN_BOT_AVATARS = [
+  'img:bot-teal',
+  'img:bot-blue',
+  'img:bot-orange',
+  'img:bot-purple',
+  'img:bot-pink',
+  'img:bot-yellow',
+  'img:bot-red',
+  'img:bot-gray',
+] as const;
+
+export function pickDistinctAvatar(existingAvatars: string[], name = ''): string {
+  const counts = new Map<string, number>(BUILTIN_BOT_AVATARS.map((a) => [a, 0]));
+  for (const a of existingAvatars) {
+    if (counts.has(a)) counts.set(a, (counts.get(a) ?? 0) + 1);
+  }
+  const minCount = Math.min(...counts.values());
+  const candidates = BUILTIN_BOT_AVATARS.filter((a) => counts.get(a) === minCount);
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return candidates[(existingAvatars.length + Math.abs(h)) % candidates.length];
+}
+
 export interface ChatModelRequest {
   providerId: string | null;
   modelId: string | null;
@@ -146,7 +169,14 @@ export async function createBot(
 
     const isPrimary = input.isPrimary === true || (await tx.$count(schema.bots, inTeam)) === 0;
     if (isPrimary) await tx.update(schema.bots).set({ isPrimary: false }).where(and(inTeam, eq(schema.bots.isPrimary, true)));
-    const [bot] = await tx.insert(schema.bots).values({ ...input, ...patch, id: newId('bot'), teamId, isPrimary }).returning();
+    let avatar = input.avatar;
+    if (!avatar || avatar === 'img:bot-gray') {
+      const existingAvatars = (await tx.select({ avatar: schema.bots.avatar }).from(schema.bots).where(inTeam)).map((b) => b.avatar);
+      if (!avatar || existingAvatars.includes('img:bot-gray')) {
+        avatar = pickDistinctAvatar(existingAvatars, input.name);
+      }
+    }
+    const [bot] = await tx.insert(schema.bots).values({ ...input, ...(avatar ? { avatar } : {}), ...patch, id: newId('bot'), teamId, isPrimary }).returning();
     return { bot, created: true, updated: false, providerName };
   });
   // 管理员设为必装的团队技能，新 Bot 一出生就有
