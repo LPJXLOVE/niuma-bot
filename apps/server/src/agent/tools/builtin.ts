@@ -551,13 +551,26 @@ export async function teamRoster(bot: RunContext['bot']) {
     id: schema.bots.id, name: schema.bots.name, role: schema.bots.role, engine: schema.bots.engine,
     providerId: schema.bots.providerId, modelId: schema.bots.modelId,
   }).from(schema.bots).where(and(ne(schema.bots.id, bot.id), eq(schema.bots.teamId, bot.teamId)));
-  // 正在忙的队友：派活前心里有数（任务会排队）
-  const busy = rows.length
-    ? new Set((await db.selectDistinct({ botId: schema.runs.botId }).from(schema.runs)
-        .where(and(inArray(schema.runs.botId, rows.map((r) => r.id)), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))).map((r) => r.botId))
-    : new Set<string>();
+  const botIds = rows.map((r) => r.id);
+  // 正在忙的队友 & 每位队友掌握的技能：让主 Bot 派活时选得准
+  const [busy, skillRows] = botIds.length
+    ? await Promise.all([
+        db.selectDistinct({ botId: schema.runs.botId }).from(schema.runs)
+          .where(and(inArray(schema.runs.botId, botIds), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))
+          .then((rs) => new Set(rs.map((r) => r.botId))),
+        db.select({ botId: schema.skills.botId, name: schema.skills.name }).from(schema.skills)
+          .where(inArray(schema.skills.botId, botIds)),
+      ])
+    : [new Set<string>(), [] as { botId: string; name: string }[]];
+  const skillsByBot = new Map<string, string[]>();
+  for (const s of skillRows) {
+    const list = skillsByBot.get(s.botId) ?? [];
+    if (list.length < 12) list.push(s.name);
+    skillsByBot.set(s.botId, list);
+  }
   return rows.map(({ id, name, role, engine, providerId, modelId }) => ({
     id, name, role: role.replace(/\s+/g, ' ').slice(0, 300), ready: engine !== 'model' || !!(providerId && modelId), busy: busy.has(id),
+    skills: skillsByBot.get(id) ?? [],
   }));
 }
 

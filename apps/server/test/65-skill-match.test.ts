@@ -2,6 +2,7 @@ import './unit-env.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { matchSkills, skillMatchHint } from '../src/lib/skill-match.js';
+import { teamContext } from '../src/agent/prompt.js';
 
 const SKILLS = [
   { name: '抖音口播', description: '制作竖屏抖音口播短视频，含字幕与响度规范' },
@@ -28,4 +29,15 @@ it('分别生成内置模型与本机 Agent 的精准提示文案', () => {
   const ext = skillMatchHint(SKILLS, '帮我做一期抖音口播', 'external');
   assert.ok(ext.includes('SKILL.md'));
   assert.ok(ext.includes('/抖音口播'));
+});
+
+it('teamContext 在团队名册里展示队友掌握的技能，方便主 Bot 按技能精准委派', () => {
+  const ctx = teamContext(
+    [{ id: 'bot_v', name: '抖音Vibe', role: '短视频剪辑与包装', ready: true, skills: ['抖音口播', '封面设计'] }],
+    'user',
+    false,
+    true,
+    true,
+  );
+  assert.ok(ctx.includes('｜技能：/抖音口播、/封面设计'));
 });

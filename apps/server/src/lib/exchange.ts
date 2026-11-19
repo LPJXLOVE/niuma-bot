@@ -12,6 +12,7 @@ import { db, schema } from '../db/index.js';
 import type { RunContext } from '../agent/approval.js';
 import { newId } from './id.js';
 import { fullReply } from './notify.js';
+import { markTainted, taintedBy } from './auto-review.js';
 import { markWaiting } from './slots.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_approval'] as const;
@@ -83,6 +84,8 @@ export async function askBot(ctx: RunContext, target: { id: string; name: string
       const [r] = await db.select({ status: schema.runs.status, error: schema.runs.error }).from(schema.runs).where(eq(schema.runs.id, started.runId));
       if (r && !(ACTIVE as readonly string[]).includes(r.status)) {
         if (r.status !== 'succeeded') return { error: `「${target.name}」没能回答（${r.error ?? r.status}）`, exchangeConversationId: exchangeId };
+        const childTaint = await taintedBy(started.runId).catch(() => null);
+        if (childTaint) await markTainted(ctx.runId, `向「${target.name}」提问（${childTaint}）`, ctx.bot.id).catch(() => {});
         const msgs = await db.select({ content: schema.messages.content }).from(schema.messages)
           .where(and(eq(schema.messages.runId, started.runId), eq(schema.messages.role, 'assistant'))).orderBy(asc(schema.messages.seq));
         return { from: target.name, answer: fullReply(msgs.map((m) => m.content)) || '（没有文字回答）', exchangeConversationId: exchangeId, botId: target.id };

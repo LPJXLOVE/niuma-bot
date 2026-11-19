@@ -75,13 +75,27 @@ interface InboxFailedRoutine {
   failedAt: string;
 }
 
+interface InboxFailedFactory {
+  runId: string;
+  factoryId: string;
+  factoryName: string;
+  currentStep: number;
+  totalSteps: number;
+  botId: string | null;
+  botName: string;
+  conversationId: string | null;
+  error: string;
+  failedAt: string;
+}
+
 interface InboxData {
   approvals: InboxApproval[];
   reviews: InboxReview[];
   memories?: InboxMemory[];
   failedRoutines?: InboxFailedRoutine[];
+  failedFactories?: InboxFailedFactory[];
   deliveries: InboxDelivery[];
-  counts: { approvals: number; reviews: number; memories?: number; failedRoutines?: number; total: number };
+  counts: { approvals: number; reviews: number; memories?: number; failedRoutines?: number; failedFactories?: number; total: number };
 }
 
 const convHref = (botId: string, convId: string, kind?: string) => (kind === 'group' ? `/g/${convId}` : `/b/${botId}?c=${convId}`);
@@ -277,6 +291,16 @@ export default function InboxPage() {
     }
   }
 
+  async function resumeFactory(runId: string) {
+    try {
+      await api(`/api/factory-runs/${runId}/resume`, { method: 'POST' });
+      await load();
+      window.dispatchEvent(new Event('openbot:refresh'));
+    } catch (e: any) {
+      setError(e?.message ?? '流水线续跑失败');
+    }
+  }
+
   // 近期交付按对话分组
   const deliveryGroups = (() => {
     const map = new Map<string, { key: string; botId: string; botName: string; botAvatar: string; conversationId: string; conversationTitle: string; conversationKind?: string; updatedAt: string; items: InboxDelivery[] }>();
@@ -424,6 +448,40 @@ export default function InboxPage() {
                       <div className="flex items-center gap-2 pt-0.5">
                         <button type="button" onClick={() => void rerunRoutine(r.routineId)} className="btn-primary h-8 px-3 text-xs">
                           立即重跑
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {data && (data.failedFactories?.length ?? 0) > 0 && (
+              <section aria-label="异常流水线" className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">异常流水线 · {data.failedFactories!.length}</h2>
+                <div className="space-y-2.5">
+                  {data.failedFactories!.map((f) => (
+                    <div key={f.runId} className="rounded-2xl border border-err/25 bg-panel p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="font-medium text-fg">流水线「{f.factoryName}」</span>
+                          <span className="truncate font-medium text-err">· 停在第 {f.currentStep}/{f.totalSteps} 步{f.botName ? `（${f.botName}）` : ''}</span>
+                          <span className="shrink-0 text-muted">· {relTime(f.failedAt)}</span>
+                        </div>
+                        {f.botId && f.conversationId ? (
+                          <Link href={convHref(f.botId, f.conversationId)} className="shrink-0 text-accent hover:underline">
+                            查看该步对话 →
+                          </Link>
+                        ) : (
+                          <Link href="/factories" className="shrink-0 text-accent hover:underline">
+                            查看流水线 →
+                          </Link>
+                        )}
+                      </div>
+                      <p className="line-clamp-2 text-xs text-muted">{f.error}</p>
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <button type="button" onClick={() => void resumeFactory(f.runId)} className="btn-primary h-8 px-3 text-xs">
+                          从失败步继续 →
                         </button>
                       </div>
                     </div>

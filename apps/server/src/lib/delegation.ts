@@ -10,6 +10,7 @@ import { newId } from './id.js';
 import { publish } from './events.js';
 import { redis } from './redis.js';
 import { USER_FORM_TOOL } from './user-form-fields.js';
+import { markTainted, taintedBy } from './auto-review.js';
 import { deliveryQueue, startRun, type Delivery } from '../queue/index.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_approval'] as const;
@@ -41,15 +42,22 @@ async function putBack(parentRunId: string, list: Delivery[]) {
   await redis.expire(heldKey(parentRunId), 86_400);
 }
 
-async function send(d: Delivery, text: string, opts: { key?: string; relay?: typeof schema.runs.$inferSelect } = {}) {
+async function send(d: Delivery, text: string, opts: { key?: string; relay?: typeof schema.runs.$inferSelect; childRunIds?: (string | undefined)[] } = {}) {
   try {
     const relay = opts.relay;
-    await startRun({
+    const started = await startRun({
       botId: d.parentBotId, conversationId: d.parentConversationId, text, trigger: 'callback', deliveryKey: opts.key,
       parent: relay?.parentRunId && relay.parentConversationId && relay.parentBotId
         ? { runId: relay.parentRunId, conversationId: relay.parentConversationId, botId: relay.parentBotId, depth: relay.delegationDepth - 1 }
         : undefined,
     });
+    // 跨 Bot 污点传播：子任务若读过外部内容，回传给父 Bot 的 callback 运行必须继承污点
+    const cids = (opts.childRunIds ?? [d.childRunId]).filter((x): x is string => !!x);
+    if (cids.length) {
+      const taints = await Promise.all(cids.map((id) => taintedBy(id).catch(() => null)));
+      const hit = taints.find(Boolean);
+      if (hit) await markTainted(started.runId, `队友回传（${hit}）`, d.parentBotId).catch(() => {});
+    }
   } catch (e: any) {
     // 原对话已经删掉了（或委派方 Bot 没了）：结果没地方送，丢弃，不再重试
     if (e?.statusCode === 404) return;
@@ -131,7 +139,7 @@ export async function handleDelivery(d: Delivery) {
     }
     const relay = complete && parent?.status === 'succeeded' && !parent.fanoutId ? parent : undefined;
     const ids = list.map(id).sort();
-    await send(list[0], combinedText(list, complete, remaining), { key: JSON.stringify([parentRunId, ids]), relay });
+    await send(list[0], combinedText(list, complete, remaining), { key: JSON.stringify([parentRunId, ids]), relay, childRunIds: list.map((x) => x.childRunId) });
     await redis.multi().sadd(sentKey, ...ids).expire(sentKey, 86_400).hdel(heldKey(parentRunId), ...ids).exec();
   } finally {
     await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end", 1, lock, token);

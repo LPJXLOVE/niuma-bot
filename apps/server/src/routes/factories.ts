@@ -1,7 +1,7 @@
 /** 流水线：增删改、运行、停止、看运行记录 */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { cancelFactoryRun, createFactory, deleteFactory, getRun, listFactories, listRuns, runFactory, updateFactory } from '../lib/factories.js';
+import { cancelFactoryRun, createFactory, deleteFactory, getRun, listFactories, listRuns, resumeFactoryRun, runFactory, updateFactory } from '../lib/factories.js';
 import { tenant } from '../lib/tenant.js';
 
 const Body = z.object({
@@ -40,5 +40,9 @@ export async function factoryRoutes(app: FastifyInstance) {
     const run = await getRun(req.params.id);
     if (!run || run.teamId !== tenant(req).teamId) return reply.code(404).send({ error: '运行记录不存在' });
     return cancelFactoryRun(run);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/factory-runs/:id/resume', async (req) => {
+    return resumeFactoryRun(tenant(req).teamId, req.params.id);
   });
 }

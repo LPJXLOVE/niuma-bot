@@ -5,7 +5,7 @@
  * - 每一步给对应的 Bot 新开一个对话；等这个对话里的任务（包括它派出去的）全部结束，
  *   把结果和产出文件交给下一步。最后一步做完通知你；某一步失败或被停止，整条停下并通知。
  */
-import { and, asc, eq, inArray, like } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, like } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { CronExpressionParser } from 'cron-parser';
 import { checkCron, nextRunTimes } from './cron.js';
@@ -84,12 +84,13 @@ async function startStep(run: FactoryRun, i: number, prev: { botName: string; re
   const [bot] = await db.select().from(schema.bots).where(and(eq(schema.bots.id, step.botId), eq(schema.bots.teamId, run.teamId)));
   if (!bot) return finish(run, 'failed', `第 ${i + 1} 步的 Bot 已被删除`);
 
-  // 上一步的产出文件：放到这一步的 Bot 读得到的地方
+  // 上一步的产出文件：按最新更新时间排序并去重云端同步副本，放到这一步的 Bot 读得到的地方
   let files = '';
   if (prev) {
-    const arts = await db.select({ path: schema.artifacts.path }).from(schema.artifacts)
-      .where(and(eq(schema.artifacts.conversationId, prev.conversationId), eq(schema.artifacts.kind, 'file'))).limit(20);
-    const paths = arts.map((a) => a.path).filter((p): p is string => !!p);
+    const rawArts = await db.select({ path: schema.artifacts.path, sourcePath: schema.artifacts.sourcePath }).from(schema.artifacts)
+      .where(and(eq(schema.artifacts.conversationId, prev.conversationId), eq(schema.artifacts.kind, 'file'))).orderBy(desc(schema.artifacts.updatedAt)).limit(30);
+    const syncedLocal = new Set(rawArts.filter((a) => a.sourcePath && a.path?.startsWith('/workspace/')).map((a) => a.sourcePath!));
+    const paths = rawArts.filter((a) => !(a.path && syncedLocal.has(a.path))).map((a) => a.path).filter((p): p is string => !!p).slice(0, 20);
     const [prevBot] = await db.select().from(schema.bots).where(eq(schema.bots.id, prev.botId));
     if (paths.length && prevBot) {
       const { handoffFiles, handedList } = await import('./handoff.js');
@@ -194,6 +195,32 @@ export async function cancelFactoryRun(run: FactoryRun) {
   run.steps[run.current] = { ...run.steps[run.current], status: 'cancelled', finishedAt: new Date().toISOString() };
   await finish(run, 'cancelled', '你停止了这次运行');
   return run;
+}
+
+/** 从失败或停止的那一步断点续跑：保留前序已完成步骤的结果与产出文件 */
+export async function resumeFactoryRun(teamId: string, runId: string) {
+  const run = await getRun(runId);
+  if (!run || run.teamId !== teamId) throw Object.assign(new Error('运行记录不存在'), { statusCode: 404 });
+  if (run.status !== 'failed' && run.status !== 'cancelled') {
+    throw Object.assign(new Error('只能续跑失败或已停止的流水线'), { statusCode: 409 });
+  }
+  const idx = run.steps.findIndex((s) => s.status === 'failed' || s.status === 'cancelled');
+  const i = idx >= 0 ? idx : Math.max(0, Math.min(run.current, run.steps.length - 1));
+  run.status = 'running';
+  run.error = null;
+  run.finishedAt = null;
+  run.current = i;
+  for (let k = i; k < run.steps.length; k++) {
+    run.steps[k] = { ...run.steps[k], status: 'pending', conversationId: null, result: null, startedAt: null, finishedAt: null };
+    await redis.del(`frun:advance:${run.id}:${k}`);
+  }
+  await putRun(run);
+  const prevStep = i > 0 ? run.steps[i - 1] : null;
+  const prev = prevStep && prevStep.conversationId
+    ? { botName: prevStep.botName, result: prevStep.result ?? '', conversationId: prevStep.conversationId, botId: prevStep.botId }
+    : null;
+  await startStep(run, i, prev);
+  return (await getRun(run.id))!;
 }
 
 /** 定时运行：每分钟检查一次到点的流水线（上一次还没跑完就跳过这次） */

@@ -70,8 +70,8 @@ export function buildTaskContext(opts: {
 }
 
 /** 每次运行重新读取，团队里改名和新增的角色会立即生效。 */
-export function teamContext(roster: { id: string; name: string; role: string; ready: boolean }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false) {
-  const list = roster.map(({ id, name, role, ready }) => `- ${name}（${id}）｜${role || '未填写职责'}${ready ? '' : '｜待配置'}`).join('\n');
+export function teamContext(roster: { id: string; name: string; role: string; ready: boolean; skills?: string[] }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false) {
+  const list = roster.map(({ id, name, role, ready, skills }) => `- ${name}（${id}）｜${role || '未填写职责'}${skills?.length ? `｜技能：${skills.map((s) => `/${s}`).join('、')}` : ''}${ready ? '' : '｜待配置'}`).join('\n');
   return [
     '## 团队成员',
     list || '当前没有其他团队成员。',

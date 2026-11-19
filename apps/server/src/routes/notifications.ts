@@ -1,4 +1,5 @@
 import { getPrefs, updatePrefs } from '../lib/sidebar-prefs.js';
+import { listFactories, listRuns as listFactoryRuns } from '../lib/factories.js';
 import { and, desc, eq, gte, inArray, isNotNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
@@ -13,7 +14,7 @@ export async function notificationRoutes(app: FastifyInstance) {
   app.get('/api/inbox', async (req) => {
     const { teamId } = tenant(req);
     const weekAgo = new Date(Date.now() - 7 * 86_400_000);
-    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts] = await Promise.all([
+    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns] = await Promise.all([
       db
         .select({
           a: schema.approvals,
@@ -82,6 +83,8 @@ export async function notificationRoutes(app: FastifyInstance) {
         .where(and(eq(schema.artifacts.teamId, teamId), isNotNull(schema.artifacts.conversationId)))
         .orderBy(desc(schema.artifacts.updatedAt))
         .limit(24),
+      listFactories(teamId).catch(() => []),
+      listFactoryRuns(teamId, undefined, 30).catch(() => []),
     ]);
 
     // 只保留「启用中且最近一次运行仍失败」的定时任务，一旦重跑成功或正在运行就自动消失
@@ -104,6 +107,33 @@ export async function notificationRoutes(app: FastifyInstance) {
         error: x.run.error ?? '执行失败',
         failedAt: x.run.finishedAt ?? x.run.createdAt,
       }));
+
+    // 只保留最近一次运行仍失败的流水线，支持从失败步断点续跑
+    const latestByFactory = new Map<string, (typeof factoryRuns)[number]>();
+    for (const r of factoryRuns) {
+      if (!latestByFactory.has(r.factoryId)) latestByFactory.set(r.factoryId, r);
+    }
+    const enabledFactoryIds = new Set(factories.filter((f) => f.enabled).map((f) => f.id));
+    const failedFactories = [...latestByFactory.values()]
+      .filter((r) => enabledFactoryIds.has(r.factoryId) && r.status === 'failed')
+      .slice(0, 10)
+      .map((r) => {
+        const idx = r.steps.findIndex((s) => s.status === 'failed');
+        const stepIdx = idx >= 0 ? idx : r.current;
+        const step = r.steps[stepIdx];
+        return {
+          runId: r.id,
+          factoryId: r.factoryId,
+          factoryName: r.factoryName,
+          currentStep: stepIdx + 1,
+          totalSteps: r.steps.length,
+          botId: step?.botId ?? null,
+          botName: step?.botName ?? '',
+          conversationId: step?.conversationId ?? null,
+          error: r.error ?? `停在第 ${stepIdx + 1} 步`,
+          failedAt: r.finishedAt ?? r.startedAt,
+        };
+      });
 
     const syncedSources = new Set(
       recentArtifacts
@@ -158,13 +188,15 @@ export async function notificationRoutes(app: FastifyInstance) {
         createdAt: x.m.createdAt,
       })),
       failedRoutines,
+      failedFactories,
       deliveries,
       counts: {
         approvals: pendingApprovals.length,
         reviews: pendingReviews.length,
         memories: pendingMemories.length,
         failedRoutines: failedRoutines.length,
-        total: pendingApprovals.length + pendingReviews.length + pendingMemories.length + failedRoutines.length,
+        failedFactories: failedFactories.length,
+        total: pendingApprovals.length + pendingReviews.length + pendingMemories.length + failedRoutines.length + failedFactories.length,
       },
     };
   });

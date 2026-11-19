@@ -156,6 +156,14 @@ export default function FactoriesPage() {
                           <StopIcon className="size-2.5" />停止
                         </button>
                       )}
+                      {(r.status === 'failed' || r.status === 'cancelled') && (
+                        <button
+                          className="flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 font-medium text-accent hover:brightness-95"
+                          onClick={async () => { await api(`/api/factory-runs/${r.id}/resume`, { method: 'POST' }); load(); }}
+                        >
+                          从断点继续 →
+                        </button>
+                      )}
                       {r.error && r.status !== 'cancelled' && <div className="w-full pl-14 text-err">{r.error}</div>}
                     </div>
                   ))}
