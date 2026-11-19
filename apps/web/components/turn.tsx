@@ -28,6 +28,28 @@ export type LiveSeg =
 
 export const liveSteps = (segs: LiveSeg[]): Step[] => segs.map((s) => (s.kind === 'tool' ? { kind: 'tool', id: s.id, name: s.name, input: s.input, output: s.output, isError: s.isError, pending: !s.done } : s));
 
+export function hasCheckpointProgress(steps: Step[]): boolean {
+  const { process } = splitFinal(steps);
+  return process.some((s) => s.kind === 'tool');
+}
+
+export function buildResumePrompt(steps: Step[]): string {
+  const { process } = splitFinal(steps);
+  const plan = extractPlan(process);
+  const lines = ['上一轮任务中途中断，请从断点继续完成剩余工作，不要重复已完成且结果完好的步骤（先检查已有文件或状态再继续）：'];
+  if (plan?.length) {
+    const done = plan.filter((p) => p.status === 'done').map((p) => p.text);
+    const remaining = plan.filter((p) => p.status !== 'done').map((p) => p.text);
+    if (done.length) lines.push(`已完成阶段：${done.join('、')}`);
+    if (remaining.length) lines.push(`待完成阶段：${remaining.join('、')}`);
+  } else {
+    const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
+    const parts = activityParts(tools.map((t) => ({ name: t.name, input: t.input, output: t.output, failed: !t.pending && !!failureOf(t.output, t.isError) })));
+    if (parts.length) lines.push(`中断前已执行：${parts.slice(-5).join(' · ')}`);
+  }
+  return lines.join('\n');
+}
+
 /** 最后一个工具调用 / 思考之后的文字是最终回复，前面的都算过程 */
 export function splitFinal(steps: Step[]): { process: Step[]; final: Step[] } {
   let i = steps.length;

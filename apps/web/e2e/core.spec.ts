@@ -412,3 +412,80 @@ test('待我处理收件箱：聚合待审批、待审阅与近期交付，支�
   await expect(page.locator('section[aria-label="待你审阅"]')).toHaveCount(0);
   await expect(page.getByText('全部处理完毕')).toBeVisible();
 });
+
+test('中断任务断点续跑：展示「从断点继续 →」并附带已完成与待完成阶段续发', async ({ page }) => {
+  let sentBody: any = null;
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '断点续跑测试',
+    activeRun: null,
+    pendingApprovals: [],
+    userForms: [],
+    messages: [
+      { id: 'msg_u1', seq: 1, runId: 'run_resume1', role: 'user', content: { role: 'user', content: '制作短视频并导出封面' }, createdAt: '2026-11-19T10:00:00.000Z' },
+      {
+        id: 'msg_a1',
+        seq: 2,
+        runId: 'run_resume1',
+        role: 'assistant',
+        content: {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'tc_plan1',
+              toolName: 'update_plan',
+              input: {
+                items: [
+                  { title: '生成脚本与分镜', status: 'completed' },
+                  { title: '合成配音与字幕', status: 'completed' },
+                  { title: '渲染成片并交付', status: 'in_progress' },
+                ],
+              },
+            },
+          ],
+        },
+        createdAt: '2026-11-19T10:00:05.000Z',
+      },
+      {
+        id: 'msg_t1',
+        seq: 3,
+        runId: 'run_resume1',
+        role: 'tool',
+        content: {
+          role: 'tool',
+          content: [{ type: 'tool-result', toolCallId: 'tc_plan1', toolName: 'update_plan', output: { type: 'json', value: { ok: true, completed: 2, total: 3 } } }],
+        },
+        createdAt: '2026-11-19T10:00:06.000Z',
+      },
+      {
+        id: 'msg_a2',
+        seq: 4,
+        runId: 'run_resume1',
+        role: 'assistant',
+        content: { role: 'assistant', content: '⚠️ 任务失败：上游模型超时' },
+        createdAt: '2026-11-19T10:00:20.000Z',
+      },
+    ],
+  });
+
+  await page.route('**/api/chat', async (route) => {
+    if (route.request().method() === 'POST') {
+      sentBody = route.request().postDataJSON();
+      return route.fulfill({ status: 200, headers: CORS, json: { runId: 'run_resume2', conversationId: CONV_ID } });
+    }
+    return route.fallback();
+  });
+
+  await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+  const resumeBtn = page.getByRole('button', { name: '从断点继续 →' });
+  await expect(resumeBtn).toBeVisible();
+  await expect(page.getByRole('button', { name: '重头再试' })).toBeVisible();
+
+  await resumeBtn.click();
+  await expect.poll(() => sentBody).not.toBeNull();
+  expect(sentBody.text).toContain('从断点继续');
+  expect(sentBody.text).toContain('生成脚本与分镜、合成配音与字幕');
+  expect(sentBody.text).toContain('渲染成片并交付');
+});

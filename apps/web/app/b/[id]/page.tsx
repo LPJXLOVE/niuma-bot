@@ -468,6 +468,7 @@ function BotChatPage({ botId }: { botId: string }) {
           {convId && !currentDetail && !pendingUser && !error && <ThreadSkeleton />}
           {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
+            onResume={!runId ? (prompt) => send(prompt) : undefined}
             onRetry={!runId ? () => {
               // 本机 Agent：把上一条消息再发一次
               const last = [...currentDetail.messages].reverse().find((m) => m.role === 'user');

@@ -10,7 +10,7 @@ import { ClockIcon, BoltIcon, CheckIcon } from './icons';
 import { Markdown } from './markdown';
 import { useMe } from './me';
 import { FeedbackBar, type Feedback } from './learning';
-import { splitFinal, Turn, type Step } from './turn';
+import { buildResumePrompt, hasCheckpointProgress, splitFinal, Turn, type Step } from './turn';
 import { CopyButton, readDelegationTarget } from './tool-card';
 import { readDelegationResults, type ReturnedDelegation } from './delegation-result';
 import { DelegationToggle } from './delegation-card';
@@ -75,13 +75,14 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms }: {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms }: {
   userForms?: UserForm[];
   delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
   /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
   editingId?: string | null;
   /** 最后一轮没做完时「再试一次」（不支持重新生成的 Bot：重发上一条消息） */ onRetry?: () => void;
+  /** 最后一轮中途中断且已有实质进展时「从断点继续」 */ onResume?: (prompt: string) => void;
 }) {
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
@@ -239,12 +240,24 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
           const isLast = msgs.includes(lastVisible);
           const ended = /^⚠️ 任务(失败|已停止)/.test(finalText);
           const retry = isLast && ended ? (onRegenerate ?? onRetry) : undefined;
-          if (retry) {
+          const canResume = isLast && ended && !!onResume && hasCheckpointProgress(steps);
+          if (canResume || retry) {
             return (
-              <div className="pl-0.5">
-                <button type="button" onClick={retry} className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-xs transition hover:bg-hover">
-                  <RefreshIcon className="size-3.5" />{finalText.includes('已停止') ? '重新运行' : '再试一次'}
-                </button>
+              <div className="flex flex-wrap items-center gap-2 pl-0.5">
+                {canResume && (
+                  <button
+                    type="button"
+                    onClick={() => onResume(buildResumePrompt(steps))}
+                    className="inline-flex items-center gap-1 rounded-full bg-accent px-3 py-1 text-xs font-medium text-white transition hover:brightness-95"
+                  >
+                    从断点继续 →
+                  </button>
+                )}
+                {retry && (
+                  <button type="button" onClick={retry} className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg">
+                    <RefreshIcon className="size-3.5" />{canResume ? '重头再试' : finalText.includes('已停止') ? '重新运行' : '再试一次'}
+                  </button>
+                )}
               </div>
             );
           }
