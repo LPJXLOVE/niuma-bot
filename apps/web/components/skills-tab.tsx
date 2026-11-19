@@ -141,6 +141,22 @@ function TeamLibrary({ team, list, policy, busy, onInstall, onChanged, onPolicy,
                 {!mine && <button className="btn text-xs" disabled={busy === 'ins' + t.id} onClick={() => onInstall(t.id)}>添加到这个 Bot</button>}
                 {mine && outdated && <button className="btn text-xs" disabled={busy === 'ins' + t.id} onClick={() => confirm('更新会覆盖这个技能目前的内容，继续吗？') && onInstall(t.id, true)}>更新到 v{t.version}</button>}
                 {mine && !outdated && <span className="px-2 py-1 text-xs text-muted">已添加</span>}
+                {policy.admin && !priv && !t.required && (
+                  <button
+                    className="btn text-xs"
+                    title="把最新版本同步给所有已经安装过此技能的 Bot"
+                    onClick={() => {
+                      if (!confirm(`把「${t.name}」v${t.version} 同步到所有已安装的 Bot？会覆盖它们当前的旧版本。`)) return;
+                      guard(async () => {
+                        const r = await api<{ updated: number; version: number }>(`/api/team-skills/${t.id}/sync`, { method: 'POST' });
+                        onChanged();
+                        alert(`已将「${t.name}」v${r.version} 同步到 ${r.updated} 个已安装 Bot`);
+                      });
+                    }}
+                  >
+                    同步已装
+                  </button>
+                )}
                 {policy.admin && !priv && (
                   <button className="btn text-xs" title="必装：所有 Bot 都有这个技能，Bot 自己删不掉" onClick={() => {
                     if (!confirm(t.required ? `取消「${t.name}」的团队必装？已添加的 Bot 保留它，之后可以删除。` : `把「${t.name}」设为团队必装？所有 Bot（包括以后新建的）都会添加它，且不能自己删除。`)) return;

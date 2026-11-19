@@ -1,0 +1,31 @@
+import './unit-env.js';
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { matchSkills, skillMatchHint } from '../src/lib/skill-match.js';
+
+const SKILLS = [
+  { name: '抖音口播', description: '制作竖屏抖音口播短视频，含字幕与响度规范' },
+  { name: '周报汇总', description: '汇总团队本周 GitHub 提交与进展，生成管理层周报' },
+  { name: 'code-review', description: 'Review pull requests for bugs and security issues' },
+];
+
+it('精确命中技能名与中文 bigram 命中，不误报无关问题', () => {
+  assert.deepEqual(matchSkills(SKILLS, '帮我做一期抖音口播短视频').map((s) => s.name), ['抖音口播']);
+  assert.deepEqual(matchSkills(SKILLS, '请把这周进展整理成周报汇总').map((s) => s.name), ['周报汇总']);
+  assert.deepEqual(matchSkills(SKILLS, '今天上海天气怎么样'), []);
+});
+
+it('用户已经显式 /技能名 调用时不再重复提醒', () => {
+  assert.equal(skillMatchHint(SKILLS, '/抖音口播 帮我做一期视频', 'model'), '');
+  assert.equal(skillMatchHint(SKILLS, '【用户调用了技能 /抖音口播】做一期视频', 'model'), '');
+});
+
+it('分别生成内置模型与本机 Agent 的精准提示文案', () => {
+  const m = skillMatchHint(SKILLS, '帮我做一期抖音口播', 'model');
+  assert.ok(m.includes('use_skill'));
+  assert.ok(m.includes('/抖音口播'));
+
+  const ext = skillMatchHint(SKILLS, '帮我做一期抖音口播', 'external');
+  assert.ok(ext.includes('SKILL.md'));
+  assert.ok(ext.includes('/抖音口播'));
+});

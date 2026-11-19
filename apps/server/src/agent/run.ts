@@ -7,6 +7,7 @@ import { redis, createRedis } from '../lib/redis.js';
 import { getModelForBot } from '../models/registry.js';
 import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
+import { skillMatchHint } from '../lib/skill-match.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
 import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, factoryTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools } from './tools/builtin.js';
@@ -416,6 +417,7 @@ export async function executeRun(runId: string) {
               cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
               mentionHint(lastText, connectors),
+              skillMatchHint(skills, lastText, 'model'),
               // 没配置图片生成、用户却想要图：告诉 Bot 怎么回答，别自己用代码画一张凑数
               !imageOn && wantsImage(lastText) ? `## 图片生成没有配置\n你还没有选图片模型，没有生成图片的工具。用户想要 AI 生成的图片时，直接告诉他：先在「模型 · 图片模型」页（/models?tab=image）登记一个图片模型（如 gpt-image-1）并给这个 Bot 启用，也可以在这个 Bot 的设置（/b/${bot.id}/settings）里选择「图片模型」。不要用代码或脚本画一张图来凑数，除非用户明确要这样做（比如要图表、简单的几何图形）。` : '',
             ],

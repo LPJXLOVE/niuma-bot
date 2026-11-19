@@ -240,6 +240,32 @@ export async function skillRoutes(app: FastifyInstance) {
     return { ok: true, required, installed };
   });
 
+  /** 管理员：把团队技能库的最新版本一键同步到所有已安装该技能的 Bot（不强装到未安装的 Bot） */
+  app.post<{ Params: { id: string } }>('/api/team-skills/:id/sync', async (req) => {
+    const t = requireTeamAdmin(req);
+    const list = await getTeamSkills(t.teamId);
+    const item = list.find((x) => x.id === req.params.id);
+    if (!item || isPrivate(item)) throw err('团队技能库里没有这个技能', 404);
+    const bots = await db.select({ id: schema.bots.id }).from(schema.bots).where(eq(schema.bots.teamId, t.teamId));
+    let updated = 0;
+    for (const b of bots) {
+      const botSkills = await db.select().from(schema.skills).where(eq(schema.skills.botId, b.id));
+      let hasInstalled = false;
+      for (const s of botSkills) {
+        const src = await getSource(s.id);
+        if (src?.teamSkillId === item.id) {
+          hasInstalled = true;
+          break;
+        }
+      }
+      if (!hasInstalled) continue;
+      await applyTeamSkill(b.id, item, true, byOf(req));
+      updated++;
+    }
+    await auditReq(req, { action: 'skill.sync', target: { type: 'skill', id: item.id }, summary: `同步团队技能「${item.name}」v${item.version} 到 ${updated} 个已安装 Bot` });
+    return { ok: true, updated, version: item.version };
+  });
+
   app.delete<{ Params: { id: string } }>('/api/team-skills/:id', async (req) => {
     const t = tenant(req);
     const item = await findVisible(t, req.params.id);

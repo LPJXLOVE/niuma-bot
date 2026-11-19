@@ -138,6 +138,26 @@ const STATIC = [
       return res.ok && j.ok !== false ? text(`已删除记忆：${id}`) : text(`删除失败：${j.error ?? res.status}`, true);
     },
   },
+  {
+    name: 'save_skill',
+    description: '把一套可复用的做事流程保存或更新到 OpenBot 技能库（设置页可见、可共享给团队，之后可用 /技能名 调用）。用户让你“存成技能 / 记住这个流程”时调用。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 40, description: '简短的名字，例如「抖音口播」或「weekly-report」' },
+        description: { type: 'string', minLength: 1, maxLength: 200, description: '一句话说明什么时候用' },
+        content: { type: 'string', minLength: 20, maxLength: 50000, description: 'Markdown 格式的完整操作说明与检查步骤' },
+      },
+      required: ['name', 'description', 'content'],
+    },
+    async call({ name, description, content }) {
+      const res = await post('/api/internal/skills/save', { name, description, content });
+      const j = await res.json().catch(() => ({}));
+      return res.ok && j.ok !== false
+        ? text(`技能「${j.name ?? name}」已${j.updated ? '更新' : '保存'}，以后可以用 /${j.name ?? name} 调用`)
+        : text(`保存失败：${j.error ?? res.status}`, true);
+    },
+  },
 ];
 
 const TRANSFER = [

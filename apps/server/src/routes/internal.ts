@@ -99,6 +99,42 @@ export async function internalRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /** 本机 Agent 通过 MCP 工具 save_skill 保存/更新可复用流程到 OpenBot 技能库 */
+  app.post('/api/internal/skills/save', async (req, reply) => {
+    const b = z.object({
+      runId: z.string(),
+      token: z.string(),
+      name: z.string().min(1).max(40),
+      description: z.string().min(1).max(200),
+      content: z.string().min(20).max(50_000),
+    }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    if (looksSensitive(b.content)) return { ok: false, error: '技能内容看起来包含密码或密钥，请改用保险箱凭据后重试' };
+    const name = b.name.trim().replace(/[^a-zA-Z0-9_\-一-龥]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!name) return { ok: false, error: '技能名只能包含字母、数字、下划线、短横线或中文' };
+    const { recordHistory } = await import('../lib/skills.js');
+    const [old] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, bot.id), eq(schema.skills.name, name)));
+    if (old) {
+      await recordHistory(old.id, old, { content: b.content, description: b.description }, bot.name);
+      await db.update(schema.skills).set({ description: b.description, content: b.content }).where(eq(schema.skills.id, old.id));
+    } else {
+      await db.insert(schema.skills).values({ id: newId('skill'), botId: bot.id, name, description: b.description, content: b.content });
+    }
+    await audit({
+      teamId: bot.teamId,
+      actor: { type: 'bot', id: bot.id, name: bot.name },
+      action: old ? 'skill.update' : 'skill.create',
+      target: { type: 'skill', id: old?.id ?? name },
+      summary: `${old ? '更新' : '保存'}技能「${name}」`,
+      detail: { runId: run.id },
+    });
+    return { ok: true, name, updated: !!old };
+  });
+
   app.post('/api/internal/approvals', async (req, reply) => {
     const b = z.object({ runId: z.string(), token: z.string(), toolName: z.string(), input: z.unknown() }).parse(req.body);
     const expected = Buffer.from(approvalToken(b.runId));

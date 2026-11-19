@@ -2,7 +2,8 @@
  * 直接驱动本机的 Agent CLI（Codex / Claude Code / Antigravity）完成任务。
  * 把它们的 JSON 事件流翻译成 OpenBot 的实时事件，并存成 ModelMessage 格式，前端无需区分来源。
  */
-import { syncNativeSkills } from '../lib/skill-native.js';
+import { nativeSkillsDir, skillSlug, syncNativeSkills } from '../lib/skill-native.js';
+import { skillMatchHint } from '../lib/skill-match.js';
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -89,7 +90,16 @@ function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[]
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
     renderMemories(memories, query, 6000, teamMemories),
-    skills.length ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
+    skills.length
+      ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills
+          .map((s) => {
+            const slug = skillSlug(s.name);
+            const relDir = path.relative(cwd, path.join(nativeSkillsDir(cwd, bot.engine), slug, 'SKILL.md'));
+            const hint = slug !== s.name ? `（文件：${relDir}）` : '';
+            return `- ${s.name}${hint}: ${s.description}`;
+          })
+          .join('\n')}`
+      : '',
     cloud === 'delegate'
       ? [
           '## 云电脑',
@@ -112,7 +122,8 @@ function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[]
           '- 要给用户看的数据、图表、对比用 canvas_write 发布成 Canvas（React 页面，会在聊天旁边打开）；静态报告可以用 publish_page 发布成网页',
         ].join('\n')
       : '',
-    '## 记忆\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 OpenBot 的 remember 工具（MCP 服务 openbot）存下来；需要查阅索引里的旧记忆用 recall；过时或错误的记忆用 forget 删除（用户手动记忆只读）。remember 工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。',
+    '## 记忆与技能\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 OpenBot 的 remember 工具（MCP 服务 openbot）存下来；需要查阅索引里的旧记忆用 recall；过时或错误的记忆用 forget 删除（用户手动记忆只读）。用户让你把一套可复用流程存成技能时，调用 save_skill（MCP 服务 openbot），这样设置页也能看到和共享。remember 工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。',
+    query ? skillMatchHint(skills, query, 'external') : '',
   ]
     .filter(Boolean)
     .join('\n\n');
