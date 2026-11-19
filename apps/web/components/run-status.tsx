@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
+import { isInternalNoise } from '@/lib/activity';
 import { toolLabel } from '@/lib/api';
 import { Avatar } from './avatar';
-import { shortenPaths, summarize } from './tool-card';
+import { failureOf, shortenPaths, summarize } from './tool-card';
 
 /** 运行中的状态信息：直接显示在对话里正在进行的那一行，不再单独占输入框上方的一条 */
 export interface RunInfo {
@@ -17,7 +18,7 @@ export interface RunInfo {
   waitingForInput?: boolean;
 }
 
-type Doing = { kind: string; name?: string; input?: unknown; pending?: boolean };
+type Doing = { kind: string; name?: string; input?: unknown; output?: unknown; isError?: boolean; pending?: boolean };
 
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -72,6 +73,153 @@ export function RunLine({ steps = [], info }: { steps?: Doing[]; info: RunInfo }
       <RunAvatar info={info} />
       <span className="min-w-0 truncate">{liveDoing(steps, info)}</span>
       <Elapsed startedAt={info.startedAt} />
+    </div>
+  );
+}
+
+type PlanItem = { text: string; status: 'done' | 'active' | 'pending' | 'failed' };
+
+/** 提取本轮显式计划（OpenBot update_plan / Claude Code TodoWrite / Codex todo_list） */
+export function extractPlan(steps: Doing[]): PlanItem[] | null {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (s.kind !== 'tool') continue;
+    const inp = (s.input ?? {}) as any;
+    if (s.name === 'update_plan' && Array.isArray(inp.items) && inp.items.length) {
+      return inp.items
+        .filter((t: any) => typeof t?.title === 'string' && t.title.trim())
+        .map((t: any) => ({
+          text: String(t.title).trim(),
+          status: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : t.status === 'failed' ? 'failed' : 'pending',
+        }));
+    }
+    if (s.name === 'TodoWrite' && Array.isArray(inp.todos) && inp.todos.length) {
+      return inp.todos
+        .filter((t: any) => typeof t?.content === 'string' && t.content.trim())
+        .map((t: any) => ({
+          text: String(t.content).trim(),
+          status: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending',
+        }));
+    }
+    if (s.name === 'todo_list' && Array.isArray(inp.items) && inp.items.length) {
+      let seenActive = false;
+      return inp.items
+        .filter((t: any) => typeof t?.text === 'string' && t.text.trim())
+        .map((t: any) => {
+          if (t.completed) return { text: String(t.text).trim(), status: 'done' as const };
+          if (!seenActive) { seenActive = true; return { text: String(t.text).trim(), status: 'active' as const }; }
+          return { text: String(t.text).trim(), status: 'pending' as const };
+        });
+    }
+  }
+  return null;
+}
+
+const PHASE_OF = (name: string): string | null => {
+  if (/^(web_search|web_fetch|WebSearch|WebFetch|read_file|cloud_read_file|Read|Grep|Glob|LS|list_files|cloud_list_files)$/.test(name)) return '调研查阅';
+  if (/^(write_file|cloud_write_file|Write|Edit|MultiEdit|edit_files|NotebookEdit)$/.test(name)) return '编写制作';
+  if (/^(bash|Bash|cloud_bash)$/.test(name)) return '运行验证';
+  if (/^browser_/.test(name)) return '网页操作';
+  if (/^(deliver_files|copy_from_cloud|copy_to_cloud|publish_page|canvas_write|canvas_edit)$/.test(name)) return '打包交付';
+  if (/^(delegate_task|ask_members|cloud_task|Task|Agent)$/.test(name)) return '协作执行';
+  return null;
+};
+
+/** 长任务阶段进度条（消息流内）：优先展示显式计划，否则按工具类别归纳阶段时间线；支持失败/等待高亮与点击展开 */
+export function RunProgress({ steps, info, onInspect }: { steps: Doing[]; info?: RunInfo; onInspect?: () => void }) {
+  const paused = !!(info?.waiting || info?.waitingForInput);
+  const plan = extractPlan(steps);
+  if (plan && plan.length > 0) {
+    const done = plan.filter((p) => p.status === 'done').length;
+    const pct = Math.round((done / plan.length) * 100);
+    return (
+      <div className="mt-1 ml-7 max-w-[min(640px,90%)] space-y-1 text-xs" aria-label="任务进度">
+        <div className="flex items-center gap-2 text-[11px] text-muted tabular-nums">
+          <span>进度 {done}/{plan.length}</span>
+          <span className="h-1 w-24 overflow-hidden rounded-full bg-hover">
+            <span className={`block h-full rounded-full transition-all ${paused ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
+          </span>
+          {paused && <span className="text-warn">等待确认</span>}
+        </div>
+        <div className="space-y-0.5">
+          {plan.map((item, i) => (
+            <div
+              key={i}
+              className={`flex items-center gap-1.5 ${
+                item.status === 'done'
+                  ? 'text-muted line-through opacity-75'
+                  : item.status === 'failed'
+                    ? 'font-medium text-err'
+                    : item.status === 'active'
+                      ? paused ? 'font-medium text-warn' : 'font-medium text-fg'
+                      : 'text-muted'
+              }`}
+            >
+              <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
+                {item.status === 'done' ? '✓' : item.status === 'failed' ? '✕' : item.status === 'active' ? <span className={`size-1.5 rounded-full ${paused ? 'bg-warn' : 'animate-pulse bg-accent'}`} /> : '○'}
+              </span>
+              <span className="min-w-0 truncate">{item.text}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const tools = steps.filter((s) => s.kind === 'tool' && s.name && !isInternalNoise(s));
+  if (tools.length < 2) return null;
+  const phases: { label: string; count: number; failed: number; active: boolean }[] = [];
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
+    const label = PHASE_OF(t.name ?? '');
+    if (!label) continue;
+    const isLast = i === tools.length - 1;
+    const isFail = !t.pending && !!failureOf(t.output, t.isError);
+    const existing = phases.find((p) => p.label === label);
+    if (existing) {
+      existing.count++;
+      if (isFail) existing.failed++;
+      if (isLast) existing.active = true;
+    } else {
+      phases.push({ label, count: 1, failed: isFail ? 1 : 0, active: isLast });
+    }
+  }
+  if (phases.length < 2) return null;
+  const lastActiveIdx = phases.findLastIndex((p) => p.active);
+  return (
+    <div className="mt-1 ml-7 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted" aria-label="阶段进度">
+      {phases.map((p, i) => {
+        const isCurrent = i === lastActiveIdx;
+        const tone = isCurrent
+          ? paused
+            ? 'bg-warn-soft font-medium text-warn'
+            : p.failed > 0
+              ? 'bg-err/10 font-medium text-err'
+              : 'bg-accent-soft font-medium text-accent'
+          : p.failed > 0
+            ? 'bg-err/10 text-err/90'
+            : 'bg-hover/70 text-muted';
+        return (
+          <span key={p.label} className="inline-flex items-center gap-1">
+            {i > 0 && <span className="opacity-40">›</span>}
+            <button
+              type="button"
+              onClick={onInspect}
+              title="点击展开查看步骤详情"
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 transition hover:brightness-95 ${tone}`}
+            >
+              {isCurrent ? (
+                <span className={`size-1.5 rounded-full ${paused ? 'bg-warn' : p.failed > 0 ? 'bg-err' : 'animate-pulse bg-accent'}`} />
+              ) : (
+                <span>{p.failed > 0 ? '!' : '✓'}</span>
+              )}
+              <span>{p.label}</span>
+              <span className="tabular-nums opacity-70">{p.count}</span>
+              {p.failed > 0 && <span className="tabular-nums">· {p.failed} 失败</span>}
+            </button>
+          </span>
+        );
+      })}
     </div>
   );
 }

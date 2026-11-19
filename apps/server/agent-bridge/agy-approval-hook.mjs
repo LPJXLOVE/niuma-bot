@@ -3,8 +3,11 @@
 //
 // 配置通过临时 JSON 文件路径（argv[2]）传入，避免把 OPENBOT_TOKEN 暴露给 agy 子进程的环境变量。
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const LONG = 31 * 60 * 1000; // 等用户点审批卡片
+const AGY_MCP_SCHEMA_DIR = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'mcp') + path.sep;
 
 function reply(obj) {
   process.stdout.write(JSON.stringify(obj));
@@ -74,9 +77,18 @@ async function main() {
   }
 
   // OpenBot 自己的 MCP 工具（云电脑、记忆等）在服务端已按规则审批，不需要再问一遍
-  if (name === 'call_mcp_tool' && args?.ServerName === 'openbot') {
+  if ((name === 'call_mcp_tool' && args?.ServerName === 'openbot') || name.startsWith('mcp_openbot_')) {
     reply({ decision: 'auto_approve' });
     return;
+  }
+
+  // agy 调用延迟加载的 MCP 工具前会自动读取 ~/.gemini/antigravity-cli/mcp/ 下的工具 schema，直接放行避免误报越权
+  if ((name === 'read_file' || name === 'view_file') && typeof (args?.Path ?? args?.AbsolutePath) === 'string') {
+    const p = path.resolve(String(args.Path ?? args.AbsolutePath));
+    if (p.startsWith(AGY_MCP_SCHEMA_DIR)) {
+      reply({ decision: 'auto_approve' });
+      return;
+    }
   }
 
   const mapped = mapTool(name, args);

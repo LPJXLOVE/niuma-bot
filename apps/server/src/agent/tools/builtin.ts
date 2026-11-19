@@ -107,9 +107,15 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       execute: (input) => browser({ action: 'click', ...input }),
     }),
     browser_click_xy: tool({
-      description: '按坐标点击（单位是视觉快照截图里的像素）。只在元素没有编号时使用，比如画布、地图、图表。',
-      inputSchema: z.object({ x: z.number(), y: z.number(), double: z.boolean().optional(), button: z.enum(['left', 'right', 'middle']).optional() }),
-      execute: (input) => browser({ action: 'click_xy', ...input }),
+      description: '按坐标点击（单位是视觉快照截图里的像素）。只在元素没有编号时使用，比如画布、地图、图表。请填写 label 说明要点击的元素名称或作用。',
+      inputSchema: z.object({
+        x: z.number(),
+        y: z.number(),
+        label: z.string().max(120).optional().describe('要点击的页面元素名称或作用，例如「选择封面」「关闭弹窗」'),
+        double: z.boolean().optional(),
+        button: z.enum(['left', 'right', 'middle']).optional(),
+      }),
+      execute: ({ label: _label, ...rest }) => browser({ action: 'click_xy', ...rest }),
     }),
     browser_hover: tool({
       description: '把鼠标移到元素上（展开悬停菜单、显示提示）',
@@ -322,9 +328,10 @@ export function deliveryTools(ctx: RunContext): ToolSet {
         const files = [];
         const unavailable: string[] = [];
         const cloudFailures: { path: string; message: string }[] = [];
-        const toCloud = ctx.bot.engine !== 'model' && ctx.bot.agentConfig.cloudComputer !== false && ctx.bot.agentConfig.deliveryLocation === 'cloud';
+        const toCloud = ctx.bot.engine !== 'model' && ctx.bot.agentConfig.cloudComputer !== false && ctx.bot.agentConfig.deliveryLocation !== 'local';
         const checked = new Set<string>();
-        for (const input of new Set(paths)) {
+        for (const rawInput of new Set(paths)) {
+          const input = /^file:\/\//i.test(rawInput) ? rawInput.replace(/^file:\/\/(?:localhost)?/i, '').replace(/#.*$/, '') : rawInput;
           const verified = await verifyDeliverable(ctx.bot, input);
           if (!verified) { unavailable.push(input); continue; }
           if (checked.has(verified.path)) continue;
@@ -334,17 +341,36 @@ export function deliveryTools(ctx: RunContext): ToolSet {
               const { copyArtifactToCloud } = await import('../../lib/cloud-delivery.js');
               const file = await copyArtifactToCloud(ctx.bot, ctx.conversationId, verified.path);
               files.push({ id: file.id, botId: ctx.bot.id, path: file.path!, title: file.title, size: file.size, sourcePath: verified.path, sourceRef: input });
+              continue;
             } catch (e: any) {
-              await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, true);
-              cloudFailures.push({ path: verified.path, message: e?.statusCode ? e.message : '云电脑暂时无法接收文件，请重试' });
+              // 显式指定 deliveryLocation === 'cloud' 时报告云端失败；默认自动同步失败则无缝降级为本机交付，不打断用户
+              if (ctx.bot.agentConfig.deliveryLocation === 'cloud') {
+                await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, true);
+                cloudFailures.push({ path: verified.path, message: e?.statusCode ? e.message : '云电脑暂时无法接收文件，请重试' });
+                continue;
+              }
             }
-            continue;
           }
           const file = await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size);
           if (file) files.push({ id: file.id, botId: ctx.bot.id, path: verified.path, title: file.title, size: file.size });
         }
         return { files, unavailable, ...(cloudFailures.length ? { cloudFailures } : {}), ...(!files.length ? { error: cloudFailures.length ? '成品已在本机生成，但云端交付失败' : '这些文件无法读取，请检查路径后重新交付' } : {}) };
       },
+    }),
+    update_plan: tool({
+      description: '更新当前长任务的阶段计划进度（仅用于向用户展示进度条，无需审批）。包含 3 个以上阶段的任务可在开局列出 3–6 个里程碑，并在阶段切换时更新状态。',
+      inputSchema: z.object({
+        items: z
+          .array(
+            z.object({
+              title: z.string().trim().min(1).max(120),
+              status: z.enum(['pending', 'in_progress', 'completed', 'failed']),
+            }),
+          )
+          .min(1)
+          .max(12),
+      }),
+      execute: async ({ items }) => ({ ok: true, completed: items.filter((i) => i.status === 'completed').length, total: items.length }),
     }),
   };
 }

@@ -33,7 +33,7 @@ import { webSearchTools } from './tools/web-search.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
 import { markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
-import { fitContext } from './context.js';
+import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
 
@@ -244,21 +244,44 @@ export async function executeRun(runId: string) {
     const creationEnabled = run.trigger === 'user' && (!bot.enabledTools || bot.enabledTools.includes('create_bot'));
     const team = teamContext(roster, run.trigger, group, bot.isPrimary, delegationEnabled, creationEnabled);
 
-    // ---------- 本机 Agent 引擎（Codex / Claude Code） ----------
+    // ---------- 本机 Agent 引擎（Codex / Claude Code / Antigravity） ----------
     if (bot.engine !== 'model') {
       const lastUser = [...history].reverse().find((m) => m.role === 'user');
       const c = (lastUser?.content as any)?.content;
-      // 群聊：把它上次发言之后群里的内容作为任务；每个成员有自己的会话
+      // 群聊：把它上次发言之后群里的内容作为任务；每个成员按引擎隔离会话，避免切换引擎时把旧引擎的 sessionId 传给新 CLI
+      const sessions = conv?.agentSessions ?? {};
+      const engineKey = group ? `${bot.id}:${bot.engine}` : `engine:${bot.engine}`;
+      const hasAnyEngineKey = Object.keys(sessions).some((k) => (group ? k.startsWith(`${bot.id}:`) : k.startsWith('engine:')));
+      const legacySession = group ? (sessions[bot.id] ?? null) : (conv?.agentSessionId ?? null);
+      const sessionId = sessions[engineKey] ?? (!hasAnyEngineKey ? legacySession : null);
+
+      // 如果没有可续接的本机 CLI 会话但 OpenBot 里已有历史对话（例如切换了引擎），从 OpenBot 自己的消息记录里拼一段近期摘要，不丢上下文
+      let priorRecap = '';
+      if (!group && !sessionId && lastUser) {
+        const prior = history
+          .filter((m) => m.seq < lastUser.seq && (m.role === 'user' || m.role === 'assistant'))
+          .map((m) => {
+            const raw = (m.content as any)?.content;
+            const txt = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.filter((p: any) => p?.type === 'text').map((p: any) => p.text ?? '').join('\n') : '';
+            const clean = txt.trim();
+            if (!clean || clean.startsWith('⚠️ 任务')) return null;
+            return `${m.role === 'user' ? '用户' : bot.name}：${clean.length > 400 ? `${clean.slice(0, 400)}…` : clean}`;
+          })
+          .filter((x): x is string => !!x)
+          .slice(-6);
+        if (prior.length) priorRecap = `\n\n## 本对话近期记录（供衔接上下文）\n${prior.join('\n\n')}`;
+      }
+
       const prompt = group
         ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(history, bot.id, names)}`
         : typeof c === 'string'
           ? c
           : (c ?? []).map((p: any) => p.text ?? '').join('');
       const r = await runExternalAgent(ctx, {
-        prompt: `${team}\n\n## 当前请求\n${prompt}`,
+        prompt: `${team}${priorRecap}\n\n## 当前请求\n${prompt}`,
         attachments: attachmentsOf(c),
-        sessionId: group ? (conv!.agentSessions?.[bot.id] ?? null) : (conv?.agentSessionId ?? null),
-        sessionKey: group ? bot.id : undefined,
+        sessionId,
+        sessionKey: engineKey,
         // 本机 Agent 没有 recall 工具：只给放得下全文的那部分
         memories: splitMemories(memories, 6000).inline,
         skills,
@@ -399,13 +422,21 @@ export async function executeRun(runId: string) {
         ...modelMessages,
       ],
       tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId), mcp.toolAccess),
-      prepareStep: ({ stepNumber, messages }) => ({
-        activeTools: loading.activeTools() as any,
+      prepareStep: ({ stepNumber, messages }) => {
+        const pruned = pruneOldBrowserSnapshots(messages);
         // 到了步数上限的最后一步：不能再调用工具，必须给出最终回复。否则运行会停在半路——没有结论，却被记为「成功」
-        ...(bot.maxSteps > 0 && stepNumber >= bot.maxSteps - 1
-          ? { toolChoice: 'none' as const, messages: [...messages, { role: 'user' as const, content: `【系统提示】已经到了步数上限（${bot.maxSteps} 步），这是最后一步，不能再调用工具。请基于目前已经得到的信息，直接给出最终回复：先说结论和已完成的部分，再明确列出还没做完的事和下一步该怎么继续。不要说你还要去查。` }] }
-          : {}),
-      }),
+        if (bot.maxSteps > 0 && stepNumber >= bot.maxSteps - 1) {
+          return {
+            activeTools: loading.activeTools() as any,
+            toolChoice: 'none' as const,
+            messages: [...pruned, { role: 'user' as const, content: `【系统提示】已经到了步数上限（${bot.maxSteps} 步），这是最后一步，不能再调用工具。请基于目前已经得到的信息，直接给出最终回复：先说结论和已完成的部分，再明确列出还没做完的事和下一步该怎么继续。不要说你还要去查。` }],
+          };
+        }
+        return {
+          activeTools: loading.activeTools() as any,
+          ...(pruned !== messages ? { messages: pruned } : {}),
+        };
+      },
       // 0 = 不限制：让模型自己决定什么时候做完（用户随时可以停止）
       stopWhen: stepCountIs(bot.maxSteps > 0 ? bot.maxSteps : Number.MAX_SAFE_INTEGER),
       temperature: bot.temperature ?? undefined,

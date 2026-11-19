@@ -57,6 +57,8 @@ export function parseReview(text: string): { action: 'allow' | 'ask'; reason: st
 
 export function needsReview(tool: string, input: any, d: Decision): boolean {
   if (d.action !== 'allow') return false;
+  // 仅在页面输入框打字（不提交）是可逆操作，无需每次都跑一次自动审核模型
+  if (tool === 'browser_type' && !input?.submit) return false;
   if (d.basis === 'smart') return true;
   if (d.basis === 'safe' && tool === 'browser_navigate') return exfilUrl(String(input?.url ?? ''));
   return false;

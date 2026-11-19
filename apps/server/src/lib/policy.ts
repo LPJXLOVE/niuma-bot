@@ -20,8 +20,9 @@ export const MAX_RULES_PER_EFFECT = 20;
 
 /** 不需要审批的只读工具 */
 export const SAFE_TOOLS = new Set([
-  'web_search', 'web_fetch', 'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
-  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'remember', 'recall', 'forget', 'use_skill',
+  'web_search', 'web_fetch', 'list_files', 'read_file', 'Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch',
+  'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
+  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'update_plan', 'remember', 'recall', 'forget', 'use_skill',
   'list_bots', 'generate_image', 'list_pollable_tools', 'preview_event_source', 'get_current_time', 'delegate_task', 'transfer_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_factories', 'list_routines', 'run_routine',
 ]);
 
@@ -29,6 +30,7 @@ export const SAFE_TOOLS = new Set([
 export function primaryArg(tool: string, input: any, labels?: Map<string, string>): string {
   if (!input || typeof input !== 'object') return '';
   if (tool === 'bash' || tool === 'Bash') return String(input.command ?? '');
+  if (tool === 'browser_click_xy') return String(input.label ?? '');
   if (input.url) return String(input.url);
   if (input.path || input.file_path) return String(input.path ?? input.file_path);
   if (input.ref !== undefined && labels) return labels.get(String(input.ref)) ?? String(input.ref);
@@ -126,7 +128,11 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
     case 'browser_press':
     case 'browser_select':
     case 'browser_drag':
-      if (tool === 'browser_click_xy') return { action: 'ask', reason: '按坐标点击，无法判断点的是什么' };
+      if (tool === 'browser_click_xy') {
+        const label = arg.trim();
+        if (!label) return { action: 'ask', reason: '按坐标点击，无法判断点的是什么' };
+        return RISKY_LABEL.test(label) ? { action: 'ask', reason: `按坐标点击「${label.slice(0, 30)}」可能提交表单、付款或删除内容` } : { action: 'allow', reason: `按坐标点击「${label.slice(0, 30)}」` };
+      }
       if (tool === 'browser_press' && !/^(Enter|Return)$/i.test(String(input?.key ?? ''))) return { action: 'allow', reason: '普通按键' };
       return RISKY_LABEL.test(arg) ? { action: 'ask', reason: `「${arg.slice(0, 30)}」可能提交表单、付款或删除内容` } : { action: 'allow', reason: '普通的页面操作' };
     case 'browser_type':

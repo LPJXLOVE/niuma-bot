@@ -148,7 +148,8 @@ type DeliveryResult = { files?: { id: string; botId: string; path: string; sourc
 
 export function readDeliveryResult(output: unknown): DeliveryResult | null {
   if (typeof output === 'string') {
-    try { output = JSON.parse(output); } catch { return null; }
+    const cleaned = output.replace(/^(?:Created At:[^\n]*\nCompleted At:[^\n]*\n)+/, '').trim();
+    try { output = JSON.parse(cleaned); } catch { return null; }
   }
   return output && typeof output === 'object' ? output as DeliveryResult : null;
 }

@@ -24,7 +24,18 @@ function memoryToolInput(tool: string, input: unknown) {
 export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], toolAccess?: ReadonlyMap<string, McpToolAccess>): ToolSet {
   const out: ToolSet = {};
   // 最近一次页面快照里元素编号 → 文字，用于判断点的是不是“付款 / 删除”这类按钮
+  // 本机 Agent 通过 MCP 调云电脑时每次调用会新建 guardTools，因此同时缓存到 Redis 按 runId 共享
   const labels = new Map<string, string>();
+  const labelsKey = `run:labels:${ctx.runId}`;
+  const loadLabels = async () => {
+    if (labels.size > 0) return;
+    try {
+      const raw = await redis.get(labelsKey);
+      if (!raw) return;
+      const entries = JSON.parse(raw);
+      if (Array.isArray(entries)) for (const [k, v] of entries) labels.set(String(k), String(v));
+    } catch {}
+  };
   const learn = (r: any) => {
     const list = r?.interactiveElements;
     if (typeof list !== 'string') return;
@@ -33,6 +44,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
       const m = line.match(/^\[([\d.]+)\] \S+ "(.*?)"/);
       if (m) labels.set(m[1], m[2]);
     }
+    if (labels.size > 0) redis.set(labelsKey, JSON.stringify([...labels]), 'EX', 3600).catch(() => {});
   };
   for (const [name, t] of Object.entries(tools)) {
     const orig = (t as any).execute;
@@ -61,6 +73,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           allowInstructions: schema.bots.allowInstructions, blockInstructions: schema.bots.blockInstructions, agentConfig: schema.bots.agentConfig,
         }).from(schema.bots).where(eq(schema.bots.id, ctx.bot.id));
         const bot = latest ? { ...ctx.bot, ...latest } : ctx.bot;
+        if ((input as any)?.ref !== undefined) await loadLabels();
         let decision = decide(bot, name, input, labels, toolAccess?.get(name));
         // 用户用自然语言写的规则：分类器对照这一步判断；要问的时候顺便起草一条「允许规则」供一键保存
         let proposal: { rule: string; replaces?: string } | undefined;

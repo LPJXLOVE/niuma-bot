@@ -79,10 +79,11 @@ class Transcript {
 }
 
 /** 提供给 Agent 的团队上下文：角色、长期记忆、技能清单 */
-function buildContext(bot: RunContext['bot'], memories: { content: string }[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate') {
+function buildContext(bot: RunContext['bot'], cwd: string, memories: { content: string }[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate') {
   return [
-    `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
+    `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 OpenBot 的 deliver_files，提交已生成且可读取的文件路径。',
+    '仅在预计超过 5 步或耗时数分钟的复杂多阶段任务中调用 update_plan 列出 3–6 个阶段并随进度更新，尽量与其他工具并行调用，避免为更新进度单独多跑一轮。',
     cloud !== 'off' && bot.agentConfig.deliveryLocation === 'cloud' ? '当前 Bot 的交付位置是云电脑。渲染可以在本机做；最终成品必须通过 deliver_files 交付，工具会复制并验证云端文件。汇报时使用工具返回的云端路径；如果工具报告交付失败，说明本机已生成、云端尚未交付。' : '',
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
@@ -244,6 +245,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const t = new Transcript();
   let sessionId = opts.sessionId;
   let failure: string | null = null;
+  let ignoreNonZeroExit = false;
   let usage: unknown = null;
   let streamedText = false;
   const toolNames = new Map<string, string>();
@@ -252,7 +254,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const emit = (e: Parameters<typeof publish>[1]) => publish(conversationId, e);
   // Agent 一直在本机运行；云电脑只是通过 MCP 提供的一组工具
   const cloud = cfg.cloudComputer !== false;
-  const context = buildContext(bot, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self');
+  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self');
 
   // 附件复制到工作目录，并在任务里写明路径
   const attPaths = opts.attachments.length ? await copyToDir(cwd, opts.attachments) : [];
@@ -362,7 +364,11 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
         console.warn('[connector]', c.name, e?.message ?? e);
       }
     }
-    mcpServers.openbot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange'), timeoutSeconds: 3600 };
+    // 高频 OpenBot MCP 工具设为 eager: true，避免 agy 每次先 read_file 读 schema 白跑一轮
+    const eagerTools = Object.fromEntries(
+      ['deliver_files', 'update_plan', 'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'cloud_bash', 'cloud_task', 'copy_from_cloud', 'copy_to_cloud'].map((n) => [n, { eager: true }]),
+    );
+    mcpServers.openbot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange'), timeoutSeconds: 3600, tools: eagerTools };
 
     cleanups.push(
       patchJsonFile(path.join(cwd, '.agents', 'mcp_config.json'), (cur) => ({
@@ -398,6 +404,10 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const stepText = new Map<number, string>();
     const turnUsage = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 };
     let hasStepUsage = false;
+    // agy 续接一个此前失败过的会话时，即使本轮已完整产出回复，result 仍可能带回上一轮遗留的 ERROR；
+    // 记录本轮最后一个实质步骤是否为已完成的非空回复，用来识别这种陈旧错误。
+    const resumed = !!opts.sessionId;
+    let lastStepWasFinalResponse = false;
 
     spec = {
       command: 'agy',
@@ -430,9 +440,13 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
               if (full) {
                 t.text(full);
                 stepText.delete(idx);
+                if (full.trim()) lastStepWasFinalResponse = true;
               }
+            } else if (su.state === 'ERROR') {
+              lastStepWasFinalResponse = false;
             }
           } else if (su.step_type === 'tool') {
+            lastStepWasFinalResponse = false;
             const callId = `step_${su.step_index ?? toolNames.size}`;
             const done = su.state === 'DONE' || su.state === 'ERROR';
             const call = agyToolCall(su);
@@ -455,13 +469,19 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
                 await emit({ type: 'tool-result', runId, toolCallId: callId, toolName: call.name, output: out.value, isError: out.isError });
               }
             }
+          } else if (su.step_type === 'error' || su.state === 'ERROR') {
+            lastStepWasFinalResponse = false;
           }
         } else if (e.event === 'result') {
           const res = e.result ?? {};
           if (res.conversation_id) sessionId = res.conversation_id;
           usage = hasStepUsage ? turnUsage : (res.usage ?? null);
           if (res.status && res.status !== 'SUCCESS') {
-            failure = (typeof res.error === 'string' && res.error) || `Antigravity 执行失败（${res.status}）`;
+            if (resumed && res.status === 'ERROR' && lastStepWasFinalResponse) {
+              ignoreNonZeroExit = true;
+            } else {
+              failure = (typeof res.error === 'string' && res.error) || `Antigravity 执行失败（${res.status}）`;
+            }
           } else if (!t.finalText().trim()) {
             if (typeof res.response === 'string' && res.response.trim()) {
               t.text(res.response);
@@ -626,7 +646,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   }
 
   if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
-  if (!failure && code !== 0) failure = `${spec.command} 退出码 ${code}${stderr.trim() ? `：${stderr.trim().split('\n').slice(-3).join(' ')}` : ''}`;
+  if (!failure && code !== 0 && !ignoreNonZeroExit) failure = `${spec.command} 退出码 ${code}${stderr.trim() ? `：${stderr.trim().split('\n').slice(-3).join(' ')}` : ''}`;
   return { messages: t.messages, usage, failure };
 }
 
@@ -704,8 +724,12 @@ export function agyToolCall(su: any): { name: string; input: unknown } | null {
     case 'invoke_subagent':
     case 'define_subagent':
       return { name: 'Agent', input: { description: String(p.Role ?? p.Name ?? p.TypeName ?? ''), ...p } };
-    default:
+    default: {
+      // agy 对 eager: true 的 MCP 工具会以 mcp_<server>_<tool> 形式直接调用
+      const eagerOpenbot = /^mcp_openbot_(.+)$/.exec(rawName);
+      if (eagerOpenbot) return { name: eagerOpenbot[1], input: p };
       return { name: rawName, input: p };
+    }
   }
 }
 
@@ -718,13 +742,14 @@ export function agyToolOutput(su: any): { value: unknown; isError: boolean } {
   }
   const out = info.output;
   if (typeof out === 'string') {
-    const trimmed = out.trim();
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    // agy 对 eager: true 的 MCP 工具输出会在 JSON 前加上 Created At / Completed At 头部
+    const stripped = out.replace(/^(?:Created At:[^\n]*\nCompleted At:[^\n]*\n)+/, '').trim();
+    if ((stripped.startsWith('{') && stripped.endsWith('}')) || (stripped.startsWith('[') && stripped.endsWith(']'))) {
       try {
-        return { value: JSON.parse(trimmed), isError };
+        return { value: JSON.parse(stripped), isError };
       } catch {}
     }
-    return { value: out, isError };
+    return { value: stripped || out, isError };
   }
   return { value: out ?? { status: su.state ?? 'DONE' }, isError };
 }

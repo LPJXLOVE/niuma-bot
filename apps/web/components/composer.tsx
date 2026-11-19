@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { kindOf, uploadFiles, type Attachment, type Skill } from '@/lib/api';
 import { Avatar } from './avatar';
 import { FolderIcon, PlusIcon, SendIcon, StopIcon, XIcon } from './icons';
@@ -116,7 +117,14 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
             {menu && <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />}
             <div className="absolute bottom-full z-20 mb-2 w-full max-w-sm overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
               {menu && (
-                <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { setMenu(false); fileInput.current?.click(); }}>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover"
+                  onClick={() => {
+                    flushSync(() => setMenu(false));
+                    fileInput.current?.click();
+                  }}
+                >
                   <FolderIcon className="size-4" /> 上传图片、视频或文件
                 </button>
               )}
@@ -129,7 +137,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
             </div>
           </>
         )}
-        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) addFiles([...e.target.files]); e.target.value = ''; }} />
+        <input ref={fileInput} type="file" multiple tabIndex={-1} className="sr-only" onChange={(e) => { if (e.target.files?.length) addFiles([...e.target.files]); e.target.value = ''; }} />
         {!online ? (
           <div className="mb-1.5 px-3 text-xs text-warn">网络已断开。恢复连接后就能发送，Bot 那边的任务不受影响。</div>
         ) : running && queueWhileRunning && text.trim() ? (
@@ -150,13 +158,13 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={f.preview} alt="" className="size-16 rounded-xl border border-line object-cover" />
                   ) : f.preview && kindOf(f.file.type) === 'video' ? (
-                    <video src={f.preview} className="size-16 rounded-xl border border-line bg-black object-cover" muted />
+                    <video src={f.preview} preload="metadata" className="size-16 rounded-xl border border-line bg-black object-cover" muted />
                   ) : (
                     <FileChip name={f.file.name} note={f.status === 'error' ? f.error : undefined} size={f.file.size} />
                   )}
                   {f.status === 'uploading' && <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-panel/60"><span className="size-4 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /></div>}
                   {f.status === 'error' && <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-err/20 text-xs font-medium text-err" title={f.error}>失败</div>}
-                  <button className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-fg text-bg shadow" onClick={() => setFiles((x) => x.filter((y) => y.key !== f.key))} aria-label="移除"><XIcon className="size-3" /></button>
+                  <button type="button" className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-fg text-bg shadow" onClick={() => { if (f.preview) URL.revokeObjectURL(f.preview); setFiles((x) => x.filter((y) => y.key !== f.key)); }} aria-label="移除"><XIcon className="size-3" /></button>
                 </div>
               ))}
             </div>

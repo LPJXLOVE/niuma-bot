@@ -9,7 +9,7 @@ const NAMES: Record<string, string> = {
   handoff: '交给其他成员', request_review: '请你审阅', enable_tools: '加载工具', ask_members: '并行分派', board_update: '更新看板',
   request_user_form: '请求补充信息',
   list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', request_human_takeover: '接管云电脑', save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能',
-  list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务', TodoWrite: '更新待办', todo_list: '更新待办',
+  list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务', TodoWrite: '更新待办', todo_list: '更新待办', update_plan: '更新计划',
   send_email: '发邮件', cloud_task: '交给云电脑助手', cloud_bash: '在云电脑执行命令', cloud_read_file: '读取云电脑文件', cloud_write_file: '写入云电脑文件', cloud_list_files: '列出云电脑文件',
   copy_to_cloud: '传文件到云电脑', copy_from_cloud: '从云电脑取回文件',
 };

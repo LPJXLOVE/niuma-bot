@@ -15,6 +15,7 @@ import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { buildModel, supportsImagesInToolResults } from '../models/registry.js';
 import { cancelKey } from '../queue/index.js';
 import type { RunContext } from './approval.js';
+import { pruneOldBrowserSnapshots } from './context.js';
 import { guardTools } from './guard.js';
 import { deliveryTools, pageTools, sandboxTools, teamTools, vaultTools } from './tools/builtin.js';
 
@@ -100,6 +101,10 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
       system: CLOUD_TASK_PROMPT,
       prompt: task,
       tools,
+      prepareStep: ({ messages }) => {
+        const pruned = pruneOldBrowserSnapshots(messages);
+        return pruned !== messages ? { messages: pruned } : {};
+      },
       stopWhen: stepCountIs(MAX_CLOUD_STEPS),
       abortSignal: signal,
       maxRetries: 2,

@@ -15,7 +15,31 @@ const SEARCH = new Set(['web_search', 'WebSearch']);
 const TEAM = new Set(['delegate_task', 'handoff', 'ask_members', 'cloud_task', 'Task', 'Agent']);
 const ASK = new Set(['ask_bot']);
 const COMPUTER = new Set(['cua_repl', 'computer', 'computer_use']);
-const QUIET = new Set(['list_bots', 'get_current_time', 'TodoWrite', 'todo_list', 'use_skill', 'Skill', 'list_secrets', 'list_routines']);
+const QUIET = new Set(['list_bots', 'get_current_time', 'TodoWrite', 'todo_list', 'update_plan', 'deliver_files', 'use_skill', 'Skill', 'list_secrets', 'list_routines']);
+
+/** 过滤本机 CLI 内部读取 MCP schema 的噪音步骤（如 agy 的 ~/.gemini/antigravity-cli/mcp/…） */
+export function isInternalNoise(t: { name?: string; input?: unknown }): boolean {
+  if (!t.name || !READ.has(t.name)) return false;
+  const i = (t.input ?? {}) as any;
+  const p = String(i.path ?? i.file_path ?? i.Path ?? i.AbsolutePath ?? '');
+  return /\/\.gemini\/antigravity-cli\/mcp\//.test(p);
+}
+
+/** 网页 URL → 简短域名 */
+function shortHost(u: unknown): string | null {
+  if (typeof u !== 'string') return null;
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return null; }
+}
+
+/** 识别常见命令意图，把“运行了 N 条命令”变成更直观的人话 */
+function commandLabel(cmds: ToolStep[]): string {
+  const texts = cmds.map((t) => String(((t.input ?? {}) as any).command ?? '').trim()).filter(Boolean);
+  if (texts.length && texts.every((c) => /\b(ffmpeg|ffprobe)\b/.test(c))) return '处理音视频';
+  if (texts.length && texts.every((c) => /\b(npm test|pnpm test|vitest|jest|pytest|playwright|node\s+--test)\b/.test(c))) return '运行测试';
+  if (texts.length && texts.every((c) => /\b(npm run build|tsc\b|next build|cargo build)\b/.test(c))) return '构建检查';
+  if (texts.length && texts.every((c) => /^git\s+/.test(c))) return 'Git 操作';
+  return cmds.length === 1 ? '执行命令' : `执行 ${cmds.length} 条命令`;
+}
 
 /** 改了哪些文件（去重） */
 export function writtenPaths(tools: ToolStep[]): string[] {
@@ -29,23 +53,30 @@ export function writtenPaths(tools: ToolStep[]): string[] {
   return [...out];
 }
 
-export function activityParts(tools: ToolStep[]): string[] {
+export function activityParts(rawTools: ToolStep[]): string[] {
+  const tools = rawTools.filter((t) => !isInternalNoise(t));
   // Codex 的「操作电脑」是 cua_repl 这个 MCP 服务
   const isComputer = (name: string) => COMPUTER.has(name) || name.startsWith('mcp__cua_repl__');
   const n = (set: Set<string>) => tools.filter((t) => (set === COMPUTER ? isComputer(t.name) : set.has(t.name))).length;
   const parts: string[] = [];
   const searches = n(SEARCH);
-  const pages = n(PAGE);
+  const pageSteps = tools.filter((t) => PAGE.has(t.name));
   const browse = n(BROWSE);
-  if (searches) parts.push(`搜索了 ${searches} 次`);
-  if (pages) parts.push(`看了 ${pages} 个网页`);
-  else if (browse) parts.push('操作了浏览器');
-  const cmds = n(CMD);
-  if (cmds) parts.push(`运行了 ${cmds} 条命令`);
-  const reads = n(READ);
-  if (reads) parts.push(`读了 ${reads} 次文件`);
+  if (searches) parts.push(searches === 1 ? '网页搜索' : `搜索 ${searches} 次`);
+  if (pageSteps.length) {
+    const hosts = [...new Set(pageSteps.map((t) => shortHost(((t.input ?? {}) as any).url)).filter((h): h is string => !!h))];
+    parts.push(hosts.length === 1 ? `访问 ${hosts[0]}` : `访问 ${pageSteps.length} 个网页`);
+  } else if (browse) parts.push('操作浏览器');
+  const cmdSteps = tools.filter((t) => CMD.has(t.name));
+  if (cmdSteps.length) parts.push(commandLabel(cmdSteps));
   const writes = writtenPaths(tools).length;
-  if (writes) parts.push(`改了 ${writes} 个文件`);
+  if (writes) parts.push(`修改 ${writes} 个文件`);
+  const readPaths = new Set(tools.filter((t) => READ.has(t.name)).map((t) => {
+    const i = (t.input ?? {}) as any;
+    return String(i.path ?? i.file_path ?? i.pattern ?? t.name);
+  }));
+  // 已有 2 项以上更高信号动作（改文件/跑命令/逛网页）时，不再用“查阅文件”占位置
+  if (readPaths.size && parts.length < 2) parts.push(`查阅 ${readPaths.size} 处文件`);
   const team = tools.filter((t) => TEAM.has(t.name));
   if (team.length) {
     // 派给谁：优先用结果里的名字（委派时传的常常是 ID）

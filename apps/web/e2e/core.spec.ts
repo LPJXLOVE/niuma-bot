@@ -1,0 +1,328 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const BOT_ID = 'bot_e2etest001';
+const CONV_ID = 'conv_e2etest001';
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+const MOCK_BOT = {
+  id: BOT_ID,
+  name: 'E2E 验收 Bot',
+  avatar: 'img:bot-blue',
+  role: '测试助手',
+  engine: 'antigravity',
+  agentConfig: { model: 'gemini-3.8-flash-medium', cloudComputer: true },
+  providerId: null,
+  modelId: null,
+  temperature: null,
+  maxSteps: 0,
+  isPrimary: false,
+  approvalMode: 'smart',
+  approvalRules: [],
+  allowInstructions: [],
+  blockInstructions: [],
+  alwaysAllow: [],
+  mcpServers: [],
+  enabledTools: null,
+};
+
+const CORS = {
+  'access-control-allow-origin': 'http://localhost:3000',
+  'access-control-allow-credentials': 'true',
+  'access-control-allow-headers': 'content-type',
+  'access-control-allow-methods': 'GET,POST,PATCH,DELETE,HEAD,OPTIONS',
+};
+
+async function mockBaseApi(page: Page, detail: Record<string, any>) {
+  page.on('pageerror', (e) => console.error('[pageerror]', e.message));
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    const p = url.pathname;
+    const method = route.request().method();
+    const ok = (json: unknown) => route.fulfill({ status: 200, headers: CORS, json });
+
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    if (p === '/api/auth/state') {
+      return ok({
+        needsSetup: false,
+        user: { id: 'usr_1', email: 'test@openbot.local', name: 'Tester' },
+        team: { id: 'default', name: '我的团队', role: 'owner' },
+        teams: [{ id: 'default', name: '我的团队', role: 'owner' }],
+      });
+    }
+    if (p === '/api/bots/overview') {
+      return ok([{ id: BOT_ID, name: MOCK_BOT.name, avatar: MOCK_BOT.avatar, engine: MOCK_BOT.engine, isPrimary: false, running: false, unread: 0, lastMessage: '测试', updatedAt: new Date().toISOString() }]);
+    }
+    if (p === `/api/bots/${BOT_ID}`) return ok(MOCK_BOT);
+    if (p === '/api/conversations' || p === `/api/bots/${BOT_ID}/conversations`) {
+      return ok([{ id: CONV_ID, botId: BOT_ID, title: 'E2E 测试对话', updatedAt: new Date().toISOString() }]);
+    }
+    if (p === `/api/bots/${BOT_ID}/skills`) return ok([]);
+    if (p === `/api/bots/${BOT_ID}/media`) {
+      if (method === 'HEAD') return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'image/png' } });
+      return route.fulfill({ status: 200, headers: CORS, contentType: 'image/png', body: TINY_PNG });
+    }
+    if (p === `/api/conversations/${CONV_ID}`) return ok(detail);
+    if (p === `/api/conversations/${CONV_ID}/artifact-copies`) return ok([]);
+    if (p === `/api/conversations/${CONV_ID}/feedback`) return ok({});
+    if (p === `/api/conversations/${CONV_ID}/learned`) return ok([]);
+    if (p === `/api/conversations/${CONV_ID}/events` || p === '/api/events') {
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: ': ok\n\n' });
+    }
+    if (p === '/api/local-agents') {
+      return ok([
+        { id: 'codex', name: 'Codex', vendor: 'OpenAI', installed: false, version: null, path: null, models: [], defaultModel: null },
+        { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', installed: false, version: null, path: null, models: [], defaultModel: null },
+        { id: 'antigravity', name: 'Antigravity', vendor: 'Google', installed: true, version: '1.5.12', path: '/usr/local/bin/agy', models: [{ id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)', description: '' }], defaultModel: null },
+      ]);
+    }
+    if (p === '/api/sidebar-prefs') return ok({ pinned: [], muted: [], archived: [] });
+    if (p === '/api/providers' || p === '/api/groups' || p === '/api/connectors' || p === '/api/notifications' || p === '/api/suggestions' || p === '/api/bots') {
+      return ok([]);
+    }
+    if (p === '/api/notifications/read') return ok({ ok: true });
+    return ok({});
+  });
+}
+
+test('交付物单一事实源：file:/// 链接自动规范化、零重复视频/图片、无冗余本机上传条栏', async ({ page }) => {
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '交付物去重测试',
+    activeRun: null,
+    pendingApprovals: [],
+    userForms: [],
+    messages: [
+      { id: 'm1', seq: 1, role: 'user', runId: null, content: { role: 'user', content: '做一期视频并交付' } },
+      {
+        id: 'm2',
+        seq: 2,
+        role: 'assistant',
+        runId: 'run_1',
+        content: { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'deliver_files', input: { paths: ['/Users/test/video.mp4', '/Users/test/cover1.jpg', '/Users/test/cover2.jpg'] } }] },
+      },
+      {
+        id: 'm3',
+        seq: 3,
+        role: 'tool',
+        runId: 'run_1',
+        content: {
+          role: 'tool',
+          content: [{
+            type: 'tool-result',
+            toolCallId: 'c1',
+            toolName: 'deliver_files',
+            output: {
+              type: 'text',
+              value: JSON.stringify({
+                files: [
+                  { id: 'a1', botId: BOT_ID, path: '/Users/test/video.mp4', title: 'video.mp4', size: 1024 },
+                  { id: 'a2', botId: BOT_ID, path: '/Users/test/cover1.jpg', title: 'cover1.jpg', size: 512 },
+                  { id: 'a3', botId: BOT_ID, path: '/Users/test/cover2.jpg', title: 'cover2.jpg', size: 512 },
+                ],
+                unavailable: [],
+              }),
+            },
+          }],
+        },
+      },
+      {
+        id: 'm4',
+        seq: 4,
+        role: 'assistant',
+        runId: 'run_1',
+        content: {
+          role: 'assistant',
+          content: [{
+            type: 'text',
+            text: [
+              '已完成视频制作：',
+              '- 云电脑母版：`/workspace/video/master.mp4`',
+              '- 成片：[video.mp4](file:///Users/test/video.mp4)',
+              '- 封面：[cover1.jpg](file:///Users/test/cover1.jpg) ｜ [cover2.jpg](file:///Users/test/cover2.jpg)',
+            ].join('\n'),
+          }],
+        },
+      },
+    ],
+  });
+
+  await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+  const delivery = page.locator('section[aria-label="交付物"]');
+  await expect(delivery).toBeVisible();
+  await expect(delivery).toContainText('交付物 · 3');
+
+  // 整个页面只有 1 个 <video>（没有把正文反引号里的 master.mp4 重复渲染成第二个播放器）
+  await expect(page.locator('video')).toHaveCount(1);
+  // 交付物里 2 张封面图，正文气泡里不展开重复大图
+  await expect(delivery.locator('img')).toHaveCount(2);
+  await expect(page.locator('.prose-chat img')).toHaveCount(0);
+
+  // 所有 media 链接都不能残留 file:// 前缀
+  const hrefs = await page.locator('a[href*="/media?path="]').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));
+  expect(hrefs.length).toBeGreaterThan(0);
+  for (const h of hrefs) expect(h).not.toContain('file%3A');
+
+  // 无失败时不显示「仅保存在本机」「上传云端」噪音
+  await expect(page.getByText('仅保存在本机')).toHaveCount(0);
+  await expect(page.getByText('上传云端')).toHaveCount(0);
+});
+
+test('无 deliver_files 时：正文已有行内媒体链接不再重复渲染猜测画廊', async ({ page }) => {
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '行内链接去重测试',
+    activeRun: null,
+    pendingApprovals: [],
+    userForms: [],
+    messages: [
+      { id: 'm1', seq: 1, role: 'user', runId: null, content: { role: 'user', content: '发布结果' } },
+      {
+        id: 'm2',
+        seq: 2,
+        role: 'assistant',
+        runId: 'run_2',
+        content: {
+          role: 'assistant',
+          content: [{
+            type: 'text',
+            text: '- 上传母版：`/workspace/video/bgm.mp4`\n- 手发包视频：[final.mp4](file:///Users/test/final.mp4)',
+          }],
+        },
+      },
+    ],
+  });
+
+  await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+  await expect(page.locator('.prose-chat video')).toHaveCount(1);
+  await expect(page.locator('video')).toHaveCount(1);
+});
+
+test('输入框上传按钮：点击后立即卸载遮罩，file input 使用 sr-only', async ({ page }) => {
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '上传按钮测试',
+    activeRun: null,
+    pendingApprovals: [],
+    userForms: [],
+    messages: [],
+  });
+
+  await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+  await page.getByTitle('添加附件或技能').click();
+  const uploadBtn = page.getByRole('button', { name: /上传图片、视频或文件/ });
+  await expect(uploadBtn).toBeVisible();
+
+  // 确认 file input 不是 hidden (display:none) 而是 sr-only
+  const fileInput = page.locator('input[type="file"]');
+  await expect(fileInput).toHaveClass(/sr-only/);
+
+  // 拦截原生 filechooser 后点击上传按钮，验证全屏遮罩同步消失
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), uploadBtn.click()]);
+  expect(chooser).toBeTruthy();
+  await expect(uploadBtn).toHaveCount(0);
+});
+
+test('Bot 设置页：正确展示 Antigravity 引擎与模型选择器', async ({ page }) => {
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '设置测试',
+    activeRun: null,
+    pendingApprovals: [],
+    userForms: [],
+    messages: [],
+  });
+
+  await page.goto(`/b/${BOT_ID}?settings=基本设置`);
+  await expect(page.getByText('Antigravity', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('本机 · 1.5.12')).toBeVisible();
+});
+
+test('长任务阶段进度条：运行中自动展示多阶段进度胶囊', async ({ page }) => {
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '阶段进度测试',
+    activeRun: { id: 'run_live', status: 'running', createdAt: new Date().toISOString() },
+    pendingApprovals: [],
+    userForms: [],
+    messages: [{ id: 'm1', seq: 1, role: 'user', runId: null, content: { role: 'user', content: '执行多步任务' } }],
+  });
+  await page.route(`**/api/conversations/${CONV_ID}/events`, async (route) => {
+    const snapshot = {
+      type: 'run-snapshot',
+      activeRun: { id: 'run_live', botId: BOT_ID, status: 'running', createdAt: new Date().toISOString() },
+      pendingApprovals: [],
+      followups: [],
+      events: [
+        { type: 'tool-call', runId: 'run_live', toolCallId: 't1', toolName: 'read_file', input: { path: '/workspace/a.md' } },
+        { type: 'tool-result', runId: 'run_live', toolCallId: 't1', toolName: 'read_file', output: 'ok' },
+        { type: 'tool-call', runId: 'run_live', toolCallId: 't2', toolName: 'write_file', input: { path: '/workspace/b.md' } },
+        { type: 'tool-result', runId: 'run_live', toolCallId: 't2', toolName: 'write_file', output: 'ok' },
+        { type: 'tool-call', runId: 'run_live', toolCallId: 't3', toolName: 'bash', input: { command: 'npm test' } },
+      ],
+    };
+    return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify(snapshot)}\n\n` });
+  });
+
+  await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+  const progress = page.locator('[aria-label="阶段进度"]');
+  await expect(progress).toBeVisible();
+  await expect(progress).toContainText('调研查阅');
+  await expect(progress).toContainText('编写制作');
+  await expect(progress).toContainText('运行验证');
+  // 点击阶段胶囊可直接展开步骤详情
+  await progress.getByRole('button', { name: /运行验证/ }).click();
+  await expect(page.getByText('/workspace/a.md')).toBeVisible();
+});
+
+test('长任务显式计划：update_plan 实时渲染里程碑清单与进度', async ({ page }) => {
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '显式计划测试',
+    activeRun: { id: 'run_plan', status: 'running', createdAt: new Date().toISOString() },
+    pendingApprovals: [],
+    userForms: [],
+    messages: [{ id: 'm1', seq: 1, role: 'user', runId: null, content: { role: 'user', content: '做一期视频' } }],
+  });
+  await page.route(`**/api/conversations/${CONV_ID}/events`, async (route) => {
+    const snapshot = {
+      type: 'run-snapshot',
+      activeRun: { id: 'run_plan', botId: BOT_ID, status: 'running', createdAt: new Date().toISOString() },
+      pendingApprovals: [],
+      followups: [],
+      events: [
+        {
+          type: 'tool-call',
+          runId: 'run_plan',
+          toolCallId: 'p1',
+          toolName: 'update_plan',
+          input: {
+            items: [
+              { title: '核实数据来源', status: 'completed' },
+              { title: '渲染 1080p 成片', status: 'in_progress' },
+              { title: '打包并交付', status: 'pending' },
+            ],
+          },
+        },
+        { type: 'tool-result', runId: 'run_plan', toolCallId: 'p1', toolName: 'update_plan', output: { ok: true, completed: 1, total: 3 } },
+      ],
+    };
+    return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify(snapshot)}\n\n` });
+  });
+
+  await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+  const plan = page.locator('[aria-label="任务进度"]');
+  await expect(plan).toBeVisible();
+  await expect(plan).toContainText('进度 1/3');
+  await expect(plan).toContainText('核实数据来源');
+  await expect(plan).toContainText('渲染 1080p 成片');
+  await expect(plan).toContainText('打包并交付');
+});

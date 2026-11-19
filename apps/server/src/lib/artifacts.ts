@@ -1,7 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
 import { agentRoot, onCloud } from './bot-files.js';
@@ -66,9 +66,17 @@ export async function restoreVersion(teamId: string, artifactId: string, version
   return publishPage({ bot: { teamId, id: a.botId } as Bot, conversationId: a.conversationId, title: v.title, html: v.html ?? undefined, source: v.source ?? undefined, pageId: artifactId, author, note: `恢复到第 ${version} 版` });
 }
 
-/** 登记 Bot 产出的文件（同一路径重复写入只更新时间） */
+/** 登记 Bot 产出的文件（同一路径重复写入只更新时间；已有对应云端同步副本时不再双写本机记录） */
 export async function registerFile(bot: Bot, conversationId: string | null, path: string, size?: number, onlyNew = false, sourcePath?: string) {
   if (!path || path.includes('/.browser-profile/')) return;
+  if (!sourcePath && !path.startsWith('/workspace/') && conversationId) {
+    const [synced] = await db
+      .select()
+      .from(schema.artifacts)
+      .where(and(eq(schema.artifacts.teamId, bot.teamId), eq(schema.artifacts.botId, bot.id), eq(schema.artifacts.conversationId, conversationId), eq(schema.artifacts.sourcePath, path)))
+      .limit(1);
+    if (synced) return synced;
+  }
   const title = path.split('/').pop() || path;
   const insert = db.insert(schema.artifacts).values({
     id: newId('art'), teamId: bot.teamId, botId: bot.id, conversationId, kind: 'file', title, path, sourcePath, mediaType: mimeOf(path), size: size ?? null,
@@ -81,6 +89,20 @@ export async function registerFile(bot: Bot, conversationId: string | null, path
       set: { updatedAt: new Date(), conversationId, size: size ?? sql`${schema.artifacts.size}`, version: sql`${schema.artifacts.version} + 1` },
     })).returning();
   return file;
+}
+
+/** 云端同步成功后清理同一对话下被替代的未置顶本机重复记录 */
+export async function pruneSupersededLocalArtifact(teamId: string, botId: string, conversationId: string, localPath: string) {
+  await db.delete(schema.artifacts).where(
+    and(
+      eq(schema.artifacts.teamId, teamId),
+      eq(schema.artifacts.botId, botId),
+      eq(schema.artifacts.conversationId, conversationId),
+      eq(schema.artifacts.path, localPath),
+      isNull(schema.artifacts.sourcePath),
+      sql`not exists (select 1 from settings where key like 'artifact-pin:%:' || ${schema.artifacts.id})`,
+    ),
+  );
 }
 
 /** 显式交付前确认文件在该 Bot 可读的工作目录、确实存在且可读取。 */

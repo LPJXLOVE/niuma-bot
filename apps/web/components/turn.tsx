@@ -1,14 +1,14 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
 import { kindOf, mediaUrl, toolLabel, type UserForm } from '@/lib/api';
-import { BotFile, FileChip, useBotId } from './media';
+import { BotFile, FileChip, Lightbox, useBotId } from './media';
 import type { ReturnedDelegation } from './delegation-result';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { UserFormCard } from './user-form';
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
 import { DelegationResultBody, failureOf, readDeliveryResult, TeammateAnswers, ToolCard, type FullSource } from './tool-card';
-import { Elapsed, liveDoing, RunAvatar, RunLine, type RunInfo } from './run-status';
+import { Elapsed, extractPlan, liveDoing, RunAvatar, RunLine, RunProgress, type RunInfo } from './run-status';
 import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } from './cloud-artifacts';
 
 /**
@@ -162,6 +162,7 @@ export function Turn({ steps, live, durationMs, streaming, runInfo, userForms, d
               <Elapsed startedAt={runInfo?.startedAt} />
               <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
             </button>
+            <RunProgress steps={process} info={runInfo} onInspect={() => setOpen((v) => !v)} />
             {open && (
               <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">
                 {hidden > 0 && (
@@ -179,6 +180,12 @@ export function Turn({ steps, live, durationMs, streaming, runInfo, userForms, d
               <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
               {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : delegationResults.length ? '委派进度' : '思考过程'}</span>}
               {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
+              {(() => {
+                const plan = extractPlan(process);
+                if (!plan?.length) return null;
+                const done = plan.filter((p) => p.status === 'done').length;
+                return <span className="shrink-0 tabular-nums">· 计划 {done}/{plan.length}</span>;
+              })()}
               {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
             </button>
             {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}
@@ -200,38 +207,189 @@ export function Turn({ steps, live, durationMs, streaming, runInfo, userForms, d
         return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} deliveredPaths={delivery?.paths} />;
       })}
       {/* 交付物放在回复下面：先看结论，再看产出 */}
-      {delivery && delivery.primary.length > 0 && <DeliveryFiles files={delivery.primary} additional={delivery.additional} unavailable={delivery.unavailable} />}
-      {botId && upload && delivery && [...delivery.local].map(([path, failure]) => <CloudUploadAction key={path} path={path} failure={failure} upload={() => upload(botId, path)} />)}
+      {delivery && delivery.primary.length > 0 && (
+        <DeliveryFiles
+          files={delivery.primary}
+          additional={delivery.additional}
+          unavailable={delivery.unavailable}
+          local={delivery.local}
+          upload={botId && upload ? (p) => upload(botId, p) : undefined}
+        />
+      )}
+      {botId && upload && delivery && [...delivery.local]
+        .filter(([path, failure]) => !!failure && !delivery.primary.some((f) => f.path === path) && !delivery.additional.some((f) => f.path === path))
+        .map(([path, failure]) => <CloudUploadAction key={path} path={path} failure={failure} upload={() => upload(botId, path)} />)}
       {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0} />}
     </div>
   );
 }
 
-function DeliveryFiles({ files, additional, unavailable }: { files: DeliveryFile[]; additional: DeliveryFile[]; unavailable: number }) {
-  const mediaFiles = files.filter((file) => deliveryRank(file.path) < 3);
-  const attachments = files.filter((file) => deliveryRank(file.path) >= 3);
-  const cards = (items: DeliveryFile[]) => items.map(({ botId, path }) => {
-    const media = kindOf(path);
+function InlineUploadButton({ failure, onUpload }: { failure?: string; onUpload: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(failure);
+  return (
+    <button
+      type="button"
+      title={error ? `云端交付失败：${error}` : '仅保存在本机，点击上传到云电脑'}
+      disabled={busy}
+      className={`shrink-0 text-[11px] hover:underline disabled:opacity-50 ${error ? 'text-err' : 'text-accent'}`}
+      onClick={async () => {
+        setBusy(true);
+        try { await onUpload(); } catch (e) { setError(e instanceof Error ? e.message : '请稍后重试'); }
+        finally { setBusy(false); }
+      }}
+    >
+      {busy ? '上传中…' : error ? '重试上传' : '上传云端'}
+    </button>
+  );
+}
+
+function DeliveryMediaCard({
+  file,
+  localState,
+  onUpload,
+}: {
+  file: DeliveryFile;
+  localState?: { failure?: string };
+  onUpload?: () => Promise<void>;
+}) {
+  const media = kindOf(file.path);
+  const name = basename(file.path);
+  const src = mediaUrl(file.botId, file.path);
+  const dl = mediaUrl(file.botId, file.path, true);
+  const [zoom, setZoom] = useState(false);
+  const [broken, setBroken] = useState(false);
+
+  if (media === 'video' && !broken) {
     return (
-      <div key={deliveryKey({ botId, path })} className="min-w-0 max-w-full space-y-1">
-        <BotFile path={path} ownerId={botId} compact={media !== 'video'} />
-        {(media === 'video' || media === 'image' || media === 'audio') && (
-          <a className="block max-w-56 truncate px-1 text-xs text-muted hover:text-fg" href={mediaUrl(botId, path, true)} download title={basename(path)}>
-            下载 {basename(path)}
+      <div className="w-fit max-w-full space-y-0.5">
+        <video
+          src={`${src}#t=0.001`}
+          controls
+          preload="metadata"
+          onError={() => setBroken(true)}
+          className="max-h-80 max-w-full rounded-2xl border border-line bg-black"
+        />
+        <div className="flex items-center gap-2 px-0.5 text-xs">
+          <a href={dl} download className="min-w-0 flex-1 truncate text-muted hover:text-fg" title={name}>
+            下载 {name}
           </a>
-        )}
+          {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
+        </div>
       </div>
     );
-  });
+  }
+
+  if (media === 'image' && !broken) {
+    return (
+      <>
+        <div className="w-fit max-w-full space-y-0.5">
+          <button
+            type="button"
+            onClick={() => setZoom(true)}
+            className="block overflow-hidden rounded-2xl border border-line"
+            title={name}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={src} alt={name} loading="lazy" onError={() => setBroken(true)} className="block h-44 w-auto max-w-full object-contain" />
+          </button>
+          <div className="flex w-0 min-w-full items-center gap-2 px-0.5 text-xs">
+            <a href={dl} download className="min-w-0 flex-1 truncate text-muted hover:text-fg" title={name}>
+              下载 {name}
+            </a>
+            {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
+          </div>
+        </div>
+        {zoom && <Lightbox src={src} onClose={() => setZoom(false)} />}
+      </>
+    );
+  }
+
   return (
-    <section aria-label="交付物" className="max-w-[min(680px,95%)] space-y-2 pb-1 pl-0.5">
-      <div className="text-xs font-medium text-muted">交付物</div>
-      {mediaFiles.length > 0 && <div className="flex flex-wrap items-start gap-2">{cards(mediaFiles)}</div>}
-      {attachments.length > 0 && <div className="flex flex-wrap items-start gap-2">{cards(attachments)}</div>}
+    <div className="min-w-0 max-w-full space-y-1">
+      <BotFile path={file.path} ownerId={file.botId} compact />
+      {((media === 'audio') || (localState && onUpload)) && (
+        <div className="flex items-center gap-2 px-1 text-xs">
+          {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
+          {media === 'audio' && <a className="truncate text-muted hover:text-fg" href={dl} download title={name}>下载</a>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DeliveryFiles({
+  files,
+  additional,
+  unavailable,
+  local,
+  upload,
+}: {
+  files: DeliveryFile[];
+  additional: DeliveryFile[];
+  unavailable: number;
+  local?: ReadonlyMap<string, string | undefined>;
+  upload?: (path: string) => Promise<void>;
+}) {
+  const [batchBusy, setBatchBusy] = useState(false);
+  const videos = files.filter((f) => kindOf(f.path) === 'video');
+  const images = files.filter((f) => kindOf(f.path) === 'image');
+  const others = files.filter((f) => kindOf(f.path) !== 'video' && kindOf(f.path) !== 'image');
+  // 仅在云端同步失败时提示重试，正常本机/云端交付物对用户保持一致体验，不暴露存储位置细节
+  const failedPaths = upload && local ? [...files, ...additional].map((f) => f.path).filter((p) => !!local.get(p)) : [];
+  const failedStateOf = (p: string) => (local?.get(p) ? { failure: local.get(p) } : undefined);
+
+  return (
+    <section aria-label="交付物" className="max-w-[min(680px,95%)] space-y-1.5 pb-1 pl-0.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-medium text-muted">交付物 · {files.length}</div>
+        {upload && failedPaths.length > 1 && (
+          <button
+            type="button"
+            disabled={batchBusy}
+            className="text-xs text-err hover:underline disabled:opacity-50"
+            onClick={async () => {
+              setBatchBusy(true);
+              try {
+                for (const p of failedPaths) await upload(p).catch(() => {});
+              } finally {
+                setBatchBusy(false);
+              }
+            }}
+          >
+            {batchBusy ? '正在重试…' : `重试云端同步（${failedPaths.length}）`}
+          </button>
+        )}
+      </div>
+      {videos.length > 0 && (
+        <div className="flex flex-wrap items-start gap-2">
+          {videos.map((f) => (
+            <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
+          ))}
+        </div>
+      )}
+      {images.length > 0 && (
+        <div className="flex flex-wrap items-start gap-2">
+          {images.map((f) => (
+            <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
+          ))}
+        </div>
+      )}
+      {others.length > 0 && (
+        <div className="flex flex-wrap items-start gap-1.5">
+          {others.map((f) => (
+            <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
+          ))}
+        </div>
+      )}
       {additional.length > 0 && (
         <details>
           <summary className="w-fit cursor-pointer rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">其他交付文件（{additional.length}）</summary>
-          <div className="mt-1 flex flex-wrap items-start gap-2">{cards(additional)}</div>
+          <div className="mt-1.5 flex flex-wrap items-start gap-2">
+            {additional.map((f) => (
+              <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
+            ))}
+          </div>
         </details>
       )}
       {unavailable > 0 && <div className="text-xs text-err">{unavailable} 个文件无法读取</div>}

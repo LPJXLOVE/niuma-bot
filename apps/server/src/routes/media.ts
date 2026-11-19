@@ -57,7 +57,11 @@ export async function mediaRoutes(app: FastifyInstance) {
   /** Bot 产出的文件：模型引擎 → 云电脑；本机 Agent → 它的工作目录 */
   app.get<{ Params: { id: string }; Querystring: { path: string; download?: string } }>('/api/bots/:id/media', async (req, reply) => {
     const bot = await botOf(req, req.params.id);
-    const p = req.query.path ?? '';
+    let p = req.query.path ?? '';
+    if (/^file:\/\//i.test(p)) {
+      p = p.replace(/^file:\/\/(?:localhost)?/i, '').replace(/#.*$/, '');
+      if (/^\/[a-zA-Z]:\//.test(p)) p = p.slice(1);
+    }
     const name = req.query.download ? path.basename(p) : undefined;
 
     // 用户上传的附件也可能被 Bot 引用

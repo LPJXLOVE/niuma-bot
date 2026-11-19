@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { initialGroups, toolsUsedIn, withToolLoading } from '../src/agent/toolsets.js';
+import { pruneOldBrowserSnapshots } from '../src/agent/context.js';
 
 const t = () => tool({ description: 'x', inputSchema: z.object({}), execute: async () => ({}) });
 const names = ['bash', 'read_file', 'write_file', 'remember', 'browser_navigate', 'browser_click', 'list_secrets', 'browser_fill_secret', 'list_bots', 'delegate_task', 'mcp__notion__search', 'handoff'];
@@ -59,5 +60,34 @@ describe('按任务加载工具', () => {
       { role: 'assistant', content: { role: 'assistant', content: [{ type: 'tool-call', toolName: 'browser_click' }, { type: 'text', text: 'x' }] } },
     ];
     assert.deepEqual(toolsUsedIn(rows), ['browser_click']);
+  });
+
+  it('低频分组（pages / skills）按意图预加载', () => {
+    const g = (text: string) => [...initialGroups({ text, usedTools: [], isPrimary: false, trigger: 'user' })].sort();
+    assert.deepEqual(g('帮我做一个 Canvas 数据看板'), ['pages']);
+    assert.deepEqual(g('把这个流程保存成技能'), ['skills']);
+    assert.deepEqual(g('今天天气怎么样'), []);
+  });
+
+  it('折叠多步浏览中较早的 browser_snapshot，只保留最近 2 次完整内容', () => {
+    const snap = (url: string, title: string, body: string) => ({
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId: url, toolName: 'browser_snapshot', output: { type: 'text', value: JSON.stringify({ url, title, text: body }) } }],
+    });
+    const msgs = [
+      { role: 'user', content: '查三个页面' },
+      snap('https://a.com', 'A', 'A'.repeat(5000)),
+      snap('https://b.com', 'B', 'B'.repeat(5000)),
+      snap('https://c.com', 'C', 'C'.repeat(5000)),
+    ];
+    const pruned = pruneOldBrowserSnapshots(msgs, 2);
+    const first = JSON.parse((pruned[1].content as any)[0].output.value);
+    assert.equal(first.url, 'https://a.com');
+    assert.equal(first.title, 'A');
+    assert.equal(first.text, undefined);
+    assert.match(first.note, /已折叠/);
+    // 最近 2 次保持完整
+    assert.equal(JSON.parse((pruned[2].content as any)[0].output.value).text.length, 5000);
+    assert.equal(JSON.parse((pruned[3].content as any)[0].output.value).text.length, 5000);
   });
 });

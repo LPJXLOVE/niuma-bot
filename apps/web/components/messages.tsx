@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useId, useState } from 'react';
-import { findMediaPaths, kindOf, uploadUrl, type Attachment, type ConversationDetail, type StoredMessage, type UserForm } from '@/lib/api';
+import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type StoredMessage, type UserForm } from '@/lib/api';
 import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
 
@@ -434,8 +434,22 @@ export function UserBubble({ text, attachments = [], localPreviews }: { text: st
   );
 }
 
+/** 回复里已经包含本地媒体 Markdown 链接（如 `[成片.mp4](file:///...)`），Markdown 渲染器会直接展示，无需再从反引号路径重复猜测 */
+function hasInlineLocalMediaLink(text: string): boolean {
+  for (const m of text.matchAll(/!?\[[^\]]*\]\(([^)\s]+)\)/g)) {
+    const href = m[1].replace(/^file:\/\/(?:localhost)?/i, '').replace(/#.*$/, '');
+    if (isLocalRef(href)) {
+      const k = kindOf(href);
+      if (k !== 'file' && k !== 'markdown') return true;
+    }
+  }
+  return false;
+}
+
 export function BotBubble({ text, streaming, deliveredPaths }: { text: string; streaming?: boolean; deliveredPaths?: ReadonlyMap<string, string> }) {
-  const files = streaming ? [] : findMediaPaths(text).filter((path) => !deliveredPaths?.has(path));
+  // 本轮已经通过 deliver_files 明确提交了交付物，或正文已用 Markdown 链接内联展示媒体时，
+  // 不再从反引号/裸路径猜测额外渲染一份媒体预览，避免重复
+  const files = streaming || (deliveredPaths && deliveredPaths.size > 0) || hasInlineLocalMediaLink(text) ? [] : findMediaPaths(text);
   return (
     <div className="flex flex-col items-start gap-1.5">
       <div className={`max-w-[min(680px,85%)] rounded-[20px] rounded-bl-md bg-bubble px-3.5 py-2 `}>

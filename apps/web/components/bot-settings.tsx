@@ -454,10 +454,10 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
             desc="浏览器、终端和保险箱；不需要上网可以关掉"
           />}
           {local && cloud && (
-            <Field label="产物交付位置" hint="只复制 Bot 明确交付的文件。单个文件最多 50 MB。">
-              <select className="input" value={ac.deliveryLocation ?? 'local'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'cloud' ? 'cloud' : 'local' })}>
-                <option value="local">本机</option>
-                <option value="cloud">云电脑</option>
+            <Field label="产物交付位置" hint="默认自动同步交付物到云电脑（单文件上限 50 MB，失败时自动保留本机版本）。">
+              <select className="input" value={ac.deliveryLocation ?? 'cloud'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'local' ? 'local' : 'cloud' })}>
+                <option value="cloud">云电脑（自动同步，推荐）</option>
+                <option value="local">仅本机</option>
               </select>
             </Field>
           )}

@@ -34,6 +34,57 @@ function trimOldToolOutput(m: ModelMessage): ModelMessage {
   } as ModelMessage;
 }
 
+/**
+ * 折叠单次多步运行中较早的 browser_snapshot 快照，只保留最近 keepLast（默认 2）次完整 DOM/截图，
+ * 避免长链路浏览网页时每一轮把几十 KB 的旧快照反复塞给模型。
+ */
+export function pruneOldBrowserSnapshots<T extends { role: string; content: any }>(messages: T[], keepLast = 2): T[] {
+  const positions: { msgIdx: number; partIdx: number }[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role !== 'tool' || !Array.isArray(m.content)) continue;
+    for (let j = 0; j < m.content.length; j++) {
+      const p = m.content[j];
+      if (p?.type === 'tool-result' && p.toolName === 'browser_snapshot') positions.push({ msgIdx: i, partIdx: j });
+    }
+  }
+  if (positions.length <= keepLast) return messages;
+  const toPrune = new Set(positions.slice(0, positions.length - keepLast).map((x) => `${x.msgIdx}:${x.partIdx}`));
+  const extractMeta = (output: any): { url?: string; title?: string } => {
+    const pick = (o: any) => (o && typeof o === 'object' ? { ...(o.url ? { url: String(o.url) } : {}), ...(o.title ? { title: String(o.title) } : {}) } : {});
+    if (!output) return {};
+    if (output.type === 'json') return pick(output.value);
+    if (output.type === 'text' && typeof output.value === 'string') {
+      try { return pick(JSON.parse(output.value)); } catch { return {}; }
+    }
+    if (output.type === 'content' && Array.isArray(output.value)) {
+      for (const item of output.value) {
+        if (item?.type === 'text' && typeof item.text === 'string') {
+          try {
+            const meta = pick(JSON.parse(item.text));
+            if (meta.url || meta.title) return meta;
+          } catch {}
+        }
+      }
+    }
+    return pick(output);
+  };
+  return messages.map((m, i) => {
+    if (m.role !== 'tool' || !Array.isArray(m.content)) return m;
+    let changed = false;
+    const content = m.content.map((p: any, j: number) => {
+      if (!toPrune.has(`${i}:${j}`)) return p;
+      changed = true;
+      const meta = extractMeta(p.output);
+      return {
+        ...p,
+        output: { type: 'text', value: JSON.stringify({ ...meta, note: '较早的页面快照已折叠；如需当前页面详情请重新调用 browser_snapshot' }) },
+      };
+    });
+    return changed ? ({ ...m, content } as T) : m;
+  });
+}
+
 /** 找一个安全的切分点：只能在用户消息处切，避免把工具调用和结果拆开 */
 function safeCut(rows: Row[], keepTokens: number): number {
   let acc = 0;

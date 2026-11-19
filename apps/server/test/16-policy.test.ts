@@ -57,6 +57,9 @@ describe('审批策略（单元）', () => {
     assert.equal(decide(smart, 'browser_click', { ref: '3' }, labels).action, 'ask');
     assert.equal(decide(smart, 'browser_type', { ref: '4', text: 'x', submit: true }, labels).action, 'allow');
     assert.equal(decide(smart, 'browser_click_xy', { x: 1, y: 1 }).action, 'ask');
+    assert.equal(decide(smart, 'browser_click_xy', { x: 1, y: 1, label: '选择封面' }).action, 'allow');
+    assert.equal(decide(smart, 'browser_click_xy', { x: 1, y: 1, label: '立即发布' }).action, 'ask');
+    assert.equal(decide(smart, 'Read', { file_path: '/tmp/a.txt' }).basis, 'safe');
     assert.equal(decide(smart, 'browser_fill_secret', { name: 'X', field: 'password', ref: '1' }).action, 'ask');
     assert.equal(decide(smart, 'browser_upload', { ref: '1', paths: ['/workspace/a'] }).action, 'ask');
     assert.equal(decide(smart, 'browser_download', { ref: '1' }).action, 'allow');

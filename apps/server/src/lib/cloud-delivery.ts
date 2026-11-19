@@ -5,7 +5,7 @@ import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { getSandbox, type Sandbox } from '../sandbox/index.js';
-import { registerFile, verifyDeliverable } from './artifacts.js';
+import { pruneSupersededLocalArtifact, registerFile, verifyDeliverable } from './artifacts.js';
 
 type Bot = typeof schema.bots.$inferSelect;
 export const MAX_CLOUD_TRANSFER = 50 * 1024 * 1024;
@@ -72,6 +72,7 @@ export async function copyArtifactToCloud(bot: Bot, conversationId: string, sour
     if (!(await matchesCopy(sandbox, target, content.length, hash))) throw deliveryError('写入后无法验证云端文件，请重试', 502);
   }
   const file = await registerFile(bot, conversationId, target, content.length, true, source.path);
+  await pruneSupersededLocalArtifact(bot.teamId, bot.id, conversationId, source.path).catch(() => {});
   if (file) return file;
   const [existing] = await db.select().from(schema.artifacts).where(and(
     eq(schema.artifacts.teamId, bot.teamId), eq(schema.artifacts.botId, bot.id), eq(schema.artifacts.path, target),

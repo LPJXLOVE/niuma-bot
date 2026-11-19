@@ -70,6 +70,10 @@ describe('本机 Agent 的模型列表', () => {
       input: { file_path: '/tmp/a.txt' },
     });
     assert.deepEqual(agyToolOutput({ state: 'DONE', tool_info: { output: '{"ok":true}' } }), { value: { ok: true }, isError: false });
+    assert.deepEqual(
+      agyToolOutput({ state: 'DONE', tool_info: { output: 'Created At: 2026-11-19T08:29:03-08:00\nCompleted At: 2026-11-19T08:29:03-08:00\n{"files":[{"id":"a1"}]}' } }),
+      { value: { files: [{ id: 'a1' }] }, isError: false },
+    );
     assert.deepEqual(agyToolOutput({ state: 'ERROR', tool_info: { error: { type: 'TOOL_ERROR', message: 'denied' } } }), { value: 'denied', isError: true });
 
     assert.deepEqual(normalizeUsage({ input_tokens: 2170, output_tokens: 41, thinking_tokens: 10, cache_read_tokens: 8882, total_tokens: 2211 }), {
