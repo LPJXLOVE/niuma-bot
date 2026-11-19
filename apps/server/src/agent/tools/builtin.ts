@@ -546,6 +546,14 @@ export function skillTools(ctx: RunContext, skillNames: string[]): ToolSet {
 
 export const MAX_DELEGATION_DEPTH = 3;
 
+export function stripSecondPersonRole(role: string): string {
+  return role
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:你是(?:一位|一名|个)?|你负责|作为|You are (?:a |an )?)\s*/i, '')
+    .slice(0, 300);
+}
+
 export async function teamRoster(bot: RunContext['bot']) {
   const rows = await db.select({
     id: schema.bots.id, name: schema.bots.name, role: schema.bots.role, engine: schema.bots.engine,
@@ -569,7 +577,7 @@ export async function teamRoster(bot: RunContext['bot']) {
     skillsByBot.set(s.botId, list);
   }
   return rows.map(({ id, name, role, engine, providerId, modelId }) => ({
-    id, name, role: role.replace(/\s+/g, ' ').slice(0, 300), ready: engine !== 'model' || !!(providerId && modelId), busy: busy.has(id),
+    id, name, role: stripSecondPersonRole(role), ready: engine !== 'model' || !!(providerId && modelId), busy: busy.has(id),
     skills: skillsByBot.get(id) ?? [],
   }));
 }

@@ -88,7 +88,7 @@ function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[]
     '仅在预计超过 5 步或耗时数分钟的复杂多阶段任务中调用 update_plan 列出 3–6 个阶段并随进度更新，尽量与其他工具并行调用，避免为更新进度单独多跑一轮。',
     cloud !== 'off' && bot.agentConfig.deliveryLocation === 'cloud' ? '当前 Bot 的交付位置是云电脑。渲染可以在本机做；最终成品必须通过 deliver_files 交付，工具会复制并验证云端文件。汇报时使用工具返回的云端路径；如果工具报告交付失败，说明本机已生成、云端尚未交付。' : '',
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
-    bot.role ? `## 你的角色\n${bot.role}` : '',
+    `## 你的角色\n${bot.role?.trim() ? bot.role.trim() : `你是「${bot.name}」（通用 AI 助理，当前未设置固定岗位职责；请不要把其他团队成员的职责当成你自己的身份）。`}`,
     renderMemories(memories, query, 6000, teamMemories),
     skills.length
       ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills

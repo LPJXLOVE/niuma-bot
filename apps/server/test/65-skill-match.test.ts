@@ -2,7 +2,7 @@ import './unit-env.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { matchSkills, skillMatchHint } from '../src/lib/skill-match.js';
-import { teamContext } from '../src/agent/prompt.js';
+import { buildTaskContext, teamContext } from '../src/agent/prompt.js';
 
 const SKILLS = [
   { name: '抖音口播', description: '制作竖屏抖音口播短视频，含字幕与响度规范' },
@@ -38,4 +38,27 @@ it('teamContext 仅在允许分派或群聊时展示队友技能，普通单兵�
 
   const solo = teamContext(roster, 'user', false, false, false);
   assert.equal(solo.includes('｜技能：'), false);
+});
+
+it('未设置 role 的 Bot 显式声明通用助理身份，且队友职责自动剥离第二人称「你是」防串角色', () => {
+  const taskCtx = buildTaskContext({
+    bot: { id: 'bot_ds', name: 'DeekSeek', role: '' } as any,
+    memories: [],
+    skills: [],
+    mcpErrors: [],
+    trigger: 'user',
+  });
+  assert.ok(taskCtx.includes('## 你的角色'));
+  assert.ok(taskCtx.includes('你是「DeekSeek」（通用 AI 助理'));
+
+  const teamCtx = teamContext(
+    [{ id: 'bot_vis', name: 'AI 内容视觉策划', role: '你是 Jason 的 AI 自媒体团队视觉策划，负责账号视觉风格', ready: true }],
+    'user',
+    false,
+    false,
+    false,
+  );
+  assert.ok(teamCtx.includes('## 其他团队成员（你的队友，不是你本人）'));
+  assert.ok(teamCtx.includes('｜队友职责：Jason 的 AI 自媒体团队视觉策划'));
+  assert.equal(teamCtx.includes('｜你是 Jason'), false);
 });
