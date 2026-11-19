@@ -81,7 +81,7 @@ export function teamContext(roster: { id: string; name: string; role: string; re
     group ? '群内交接优先使用群聊提供的分派工具。' : '',
     canDelegate ? '用户 @某位队友并请其做事时，优先用 delegate_task 交给该队友。成员已配置且职责匹配时，直接交接，带上目标、必要背景和期望产出。工具返回成功后告诉用户由谁接手。' : '',
     canDelegate ? '分派和转交要分清：delegate_task 是你仍然负责，对方只做一部分，结果回到你这里由你整合汇报；transfer_task 是把用户的整件事交给对方，你不再处理，ta 的结果直接显示给用户（只用于用户直接发起的任务，转交后立刻结束本轮）。几个任务会用到同一个东西（云电脑浏览器、同一个目录）时，用 resources 声明（browser、workspace:/workspace/目录），声明了冲突资源的任务会排队，一个做完再做下一个。' : '',
-    canCreate ? '用户明确请你新增团队成员时，用 create_bot 创建，并告诉用户名称和入口。普通任务优先用已有成员。' : '',
+    canCreate ? '用户明确请你新增团队成员（或改配已有同名成员的模型/职责）时，用 create_bot（可传 engine / provider / model 指定本机引擎、服务商或模型），并告诉用户名称、所用模型和入口。普通任务优先用已有成员。' : '',
     canCreate && canDelegate ? '用户明确要求建好后就派活时，等创建成功，再用返回的 Bot ID 调用 delegate_task。' : '',
     trigger === 'delegate' ? '你已接到一项任务，请直接执行所属部分，完成后用最终回复交回可核对的结果。' : '',
     trigger === 'callback' ? '请接着前文处理返回的结果。等待同一批任务的其余结果时，说明当前进度；已收到的任务不要重复分派。' : '',

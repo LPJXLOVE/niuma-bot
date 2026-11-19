@@ -9,7 +9,7 @@ import { newId } from '../../lib/id.js';
 import { getSandbox, sandboxCall } from '../../sandbox/index.js';
 import { getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
-import { createBot } from '../../lib/create-bot.js';
+import { createBot, UnmatchedModelError } from '../../lib/create-bot.js';
 import { publishTeam } from '../../lib/notify.js';
 import { eventSourceSchema } from '../../lib/event-source-rules.js';
 import { listFiles, readSkillFile, skillDir } from '../../lib/skill-files.js';
@@ -713,36 +713,67 @@ export function teamTools(ctx: RunContext): ToolSet {
     }),
     ...(ctx.trigger === 'user' ? {
       create_bot: tool({
-        description: '用户明确要求新建一位 AI 同事时，在当前团队创建 Bot。根据用户的目标写好名称和角色职责。已有同名成员时，返回该成员供核对。只有用户也明确交代了任务，才在创建完成后用 delegate_task 继续派活。',
+        description:
+          '用户明确要求新建一位 AI 同事（或改配已有同名 Bot 的模型/职责）时，在当前团队创建或更新 Bot。根据用户的目标写好名称和角色职责；如果用户指定了本机引擎（antigravity / claude-code / codex）、API 服务商（如 DeepSeek、OpenAI、Claude）或具体模型（如 deepseek-flash、gpt-6.1-sol、gemini-3.8-flash-medium），通过 engine / provider / model 参数传入。不传时默认沿用你当前的模型。若指定的服务商或模型尚未在团队「模型」页配置，工具会返回当前团队所有可用的服务商与模型列表供你告知用户。只有用户也明确交代了任务，才在创建完成后用 delegate_task 继续派活。',
         inputSchema: z.object({
           name: z.string().trim().min(1).max(60).describe('新 Bot 的名称'),
           role: z.string().trim().min(1).max(20000).describe('角色指令，描述职责、工作方法和期望交付'),
+          engine: z.enum(['model', 'claude-code', 'codex', 'antigravity']).optional().describe('运行引擎：默认 model（云端 API 模型），或本机 Agent（antigravity / claude-code / codex）'),
+          provider: z.string().trim().max(120).optional().describe('可选：API 服务商名称或 ID（如 DeepSeek、OpenAI、Anthropic）'),
+          model: z.string().trim().max(120).optional().describe('可选：模型 ID 或关键字（如 deepseek-flash、gpt-6.1-sol、gemini-3.8-flash-medium）'),
+          updateExisting: z.boolean().optional().describe('可选：若同名 Bot 已存在，是否直接更新它的职责与模型配置'),
         }),
-        execute: async ({ name, role }) => {
-          const { bot, created } = await createBot(ctx.bot.teamId, { name, role, avatar: 'img:bot-gray', approvalMode: 'ask' }, {
-            providerId: ctx.bot.engine === 'model' ? ctx.bot.providerId : null,
-            modelId: ctx.bot.engine === 'model' ? ctx.bot.modelId : null,
-          });
-          if (created) {
-            await audit({
-              teamId: ctx.bot.teamId,
-              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
-              action: 'bot.create',
-              target: { type: 'bot', id: bot.id },
-              summary: `在对话中创建 Bot「${bot.name}」`,
-              detail: { runId: ctx.runId, conversationId: ctx.conversationId },
-            });
-            await publishTeam(ctx.bot.teamId, { type: 'bots-changed' }).catch(() => {});
+        execute: async ({ name, role, engine, provider, model, updateExisting }) => {
+          try {
+            const { bot, created, updated, providerName } = await createBot(
+              ctx.bot.teamId,
+              { name, role, avatar: 'img:bot-gray', approvalMode: 'ask' },
+              {
+                providerId: ctx.bot.engine === 'model' ? ctx.bot.providerId : null,
+                modelId: ctx.bot.engine === 'model' ? ctx.bot.modelId : null,
+                requestedEngine: engine,
+                requestedProvider: provider,
+                requestedModel: model,
+                updateExisting,
+              },
+            );
+            if (created || updated) {
+              await audit({
+                teamId: ctx.bot.teamId,
+                actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+                action: created ? 'bot.create' : 'bot.update',
+                target: { type: 'bot', id: bot.id },
+                summary: `在对话中${created ? '创建' : '更新'} Bot「${bot.name}」`,
+                detail: { runId: ctx.runId, conversationId: ctx.conversationId, engine: bot.engine, providerId: bot.providerId, modelId: bot.modelId },
+              });
+              await publishTeam(ctx.bot.teamId, { type: 'bots-changed' }).catch(() => {});
+            }
+            return {
+              botId: bot.id,
+              name: bot.name,
+              created,
+              ...(updated ? { updated: true } : {}),
+              engine: bot.engine,
+              providerId: bot.providerId,
+              ...(providerName ? { providerName } : {}),
+              modelId: bot.modelId ?? bot.agentConfig?.model ?? null,
+              ready: bot.engine !== 'model' || !!(bot.providerId && bot.modelId),
+              chatUrl: `/b/${bot.id}`,
+              settingsUrl: `/b/${bot.id}/settings`,
+              ...(!created && !updated ? { role: bot.role.slice(0, 300), note: '已有同名 Bot，其职责未修改。如需更新它的模型或职责，可传入 updateExisting: true 或指定 provider/model。' } : {}),
+            };
+          } catch (e: any) {
+            if (e instanceof UnmatchedModelError) {
+              return {
+                ok: false,
+                error: e.message,
+                availableProviders: e.availableProviders,
+                availableEngines: ['model', 'antigravity', 'claude-code', 'codex'],
+                note: '请把上述当前团队已配置的服务商与模型列表如实告诉用户，询问要改用哪一个已有模型，或请用户先到「模型」页（/models）添加该服务商与模型后再创建。',
+              };
+            }
+            throw e;
           }
-          return {
-            botId: bot.id,
-            name: bot.name,
-            created,
-            ready: bot.engine !== 'model' || !!(bot.providerId && bot.modelId),
-            chatUrl: `/b/${bot.id}`,
-            settingsUrl: `/b/${bot.id}/settings`,
-            ...(!created ? { role: bot.role.slice(0, 300), note: '已有同名 Bot，其职责未修改。请先核对是否合适。' } : {}),
-          };
         },
       }),
     } : {}),

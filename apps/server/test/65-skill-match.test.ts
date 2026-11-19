@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { matchSkills, skillMatchHint } from '../src/lib/skill-match.js';
 import { buildTaskContext, teamContext } from '../src/agent/prompt.js';
+import { matchProviderAndModel } from '../src/lib/create-bot.js';
 
 const SKILLS = [
   { name: '抖音口播', description: '制作竖屏抖音口播短视频，含字幕与响度规范' },
@@ -61,4 +62,28 @@ it('未设置 role 的 Bot 显式声明通用助理身份，且队友职责自�
   assert.ok(teamCtx.includes('## 其他团队成员（你的队友，不是你本人）'));
   assert.ok(teamCtx.includes('｜队友职责：Jason 的 AI 自媒体团队视觉策划'));
   assert.equal(teamCtx.includes('｜你是 Jason'), false);
+});
+
+it('create_bot 模型与服务商匹配：支持按服务商名、模型精确名或子串模糊匹配，未配置时返回 null', () => {
+  const providers = [
+    { id: 'prov_1', name: 'OpenAI 主力', kind: 'openai', models: ['gpt-6.1-sol', 'gpt-6.1-mini'] },
+    { id: 'prov_2', name: 'DeepSeek 官方', kind: 'openai-compatible', models: ['deepseek-flash', 'deepseek-reasoner'] },
+  ] as any[];
+
+  // 只指定服务商名称
+  assert.deepEqual(matchProviderAndModel(providers, 'DeepSeek', undefined), {
+    providerId: 'prov_2',
+    providerName: 'DeepSeek 官方',
+    modelId: 'deepseek-flash',
+  });
+
+  // 只指定模型子串
+  assert.deepEqual(matchProviderAndModel(providers, undefined, 'reasoner'), {
+    providerId: 'prov_2',
+    providerName: 'DeepSeek 官方',
+    modelId: 'deepseek-reasoner',
+  });
+
+  // 指定尚未配置的服务商或模型（如 Claude / Opus 5.5）→ 返回 null 以便向主 Bot 返回可用清单
+  assert.equal(matchProviderAndModel(providers, 'Claude', 'opus-5.5'), null);
 });
