@@ -1,7 +1,7 @@
 import { listFiles, skillDir } from '../lib/skill-files.js';
 import { createHash } from 'node:crypto';
 import { Queue } from 'bullmq';
-import { and, desc, eq, inArray, max } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, max } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { newId } from '../lib/id.js';
 import { publish } from '../lib/events.js';
@@ -51,9 +51,12 @@ export async function deliverDelegation(
   if (await deliveryQueue.getJob(jobId)) return;
   // 被连带停止的（委派方已经被你停掉了）：不再送回，免得把它唤醒
   if ((await connection.mget(`run:quiet:${run.id}`, `run:quiet:${childRunId}`)).some(Boolean)) return;
-  // 子任务产出的文件：按最新更新时间排序，并剔除已被云端副本替代的本机重复记录
+  // 子任务产出的文件：只取本轮运行期间（updatedAt >= run.createdAt）新增或更新的产出，并剔除已被云端副本替代的本机重复记录
   const rawFiles = await db.select({ kind: schema.artifacts.kind, title: schema.artifacts.title, path: schema.artifacts.path, sourcePath: schema.artifacts.sourcePath })
-    .from(schema.artifacts).where(eq(schema.artifacts.conversationId, run.conversationId)).orderBy(desc(schema.artifacts.updatedAt)).limit(30);
+    .from(schema.artifacts)
+    .where(and(eq(schema.artifacts.conversationId, run.conversationId), gte(schema.artifacts.updatedAt, run.createdAt)))
+    .orderBy(desc(schema.artifacts.updatedAt))
+    .limit(30);
   const syncedLocal = new Set(rawFiles.filter((f) => f.sourcePath && f.path?.startsWith('/workspace/')).map((f) => f.sourcePath!));
   const files = rawFiles.filter((f) => !(f.path && syncedLocal.has(f.path))).slice(0, 20);
   const [request] = await db.select({ content: schema.messages.content }).from(schema.messages)

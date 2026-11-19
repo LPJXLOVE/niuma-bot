@@ -378,7 +378,19 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     }
     // 高频 OpenBot MCP 工具设为 eager: true，避免 agy 每次先 read_file 读 schema 白跑一轮
     const eagerTools = Object.fromEntries(
-      ['deliver_files', 'update_plan', 'remember', 'recall', 'save_skill', 'list_bots', 'delegate_task', 'transfer_task', 'ask_bot', 'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'cloud_bash', 'cloud_task', 'copy_from_cloud', 'copy_to_cloud'].map((n) => [n, { eager: true }]),
+      [
+        'deliver_files',
+        'update_plan',
+        'browser_navigate',
+        'browser_snapshot',
+        'browser_click',
+        'browser_type',
+        'cloud_bash',
+        'cloud_task',
+        'copy_from_cloud',
+        'copy_to_cloud',
+        ...(bot.isPrimary ? ['list_bots', 'delegate_task'] : []),
+      ].map((n) => [n, { eager: true }]),
     );
     mcpServers.openbot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange'), timeoutSeconds: 3600, tools: eagerTools };
 

@@ -69,9 +69,10 @@ export function buildTaskContext(opts: {
     .join('\n\n');
 }
 
-/** 每次运行重新读取，团队里改名和新增的角色会立即生效。 */
+/** 每次运行重新读取，团队里改名和新增的角色会立即生效。仅在需要分派或群聊协作时附带队友技能（最多 6 个），避免普通单兵任务浪费 Token。 */
 export function teamContext(roster: { id: string; name: string; role: string; ready: boolean; skills?: string[] }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false) {
-  const list = roster.map(({ id, name, role, ready, skills }) => `- ${name}（${id}）｜${role || '未填写职责'}${skills?.length ? `｜技能：${skills.map((s) => `/${s}`).join('、')}` : ''}${ready ? '' : '｜待配置'}`).join('\n');
+  const showSkills = group || canDelegate;
+  const list = roster.map(({ id, name, role, ready, skills }) => `- ${name}（${id}）｜${role || '未填写职责'}${showSkills && skills?.length ? `｜技能：${skills.slice(0, 6).map((s) => `/${s}`).join('、')}` : ''}${ready ? '' : '｜待配置'}`).join('\n');
   return [
     '## 团队成员',
     list || '当前没有其他团队成员。',

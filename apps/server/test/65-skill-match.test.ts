@@ -31,13 +31,11 @@ it('分别生成内置模型与本机 Agent 的精准提示文案', () => {
   assert.ok(ext.includes('/抖音口播'));
 });
 
-it('teamContext 在团队名册里展示队友掌握的技能，方便主 Bot 按技能精准委派', () => {
-  const ctx = teamContext(
-    [{ id: 'bot_v', name: '抖音Vibe', role: '短视频剪辑与包装', ready: true, skills: ['抖音口播', '封面设计'] }],
-    'user',
-    false,
-    true,
-    true,
-  );
-  assert.ok(ctx.includes('｜技能：/抖音口播、/封面设计'));
+it('teamContext 仅在允许分派或群聊时展示队友技能，普通单兵任务省略以节省 Token', () => {
+  const roster = [{ id: 'bot_v', name: '抖音Vibe', role: '短视频剪辑与包装', ready: true, skills: ['抖音口播', '封面设计'] }];
+  const withDelegate = teamContext(roster, 'user', false, true, true);
+  assert.ok(withDelegate.includes('｜技能：/抖音口播、/封面设计'));
+
+  const solo = teamContext(roster, 'user', false, false, false);
+  assert.equal(solo.includes('｜技能：'), false);
 });
