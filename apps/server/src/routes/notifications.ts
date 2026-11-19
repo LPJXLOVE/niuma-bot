@@ -1,5 +1,5 @@
 import { getPrefs, updatePrefs } from '../lib/sidebar-prefs.js';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
 import { z } from 'zod';
@@ -9,6 +9,104 @@ import { tenant } from '../lib/tenant.js';
 import { createRedis } from '../lib/redis.js';
 
 export async function notificationRoutes(app: FastifyInstance) {
+  /** 待我处理（异步审阅收件箱）：聚合全团队待审批、待审阅和近期交付物 */
+  app.get('/api/inbox', async (req) => {
+    const { teamId } = tenant(req);
+    const [pendingApprovals, pendingReviews, recentArtifacts] = await Promise.all([
+      db
+        .select({
+          a: schema.approvals,
+          botId: schema.bots.id,
+          botName: schema.bots.name,
+          botAvatar: schema.bots.avatar,
+          conversationTitle: schema.conversations.title,
+          conversationKind: schema.conversations.kind,
+        })
+        .from(schema.approvals)
+        .innerJoin(schema.conversations, eq(schema.conversations.id, schema.approvals.conversationId))
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
+        .where(and(eq(schema.bots.teamId, teamId), eq(schema.approvals.status, 'pending')))
+        .orderBy(desc(schema.approvals.createdAt))
+        .limit(50),
+      db
+        .select({
+          r: schema.reviews,
+          botName: schema.bots.name,
+          botAvatar: schema.bots.avatar,
+          conversationTitle: schema.conversations.title,
+          conversationKind: schema.conversations.kind,
+        })
+        .from(schema.reviews)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.reviews.botId))
+        .innerJoin(schema.conversations, eq(schema.conversations.id, schema.reviews.conversationId))
+        .where(and(eq(schema.reviews.teamId, teamId), eq(schema.reviews.status, 'pending')))
+        .orderBy(desc(schema.reviews.createdAt))
+        .limit(50),
+      db
+        .select({
+          art: schema.artifacts,
+          botName: schema.bots.name,
+          botAvatar: schema.bots.avatar,
+          conversationTitle: schema.conversations.title,
+          conversationKind: schema.conversations.kind,
+        })
+        .from(schema.artifacts)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.artifacts.botId))
+        .innerJoin(schema.conversations, eq(schema.conversations.id, schema.artifacts.conversationId))
+        .where(and(eq(schema.artifacts.teamId, teamId), isNotNull(schema.artifacts.conversationId)))
+        .orderBy(desc(schema.artifacts.updatedAt))
+        .limit(24),
+    ]);
+
+    const syncedSources = new Set(
+      recentArtifacts
+        .filter((x) => x.art.sourcePath && x.art.path?.startsWith('/workspace/'))
+        .map((x) => `${x.art.conversationId}:${x.art.botId}:${x.art.sourcePath}`),
+    );
+    const deliveries = recentArtifacts
+      .filter((x) => !(x.art.path && syncedSources.has(`${x.art.conversationId}:${x.art.botId}:${x.art.path}`)))
+      .slice(0, 16)
+      .map((x) => ({
+        id: x.art.id,
+        kind: x.art.kind,
+        title: x.art.title,
+        path: x.art.path,
+        mediaType: x.art.mediaType,
+        size: x.art.size,
+        updatedAt: x.art.updatedAt,
+        botId: x.art.botId,
+        botName: x.botName,
+        botAvatar: x.botAvatar,
+        conversationId: x.art.conversationId!,
+        conversationTitle: x.conversationTitle,
+        conversationKind: x.conversationKind,
+      }));
+
+    return {
+      approvals: pendingApprovals.map((x) => ({
+        ...x.a,
+        botId: x.botId,
+        botName: x.botName,
+        botAvatar: x.botAvatar,
+        conversationTitle: x.conversationTitle,
+        conversationKind: x.conversationKind,
+      })),
+      reviews: pendingReviews.map((x) => ({
+        ...x.r,
+        botName: x.botName,
+        botAvatar: x.botAvatar,
+        conversationTitle: x.conversationTitle,
+        conversationKind: x.conversationKind,
+      })),
+      deliveries,
+      counts: {
+        approvals: pendingApprovals.length,
+        reviews: pendingReviews.length,
+        total: pendingApprovals.length + pendingReviews.length,
+      },
+    };
+  });
+
   app.get<{ Querystring: { unread?: string } }>('/api/notifications', async (req) => {
     const rows = await db
       .select({ n: schema.notifications, botName: schema.bots.name, botAvatar: schema.bots.avatar })

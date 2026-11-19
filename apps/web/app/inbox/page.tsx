@@ -1,0 +1,356 @@
+'use client';
+import Link from 'next/link';
+import { useCallback, useEffect, useState } from 'react';
+import { api, kindOf, mediaUrl, relTime, type Approval } from '@/lib/api';
+import { ApprovalCard } from '@/components/approval-card';
+import { Avatar } from '@/components/avatar';
+import { CheckIcon, RefreshIcon } from '@/components/icons';
+import { BotFile, Lightbox } from '@/components/media';
+
+interface InboxApproval extends Approval {
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  conversationId: string;
+  conversationTitle: string;
+  conversationKind?: string;
+  createdAt?: string;
+}
+
+interface InboxReview {
+  id: string;
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  conversationId: string;
+  conversationTitle: string;
+  conversationKind?: string;
+  title: string;
+  summary: string;
+  pageId: string | null;
+  path: string | null;
+  url: string | null;
+  status: string;
+  createdAt: string;
+}
+
+interface InboxDelivery {
+  id: string;
+  kind: 'file' | 'page';
+  title: string;
+  path: string | null;
+  mediaType: string | null;
+  size: number | null;
+  updatedAt: string;
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  conversationId: string;
+  conversationTitle: string;
+  conversationKind?: string;
+}
+
+interface InboxData {
+  approvals: InboxApproval[];
+  reviews: InboxReview[];
+  deliveries: InboxDelivery[];
+  counts: { approvals: number; reviews: number; total: number };
+}
+
+const convHref = (botId: string, convId: string, kind?: string) => (kind === 'group' ? `/g/${convId}` : `/b/${botId}?c=${convId}`);
+
+function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
+  const [askChanges, setAskChanges] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function decide(decision: 'approve' | 'changes') {
+    if (decision === 'changes' && !feedback.trim()) {
+      setError('请写下需要修改的地方');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/reviews/${r.id}`, { method: 'POST', body: { decision, feedback } });
+      onDone();
+    } catch (e: any) {
+      setError(e?.message ?? '提交失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-2xl border border-line bg-panel p-4 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Avatar id={r.botId} emoji={r.botAvatar} size={24} />
+          <span className="font-medium text-sm">{r.botName}</span>
+          <span className="truncate text-xs text-muted">· {r.conversationTitle}</span>
+          <span className="shrink-0 text-xs text-muted">· {relTime(r.createdAt)}</span>
+        </div>
+        <Link href={convHref(r.botId, r.conversationId, r.conversationKind)} className="shrink-0 text-xs text-accent hover:underline">
+          查看对话 →
+        </Link>
+      </div>
+      <div>
+        <div className="font-medium">{r.title}</div>
+        {r.summary && <p className="mt-1 whitespace-pre-wrap text-sm text-muted">{r.summary}</p>}
+      </div>
+      {r.path && (
+        <div>
+          <BotFile path={r.path} ownerId={r.botId} compact />
+        </div>
+      )}
+      {r.pageId && (
+        <Link href={`/pages/${r.pageId}`} className="inline-block text-xs text-accent hover:underline">
+          打开网页成果 →
+        </Link>
+      )}
+      {r.url && (
+        <a href={r.url} target="_blank" rel="noreferrer" className="inline-block text-xs text-accent hover:underline">
+          打开链接 ↗
+        </a>
+      )}
+      {askChanges && (
+        <textarea
+          className="input min-h-20 resize-y text-sm"
+          placeholder="写下需要修改的具体意见（例如：第 2 段节奏偏慢、封面字号再大一点）"
+          value={feedback}
+          onChange={(e) => setFeedback(e.target.value)}
+          autoFocus
+        />
+      )}
+      {error && <div className="text-xs text-err">{error}</div>}
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <button type="button" className="btn-primary h-8 px-3 text-xs" disabled={busy} onClick={() => decide('approve')}>
+          {busy ? '提交中…' : '通过'}
+        </button>
+        {!askChanges ? (
+          <button type="button" className="btn h-8 px-3 text-xs" disabled={busy} onClick={() => setAskChanges(true)}>
+            提出修改意见
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn-danger h-8 px-3 text-xs" disabled={busy} onClick={() => decide('changes')}>
+              发送修改意见
+            </button>
+            <button type="button" className="btn h-8 px-3 text-xs" disabled={busy} onClick={() => { setAskChanges(false); setError(null); }}>
+              取消
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DeliveryThumb({ d }: { d: InboxDelivery }) {
+  const [zoom, setZoom] = useState(false);
+  if (d.kind === 'page') {
+    return (
+      <Link href={`/pages/${d.id}`} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs hover:bg-hover">
+        <span>🌐</span>
+        <span className="max-w-44 truncate font-medium">{d.title}</span>
+      </Link>
+    );
+  }
+  if (!d.path) return null;
+  const k = kindOf(d.path);
+  const src = mediaUrl(d.botId, d.path);
+  const dl = mediaUrl(d.botId, d.path, true);
+  if (k === 'image') {
+    return (
+      <>
+        <div className="w-fit space-y-0.5">
+          <button type="button" onClick={() => setZoom(true)} className="block overflow-hidden rounded-xl border border-line" title={d.title}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={src} alt={d.title} loading="lazy" className="block h-32 w-auto object-contain" />
+          </button>
+          <a href={dl} download className="block w-0 min-w-full truncate px-0.5 text-[11px] text-muted hover:text-fg" title={d.title}>
+            {d.title}
+          </a>
+        </div>
+        {zoom && <Lightbox src={src} onClose={() => setZoom(false)} />}
+      </>
+    );
+  }
+  if (k === 'video') {
+    return (
+      <div className="w-fit max-w-xs space-y-0.5">
+        <video src={`${src}#t=0.001`} controls preload="metadata" className="max-h-48 max-w-full rounded-xl border border-line bg-black" />
+        <a href={dl} download className="block truncate px-0.5 text-[11px] text-muted hover:text-fg" title={d.title}>
+          下载 {d.title}
+        </a>
+      </div>
+    );
+  }
+  return <BotFile path={d.path} ownerId={d.botId} compact />;
+}
+
+export default function InboxPage() {
+  const [data, setData] = useState<InboxData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api<InboxData>('/api/inbox');
+      setData(res);
+      setError(null);
+    } catch (e: any) {
+      setError(e?.message ?? '加载失败');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(load, 10_000);
+    window.addEventListener('openbot:refresh', load);
+    window.addEventListener('openbot:artifacts', load);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('openbot:refresh', load);
+      window.removeEventListener('openbot:artifacts', load);
+    };
+  }, [load]);
+
+  async function decideApproval(id: string, decision: 'approve' | 'deny' | 'always') {
+    try {
+      await api(`/api/approvals/${id}`, { method: 'POST', body: { decision } });
+      await load();
+      window.dispatchEvent(new Event('openbot:refresh'));
+    } catch (e: any) {
+      setError(e?.message ?? '处理失败');
+    }
+  }
+
+  // 近期交付按对话分组
+  const deliveryGroups = (() => {
+    const map = new Map<string, { key: string; botId: string; botName: string; botAvatar: string; conversationId: string; conversationTitle: string; conversationKind?: string; updatedAt: string; items: InboxDelivery[] }>();
+    for (const d of data?.deliveries ?? []) {
+      const key = `${d.conversationId}:${d.botId}`;
+      const existing = map.get(key);
+      if (existing) existing.items.push(d);
+      else map.set(key, { key, botId: d.botId, botName: d.botName, botAvatar: d.botAvatar, conversationId: d.conversationId, conversationTitle: d.conversationTitle, conversationKind: d.conversationKind, updatedAt: d.updatedAt, items: [d] });
+    }
+    return [...map.values()];
+  })();
+
+  const pendingTotal = data?.counts.total ?? 0;
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <header className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="flex items-center gap-2 text-xl font-semibold">
+              <span>待我处理</span>
+              {pendingTotal > 0 && (
+                <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn tabular-nums">
+                  {pendingTotal}
+                </span>
+              )}
+            </h1>
+            <p className="mt-0.5 text-xs text-muted">汇总所有 Bot 需要你拍板的审批、审阅与最新交付成果</p>
+          </div>
+          <button type="button" className="icon-btn" title="刷新" aria-label="刷新" onClick={() => void load()}>
+            <RefreshIcon className="size-4" />
+          </button>
+        </header>
+
+        {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
+
+        {loading && !data ? (
+          <div className="py-12 text-center text-sm text-muted">加载中…</div>
+        ) : (
+          <>
+            {pendingTotal === 0 && (
+              <div className="flex items-center gap-2.5 rounded-2xl border border-line bg-panel/60 px-4 py-3 text-sm text-muted">
+                <span className="flex size-6 items-center justify-center rounded-full bg-ok/15 text-ok">
+                  <CheckIcon className="size-3.5" />
+                </span>
+                <span>全部处理完毕，目前没有等待你审批或审阅的事项。</span>
+              </div>
+            )}
+
+            {data && data.approvals.length > 0 && (
+              <section aria-label="待你批准" className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">待你批准 · {data.approvals.length}</h2>
+                <div className="space-y-3">
+                  {data.approvals.map((a) => (
+                    <div key={a.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <Avatar id={a.botId} emoji={a.botAvatar} size={18} />
+                          <span className="font-medium text-fg">{a.botName}</span>
+                          <span className="truncate">· {a.conversationTitle}</span>
+                          {a.createdAt && <span className="shrink-0">· {relTime(a.createdAt)}</span>}
+                        </div>
+                        <Link href={convHref(a.botId, a.conversationId, a.conversationKind)} className="shrink-0 text-accent hover:underline">
+                          进入对话 →
+                        </Link>
+                      </div>
+                      <ApprovalCard a={a} who={a.botName} onDecide={(d) => void decideApproval(a.id, d)} />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {data && data.reviews.length > 0 && (
+              <section aria-label="待你审阅" className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">待你审阅 · {data.reviews.length}</h2>
+                <div className="space-y-3">
+                  {data.reviews.map((r) => (
+                    <ReviewItem
+                      key={r.id}
+                      r={r}
+                      onDone={() => {
+                        void load();
+                        window.dispatchEvent(new Event('openbot:refresh'));
+                      }}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {deliveryGroups.length > 0 && (
+              <section aria-label="近期交付" className="space-y-3 pt-1">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-medium text-muted">近期交付</h2>
+                  <Link href="/results" className="text-xs text-muted hover:text-fg">全部成果 →</Link>
+                </div>
+                <div className="space-y-4">
+                  {deliveryGroups.map((g) => (
+                    <div key={g.key} className="space-y-2 border-b border-line/70 pb-4 last:border-0">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <Avatar id={g.botId} emoji={g.botAvatar} size={20} />
+                          <span className="font-medium text-fg">{g.botName}</span>
+                          <span className="truncate text-muted">· {g.conversationTitle}</span>
+                          <span className="shrink-0 text-muted">· {relTime(g.updatedAt)}</span>
+                        </div>
+                        <Link href={convHref(g.botId, g.conversationId, g.conversationKind)} className="shrink-0 text-accent hover:underline">
+                          进入对话 →
+                        </Link>
+                      </div>
+                      <div className="flex flex-wrap items-start gap-2">
+                        {g.items.map((d) => <DeliveryThumb key={d.id} d={d} />)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

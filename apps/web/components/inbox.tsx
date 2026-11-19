@@ -65,7 +65,7 @@ function useViewing() {
 }
 
 /** 侧栏的 🔔：未读角标 + 收件箱 + 实时提醒 */
-export function Inbox({ incoming }: { incoming: AppNotification | null }) {
+export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotification | null; pendingCount?: number }) {
   const router = useRouter();
   const viewing = useViewing();
   const [open, setOpen] = useState(false);
@@ -147,9 +147,20 @@ export function Inbox({ incoming }: { incoming: AppNotification | null }) {
             <div className="absolute top-10 left-0 z-40 flex max-h-[70vh] w-[340px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-soft">
               <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
                 <span className="font-semibold">通知</span>
-                {unread > 0 && (
-                  <button className="ml-auto text-xs text-accent" onClick={() => api('/api/notifications/read', { method: 'POST', body: { all: true } }).then(load)}>全部已读</button>
-                )}
+                <div className="ml-auto flex items-center gap-3">
+                  {unread > 0 && (
+                    <button className="text-xs text-muted hover:text-fg" onClick={() => api('/api/notifications/read', { method: 'POST', body: { all: true } }).then(load)}>全部已读</button>
+                  )}
+                  <Link
+                    href="/inbox"
+                    onClick={() => setOpen(false)}
+                    className="flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                  >
+                    待我处理
+                    {pendingCount > 0 && <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn">{pendingCount}</span>}
+                    <span>→</span>
+                  </Link>
+                </div>
               </div>
               {perm === 'default' && (
                 <button

@@ -66,6 +66,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [inboxCount, setInboxCount] = useState(0);
   useEffect(() => { api<SidebarPrefs>('/api/sidebar-prefs').then(setPrefs).catch(() => {}); }, []);
   const notice = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(null), 2500); }, []);
 
@@ -74,6 +75,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
       .then((b) => { setBots(b); setOffline(false); })
       .catch(() => setOffline(true));
     api<GroupInfo[]>('/api/groups').then(setGroups).catch(() => {});
+    api<{ counts?: { total?: number } }>('/api/inbox').then((r) => setInboxCount(r?.counts?.total ?? 0)).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -146,7 +148,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
             <>
               <TeamSwitcher auth={auth} />
               <div className="ml-auto flex gap-0.5">
-                <Suspense><Inbox incoming={incoming} /></Suspense>
+                <Suspense><Inbox incoming={incoming} pendingCount={inboxCount} /></Suspense>
                 <button className="icon-btn" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>
                 <div className="relative">
                   <button className="icon-btn" onClick={() => setNewMenu(!newMenu)} title="新建" aria-label="新建" aria-expanded={newMenu}><PlusIcon /></button>
@@ -177,6 +179,18 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {offline && <div className="m-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">无法连接后端服务，请确认 API 已启动。</div>}
+          {!q && inboxCount > 0 && !path.startsWith('/inbox') && (
+            <Link
+              href="/inbox"
+              className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-warn-soft px-3 py-2 text-xs font-medium text-warn transition hover:brightness-95"
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="size-1.5 rounded-full bg-warn" />
+                <span>{inboxCount} 项等你拍板</span>
+              </span>
+              <span>处理 →</span>
+            </Link>
+          )}
           {shownGroups.length > 0 && (
             <>
               <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted">群聊</div>

@@ -326,3 +326,89 @@ test('长任务显式计划：update_plan 实时渲染里程碑清单与进度',
   await expect(plan).toContainText('渲染 1080p 成片');
   await expect(plan).toContainText('打包并交付');
 });
+
+test('待我处理收件箱：聚合待审批、待审阅与近期交付，支持就地批准和通过', async ({ page }) => {
+  let approved = false;
+  let reviewed = false;
+  await mockBaseApi(page, { id: CONV_ID, botId: BOT_ID, title: '收件箱测试', activeRun: null, pendingApprovals: [], userForms: [], messages: [] });
+  await page.route('**/api/inbox', async (route) => {
+    const approvals = approved
+      ? []
+      : [{
+          id: 'apr_e2e1',
+          runId: 'run_1',
+          conversationId: CONV_ID,
+          botId: BOT_ID,
+          botName: MOCK_BOT.name,
+          botAvatar: MOCK_BOT.avatar,
+          conversationTitle: 'EP06 发布任务',
+          toolName: 'browser_click',
+          input: { ref: '28' },
+          reason: '「发布」可能提交表单或对外发布',
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        }];
+    const reviews = reviewed
+      ? []
+      : [{
+          id: 'rev_e2e1',
+          botId: BOT_ID,
+          botName: MOCK_BOT.name,
+          botAvatar: MOCK_BOT.avatar,
+          conversationId: CONV_ID,
+          conversationTitle: 'EP06 发布任务',
+          title: 'EP06 最终成片验收',
+          summary: '响度 -16.0 LUFS，封面与字幕已核对。',
+          pageId: null,
+          path: '/workspace/deliveries/cover.jpg',
+          url: null,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        }];
+    return route.fulfill({
+      status: 200,
+      headers: CORS,
+      json: {
+        approvals,
+        reviews,
+        deliveries: [{
+          id: 'art_e2e1',
+          kind: 'file',
+          title: 'cover.jpg',
+          path: '/workspace/deliveries/cover.jpg',
+          mediaType: 'image/jpeg',
+          size: 1024,
+          updatedAt: new Date().toISOString(),
+          botId: BOT_ID,
+          botName: MOCK_BOT.name,
+          botAvatar: MOCK_BOT.avatar,
+          conversationId: CONV_ID,
+          conversationTitle: 'EP06 发布任务',
+        }],
+        counts: { approvals: approvals.length, reviews: reviews.length, total: approvals.length + reviews.length },
+      },
+    });
+  });
+  await page.route('**/api/approvals/apr_e2e1', async (route) => {
+    approved = true;
+    return route.fulfill({ status: 200, headers: CORS, json: { ok: true } });
+  });
+  await page.route('**/api/reviews/rev_e2e1', async (route) => {
+    reviewed = true;
+    return route.fulfill({ status: 200, headers: CORS, json: { status: 'approved' } });
+  });
+
+  await page.goto('/inbox');
+  await expect(page.getByRole('heading', { name: /待我处理/ })).toBeVisible();
+  await expect(page.locator('section[aria-label="待你批准"]')).toBeVisible();
+  await expect(page.locator('section[aria-label="待你审阅"]')).toContainText('EP06 最终成片验收');
+  await expect(page.locator('section[aria-label="近期交付"]')).toContainText('cover.jpg');
+
+  // 就地批准审批 & 通过审阅
+  await page.locator('section[aria-label="待你批准"]').getByRole('button', { name: '允许', exact: true }).click();
+  await expect(page.locator('section[aria-label="待你批准"]')).toHaveCount(0);
+
+  await page.locator('section[aria-label="待你审阅"]').getByRole('button', { name: '通过', exact: true }).click();
+  await expect(page.locator('section[aria-label="待你审阅"]')).toHaveCount(0);
+  await expect(page.getByText('全部处理完毕')).toBeVisible();
+});

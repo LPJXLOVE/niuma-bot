@@ -8,6 +8,7 @@ import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, FolderIcon, GridIcon
 interface Item { href: string; label: string; icon: ReactNode; match?: string[]; adminOnly?: boolean }
 const GROUPS: { title: string; items: Item[] }[] = [
   { title: '工作', items: [
+    { href: '/inbox', label: '待我处理', icon: <ListIcon className="size-4" /> },
     { href: '/results', label: '成果', icon: <GridIcon className="size-4" />, match: ['/results', '/pages'] },
     { href: '/factories', label: '流水线', icon: <FlowIcon className="size-4" /> },
     { href: '/files', label: '云电脑文件', icon: <FolderIcon className="size-4" /> },
