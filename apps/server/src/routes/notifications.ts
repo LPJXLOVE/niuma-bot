@@ -9,10 +9,10 @@ import { tenant } from '../lib/tenant.js';
 import { createRedis } from '../lib/redis.js';
 
 export async function notificationRoutes(app: FastifyInstance) {
-  /** 待我处理（异步审阅收件箱）：聚合全团队待审批、待审阅和近期交付物 */
+  /** 待我处理（异步审阅收件箱）：聚合全团队待审批、待审阅、待确认记忆和近期交付物 */
   app.get('/api/inbox', async (req) => {
     const { teamId } = tenant(req);
-    const [pendingApprovals, pendingReviews, recentArtifacts] = await Promise.all([
+    const [pendingApprovals, pendingReviews, pendingMemories, recentArtifacts] = await Promise.all([
       db
         .select({
           a: schema.approvals,
@@ -42,6 +42,17 @@ export async function notificationRoutes(app: FastifyInstance) {
         .where(and(eq(schema.reviews.teamId, teamId), eq(schema.reviews.status, 'pending')))
         .orderBy(desc(schema.reviews.createdAt))
         .limit(50),
+      db
+        .select({
+          m: schema.memories,
+          botName: schema.bots.name,
+          botAvatar: schema.bots.avatar,
+        })
+        .from(schema.memories)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.memories.botId))
+        .where(and(eq(schema.bots.teamId, teamId), eq(schema.memories.trust, 'pending')))
+        .orderBy(desc(schema.memories.createdAt))
+        .limit(30),
       db
         .select({
           art: schema.artifacts,
@@ -98,11 +109,24 @@ export async function notificationRoutes(app: FastifyInstance) {
         conversationTitle: x.conversationTitle,
         conversationKind: x.conversationKind,
       })),
+      memories: pendingMemories.map((x) => ({
+        id: x.m.id,
+        botId: x.m.botId,
+        botName: x.botName,
+        botAvatar: x.botAvatar,
+        conversationId: x.m.conversationId,
+        title: x.m.title,
+        content: x.m.content,
+        kind: x.m.kind,
+        trustNote: x.m.trustNote,
+        createdAt: x.m.createdAt,
+      })),
       deliveries,
       counts: {
         approvals: pendingApprovals.length,
         reviews: pendingReviews.length,
-        total: pendingApprovals.length + pendingReviews.length,
+        memories: pendingMemories.length,
+        total: pendingApprovals.length + pendingReviews.length + pendingMemories.length,
       },
     };
   });

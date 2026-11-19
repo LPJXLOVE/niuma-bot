@@ -190,7 +190,7 @@ test('无 deliver_files 时：正文已有行内媒体链接不再重复渲染�
           role: 'assistant',
           content: [{
             type: 'text',
-            text: '- 上传母版：`/workspace/video/bgm.mp4`\n- 手发包视频：[final.mp4](file:///Users/test/final.mp4)',
+            text: '- 上传母版：`/workspace/video/cover_draft.png`\n- 手发包图片：[final.png](file:///Users/test/final.png)',
           }],
         },
       },
@@ -198,8 +198,9 @@ test('无 deliver_files 时：正文已有行内媒体链接不再重复渲染�
   });
 
   await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
-  await expect(page.locator('.prose-chat video')).toHaveCount(1);
-  await expect(page.locator('video')).toHaveCount(1);
+  await expect(page.locator('.prose-chat img')).toHaveCount(1);
+  await expect(page.locator('img[alt="final.png"]')).toHaveCount(1);
+  await expect(page.locator('img[alt="cover_draft.png"]')).toHaveCount(0);
 });
 
 test('输入框上传按钮：点击后立即卸载遮罩，file input 使用 sr-only', async ({ page }) => {
@@ -327,9 +328,10 @@ test('长任务显式计划：update_plan 实时渲染里程碑清单与进度',
   await expect(plan).toContainText('打包并交付');
 });
 
-test('待我处理收件箱：聚合待审批、待审阅与近期交付，支持就地批准和通过', async ({ page }) => {
+test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与近期交付，支持就地处理', async ({ page }) => {
   let approved = false;
   let reviewed = false;
+  let memoryApproved = false;
   await mockBaseApi(page, { id: CONV_ID, botId: BOT_ID, title: '收件箱测试', activeRun: null, pendingApprovals: [], userForms: [], messages: [] });
   await page.route('**/api/inbox', async (route) => {
     const approvals = approved
@@ -365,12 +367,27 @@ test('待我处理收件箱：聚合待审批、待审阅与近期交付，支�
           status: 'pending',
           createdAt: new Date().toISOString(),
         }];
+    const memories = memoryApproved
+      ? []
+      : [{
+          id: 'mem_e2e1',
+          botId: BOT_ID,
+          botName: MOCK_BOT.name,
+          botAvatar: MOCK_BOT.avatar,
+          conversationId: CONV_ID,
+          title: '发布时间偏好',
+          content: '用户希望抖音视频统一在晚上 20:00 发布。',
+          kind: 'feedback',
+          trustNote: '读过「网页」的内容之后写的',
+          createdAt: new Date().toISOString(),
+        }];
     return route.fulfill({
       status: 200,
       headers: CORS,
       json: {
         approvals,
         reviews,
+        memories,
         deliveries: [{
           id: 'art_e2e1',
           kind: 'file',
@@ -385,7 +402,7 @@ test('待我处理收件箱：聚合待审批、待审阅与近期交付，支�
           conversationId: CONV_ID,
           conversationTitle: 'EP06 发布任务',
         }],
-        counts: { approvals: approvals.length, reviews: reviews.length, total: approvals.length + reviews.length },
+        counts: { approvals: approvals.length, reviews: reviews.length, memories: memories.length, total: approvals.length + reviews.length + memories.length },
       },
     });
   });
@@ -397,19 +414,27 @@ test('待我处理收件箱：聚合待审批、待审阅与近期交付，支�
     reviewed = true;
     return route.fulfill({ status: 200, headers: CORS, json: { status: 'approved' } });
   });
+  await page.route('**/api/memories/mem_e2e1/approve', async (route) => {
+    memoryApproved = true;
+    return route.fulfill({ status: 200, headers: CORS, json: { ok: true } });
+  });
 
   await page.goto('/inbox');
   await expect(page.getByRole('heading', { name: /待我处理/ })).toBeVisible();
   await expect(page.locator('section[aria-label="待你批准"]')).toBeVisible();
   await expect(page.locator('section[aria-label="待你审阅"]')).toContainText('EP06 最终成片验收');
+  await expect(page.locator('section[aria-label="待你确认的记忆"]')).toContainText('晚上 20:00 发布');
   await expect(page.locator('section[aria-label="近期交付"]')).toContainText('cover.jpg');
 
-  // 就地批准审批 & 通过审阅
+  // 就地批准审批、通过审阅、信任记忆
   await page.locator('section[aria-label="待你批准"]').getByRole('button', { name: '允许', exact: true }).click();
   await expect(page.locator('section[aria-label="待你批准"]')).toHaveCount(0);
 
   await page.locator('section[aria-label="待你审阅"]').getByRole('button', { name: '通过', exact: true }).click();
   await expect(page.locator('section[aria-label="待你审阅"]')).toHaveCount(0);
+
+  await page.locator('section[aria-label="待你确认的记忆"]').getByRole('button', { name: '信任并生效', exact: true }).click();
+  await expect(page.locator('section[aria-label="待你确认的记忆"]')).toHaveCount(0);
   await expect(page.getByText('全部处理完毕')).toBeVisible();
 });
 

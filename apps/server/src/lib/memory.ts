@@ -45,29 +45,28 @@ const PRIORITY: Record<string, number> = { feedback: 0, user: 1, project: 2, ref
 const rank = (m: MemoryRow) => PRIORITY[m.kind ?? ''] ?? 1; // 旧数据（无类型）按「关于用户」处理
 const time = (m: MemoryRow) => (m.updatedAt ? +new Date(m.updatedAt) : 0);
 
-/** 哪些全文放入，哪些只放索引；传入 query 时会把与当前问题最相关的旧记忆优先顶进全文预算 */
-export function splitMemories(all: MemoryRow[], budget = INLINE_BUDGET, query?: string): { inline: MemoryRow[]; indexed: MemoryRow[] } {
-  const active = all.filter(isActive);
-  const relevantIds = new Set(query?.trim() ? searchMemories(active, query, 4).map((m) => m.id) : []);
-  const sorted = [...active].sort((a, b) => {
-    const ra = relevantIds.has(a.id) ? 0 : 1;
-    const rb = relevantIds.has(b.id) ? 0 : 1;
-    if (ra !== rb) return ra - rb;
-    return rank(a) - rank(b) || time(b) - time(a);
-  });
+/** 哪些全文放入，哪些只放索引；仅在存在溢出索引项且传入 query 时，从溢出项中动态捞出最多 3 条相关记忆（不改动基础 inline 顺序，保护多轮 Prompt Cache） */
+export function splitMemories(all: MemoryRow[], budget = INLINE_BUDGET, query?: string): { inline: MemoryRow[]; indexed: MemoryRow[]; recalled: MemoryRow[] } {
+  const sorted = all.filter(isActive).sort((a, b) => rank(a) - rank(b) || time(b) - time(a));
   const inline: MemoryRow[] = [];
   const indexed: MemoryRow[] = [];
   let used = 0;
   for (const m of sorted) {
-    if (used + m.content.length <= budget && (indexed.length === 0 || relevantIds.has(m.id))) {
+    if (indexed.length === 0 && used + m.content.length <= budget) {
       inline.push(m);
       used += m.content.length;
     } else indexed.push(m);
   }
-  // 全文部分保持「最近更新在前」，读起来更自然
+  // 全文部分保持「最近更新在前」，读起来更自然且跨轮次顺序稳定
   inline.sort((a, b) => time(b) - time(a));
   indexed.sort((a, b) => time(b) - time(a));
-  return { inline, indexed };
+  if (!indexed.length || !query?.trim()) {
+    return { inline, indexed, recalled: [] };
+  }
+  const recalled = searchMemories(indexed, query, 3);
+  if (!recalled.length) return { inline, indexed, recalled: [] };
+  const recalledIds = new Set(recalled.map((m) => m.id));
+  return { inline, indexed: indexed.filter((m) => !recalledIds.has(m.id)), recalled };
 }
 
 /** 待用户确认的记忆不进提示词、不能被 recall */
@@ -87,12 +86,17 @@ const tag = (m: MemoryRow) => (isKind(m.kind) ? `[${KIND_LABEL[m.kind]}] ` : '')
 export function renderMemories(all: MemoryRow[], query?: string, budget = INLINE_BUDGET): string {
   all = all.filter(isActive);
   if (!all.length) return '';
-  const { inline, indexed } = splitMemories(all, budget, query);
+  const { inline, indexed, recalled } = splitMemories(all, budget, query);
   const parts = [`## 你的长期记忆（可用 forget 删除过时的条目）\n${MEMORY_DATA_NOTICE}\n${inline.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n') || '（正文放不下，见下面的索引）'}`];
   if (indexed.length) {
     const shown = indexed.slice(0, MAX_INDEX);
     parts.push(
       `### 更多记忆（只列标题；任务可能用到时，先用 recall 按 id 或关键词读正文，再动手）\n${shown.map((m) => `- (${m.id}) ${tag(m)}${titleOf(m)}`).join('\n')}${indexed.length > shown.length ? `\n- …还有 ${indexed.length - shown.length} 条，用 recall 的 query 搜索` : ''}`,
+    );
+  }
+  if (recalled.length) {
+    parts.push(
+      `### 与当前问题相关的补充记忆\n${recalled.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n')}`,
     );
   }
   return parts.join('\n\n');

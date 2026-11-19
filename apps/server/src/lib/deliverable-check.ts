@@ -24,6 +24,11 @@ export interface DeliverableInspection {
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.avi']);
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.flac']);
 const ZIP_EXTS = new Set(['.zip', '.docx', '.xlsx', '.pptx', '.epub']);
+const HEAD_CHECK_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', ...ZIP_EXTS]);
+
+export function needsHeadInspection(filePath: string): boolean {
+  return HEAD_CHECK_EXTS.has(nodePath.extname(filePath).toLowerCase());
+}
 
 async function readHead(filePath: string, maxBytes = 65536): Promise<Buffer> {
   const fh = await open(filePath, 'r');
@@ -132,76 +137,84 @@ async function probeAv(filePath: string, isVideo: boolean): Promise<DeliverableI
   }
 }
 
+function inspectHeadBuffer(ext: string, head: Buffer): DeliverableInspection | null {
+  if (ext === '.png') {
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    if (head.length < 24 || !head.subarray(0, 8).equals(pngSig)) {
+      return { ok: false, reason: '不是有效的 PNG 图片（文件头校验失败，可能保存了错误页面或损坏文件）' };
+    }
+    const meta: DeliverableMeta = { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+    meta.summary = buildSummary(meta);
+    return { ok: true, meta };
+  }
+
+  if (ext === '.jpg' || ext === '.jpeg') {
+    if (head.length < 3 || head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) {
+      return { ok: false, reason: '不是有效的 JPEG 图片（文件头校验失败）' };
+    }
+    const dims = parseJpegSize(head);
+    const meta: DeliverableMeta | undefined = dims ? { ...dims } : undefined;
+    if (meta) meta.summary = buildSummary(meta);
+    return { ok: true, ...(meta ? { meta } : {}) };
+  }
+
+  if (ext === '.webp') {
+    if (head.length < 12 || head.subarray(0, 4).toString('ascii') !== 'RIFF' || head.subarray(8, 12).toString('ascii') !== 'WEBP') {
+      return { ok: false, reason: '不是有效的 WebP 图片（文件头校验失败）' };
+    }
+    return { ok: true };
+  }
+
+  if (ext === '.gif') {
+    const sig = head.subarray(0, 6).toString('ascii');
+    if (head.length < 10 || (sig !== 'GIF87a' && sig !== 'GIF89a')) {
+      return { ok: false, reason: '不是有效的 GIF 图片（文件头校验失败）' };
+    }
+    const meta: DeliverableMeta = { width: head.readUInt16LE(6), height: head.readUInt16LE(8) };
+    meta.summary = buildSummary(meta);
+    return { ok: true, meta };
+  }
+
+  if (ext === '.pdf') {
+    if (head.length < 5 || !head.subarray(0, 5).toString('ascii').startsWith('%PDF-')) {
+      return { ok: false, reason: '不是有效的 PDF 文件（文件头校验失败）' };
+    }
+    return { ok: true };
+  }
+
+  if (ZIP_EXTS.has(ext)) {
+    const isZip = head.length >= 4 && head[0] === 0x50 && head[1] === 0x4b && (head[2] === 0x03 || head[2] === 0x05 || head[2] === 0x07);
+    if (!isZip) {
+      return { ok: false, reason: `不是有效的 ${ext.slice(1).toUpperCase()} 文件（文件头校验失败）` };
+    }
+    return { ok: true };
+  }
+
+  return null;
+}
+
 /**
  * 交付前客观质量门禁（零 Token 成本）：
  * 1. 拦截 0 字节空文件
- * 2. 校验常见图片 / PDF / Office / ZIP 文件头魔数，防止把 HTML 报错页或损坏文件当成品交付
+ * 2. 校验常见图片 / PDF / Office / ZIP 文件头魔数（本机与云电脑均生效），防止把 HTML 报错页或损坏文件当成品交付
  * 3. 对本机音视频用 ffprobe 校验可解码性与时长，并提取分辨率/时长/音轨元数据
  */
-export async function inspectDeliverable(filePath: string, size?: number, isLocal = true): Promise<DeliverableInspection> {
+export async function inspectDeliverable(filePath: string, size?: number, isLocal = true, headBytes?: Buffer): Promise<DeliverableInspection> {
   if (size === 0) {
     return { ok: false, reason: '文件为空（0 字节），请确认生成成功后再交付' };
   }
-  if (!isLocal) return { ok: true };
-
   const ext = nodePath.extname(filePath).toLowerCase();
+  if (!isLocal) {
+    if (headBytes && HEAD_CHECK_EXTS.has(ext)) {
+      return inspectHeadBuffer(ext, headBytes) ?? { ok: true };
+    }
+    return { ok: true };
+  }
+
   try {
-    if (ext === '.png') {
-      const head = await readHead(filePath, 32);
-      const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-      if (head.length < 24 || !head.subarray(0, 8).equals(pngSig)) {
-        return { ok: false, reason: '不是有效的 PNG 图片（文件头校验失败，可能保存了错误页面或损坏文件）' };
-      }
-      const meta: DeliverableMeta = { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
-      meta.summary = buildSummary(meta);
-      return { ok: true, meta };
-    }
-
-    if (ext === '.jpg' || ext === '.jpeg') {
-      const head = await readHead(filePath, 65536);
-      if (head.length < 3 || head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) {
-        return { ok: false, reason: '不是有效的 JPEG 图片（文件头校验失败）' };
-      }
-      const dims = parseJpegSize(head);
-      const meta: DeliverableMeta | undefined = dims ? { ...dims } : undefined;
-      if (meta) meta.summary = buildSummary(meta);
-      return { ok: true, ...(meta ? { meta } : {}) };
-    }
-
-    if (ext === '.webp') {
-      const head = await readHead(filePath, 32);
-      if (head.length < 12 || head.subarray(0, 4).toString('ascii') !== 'RIFF' || head.subarray(8, 12).toString('ascii') !== 'WEBP') {
-        return { ok: false, reason: '不是有效的 WebP 图片（文件头校验失败）' };
-      }
-      return { ok: true };
-    }
-
-    if (ext === '.gif') {
-      const head = await readHead(filePath, 16);
-      const sig = head.subarray(0, 6).toString('ascii');
-      if (head.length < 10 || (sig !== 'GIF87a' && sig !== 'GIF89a')) {
-        return { ok: false, reason: '不是有效的 GIF 图片（文件头校验失败）' };
-      }
-      const meta: DeliverableMeta = { width: head.readUInt16LE(6), height: head.readUInt16LE(8) };
-      meta.summary = buildSummary(meta);
-      return { ok: true, meta };
-    }
-
-    if (ext === '.pdf') {
-      const head = await readHead(filePath, 16);
-      if (head.length < 5 || !head.subarray(0, 5).toString('ascii').startsWith('%PDF-')) {
-        return { ok: false, reason: '不是有效的 PDF 文件（文件头校验失败）' };
-      }
-      return { ok: true };
-    }
-
-    if (ZIP_EXTS.has(ext)) {
-      const head = await readHead(filePath, 8);
-      const isZip = head.length >= 4 && head[0] === 0x50 && head[1] === 0x4b && (head[2] === 0x03 || head[2] === 0x05 || head[2] === 0x07);
-      if (!isZip) {
-        return { ok: false, reason: `不是有效的 ${ext.slice(1).toUpperCase()} 文件（文件头校验失败）` };
-      }
-      return { ok: true };
+    if (HEAD_CHECK_EXTS.has(ext)) {
+      const head = headBytes ?? await readHead(filePath, ext === '.jpg' || ext === '.jpeg' ? 65536 : 32);
+      return inspectHeadBuffer(ext, head) ?? { ok: true };
     }
 
     if (VIDEO_EXTS.has(ext)) {

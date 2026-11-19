@@ -64,3 +64,18 @@ it('拦截损坏的 PDF 与 ZIP，放行合法文件头', async () => {
   await writeFile(realZip, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]));
   assert.equal((await inspectDeliverable(realZip, 6, true)).ok, true);
 });
+
+it('云电脑成品同样执行文件头魔数校验与图片尺寸提取', async () => {
+  const fakeCloudPng = await inspectDeliverable('/workspace/cover.png', 40, false, Buffer.from('<html>404</html>'));
+  assert.equal(fakeCloudPng.ok, false);
+
+  const png = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0);
+  png.writeUInt32BE(13, 8);
+  png.write('IHDR', 12, 'ascii');
+  png.writeUInt32BE(1200, 16);
+  png.writeUInt32BE(630, 20);
+  const okCloudPng = await inspectDeliverable('/workspace/cover.png', png.length, false, png);
+  assert.equal(okCloudPng.ok, true);
+  assert.equal(okCloudPng.meta?.summary, '1200×630');
+});

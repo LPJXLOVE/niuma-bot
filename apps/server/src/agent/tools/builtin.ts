@@ -325,7 +325,33 @@ export function deliveryTools(ctx: RunContext): ToolSet {
       inputSchema: z.object({ paths: z.array(z.string().trim().min(1).max(2000)).min(1).max(12) }),
       execute: async ({ paths }) => {
         const { registerFile, verifyDeliverable } = await import('../../lib/artifacts.js');
-        const { inspectDeliverable } = await import('../../lib/deliverable-check.js');
+        const { inspectDeliverable, needsHeadInspection } = await import('../../lib/deliverable-check.js');
+        const readCloudHead = async (cloudPath: string): Promise<Buffer | undefined> => {
+          try {
+            const { getSandbox } = await import('../../sandbox/index.js');
+            const res = await (await getSandbox(ctx.bot.teamId)).raw(cloudPath);
+            if (!res.ok || !res.body) {
+              await res.body?.cancel().catch(() => {});
+              return undefined;
+            }
+            const reader = res.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let total = 0;
+            try {
+              while (total < 65536) {
+                const { done, value } = await reader.read();
+                if (done || !value) break;
+                chunks.push(value);
+                total += value.byteLength;
+              }
+            } finally {
+              await reader.cancel().catch(() => {});
+            }
+            return chunks.length ? Buffer.concat(chunks).subarray(0, 65536) : undefined;
+          } catch {
+            return undefined;
+          }
+        };
         const files = [];
         const unavailable: string[] = [];
         const invalid: { path: string; reason: string }[] = [];
@@ -339,7 +365,9 @@ export function deliveryTools(ctx: RunContext): ToolSet {
           if (!verified) { unavailable.push(input); continue; }
           if (checked.has(verified.path)) continue;
           checked.add(verified.path);
-          const inspection = await inspectDeliverable(verified.path, verified.size, !verified.path.startsWith('/workspace/'));
+          const isLocal = !verified.path.startsWith('/workspace/');
+          const cloudHead = !isLocal && needsHeadInspection(verified.path) ? await readCloudHead(verified.path) : undefined;
+          const inspection = await inspectDeliverable(verified.path, verified.size, isLocal, cloudHead);
           if (!inspection.ok) {
             invalid.push({ path: verified.path, reason: inspection.reason ?? '文件校验失败' });
             continue;

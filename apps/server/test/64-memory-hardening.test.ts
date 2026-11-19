@@ -24,14 +24,17 @@ it('动态相关性召回：预算吃紧时把与当前问题相关的旧项目�
   // 不传 query：按优先级 + 时间，mem_old_match 会被挤到 indexed
   const staticSplit = splitMemories(rows, 150);
   assert.equal(staticSplit.inline.some((m) => m.id === 'mem_old_match'), false);
+  assert.equal(staticSplit.recalled.length, 0);
 
-  // 传入当前用户问题：mem_old_match 被动态召回进 inline
+  // 传入当前用户问题：基础 inline 顺序不变（保护 Prompt Cache），相关溢出记忆进 recalled
   const dynamicSplit = splitMemories(rows, 150, '帮我加一下抖音字幕');
-  assert.equal(dynamicSplit.inline.some((m) => m.id === 'mem_old_match'), true);
-  assert.equal(dynamicSplit.indexed.length, 2);
+  assert.deepEqual(dynamicSplit.inline.map((m) => m.id), staticSplit.inline.map((m) => m.id));
+  assert.equal(dynamicSplit.recalled.some((m) => m.id === 'mem_old_match'), true);
+  assert.equal(dynamicSplit.indexed.some((m) => m.id === 'mem_old_match'), false);
 
   const rendered = renderMemories(rows, '帮我加一下抖音字幕', 150);
   assert.ok(rendered.includes(MEMORY_DATA_NOTICE));
+  assert.ok(rendered.includes('与当前问题相关的补充记忆'));
   assert.ok(rendered.includes('抖音口播视频底部字幕字号 48px'));
   assert.ok(rendered.includes('更多记忆'));
 });
