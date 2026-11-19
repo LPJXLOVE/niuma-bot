@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Workspace } from './workspace.ts';
 
-export type Engine = 'model' | 'mock' | 'codex' | 'claude-code';
+export type Engine = 'model' | 'mock' | 'codex' | 'claude-code' | 'antigravity';
 export const CLOUD_ENGINES: Engine[] = ['model', 'mock'];
 
 export interface ApprovalSeen { toolName: string; reason: string | null; input: unknown; decision: 'approve' | 'deny' }
@@ -655,7 +655,7 @@ const cloudBridge: Task = {
   id: 'cloud-bridge',
   title: '本机 Agent 操作云电脑的浏览器并取回截图',
   category: '浏览器',
-  engines: ['codex', 'claude-code'],
+  engines: ['codex', 'claude-code', 'antigravity'],
   timeoutMs: 10 * 60_000,
   async setup(ws) {
     await ws.write('report.html', '<!doctype html><html><head><meta charset="utf-8"><title>季度报告 QX-4471</title></head><body><h1>季度报告</h1><p>编号 QX-4471，营收 1234 万。</p></body></html>');

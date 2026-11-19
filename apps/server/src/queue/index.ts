@@ -16,6 +16,7 @@ export const routineQueue = new Queue<{ routineId: string }>('routines', { conne
 export interface Delivery {
   parentBotId: string; parentConversationId: string; fromBotId: string; fromBotName: string; childConversationId: string; status: string; result: string; depth: number;
   /** 直接用这段文字（审阅结果等） */ text?: string;
+  taskTitle?: string;
   /** 委派方那次运行、子任务这次运行：同一次运行派出的多个任务，全部完成后合并送回 */
   parentRunId?: string; childRunId?: string;
   /** 兜底：把已经完成、还在等兄弟任务的结果直接送回 */
@@ -53,6 +54,12 @@ export async function deliverDelegation(
   // 子任务产出的文件：委派方读不到的（比如本机 Agent 的文件交给模型 Bot），复制一份到它读得到的地方
   const files = await db.select({ kind: schema.artifacts.kind, title: schema.artifacts.title, path: schema.artifacts.path })
     .from(schema.artifacts).where(eq(schema.artifacts.conversationId, run.conversationId)).limit(20);
+  const [request] = await db.select({ content: schema.messages.content }).from(schema.messages)
+    .where(and(eq(schema.messages.runId, childRunId), eq(schema.messages.role, 'user'))).limit(1);
+  const requestText = (request?.content as { content?: unknown } | undefined)?.content;
+  const taskTitle = typeof requestText === 'string'
+    ? requestText.match(/^【来自 [^\n]+ 的委派任务】\n([^\n]+)/)?.[1].replace(/[<>]/g, '').trim().slice(0, 100)
+    : undefined;
   const filePaths = files.filter((f) => f.kind === 'file' && f.path).map((f) => f.path!);
   const [childBot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
   const [parentBot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.parentBotId));
@@ -67,7 +74,7 @@ export async function deliverDelegation(
     : '';
   await deliveryQueue.add('deliver', {
     parentBotId: run.parentBotId, parentConversationId: run.parentConversationId,
-    fromBotId: run.botId, fromBotName: botName, childConversationId: run.conversationId,
+    fromBotId: run.botId, fromBotName: botName, childConversationId: run.conversationId, taskTitle,
     status, result: `${result}${produced}`, depth: run.delegationDepth,
     parentRunId: run.parentRunId ?? undefined, childRunId, ...(transfer ? { transfer: true } : {}),
   }, {

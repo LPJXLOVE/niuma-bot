@@ -1,14 +1,17 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shell';
 import { EditIcon, PlusIcon, RefreshIcon, TrashIcon } from '@/components/icons';
 import { api, type AuthState, type Bot, type Provider } from '@/lib/api';
 import { Editor, KIND_LABEL, Notice, empty, toDraft, usersOf, type Draft, type Note, type Preset } from './editor';
 import { ImageModelsTab } from './image-models';
+import { WebSearchTab } from './web-search';
 
-type Tab = 'chat' | 'image';
+type Tab = 'chat' | 'image' | 'search';
 
 export default function ModelsPage() {
+  const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Provider[] | null>(null);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
@@ -24,20 +27,21 @@ export default function ModelsPage() {
     api<Preset[]>('/api/provider-presets').then(setPresets).catch(() => {});
     api<Bot[]>('/api/bots').then(setBots).catch(() => {});
     api<AuthState>('/api/auth/state').then((a) => setIsAdmin(a.team?.role === 'owner' || a.team?.role === 'admin')).catch(() => {});
-    if (new URLSearchParams(location.search).get('tab') === 'image') setTabState('image');
+    const initial = new URLSearchParams(location.search).get('tab');
+    if (initial === 'image' || initial === 'search') setTabState(initial);
   }, []);
 
   function setTab(t: Tab) {
     setTabState(t); setEditing(null);
     const u = new URL(location.href);
-    if (t === 'image') u.searchParams.set('tab', 'image'); else u.searchParams.delete('tab');
+    if (t !== 'chat') u.searchParams.set('tab', t); else u.searchParams.delete('tab');
     history.replaceState(null, '', u);
   }
 
   async function remove(p: Provider) {
     const users = usersOf(p, bots);
-    const tip = users.length ? `\n\n这些 Bot 正在用它，删除后需要重新选择模型：\n${users.map((b) => `· ${b.name}`).join('\n')}` : '';
-    if (!confirm(`删除服务商「${p.name}」？${tip}`)) return;
+    const description = users.length ? `这些 Bot 正在用它，删除后需要重新选择模型：\n${users.map((b) => `· ${b.name}`).join('\n')}` : undefined;
+    if (!await confirmDelete({ title: `删除服务商「${p.name}」？`, description })) return;
     try { await api(`/api/providers/${p.id}`, { method: 'DELETE' }); load(); }
     catch (e: any) { setError(e.message); }
   }
@@ -50,13 +54,13 @@ export default function ModelsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="模型" />
+      <PageHeader title="模型与服务" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-xl font-semibold">模型</h1>
-              <p className="text-muted">接入任意 OpenAI 兼容接口、Anthropic 或本地模型。API Key 加密存储，不会返回给浏览器。</p>
+              <h1 className="text-xl font-semibold">模型与服务</h1>
+              <p className="text-muted">管理团队共用的模型与联网服务。API Key 加密保存，不会返回给浏览器。</p>
             </div>
             {tab === 'chat' && editing?.key !== 'new' && (
               <button className="btn-primary shrink-0" onClick={() => setEditing({ key: 'new' })}><PlusIcon className="size-4" />添加服务商</button>
@@ -64,7 +68,7 @@ export default function ModelsPage() {
           </div>
 
           <div className="flex w-fit gap-0.5 rounded-full bg-hover p-0.5 text-sm" role="tablist">
-            {([['chat', '对话模型', list?.length], ['image', '图片模型', imageCount]] as const).map(([k, label, n]) => (
+            {([['chat', '对话模型', list?.length], ['image', '图片模型', imageCount], ['search', '联网搜索', 0]] as const).map(([k, label, n]) => (
               <button key={k} role="tab" aria-selected={tab === k} className={`rounded-full px-4 py-1.5 transition ${tab === k ? 'bg-panel font-medium shadow-sm' : 'text-muted hover:text-fg'}`} onClick={() => setTab(k)}>
                 {label}{!!n && <span className="ml-1.5 text-xs text-muted">{n}</span>}
               </button>
@@ -72,7 +76,8 @@ export default function ModelsPage() {
           </div>
 
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
-          {list === null && <div className="card p-6 text-center text-muted">加载中…</div>}
+          {tab === 'search' && <WebSearchTab isAdmin={isAdmin} />}
+          {tab !== 'search' && list === null && <div className="card p-6 text-center text-muted">加载中…</div>}
 
           {list && tab === 'image' && (
             <ImageModelsTab providers={list} bots={bots} presets={presets} isAdmin={isAdmin} onReload={load} onBotsChanged={setBots} />

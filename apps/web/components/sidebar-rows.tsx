@@ -3,13 +3,14 @@ import Link from 'next/link';
 import type { useRouter } from 'next/navigation';
 import { api, botReady, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
 import { Avatar } from './avatar';
+import type { useDeleteConfirmation } from './delete-confirmation';
 import { useLongPress, type MenuItem } from './context-menu';
 import { ArchiveIcon, BellIcon, BellOffIcon, CheckIcon, ClockIcon, CopyIcon, GearIcon, ListIcon, MonitorIcon, MoreIcon, PinIcon, PlusIcon, ShareIcon, StarIcon, StopIcon, TrashIcon } from './icons';
 import { copyText } from './tool-card';
 
 export interface SidebarPrefs { pinned: string[]; muted: string[]; archived: string[] }
 type Router = ReturnType<typeof useRouter>;
-interface Ctx { prefs: SidebarPrefs; setPref: (id: string, patch: Partial<Record<'pinned' | 'muted' | 'archived', boolean>>) => void; router: Router; reload: () => void; notice: (t: string) => void }
+interface Ctx { prefs: SidebarPrefs; setPref: (id: string, patch: Partial<Record<'pinned' | 'muted' | 'archived', boolean>>) => void; router: Router; reload: () => void; notice: (t: string) => void; confirmDelete: ReturnType<typeof useDeleteConfirmation> }
 
 const ic = (el: React.ReactNode) => el;
 
@@ -71,7 +72,7 @@ export function botMenu(b: BotOverview, x: Ctx): MenuItem[] {
       icon: ic(<TrashIcon className="size-4" />),
       danger: true,
       onClick: async () => {
-        if (!confirm(`删除「${b.name}」？它的对话、记忆、技能和定时任务都会删除，无法恢复。`)) return;
+        if (!await x.confirmDelete({ title: `删除「${b.name}」？`, description: '它的对话、记忆、技能和定时任务都会删除，无法恢复。' })) return;
         await api(`/api/bots/${b.id}`, { method: 'DELETE' });
         x.reload();
         if (window.location.pathname.startsWith(`/b/${b.id}`)) go('/');
@@ -96,7 +97,7 @@ export function groupMenu(g: GroupInfo, x: Ctx): MenuItem[] {
       icon: ic(<TrashIcon className="size-4" />),
       danger: true,
       onClick: async () => {
-        if (!confirm(`删除群聊「${g.title}」？聊天记录会一起删除。`)) return;
+        if (!await x.confirmDelete({ title: `删除群聊「${g.title}」？`, description: '聊天记录会一起删除。' })) return;
         await api(`/api/conversations/${g.id}`, { method: 'DELETE' });
         x.reload();
         if (window.location.pathname.startsWith(`/g/${g.id}`)) x.router.push('/');
@@ -130,8 +131,27 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
   const pinned = prefs.pinned.includes(b.id);
   return (
     <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
-      <Link href={`/b/${b.id}`} className={`flex items-center gap-3 rounded-xl px-2.5 py-2 transition select-none ${active ? 'bg-active' : 'hover:bg-hover'}`}>
-        <Avatar id={b.id} emoji={b.avatar} size={44} busy={b.busy} />
+      <Link
+        href={`/b/${b.id}`}
+        aria-current={active ? 'page' : undefined}
+        className={`sidebar-bot-row flex items-center gap-3 rounded-xl px-2.5 py-2 transition select-none ${active ? 'bg-active' : 'hover:bg-hover'}`}
+        onPointerMove={(event) => {
+          if (event.pointerType !== 'mouse') return;
+          const row = event.currentTarget;
+          const avatar = row.querySelector('.builtin-avatar-live');
+          if (!avatar) return;
+          const bounds = avatar.getBoundingClientRect();
+          const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+          const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+          row.style.setProperty('--avatar-look-x', `${Math.max(-16, Math.min(16, x * 18))}%`);
+          row.style.setProperty('--avatar-look-y', `${Math.max(-30, Math.min(30, y * 30))}%`);
+        }}
+        onPointerLeave={(event) => {
+          event.currentTarget.style.removeProperty('--avatar-look-x');
+          event.currentTarget.style.removeProperty('--avatar-look-y');
+        }}
+      >
+        <Avatar id={b.id} emoji={b.avatar} size={44} busy={b.busy} animated />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
             <span className="truncate font-medium">{b.name}</span>

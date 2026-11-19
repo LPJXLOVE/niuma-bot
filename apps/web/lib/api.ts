@@ -20,7 +20,7 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
   });
   const json = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith('/api/auth/')) toLogin();
-  if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(json?.error ?? `HTTP ${res.status}`), { fields: json?.fields });
   return json as T;
 }
 
@@ -41,13 +41,14 @@ export const TEAM_ROLE_LABEL: Record<TeamRole, string> = { owner: '所有者', a
 export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'anthropic' | 'openai';
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[]; /** 图片生成模型（和对话模型分开登记） */ imageModels: string[]; /** 单张图片估价（美元，用户填） */ imagePriceUsd: number | null }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; /** 停用（比如从模板导入、还没确认的本地命令） */ disabled?: boolean }
-export type Engine = 'model' | 'codex' | 'claude-code';
-export interface AgentConfig { cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null }
+export type Engine = 'model' | 'codex' | 'claude-code' | 'antigravity';
+export interface WebSearchStatus { configured: boolean; provider: 'tavily'; enabled: boolean }
+export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null }
 export type ToolPolicy = 'allow' | 'ask' | 'block';
 export interface McpToolInfo { name: string; description: string; key: string }
 export interface AgentModel { id: string; name: string; description: string }
 export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null; models: AgentModel[]; defaultModel: string | null }
-export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code' };
+export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity' };
 
 export interface ApprovalRule { effect: 'allow' | 'ask'; tool: string; pattern?: string }
 
@@ -59,6 +60,16 @@ export interface Bot {
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean; /** exchange：这个 Bot 回答别的 Bot 的问答 */ kind?: string }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null; proposedRule?: string | null; proposedReplaces?: string | null }
+export type UserFormValues = Record<string, string | boolean>;
+type UserFormField = { id: string; label: string; required?: boolean } & (
+  | { type: 'text' | 'textarea'; defaultValue?: string }
+  | { type: 'select'; options: { label: string; value: string }[]; defaultValue?: string }
+  | { type: 'checkbox'; defaultValue?: boolean }
+);
+export interface UserForm {
+  id: string; runId: string; toolCallId: string; title: string; description?: string; fields: UserFormField[];
+  status: 'pending' | 'approved' | 'denied' | 'expired'; values?: UserFormValues;
+}
 export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
 
 export interface Followup { id: string; text: string; attachments: { id: string; name: string; mediaType: string; size: number }[]; status: 'queued' | 'sending' | 'delivered'; step: number | null; createdAt: string }
@@ -68,9 +79,10 @@ export interface ConversationDetail extends Conversation {
   members?: string[] | null;
   groupMembers?: { id: string; name: string; avatar: string; engine: Engine }[];
   messages: StoredMessage[];
+  userForms?: UserForm[];
   activeRun: { id: string; botId?: string; status: string; createdAt?: string; reason?: string } | null;
   /** 这个对话派出去、还在做的任务 */
-  activeDelegations?: { runId: string; botId: string; botName: string; status: string; conversationId: string }[];
+  activeDelegations?: { runId: string; botId: string; botName: string; status: string; conversationId: string; waitingForInput?: boolean }[];
   delegatedFrom?: { botId: string; conversationId: string; kind?: string };
   /** 问答对话（exchange）：提问方的对话 */
   askedFrom?: { botId: string; conversationId: string; kind?: string };
@@ -111,10 +123,10 @@ export const TOOL_LABELS: Record<string, string> = {
   browser_press: '按键', browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图',
   // Claude Code / Codex 的工具
   Bash: '执行命令', Read: '读取文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件', NotebookEdit: '编辑笔记本',
-  Glob: '查找文件', Grep: '搜索内容', LS: '列出文件', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索',
+  Glob: '查找文件', Grep: '搜索内容', LS: '列出文件', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索', web_fetch: '读取网页',
   TodoWrite: '更新待办', todo_list: '更新待办', Task: '子任务', Agent: '子任务', edit_files: '修改文件', Skill: '使用技能',
   request_human_takeover: '请你接管', publish_page: '发布网页', canvas_write: '发布 Canvas', generate_image: '生成图片', list_pollable_tools: '查看可轮询的工具', preview_event_source: '试查条件触发', canvas_edit: '修改 Canvas', canvas_read: '读取 Canvas', deliver_files: '交付文件', handoff: '交给其他成员', ask_members: '并行分派', board_update: '更新看板', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', create_bot: '创建 Bot', delegate_task: '委派任务', stop_delegation: '停止委派任务', ask_bot: '问队友', get_current_time: '查看时间', cua_repl: '操作电脑',
-  transfer_task: '转交任务',
+  transfer_task: '转交任务', request_user_form: '请求补充信息',
   save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能', list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务',
 };
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);

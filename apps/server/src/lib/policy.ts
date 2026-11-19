@@ -20,7 +20,7 @@ export const MAX_RULES_PER_EFFECT = 20;
 
 /** 不需要审批的只读工具 */
 export const SAFE_TOOLS = new Set([
-  'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
+  'web_search', 'web_fetch', 'list_files', 'read_file', 'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
   'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'remember', 'recall', 'forget', 'use_skill',
   'list_bots', 'generate_image', 'list_pollable_tools', 'preview_event_source', 'get_current_time', 'delegate_task', 'transfer_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_factories', 'list_routines', 'run_routine',
 ]);
@@ -193,6 +193,7 @@ export function decide(
   mcpAccess?: McpToolAccess,
 ): Decision {
   if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
+  if (tool === 'request_user_form') return { action: 'allow', reason: '仅向用户询问普通任务参数', basis: 'safe' };
   if (tool === 'cloud_task') return { action: 'allow', reason: '云电脑助手的每个操作独立审批', basis: 'safe' };
   if (SAFE_TOOLS.has(tool)) return { action: 'allow', reason: '只读工具', basis: 'safe' };
   const arg = primaryArg(tool, input, labels);

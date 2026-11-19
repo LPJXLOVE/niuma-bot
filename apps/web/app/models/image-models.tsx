@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Avatar } from '@/components/avatar';
@@ -16,6 +17,7 @@ const keyOf = (s: Sel) => `${s.providerId}::${s.modelId}`;
  * 登记 → 测试一张 → 给 Bot 启用，加上团队的每日张数上限。
  */
 export function ImageModelsTab({ providers, bots, presets, isAdmin, onReload, onBotsChanged }: { providers: Provider[]; bots: Bot[]; presets: Preset[]; isAdmin: boolean; onReload: () => void; onBotsChanged: (b: Bot[]) => void }) {
+  const confirmDelete = useDeleteConfirmation();
   const capable = providers.filter((p) => p.kind !== 'anthropic');
   const rows = capable.flatMap((p) => (p.imageModels ?? []).map((m) => ({ p, m })));
   const [adding, setAdding] = useState<null | { providerId?: string; preset?: Preset }>(rows.length ? null : {});
@@ -27,7 +29,7 @@ export function ImageModelsTab({ providers, bots, presets, isAdmin, onReload, on
 
   async function removeModel(p: Provider, m: string) {
     const users = usedBy({ providerId: p.id, modelId: m });
-    if (!confirm(`从「${p.name}」移除图片模型 ${m}？${users.length ? `\n\n${users.map((b) => b.name).join('、')} 正在用它，移除后这些 Bot 就不能画图了。` : ''}`)) return;
+    if (!await confirmDelete({ title: `从「${p.name}」移除图片模型 ${m}？`, description: users.length ? `${users.map((b) => b.name).join('、')} 正在用它，移除后这些 Bot 就不能画图了。` : undefined, confirmLabel: '移除' })) return;
     await api(`/api/providers/${p.id}`, { method: 'PATCH', body: { imageModels: (p.imageModels ?? []).filter((x) => x !== m) } });
     onReload();
   }

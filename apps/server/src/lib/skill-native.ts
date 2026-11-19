@@ -1,6 +1,6 @@
 /**
  * 把 Bot 的技能同步成本机 Agent 原生的技能文件夹：
- * Claude Code → <cwd>/.claude/skills/<slug>/，Codex → <cwd>/.agents/skills/<slug>/。
+ * Claude Code → <cwd>/.claude/skills/<slug>/，Codex / Antigravity → <cwd>/.agents/skills/<slug>/。
  * 每个文件夹里放 SKILL.md、附带文件和 .openbot-managed 标记；只会清理带标记的文件夹。
  */
 import { createHash } from 'node:crypto';
@@ -10,7 +10,8 @@ import { listFiles, skillDir } from './skill-files.js';
 
 const MARK = '.openbot-managed';
 
-export const nativeSkillsDir = (cwd: string, engine: string) => path.join(cwd, ...(engine === 'codex' ? ['.agents', 'skills'] : ['.claude', 'skills']));
+export const nativeSkillsDir = (cwd: string, engine: string) =>
+  path.join(cwd, ...(engine === 'codex' || engine === 'antigravity' ? ['.agents', 'skills'] : ['.claude', 'skills']));
 
 export function skillSlug(name: string) {
   return /^[a-z0-9-]{1,64}$/.test(name) ? name : `skill-${createHash('sha1').update(name).digest('hex').slice(0, 8)}`;

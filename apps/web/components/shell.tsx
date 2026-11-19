@@ -3,16 +3,17 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { registerSW } from '@/lib/push';
-import { MeContext } from './me';
+import { MeContext, TeamIdContext } from './me';
 import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
 import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
 import { QuickChat } from './quick-chat';
 import { ContextMenu, type MenuState } from './context-menu';
+import { DeleteConfirmationProvider, useDeleteConfirmation } from './delete-confirmation';
 import { BotRow, botMenu, GroupRow, groupMenu, type SidebarPrefs } from './sidebar-rows';
 import { AppMenu } from './app-menu';
-import { PlusIcon, SearchIcon, XIcon } from './icons';
+import { GroupChatIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
@@ -47,10 +48,11 @@ function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
   if (offline) return <div className="flex h-dvh items-center justify-center p-6 text-center text-muted">无法连接 OpenBot 服务，请确认后端已启动后刷新页面。</div>;
   if (!auth?.user) return <div className="flex h-dvh items-center justify-center"><span className="size-6 animate-spin rounded-full border-2 border-line border-t-accent" /></div>;
-  return <SignedInShell me={auth.user} auth={auth}>{children}</SignedInShell>;
+  return <DeleteConfirmationProvider><SignedInShell me={auth.user} auth={auth}>{children}</SignedInShell></DeleteConfirmationProvider>;
 }
 
 function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: SessionUser; auth: AuthState }) {
+  const confirmDelete = useDeleteConfirmation();
   const path = usePathname();
   const [bots, setBots] = useState<BotOverview[] | null>(null);
   const [groups, setGroups] = useState<GroupInfo[]>([]);
@@ -110,11 +112,12 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
       notice(e.message);
     }
   }, [notice]);
-  const ctx = { prefs, setPref, router, reload: load, notice };
+  const ctx = { prefs, setPref, router, reload: load, notice, confirmDelete };
 
   // 快捷键：Ctrl+1～9 切换到侧栏里的第几个 Bot；⌘⇧O（Ctrl+Shift+O）给当前 Bot 开新对话
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog:modal')) return;
       const target = e.target as HTMLElement | null;
       if (e.ctrlKey && !e.metaKey && !e.altKey && /^Digit[1-9]$/.test(e.code)) {
         const b = filtered?.[Number(e.code.slice(5)) - 1];
@@ -146,13 +149,17 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
                 <Suspense><Inbox incoming={incoming} /></Suspense>
                 <button className="icon-btn" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>
                 <div className="relative">
-                  <button className="icon-btn" onClick={() => setNewMenu(!newMenu)} aria-label="新建"><PlusIcon /></button>
+                  <button className="icon-btn" onClick={() => setNewMenu(!newMenu)} title="新建" aria-label="新建" aria-expanded={newMenu}><PlusIcon /></button>
                   {newMenu && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setNewMenu(false)} />
                       <div className="absolute top-10 right-0 z-40 w-40 rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
-                        <Link href="/new" onClick={() => setNewMenu(false)} className="block rounded-xl px-3 py-2 text-sm hover:bg-hover">🤖 新建 Bot</Link>
-                        <Link href="/groups/new" onClick={() => setNewMenu(false)} className="block rounded-xl px-3 py-2 text-sm hover:bg-hover">👥 新建群聊</Link>
+                        <Link href="/new" onClick={() => setNewMenu(false)} className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent">
+                          <PlusIcon aria-hidden="true" className="size-4 shrink-0 text-muted" />新建 Bot
+                        </Link>
+                        <Link href="/groups/new" onClick={() => setNewMenu(false)} className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent">
+                          <GroupChatIcon className="size-[18px] shrink-0 text-accent" />新建群聊
+                        </Link>
                       </div>
                     </>
                   )}
@@ -170,11 +177,6 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {offline && <div className="m-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">无法连接后端服务，请确认 API 已启动。</div>}
-          {bots && bots.length === 0 && (
-            <Link href="/new" className="m-2 block rounded-2xl border border-dashed border-line p-4 text-center text-muted hover:bg-hover">
-              <div className="text-2xl">＋</div>创建你的第一个 Bot
-            </Link>
-          )}
           {shownGroups.length > 0 && (
             <>
               <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted">群聊</div>
@@ -206,7 +208,11 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
         <AppMenu me={me} auth={auth} />
       </aside>
 
-      <main className={`${isHome ? 'hidden md:flex' : 'flex'} min-w-0 flex-1 flex-col`}><MeContext.Provider value={me.id}>{children}</MeContext.Provider></main>
+      <main className={`${isHome ? 'hidden md:flex' : 'flex'} min-w-0 flex-1 flex-col`}>
+        <MeContext.Provider value={me.id}>
+          <TeamIdContext.Provider value={auth.team?.id ?? 'openbot'}>{children}</TeamIdContext.Provider>
+        </MeContext.Provider>
+      </main>
       <QuickChat bots={bots} />
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
       {toast && <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-fg px-4 py-2 text-sm text-bg shadow-soft">{toast}</div>}

@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -42,6 +43,7 @@ function HitText({ text, q }: { text: string; q: string }) {
 }
 
 function BotChatPage({ botId }: { botId: string }) {
+  const confirmDelete = useDeleteConfirmation();
   const searchParams = useSearchParams();
   const router = useRouter();
   const wantConv = searchParams.get('c');
@@ -222,6 +224,7 @@ function BotChatPage({ botId }: { botId: string }) {
   const followups = streamedFollowups ?? currentDetail?.followups ?? [];
   const run = synced ? streamedRun : currentDetail?.activeRun;
   const runId = run?.id ?? null;
+  const activeForms = currentDetail?.userForms?.filter((form) => form.runId === runId) ?? [];
   const canDelegate = bot && (!bot.enabledTools || bot.enabledTools.includes('delegate_task'));
   const mentions = [
     ...(canDelegate ? teammates.map(({ id, name, avatar, role }) => ({ id, name, avatar, description: role })) : []),
@@ -349,7 +352,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
   // 停止：点了之后显示「正在停止…」，10 秒还没停下就恢复按钮，可以再点
   const [stopping, setStopping] = useState(false);
-  const runInfo: RunInfo = { startedAt: run?.createdAt, queued: run?.status === 'queued', queueReason: (run as any)?.reason, stopping, waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null };
+  const runInfo: RunInfo = { bot, startedAt: run?.createdAt, queued: run?.status === 'queued', queueReason: (run as any)?.reason, stopping, waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null };
   useEffect(() => setStopping(false), [runId]);
   async function stop() {
     if (!runId) return;
@@ -368,7 +371,7 @@ function BotChatPage({ botId }: { botId: string }) {
   }
 
   async function removeConv(id: string) {
-    if (!confirm('删除这个对话？')) return;
+    if (!await confirmDelete({ title: '删除这个对话？' })) return;
     await api(`/api/conversations/${id}`, { method: 'DELETE' });
     if (id === convId) newChat();
     loadConvs();
@@ -463,7 +466,7 @@ function BotChatPage({ botId }: { botId: string }) {
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} onSettings={() => openSettings()} />}
           {convId && !currentDetail && !pendingUser && !error && <ThreadSkeleton />}
-          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
+          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
             onRetry={!runId ? () => {
               // 本机 Agent：把上一条消息再发一次
@@ -482,7 +485,7 @@ function BotChatPage({ botId }: { botId: string }) {
                 onEdit={() => { fillRef.current?.(pendingUser.text, 'replace'); setPendingUser(null); }}
                 onDiscard={() => setPendingUser(null)} />
             : <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />)}
-          {live.length > 0 && <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />}
+          {(live.length > 0 || activeForms.length > 0) && <Turn userForms={activeForms} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />}
           {approvals.map((a) =>
             a.toolName === 'request_human_takeover' ? (
               <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-accent/40 bg-accent-soft p-3.5">
@@ -498,7 +501,7 @@ function BotChatPage({ botId }: { botId: string }) {
             <ApprovalCard key={a.id} a={a} who={bot?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />
             ),
           )}
-          {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && !pendingUser?.error && <RunLine info={runInfo} />}
+          {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && !pendingUser?.error && <RunLine info={runInfo} />}
           {convId && <FollowupList conversationId={convId} items={followups} steerable={bot?.engine === 'model'} />}
           {pendingUser && runId && (pendingUser.error
             ? <FailedSend {...pendingUser} error={pendingUser.error}
@@ -516,7 +519,8 @@ function BotChatPage({ botId }: { botId: string }) {
           <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-muted/40 border-t-accent" />
           <span className="min-w-0 flex-1 truncate">
             {[...new Set(currentDetail!.activeDelegations!.map((d) => d.botName))].join('、')} 还在做你派的任务
-            {currentDetail!.activeDelegations!.some((d) => d.status === 'waiting_approval') && <span className="text-warn"> · 有一个在等你批准</span>}
+            {currentDetail!.activeDelegations!.some((d) => d.waitingForInput) && <span className="text-warn"> · 等待补充信息</span>}
+            {currentDetail!.activeDelegations!.some((d) => d.status === 'waiting_approval' && !d.waitingForInput) && <span className="text-warn"> · 有任务在等你批准</span>}
           </span>
           {currentDetail!.activeDelegations!.slice(0, 2).map((d) => (
             <Link key={d.runId} href={`/b/${d.botId}?c=${d.conversationId}`} className="shrink-0 text-accent hover:underline">{currentDetail!.activeDelegations!.length > 1 ? d.botName : '查看'}</Link>

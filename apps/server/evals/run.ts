@@ -9,6 +9,7 @@
  *   mock         同上，但用假模型（检查评测框架本身，分数没有意义）
  *   codex        驱动本机已登录的 Codex（用量记在你的 Codex 账号上）
  *   claude-code  驱动本机已登录的 Claude Code（用量记在你的 Claude 账号上）
+ *   antigravity  驱动本机已登录的 Antigravity CLI（用量记在你的 Google 账号上）
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -36,7 +37,7 @@ const timeoutMs = Number(arg('timeout', String(10 * 60_000)));
 const online = flag('online');
 const keep = flag('keep');
 
-for (const e of engines) if (!['model', 'mock', 'codex', 'claude-code'].includes(e)) throw new Error(`未知引擎 ${e}`);
+for (const e of engines) if (!['model', 'mock', 'codex', 'claude-code', 'antigravity'].includes(e)) throw new Error(`未知引擎 ${e}`);
 if (engines.includes('model') && !(process.env.EVAL_BASE_URL && process.env.EVAL_MODEL))
   throw new Error('model 引擎需要 EVAL_BASE_URL、EVAL_MODEL（和 EVAL_API_KEY）环境变量');
 

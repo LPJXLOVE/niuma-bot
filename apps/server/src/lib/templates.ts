@@ -23,7 +23,7 @@ export const templateSchema = z.object({
   avatar: z.string().max(100).default('img:bot-gray'),
   summary: z.string().max(300).default(''),
   role: z.string().max(20000).default(''),
-  engine: z.enum(['model', 'codex', 'claude-code']).default('model'),
+  engine: z.enum(['model', 'codex', 'claude-code', 'antigravity']).default('model'),
   agentConfig: z.object({ model: z.string().optional(), sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional() }).default({}),
   maxSteps: z.number().int().min(0).default(0),
   temperature: z.number().min(0).max(2).nullish(),
@@ -213,5 +213,13 @@ export const BUILTIN_TEMPLATES: BotTemplate[] = [
     engine: 'claude-code',
     summary: '驱动本机已登录的 Claude Code 写代码、整理文件',
     role: '你是全能助手，擅长写代码、整理文件、调研和写作。',
+  }),
+  tpl({
+    id: 'antigravity',
+    name: 'Antigravity 助手',
+    avatar: 'img:bot-blue',
+    engine: 'antigravity',
+    summary: '驱动本机已登录的 Antigravity CLI 写代码、跑测试、整理文件',
+    role: '你是全能助手，擅长写代码、跑测试、整理文件、调研和写作。',
   }),
 ];

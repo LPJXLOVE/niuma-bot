@@ -1,8 +1,11 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type AuthState, type Bot, type McpServer, type McpToolInfo, type ToolPolicy } from '@/lib/api';
 import { PlusIcon } from './icons';
+import { Dialog } from './dialog';
+import { WebSearchSetting } from './web-search-setting';
 import { Section, Switch } from './settings-ui';
 
 /** 和服务端一致的工具键名前缀：mcp__<名字只留字母数字下划线短横线>__（见 server/src/lib/mcp-keys.ts） */
@@ -183,7 +186,7 @@ function PairRow({ p, http, onChange, onRemove }: { p: Pair; http: boolean; onCh
     <div className="space-y-1">
       <div className="flex gap-1.5">
         <input className="input w-2/5 font-mono text-xs" placeholder={http ? 'Authorization' : 'API_KEY'} value={p.k} onChange={(e) => onChange({ ...p, k: e.target.value })} />
-        <input className="input flex-1 font-mono text-xs" placeholder="值" value={p.v} onChange={(e) => onChange({ ...p, v: e.target.value })} />
+        <input className="input min-w-0 flex-1 font-mono text-xs" placeholder="值" value={p.v} onChange={(e) => onChange({ ...p, v: e.target.value })} />
         <button type="button" className="btn shrink-0 px-2 py-0 text-xs" onClick={openPick}>保险箱</button>
         <button type="button" className="icon-btn size-8 shrink-0" onClick={onRemove} aria-label="删除这一行">✕</button>
       </div>
@@ -219,6 +222,7 @@ function PairRow({ p, http, onChange, onRemove }: { p: Pair; http: boolean; onCh
  * 本地命令会在这台机器上执行，只有团队管理员能添加、修改或启用。
  */
 export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean>; onConnectorCount?: (n: number) => void }) {
+  const confirmDelete = useDeleteConfirmation();
   // 当前账号在这个团队里是不是管理员（本地命令只有管理员能加）
   const [isAdmin, setIsAdmin] = useState(false);
   useEffect(() => {
@@ -229,15 +233,19 @@ export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: 
   const [probe, setProbe] = useState<Record<string, Probe | 'loading'>>({});
   const [json, setJson] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const formSession = useRef(0);
 
   async function test(key: string, server: McpServer) {
+    const session = formSession.current;
     setProbe((p) => ({ ...p, [key]: 'loading' }));
+    let result: Probe;
     try {
-      const r = await api<Probe>(`/api/bots/${bot.id}/mcp/test`, { method: 'POST', body: { server } });
-      setProbe((p) => ({ ...p, [key]: r }));
+      result = await api<Probe>(`/api/bots/${bot.id}/mcp/test`, { method: 'POST', body: { server } });
     } catch (e: any) {
-      setProbe((p) => ({ ...p, [key]: { ok: false, tools: [], error: e.message, ms: 0 } }));
+      result = { ok: false, tools: [], error: e.message, ms: 0 };
     }
+    if (key !== 'form' || session === formSession.current) setProbe((p) => ({ ...p, [key]: result }));
   }
 
   const policy: Policy = bot.agentConfig?.mcpToolPolicy ?? {};
@@ -256,12 +264,24 @@ export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: 
     return ok;
   }
 
+  function closeForm() {
+    formSession.current++;
+    setForm(null);
+    setProbe(({ form: _formProbe, ...rest }) => rest);
+    setError(null);
+  }
+
   async function saveForm() {
-    if (!form) return;
+    if (!form || saving) return;
     const s = toServer(form);
     if (list.some((x, i) => x.name === s.name && i !== form.index)) return setError('名字和已有的重复了');
     const next = form.index === null ? [...list, s] : list.map((x, i) => (i === form.index ? s : x));
-    if (await saveList(next)) setForm(null);
+    setSaving(true);
+    try {
+      if (await saveList(next)) closeForm();
+    } finally {
+      setSaving(false);
+    }
   }
 
   const engineNote = bot.engine === 'codex' && bot.approvalMode !== 'auto'
@@ -270,60 +290,72 @@ export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: 
 
   return (
     <div className="space-y-3">
+      <WebSearchSetting bot={bot} patch={patch} />
       <ConnectorsSection bot={bot} patch={patch} policy={policy} codex={codex} setTool={setTool} onCount={onConnectorCount ?? (() => {})} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted"><span className="font-medium text-fg">自定义 MCP 服务</span> · 自己接入 MCP 服务给 Bot 加工具。Notion、Linear 这类常用应用，建议到 <Link className="underline" href="/connectors">连接器</Link> 一键授权。</p>
-        {!form && json === null && (
-          <button className="btn-primary shrink-0" onClick={() => { setError(null); setForm({ index: null, name: '', type: 'http', url: '', command: '', args: '', pairs: [{ k: '', v: '' }], disabled: false }); }}>
+        {json === null && (
+          <button className="btn-primary shrink-0" aria-haspopup="dialog" onClick={() => { setError(null); setForm({ index: null, name: '', type: 'http', url: '', command: '', args: '', pairs: [{ k: '', v: '' }], disabled: false }); }}>
             <PlusIcon className="size-4" /> 添加
           </button>
         )}
       </div>
       {engineNote && <div className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{engineNote}</div>}
-      {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
+      {!form && error && <div className="rounded-lg bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
 
       {form && (
-        <div className="card space-y-3 border-accent/40 p-4">
-          <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-            <input className="input" placeholder="名字（工具会显示成 mcp__名字__工具）" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <div className="flex rounded-full bg-hover p-0.5 text-sm">
+        <Dialog
+          title={form.index === null ? '添加 MCP 服务' : '编辑 MCP 服务'}
+          onClose={closeForm}
+          busy={saving}
+          footer={<>
+            <button type="button" className="btn" disabled={saving} onClick={closeForm}>取消</button>
+            <button type="button" className="btn" disabled={saving || probe.form === 'loading' || (form.type === 'http' ? !form.url.trim() : !isAdmin || !form.command.trim())} onClick={() => test('form', toServer({ ...form, name: form.name || 'test' }))}>
+              {probe.form === 'loading' ? '连接中…' : '测试连接'}
+            </button>
+            <button type="button" className="btn-primary" disabled={saving || !form.name.trim() || (form.type === 'http' ? !form.url.trim() : !isAdmin || !form.command.trim())} onClick={saveForm}>{saving ? '保存中…' : '保存'}</button>
+          </>}
+        >
+          <fieldset className="space-y-3" disabled={saving}>
+            <label className="block">
+              <span className="label">服务名称</span>
+              <input className="input" data-dialog-focus placeholder="例如：团队知识库" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </label>
+            <div className="flex w-fit rounded-full bg-hover p-0.5 text-sm" role="group" aria-label="连接类型">
               {(['http', 'stdio'] as const).map((t) => (
-                <button key={t} type="button" className={`rounded-full px-3 py-1 ${form.type === t ? 'bg-panel shadow-soft' : 'text-muted'}`} onClick={() => setForm({ ...form, type: t, pairs: [{ k: '', v: '' }] })}>
+                <button key={t} type="button" aria-pressed={form.type === t} className={`rounded-full px-3 py-1 ${form.type === t ? 'bg-panel shadow-soft' : 'text-muted'}`} onClick={() => setForm({ ...form, type: t, pairs: [{ k: '', v: '' }] })}>
                   {t === 'http' ? '远程 HTTP' : '本地命令'}
                 </button>
               ))}
             </div>
-          </div>
-          {form.type === 'http' ? (
-            <input className="input font-mono" placeholder="https://…/mcp" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
-          ) : !isAdmin ? (
-            <div className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">本地命令会在这台机器上执行，只有团队管理员可以添加。请联系管理员，或改用远程 HTTP。</div>
-          ) : (
-            <>
-              <input className="input font-mono" placeholder="命令，比如 npx 或 uvx" value={form.command} onChange={(e) => setForm({ ...form, command: e.target.value })} />
-              <textarea className="input font-mono text-xs" rows={3} placeholder={'参数，每行一个\n-y\n@modelcontextprotocol/server-fetch'} value={form.args} onChange={(e) => setForm({ ...form, args: e.target.value })} />
-              <p className="text-xs text-muted">只会拿到 PATH、HOME 等基础环境变量和下面填的这些，拿不到服务器自己的密钥。</p>
-            </>
-          )}
-          {(form.type === 'http' || isAdmin) && (
-            <div className="space-y-1.5">
-              <div className="text-xs text-muted">{form.type === 'http' ? '请求头（比如 Authorization: Bearer …）' : '环境变量'}</div>
-              {form.pairs.map((p, i) => (
-                <PairRow key={i} p={p} http={form.type === 'http'} onChange={(np) => setForm({ ...form, pairs: form.pairs.map((x, j) => (j === i ? np : x)) })} onRemove={() => setForm({ ...form, pairs: form.pairs.length > 1 ? form.pairs.filter((_, j) => j !== i) : [{ k: '', v: '' }] })} />
-              ))}
-              <button type="button" className="text-xs text-accent hover:underline" onClick={() => setForm({ ...form, pairs: [...form.pairs, { k: '', v: '' }] })}>＋ 再加一行</button>
-              <p className="text-xs text-muted">值写成 {'{{secret:名字}}'}，使用时会从保险箱取，不会明文存在 Bot 配置里。</p>
-            </div>
-          )}
-          {probe.form && probe.form !== 'loading' && <ProbeResult r={probe.form} policy={policy} codex={codex} onSet={setTool} />}
-          <div className="flex flex-wrap gap-2">
-            <button className="btn-primary" disabled={!form.name.trim() || (form.type === 'http' ? !form.url.trim() : !isAdmin || !form.command.trim())} onClick={saveForm}>保存</button>
-            <button className="btn" disabled={probe.form === 'loading' || (form.type === 'http' ? !form.url.trim() : !isAdmin || !form.command.trim())} onClick={() => test('form', toServer({ ...form, name: form.name || 'test' }))}>
-              {probe.form === 'loading' ? '连接中…' : '测试连接'}
-            </button>
-            <button className="btn" onClick={() => { setForm(null); setProbe((p) => ({ ...p, form: undefined as any })); }}>取消</button>
-          </div>
-        </div>
+            {form.type === 'http' ? (
+              <label className="block">
+                <span className="label">服务地址</span>
+                <input className="input font-mono" placeholder="https://…/mcp" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
+              </label>
+            ) : !isAdmin ? (
+              <div className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">本地命令会在这台机器上执行，只有团队管理员可以添加。请联系管理员，或改用远程 HTTP。</div>
+            ) : (
+              <>
+                <input className="input font-mono" placeholder="命令，比如 npx 或 uvx" value={form.command} onChange={(e) => setForm({ ...form, command: e.target.value })} />
+                <textarea className="input font-mono text-xs" rows={3} placeholder={'参数，每行一个\n-y\n@modelcontextprotocol/server-fetch'} value={form.args} onChange={(e) => setForm({ ...form, args: e.target.value })} />
+                <p className="text-xs text-muted">只会拿到 PATH、HOME 等基础环境变量和下面填的这些，拿不到服务器自己的密钥。</p>
+              </>
+            )}
+            {(form.type === 'http' || isAdmin) && (
+              <div className="space-y-1.5">
+                <div className="text-xs text-muted">{form.type === 'http' ? '请求头（比如 Authorization: Bearer …）' : '环境变量'}</div>
+                {form.pairs.map((p, i) => (
+                  <PairRow key={i} p={p} http={form.type === 'http'} onChange={(np) => setForm({ ...form, pairs: form.pairs.map((x, j) => (j === i ? np : x)) })} onRemove={() => setForm({ ...form, pairs: form.pairs.length > 1 ? form.pairs.filter((_, j) => j !== i) : [{ k: '', v: '' }] })} />
+                ))}
+                <button type="button" className="text-xs text-accent hover:underline" onClick={() => setForm({ ...form, pairs: [...form.pairs, { k: '', v: '' }] })}>＋ 再加一行</button>
+                <p className="text-xs text-muted">值写成 {'{{secret:名字}}'}，使用时会从保险箱取，不会明文存在 Bot 配置里。</p>
+              </div>
+            )}
+            {probe.form && probe.form !== 'loading' && <ProbeResult r={probe.form} policy={policy} codex={codex} onSet={setTool} />}
+            {error && <div role="alert" className="rounded-lg bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
+          </fieldset>
+        </Dialog>
       )}
 
       {json !== null ? (
@@ -364,9 +396,9 @@ export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: 
                     <button className="btn py-1 text-xs" disabled={r === 'loading'} onClick={() => test(key, s)}>{r === 'loading' ? '连接中…' : '测试连接'}</button>
                   )}
                   {(s.type === 'http' || isAdmin) && (
-                    <button className="btn py-1 text-xs" onClick={() => { setError(null); setForm({ index: i, name: s.name, type: s.type, url: s.url ?? '', command: s.command ?? '', args: (s.args ?? []).join('\n'), pairs: toPairs(s.type === 'http' ? s.headers : s.env), disabled: !!s.disabled }); }}>编辑</button>
+                    <button className="btn py-1 text-xs" aria-haspopup="dialog" onClick={() => { setError(null); setForm({ index: i, name: s.name, type: s.type, url: s.url ?? '', command: s.command ?? '', args: (s.args ?? []).join('\n'), pairs: toPairs(s.type === 'http' ? s.headers : s.env), disabled: !!s.disabled }); }}>编辑</button>
                   )}
-                  <button className="rounded-full px-2 text-xs text-muted hover:text-err" onClick={() => { if (confirm(`删除 MCP 服务「${s.name}」？`)) saveList(list.filter((_, j) => j !== i)); }}>删除</button>
+                  <button className="rounded-full px-2 text-xs text-muted hover:text-err" onClick={async () => { if (await confirmDelete({ title: `删除 MCP 服务「${s.name}」？` })) saveList(list.filter((_, j) => j !== i)); }}>删除</button>
                 </div>
                 {r && r !== 'loading' && <ProbeResult r={r} policy={policy} codex={codex} onSet={setTool} />}
               </div>

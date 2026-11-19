@@ -6,12 +6,14 @@ import { MAX_RULES_PER_EFFECT, ruleFromExample } from './policy.js';
 import { applyProposal } from './rule-classifier.js';
 import { approvalChannel } from './events.js';
 import { redis } from './redis.js';
+import { USER_FORM_TOOL } from './user-form-fields.js';
 
 type Approval = typeof schema.approvals.$inferSelect;
 export type Decision = 'approve' | 'deny' | 'always';
 
 /** 处理一个审批决定（网页和 Telegram 共用） */
 export async function decideApproval(a: Approval, decision: Decision, actor: Actor, teamId: string) {
+  if (a.toolName === USER_FORM_TOOL) throw Object.assign(new Error('请在对话中填写表单'), { statusCode: 400 });
   if (a.status !== 'pending') throw Object.assign(new Error(`该审批已经是 ${a.status} 状态`), { statusCode: 409 });
   // “接管”只能允许或取消，不能“始终允许”
   if (decision === 'always' && a.toolName === 'request_human_takeover') decision = 'approve';

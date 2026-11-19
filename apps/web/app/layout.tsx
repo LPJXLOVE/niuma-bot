@@ -7,7 +7,10 @@ export const metadata: Metadata = {
   description: '可自定义模型的 AI 同事',
   manifest: '/manifest.webmanifest',
   appleWebApp: { capable: true, title: 'OpenBot', statusBarStyle: 'default' },
-  icons: { apple: '/apple-touch-icon.png' },
+  icons: {
+    icon: { url: '/icon.png', type: 'image/png', sizes: '64x64' },
+    apple: '/apple-touch-icon.png',
+  },
 };
 
 export const viewport: Viewport = {

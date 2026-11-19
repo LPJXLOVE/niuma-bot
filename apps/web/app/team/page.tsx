@@ -1,5 +1,7 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useCallback, useEffect, useState } from 'react';
+import { TeamAvatar } from '@/components/avatar';
 import { MailboxSettings } from '@/components/mailbox-settings';
 import { TelegramSettings } from '@/components/telegram-settings';
 import { FeishuSettings } from '@/components/feishu-settings';
@@ -15,6 +17,7 @@ const TEAM_TABS = ['成员', '消息渠道', '邮箱', '每日简报', '团队']
 type TeamTab = (typeof TEAM_TABS)[number];
 
 export default function TeamPage() {
+  const confirmDelete = useDeleteConfirmation();
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [name, setName] = useState('');
@@ -54,9 +57,12 @@ export default function TeamPage() {
       <PageHeader title="团队设置" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-5 px-4 py-6">
-          <div>
-            <h1 className="text-lg font-semibold">{auth.team?.name}</h1>
-            <div className="text-xs text-muted">{members.length} 位成员 · 你是{role ? TEAM_ROLE_LABEL[role] : ''}</div>
+          <div className="flex items-center gap-3">
+            {auth.team && <TeamAvatar id={auth.team.id} size={46} />}
+            <div className="min-w-0">
+              <h1 className="text-lg font-semibold">{auth.team?.name}</h1>
+              <div className="text-xs text-muted">{members.length} 位成员 · 你是{role ? TEAM_ROLE_LABEL[role] : ''}</div>
+            </div>
           </div>
           <div className="-mx-4 overflow-x-auto px-4">
             <div className="flex w-fit gap-1 rounded-full bg-hover p-1">
@@ -85,7 +91,11 @@ export default function TeamPage() {
                       <span className="rounded-full bg-hover px-2 py-0.5 text-xs text-muted">{TEAM_ROLE_LABEL[m.role]}</span>
                     )}
                     {isAdmin && m.userId !== auth.user?.id && !(m.role === 'owner' && !isOwner) && (
-                      <button className="text-xs text-muted hover:text-err" onClick={() => confirm(`把 ${m.email} 移出团队？`) && act(() => api(`/api/teams/current/members/${m.userId}`, { method: 'DELETE' }), '已移除')}>移除</button>
+                      <button className="text-xs text-muted hover:text-err" onClick={async () => {
+                        if (await confirmDelete({ title: `把 ${m.email} 移出团队？`, confirmLabel: '移除' })) {
+                          await act(() => api(`/api/teams/current/members/${m.userId}`, { method: 'DELETE' }), '已移除');
+                        }
+                      }}>移除</button>
                     )}
                   </div>
                 ))}
@@ -117,9 +127,13 @@ export default function TeamPage() {
                 {isOwner && (
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
                     <div className="text-sm"><div className="font-medium">删除团队</div><div className="text-xs text-muted">所有 Bot、对话、模型配置、凭据和设置一并删除，无法恢复</div></div>
-                    <button className="btn-danger" onClick={() => {
-                      const typed = prompt(`请输入团队名称「${auth.team?.name}」确认删除：`);
-                      if (typed === auth.team?.name) act(async () => { await api('/api/teams/current', { method: 'DELETE' }); window.location.href = '/'; });
+                    <button className="btn-danger" onClick={async () => {
+                      if (!auth.team || !await confirmDelete({
+                        title: '删除团队？',
+                        description: '所有 Bot、对话、模型配置、凭据和设置会一并删除，此操作无法恢复。',
+                        matchText: auth.team.name,
+                      })) return;
+                      await act(async () => { await api('/api/teams/current', { method: 'DELETE' }); window.location.href = '/'; });
                     }}>删除</button>
                   </div>
                 )}

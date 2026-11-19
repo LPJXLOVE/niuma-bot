@@ -13,7 +13,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     { href: '/files', label: '云电脑文件', icon: <FolderIcon className="size-4" /> },
   ] },
   { title: '能力', items: [
-    { href: '/models', label: '模型服务商', icon: <ChipIcon className="size-4" /> },
+    { href: '/models', label: '模型与服务', icon: <ChipIcon className="size-4" /> },
     { href: '/connectors', label: '连接器', icon: <PlugIcon className="size-4" /> },
     { href: '/vault', label: '凭据保险箱', icon: <KeyIcon className="size-4" /> },
   ] },

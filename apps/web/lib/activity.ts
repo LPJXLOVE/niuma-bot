@@ -101,6 +101,6 @@ export function friendlyError(raw: string): string {
   if (/timed? ?out|timeout|ETIMEDOUT|didn'?t (start )?respond/i.test(e)) return '模型太久没有回应，可以再试一次';
   if (/ECONNREFUSED|ENOTFOUND|fetch failed|network|socket hang up|ECONNRESET/i.test(e)) return '连不上模型服务，检查网络或服务地址';
   if (/\b5\d\d\b|overloaded|internal server error|bad gateway|service unavailable/i.test(e)) return '模型服务那边暂时出错了，稍后再试';
-  if (/ENOENT|command not found|not logged in|login/i.test(e)) return '本机的 Codex / Claude Code 没装好或没登录';
+  if (/ENOENT|command not found|not logged in|login/i.test(e)) return '本机的 Codex / Claude Code / Antigravity 没装好或没登录';
   return '运行时出错了';
 }

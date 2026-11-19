@@ -10,6 +10,8 @@ const base = (d: React.ReactNode, vb = '0 0 24 24') =>
 
 export const SearchIcon = base(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>);
 export const PlusIcon = base(<path d="M12 5v14M5 12h14" />);
+export const BotIcon = base(<><rect x="4.5" y="7" width="15" height="13" rx="3" /><path d="M12 7V3.5M10 3.5h4M2 12v3M22 12v3M8.5 12v1M15.5 12v1M10 16.5h4" /></>);
+export const GroupChatIcon = base(<><path d="M5 4h10a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H8l-4 3v-3.2A3 3 0 0 1 2 12V7a3 3 0 0 1 3-3Z" /><path d="M21 10.5a3 3 0 0 1 1 2.2v3.8a3 3 0 0 1-2 2.8V22l-4-2.5h-3a3 3 0 0 1-2.5-1.3M7 9.5h6" /></>);
 export const SendIcon = base(<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />);
 export const StopIcon = ({ className = 'size-3.5' }: P) => <svg viewBox="0 0 24 24" className={className} fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5" /></svg>;
 export const GearIcon = base(<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>);

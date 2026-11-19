@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { Dialog } from './dialog';
 
 interface Draft { name: string; description: string; content: string; steps: number }
 
@@ -73,16 +74,21 @@ export function RecordSkill({ botId, onStart, onSaved }: { botId: string; onStar
           录制
         </button>
       )}
-      {err && <span className="max-w-40 truncate text-xs text-err" title={err}>{err}</span>}
+      {!draft && err && <span className="max-w-40 truncate text-xs text-err" title={err}>{err}</span>}
       {draft && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setDraft(null)}>
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col gap-3 rounded-2xl bg-panel p-5 shadow-soft" onClick={(e) => e.stopPropagation()}>
-            <div>
-              <h2 className="text-lg font-semibold">把这段操作存成技能</h2>
-              <p className="text-sm text-muted">录到 {draft.steps} 个步骤。密码等敏感输入没有保存内容，Bot 执行时会从保险库取。确认步骤后保存，Bot 以后就能照着做。</p>
-            </div>
+        <Dialog title="把这段操作存成技能"
+          description={`录到 ${draft.steps} 个步骤。密码等敏感输入由 Bot 执行时从保险箱读取。`}
+          className="max-w-2xl"
+          busy={busy}
+          onClose={() => { setDraft(null); setErr(null); }}
+          footer={<>
+            <button className="btn" disabled={busy} onClick={() => { setDraft(null); setErr(null); }}>放弃</button>
+            <button className="btn-primary" onClick={save} disabled={busy || !draft.name.trim()}>{busy ? '保存中…' : '保存技能'}</button>
+          </>}
+        >
+          <fieldset className="grid gap-3" disabled={busy}>
             <label className="text-sm">名称
-              <input className="input mt-1 w-full" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+              <input className="input mt-1 w-full" data-dialog-focus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             </label>
             <label className="text-sm">什么时候用
               <input className="input mt-1 w-full" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
@@ -90,12 +96,9 @@ export function RecordSkill({ botId, onStart, onSaved }: { botId: string; onStar
             <label className="flex min-h-0 flex-1 flex-col text-sm">步骤（可以修改）
               <textarea className="input mt-1 min-h-64 flex-1 font-mono text-xs" value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} />
             </label>
-            <div className="flex justify-end gap-2">
-              <button className="btn" onClick={() => setDraft(null)}>放弃</button>
-              <button className="btn-primary" onClick={save} disabled={busy || !draft.name.trim()}>保存技能</button>
-            </div>
-          </div>
-        </div>
+            {err && <p role="alert" className="text-sm text-err">{err}</p>}
+          </fieldset>
+        </Dialog>
       )}
     </>
   );

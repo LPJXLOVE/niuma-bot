@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -60,7 +61,7 @@ function GroupChat({ id }: { id: string }) {
   });
   const run = synced ? streamedRun : d?.activeRun;
   const runId = run?.id ?? null;
-  const runInfo: RunInfo = { startedAt: run?.createdAt, queued: run?.status === 'queued', waiting: approvals[0] ? toolLabel(approvals[0].toolName) : null };
+  const activeForms = d?.userForms?.filter((form) => form.runId === runId) ?? [];
   const liveBot = run?.botId ?? null;
 
   const { hasNew, toBottom } = useStickToBottom(scroller, [d, live, approvals, pending], id);
@@ -68,6 +69,7 @@ function GroupChat({ id }: { id: string }) {
   const members = d?.groupMembers ?? [];
   const speakers = useMemo(() => new Map<string, Speaker>(members.map((m) => [m.id, m])), [members]);
   const lb = liveBot ? speakers.get(liveBot) : undefined;
+  const runInfo: RunInfo = { bot: lb, avatarSize: 22, startedAt: run?.createdAt, queued: run?.status === 'queued', waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? toolLabel(approvals[0].toolName) : null };
 
   async function send(text: string, attachments: Attachment[] = [], previews: Record<string, string> = {}, opts: { interrupt?: boolean } = {}) {
     setError(null);
@@ -129,19 +131,19 @@ function GroupChat({ id }: { id: string }) {
               </p>
             </div>
           )}
-          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} speakers={speakers} authors={d.authors} />}
+          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} speakers={speakers} authors={d.authors} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
-          {live.length > 0 && (
+          {(live.length > 0 || activeForms.length > 0) && (
             <BotContext.Provider value={liveBot}>
               <div className="space-y-1.5">
                 {lb && <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted"><Avatar id={lb.id} emoji={lb.avatar} size={20} /> {lb.name}</div>}
-                <Turn steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />
+                <Turn userForms={activeForms} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />
               </div>
             </BotContext.Provider>
           )}
           {approvals.map((a) => <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />)}
-          {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && (
-            <div className="flex items-end gap-2">{lb && <Avatar id={lb.id} emoji={lb.avatar} size={22} />}<RunLine info={runInfo} /></div>
+          {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && (
+            <RunLine info={runInfo} />
           )}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
           <JumpToLatest show={hasNew} onClick={toBottom} />
@@ -179,6 +181,7 @@ function GroupChat({ id }: { id: string }) {
 }
 
 function GroupSettings({ detail, onClose, onChanged, onDeleted }: { detail: ConversationDetail; onClose: () => void; onChanged: () => void; onDeleted: () => void }) {
+  const confirmDelete = useDeleteConfirmation();
   const [title, setTitle] = useState(detail.title);
   const [bots, setBots] = useState<Bot[]>([]);
   const [sel, setSel] = useState<string[]>(detail.members ?? []);
@@ -216,7 +219,7 @@ function GroupSettings({ detail, onClose, onChanged, onDeleted }: { detail: Conv
         {err && <div className="text-xs text-err">{err}</div>}
         <div className="flex gap-2">
           <button className="btn-primary flex-1" onClick={save} disabled={sel.length < 2 || sel.length > 6 || !title.trim()}>保存</button>
-          <button className="btn-danger" onClick={async () => { if (confirm('删除这个群聊和全部消息？')) { await api(`/api/conversations/${detail.id}`, { method: 'DELETE' }); onDeleted(); } }}>删除</button>
+          <button className="btn-danger" onClick={async () => { if (await confirmDelete({ title: '删除这个群聊？', description: '全部聊天消息会一起删除。' })) { await api(`/api/conversations/${detail.id}`, { method: 'DELETE' }); onDeleted(); } }}>删除</button>
         </div>
       </div>
     </>

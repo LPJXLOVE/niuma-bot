@@ -37,16 +37,21 @@ export function FeedbackBar({ messageId, initial }: { messageId: string; initial
 export function LearnedStrip({ items, onChange }: { items: LearnedMemory[]; onChange: () => void }) {
   if (!items.length) return null;
   return (
-    <div className="mx-auto max-w-[85%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
-      <div className="mb-1 font-medium text-fg">🧠 从这个对话里学到了</div>
-      <ul className="space-y-0.5">
+    <details className="group/learned mx-auto max-w-[min(680px,85%)] text-[13px] text-muted">
+      <summary className="mx-auto flex w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 truncate">🧠 从这个对话里学到了</span>
+        <span className="shrink-0">{items.length} 条</span>
+        <span className="shrink-0 text-accent group-open/learned:hidden">查看</span>
+        <span className="hidden shrink-0 text-accent group-open/learned:inline">收起</span>
+      </summary>
+      <ul className="mt-1 space-y-1 border-l border-line pl-3">
         {items.map((m) => (
           <li key={m.id} className="group flex items-start gap-2">
-            <span className="flex-1">{m.content}</span>
-            <button className="shrink-0 text-xs opacity-0 transition group-hover:opacity-100 hover:text-err" title="这条不对，删掉" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); onChange(); }}>删除</button>
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{m.content}</span>
+            <button type="button" className="shrink-0 text-xs hover:text-err focus-visible:outline-2 focus-visible:outline-accent" title="这条不对，删掉" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); onChange(); }}>删除</button>
           </li>
         ))}
       </ul>
-    </div>
+    </details>
   );
 }

@@ -9,6 +9,7 @@ import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
 import { publish } from './events.js';
 import { redis } from './redis.js';
+import { USER_FORM_TOOL } from './user-form-fields.js';
 import { deliveryQueue, startRun, type Delivery } from '../queue/index.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_approval'] as const;
@@ -18,13 +19,15 @@ export const RESULT_SEPARATOR = '\n<!-- next -->\n';
 
 export function resultText(d: Delivery) {
   const tag = d.status === 'succeeded' ? '' : d.status === 'cancelled' ? '（已停止）' : '（失败）';
-  return `【委派结果：${d.fromBotName}】${tag}\n${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`;
+  const task = d.taskTitle ? `<!-- task-title: ${d.taskTitle} -->\n` : '';
+  const childRun = d.childRunId ? `:${d.childRunId}` : '';
+  return `【委派结果：${d.fromBotName}】${tag}\n${task}${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId}${childRun} -->`;
 }
 
-export function combinedText(list: Delivery[], complete = true) {
-  if (list.length === 1) return resultText(list[0]);
+export function combinedText(list: Delivery[], complete = true, remaining?: number) {
+  if (list.length === 1 && complete) return resultText(list[0]);
   const ok = list.filter((d) => d.status === 'succeeded').length;
-  return `【委派结果汇总】${complete ? `${list.length} 个任务都已结束` : `先回传已结束的 ${list.length} 个任务`}（${ok} 个完成）${RESULT_SEPARATOR}${list.map(resultText).join(RESULT_SEPARATOR)}`;
+  return `【委派结果汇总】${complete ? `${list.length} 个任务都已结束` : `先回传已结束的 ${list.length} 个任务`}（${ok} 个完成）${remaining ? `，还有 ${remaining} 个结果待回传` : ''}${RESULT_SEPARATOR}${list.map(resultText).join(RESULT_SEPARATOR)}`;
 }
 
 async function readHeld(parentRunId: string): Promise<Delivery[]> {
@@ -61,7 +64,9 @@ async function reportProgress(d: Delivery) {
   const [pending] = await db.select({ toolName: schema.approvals.toolName }).from(schema.approvals)
     .where(and(eq(schema.approvals.runId, child.id), eq(schema.approvals.status, 'pending'))).limit(1);
   const state = pending
-    ? `卡在等用户批准（${pending.toolName}），需要用户去它的对话里处理`
+    ? pending.toolName === USER_FORM_TOOL
+      ? '等待用户补充信息，需要在子对话里填写表单'
+      : `卡在等用户批准（${pending.toolName}），需要用户去它的对话里处理`
     : child.status === 'queued' ? '还在排队，没开始' : '还在做';
   const minutes = Math.max(1, Math.round((Date.now() - child.createdAt.getTime()) / 60_000));
   await send(d, `【委派进度：${d.fromBotName}】已经 ${minutes} 分钟还没做完（超过了你设的 ${d.waitMinutes ?? 30} 分钟），${state}。任务 ID：${child.id}。做完后结果会照常送回；不需要了可以用 stop_delegation 停掉。\n\n<!-- child:${d.fromBotId}:${d.childConversationId} -->`);
@@ -85,7 +90,7 @@ async function postTransferred(d: Delivery) {
   const text = `（这件事已转交给「${d.fromBotName}」，下面是 ta 的结果）\n\n${d.result || '（没有文字结果）'}`;
   await db.insert(schema.messages).values({
     id: newId('msg'), conversationId: d.parentConversationId, role: 'assistant', authorBotId: d.fromBotId,
-    content: { role: 'assistant', content: text } as any, seq: await nextSeq(d.parentConversationId),
+    content: { role: 'assistant', content: text, transferredRunId: d.childRunId } as any, seq: await nextSeq(d.parentConversationId),
   });
   await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, d.parentConversationId));
   await publish(d.parentConversationId, { type: 'conversation-updated', conversationId: d.parentConversationId });
@@ -114,7 +119,8 @@ export async function handleDelivery(d: Delivery) {
       eq(schema.runs.parentRunId, parentRunId), eq(schema.runs.trigger, 'delegate'), isNull(schema.runs.fanoutId),
     ));
     const present = new Set([...sent, ...list.map(id)]);
-    const complete = siblings.every((sibling) => present.has(sibling.id));
+    const remaining = siblings.filter((sibling) => !present.has(sibling.id)).length;
+    const complete = remaining === 0;
     if (!complete && !d.flush) {
       await deliveryQueue.add('deliver', { ...d, flush: true }, { jobId: `delegate-flush-${parentRunId}`, delay: HOLD_MS, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: true, removeOnFail: 100 });
       return;
@@ -125,7 +131,7 @@ export async function handleDelivery(d: Delivery) {
     }
     const relay = complete && parent?.status === 'succeeded' && !parent.fanoutId ? parent : undefined;
     const ids = list.map(id).sort();
-    await send(list[0], combinedText(list, complete), { key: JSON.stringify([parentRunId, ids]), relay });
+    await send(list[0], combinedText(list, complete, remaining), { key: JSON.stringify([parentRunId, ids]), relay });
     await redis.multi().sadd(sentKey, ...ids).expire(sentKey, 86_400).hdel(heldKey(parentRunId), ...ids).exec();
   } finally {
     await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end", 1, lock, token);

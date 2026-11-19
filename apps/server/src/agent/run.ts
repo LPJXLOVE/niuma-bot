@@ -28,6 +28,8 @@ import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
 import { normalizeResources } from '../lib/collab.js';
 import { runExternalAgent } from './external.js';
 import { guardTools } from './guard.js';
+import { userFormTools } from '../lib/user-forms.js';
+import { webSearchTools } from './tools/web-search.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
 import { markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
@@ -283,7 +285,7 @@ export async function executeRun(runId: string) {
               actor: { type: 'bot', id: bot.id, name: bot.name },
               action: 'tool.call',
               target: { type: 'conversation', id: conversationId },
-              summary: `${toolTitle(p.toolName)}（${bot.engine === 'codex' ? 'Codex' : 'Claude Code'}）`,
+              summary: `${toolTitle(p.toolName)}（${bot.engine === 'codex' ? 'Codex' : bot.engine === 'antigravity' ? 'Antigravity' : 'Claude Code'}）`,
               detail: { tool: p.toolName, runId, input: p.input },
               status: results.get(p.toolCallId) ? 'error' : 'ok',
             });
@@ -306,6 +308,8 @@ export async function executeRun(runId: string) {
     const cloud = await modelCloudTools(ctx);
     let tools: ToolSet = {
       ...cloud.tools,
+      ...await webSearchTools(ctx),
+      ...userFormTools(ctx),
       ...pageTools(ctx),
       ...deliveryTools(ctx),
       ...(imageOn ? imageTools(ctx) : {}),

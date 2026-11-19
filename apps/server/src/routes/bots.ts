@@ -44,7 +44,7 @@ const botBody = z.object({
   name: z.string().min(1),
   avatar: z.string().optional(),
   role: z.string().optional(),
-  engine: z.enum(['model', 'codex', 'claude-code']).optional(),
+  engine: z.enum(['model', 'codex', 'claude-code', 'antigravity']).optional(),
   agentConfig: z
     .object({
       cwd: z.string().refine((v) => !v || v.startsWith('/'), '工作目录必须是绝对路径').optional(),
@@ -54,6 +54,7 @@ const botBody = z.object({
       deliveryLocation: z.enum(['local', 'cloud']).optional(),
       cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
       connectors: z.array(z.string()).nullish(),
+      webSearchEnabled: z.boolean().optional(),
       oneAtATime: z.boolean().optional(),
       notifyOnUpdates: z.boolean().optional(),
       imageModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),

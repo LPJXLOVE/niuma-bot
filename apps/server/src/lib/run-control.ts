@@ -34,7 +34,7 @@ export async function cancelRun(run: Run, opts: { cascade?: boolean; quiet?: boo
   // 正在等审批的，直接拒绝掉以便尽快退出
   const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending')));
   for (const a of pend) {
-    await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+    await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(and(eq(schema.approvals.id, a.id), eq(schema.approvals.status, 'pending')));
     await redis.rpush(approvalChannel(a.id), 'denied');
   }
   return opts.cascade ? cancelDelegations(run.conversationId) : 0;

@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, TEAM_ROLE_LABEL, type AuthState } from '@/lib/api';
+import { TeamAvatar } from './avatar';
 import { CheckIcon, ChevronDownIcon, PlusIcon, UsersIcon, ChartIcon, ListIcon } from './icons';
 
 const MenuLink = ({ href, children, onClick }: { href: string; children: React.ReactNode; onClick: () => void }) => (
@@ -35,8 +36,7 @@ export function TeamSwitcher({ auth }: { auth: AuthState }) {
   return (
     <div className="relative min-w-0">
       <button onClick={() => setOpen(!open)} className="flex min-w-0 items-center gap-2 rounded-xl px-1.5 py-1 transition hover:bg-hover">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="" className="size-7 shrink-0 rounded-lg" />
+        <TeamAvatar id={team?.id ?? 'openbot'} />
         <span className="min-w-0 text-left leading-tight">
           <span className="block truncate font-semibold tracking-tight">{team?.name ?? 'OpenBot'}</span>
           <span className="block text-[10px] text-muted">OpenBot · {team ? TEAM_ROLE_LABEL[team.role] : ''}</span>
@@ -50,7 +50,7 @@ export function TeamSwitcher({ auth }: { auth: AuthState }) {
             <div className="px-2.5 pt-1 pb-1.5 text-xs text-muted">切换团队</div>
             {auth.teams?.map((t) => (
               <button key={t.id} onClick={() => switchTo(t.id)} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-hover">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-xs font-semibold text-accent">{t.name.slice(0, 1)}</span>
+                <TeamAvatar id={t.id} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">{t.name}</span>
                   <span className="block text-[11px] text-muted">{TEAM_ROLE_LABEL[t.role]}</span>

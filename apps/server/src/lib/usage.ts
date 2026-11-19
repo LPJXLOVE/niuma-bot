@@ -14,6 +14,10 @@ export function normalizeUsage(u: any): { inputTokens: number; cachedInputTokens
     const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
     return { inputTokens: input, cachedInputTokens: n(u.cache_read_input_tokens), outputTokens: n(u.output_tokens), costUsd: typeof u.costUsd === 'number' ? u.costUsd : null };
   }
+  // Antigravity：input_tokens 不含缓存，cache_read_tokens 另算
+  if ('cache_read_tokens' in u) {
+    return { inputTokens: n(u.input_tokens) + n(u.cache_read_tokens), cachedInputTokens: n(u.cache_read_tokens), outputTokens: n(u.output_tokens), costUsd: null };
+  }
   // Codex：input_tokens 已含缓存命中，cached_input_tokens 是其中命中的部分
   return { inputTokens: n(u.input_tokens), cachedInputTokens: n(u.cached_input_tokens), outputTokens: n(u.output_tokens), costUsd: typeof u.costUsd === 'number' ? u.costUsd : null };
 }

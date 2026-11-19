@@ -1,13 +1,15 @@
 'use client';
 import { DelegationCard } from './delegation-card';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
-import { BotFile, MediaGallery } from './media';
+import { BotContext, BotFile, MediaGallery, useBotId } from './media';
 import { PageCard } from './page-card';
 import { CanvasChip } from './canvas-panel';
 import { CheckIcon, ChevronIcon, CopyIcon, XIcon } from './icons';
 import { ReviewCard } from './review-card';
+import { Markdown } from './markdown';
+import type { ReturnedDelegation } from './delegation-result';
 
 export function summarize(name: string, input: any): string {
   if (!input || typeof input !== 'object') return '';
@@ -151,8 +153,24 @@ export function readDeliveryResult(output: unknown): DeliveryResult | null {
   return output && typeof output === 'object' ? output as DeliveryResult : null;
 }
 
+interface DelegationTarget {
+  botId?: string;
+  conversationId?: string;
+  runId?: string;
+  delegatedTo?: string;
+  transferredTo?: string;
+}
+
+export function readDelegationTarget(name: string, output: unknown): DelegationTarget | null {
+  if (name !== 'delegate_task' && name !== 'transfer_task') return null;
+  if (typeof output === 'string') {
+    try { output = JSON.parse(output); } catch { return null; }
+  }
+  return output && typeof output === 'object' ? output as DelegationTarget : null;
+}
+
 /** 工具调用：一行轻量的“活动”记录，点击展开输入输出。extrasOnly：只显示产出（网页报告、审阅卡片等） */
-export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pending, full, extrasOnly, deliveryShown }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; extrasOnly?: boolean; deliveryShown?: boolean }) {
+export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pending, full, extrasOnly, deliveryShown, delegationResult }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; extrasOnly?: boolean; deliveryShown?: boolean; delegationResult?: ReturnedDelegation }) {
   // 这次工具调用是不是在眼前发生的（刚从「执行中」变成「完成」）：是的话 Canvas 自动在侧边打开
   const wasPending = useRef(false);
   if (pending) wasPending.current = true;
@@ -170,14 +188,14 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
   const isDelegation = name === 'delegate_task' || name === 'transfer_task';
   const taskInput = isDelegation ? (input as { task?: unknown } | null)?.task : undefined;
   const task = typeof taskInput === 'string' ? taskInput : undefined;
-  let delegation = isDelegation ? output as { botId?: string; conversationId?: string; runId?: string; delegatedTo?: string; transferredTo?: string } | null : null;
-  if (typeof delegation === 'string') {
-    try { delegation = JSON.parse(delegation); } catch { delegation = null; }
-  }
-  let asked = name === 'ask_bot' ? output as { from?: string; answer?: string; exchangeConversationId?: string; botId?: string } | null : null;
-  if (typeof asked === 'string') {
-    try { asked = JSON.parse(asked); } catch { asked = null; }
-  }
+  const target = readDelegationTarget(name, output);
+  const delegation = delegationResult ? null : target;
+  const resolvedDelegation = delegationResult && {
+    ...delegationResult,
+    name: target?.delegatedTo ?? target?.transferredTo ?? delegationResult.name,
+    botId: delegationResult.botId ?? target?.botId,
+    conversationId: delegationResult.conversationId ?? target?.conversationId,
+  };
   const delivered = name === 'deliver_files' && !deliveryShown ? readDeliveryResult(output) : null;
   let newBot = name === 'create_bot' ? output as { botId?: string; name?: string; created?: boolean; ready?: boolean } | null : null;
   if (typeof newBot === 'string') {
@@ -193,7 +211,9 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
           {pending ? <span className="size-3 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /> : failure ? <XIcon className="size-3" /> : <CheckIcon className="size-3" />}
         </span>
         <span className="shrink-0 font-medium">{toolLabel(name)}</span>
-        {summary && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}
+        {resolvedDelegation && <span className="min-w-0 truncate">{resolvedDelegation.name}</span>}
+        {resolvedDelegation && <span className={`shrink-0 text-xs ${resolvedDelegation.status === '失败' ? 'text-err' : 'text-muted'}`}>{resolvedDelegation.status}</span>}
+        {summary && !resolvedDelegation && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}
         <ChevronIcon className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} />
       </button>}
       {failure && !extrasOnly && !open && <div className="-mt-0.5 mb-0.5 ml-7 truncate text-xs text-err/90" title={failure}>{shortenPaths(failure)}</div>}
@@ -217,21 +237,24 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
         </div>
       )}
       {name === 'request_review' && (output as any)?.reviewId && <ReviewCard id={(output as any).reviewId} />}
-      {asked?.answer && (
-        <div className="mt-1 mb-1 ml-6">
-          <AskAnswer from={asked.from ?? '队友'} answer={asked.answer} href={asked.botId && asked.exchangeConversationId ? `/b/${asked.botId}?c=${asked.exchangeConversationId}` : undefined} />
-        </div>
-      )}
       {!failure && newBot?.botId && /^bot_[a-z0-9]+$/.test(newBot.botId) && (
-        <div className="my-1 ml-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line px-3 py-2 text-sm">
-          <span className="font-medium">{newBot.name}</span>
-          <span className="text-xs text-muted">{newBot.created ? '已创建' : '已有同名 Bot'}{!newBot.ready && ' · 待配置模型'}</span>
-          {newBot.ready && <Link href={`/b/${newBot.botId}`} className="text-accent">打开对话</Link>}
-          <Link href={`/b/${newBot.botId}?settings=基本设置`} className="text-accent">{newBot.ready ? '设置' : '配置模型'}</Link>
+        <div className="my-1 flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-1 text-[13px]">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <CheckIcon className="size-3.5 shrink-0 text-ok" />
+            <span className="truncate font-medium" title={newBot.name}>{newBot.name ?? 'Bot'}</span>
+          </span>
+          <span className="shrink-0 text-xs text-muted">{newBot.created ? '已创建' : '已有同名 Bot'}</span>
+          {!newBot.ready && <span className="shrink-0 text-xs text-warn">待配置模型</span>}
+          <span className="inline-flex shrink-0 items-center gap-2 text-xs">
+            {newBot.ready && <Link href={`/b/${newBot.botId}`} className="rounded-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">打开对话</Link>}
+            <Link href={`/b/${newBot.botId}?settings=基本设置`} className={`rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-accent ${newBot.ready ? 'text-muted hover:text-fg' : 'font-medium text-accent'}`}>
+              {newBot.ready ? '设置' : '去设置'}
+            </Link>
+          </span>
         </div>
       )}
       {delegation?.botId && delegation.conversationId && (
-        <div className="mt-1 mb-1 ml-6">
+        <div className="my-1">
           <DelegationCard runId={delegation.runId} botId={delegation.botId} conversationId={delegation.conversationId} name={delegation.delegatedTo ?? delegation.transferredTo} task={task} onOpenTask={full?.callMsg ? loadDetails : undefined} />
         </div>
       )}
@@ -241,7 +264,8 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
         </div>
       )}
       {open && !extrasOnly && (
-        <div className="mt-1 mb-2 ml-6 space-y-2 rounded-2xl border border-line bg-panel p-3 text-xs">
+        <div className={`mt-1 mb-2 ml-6 space-y-2 text-xs ${resolvedDelegation ? 'border-l border-line pl-2.5' : 'rounded-2xl border border-line bg-panel p-3'}`}>
+          {resolvedDelegation && <DelegationResultBody result={resolvedDelegation} />}
           <div>
             <div className="flex items-center justify-between"><span className="label">输入</span><CopyButton text={pretty(input)} /></div>
             <pre className="max-h-60 overflow-auto rounded-lg bg-code p-2 font-mono whitespace-pre-wrap">{pretty(input)}</pre>
@@ -258,18 +282,90 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
   );
 }
 
-/** 问队友（ask_bot）得到的回答：直接显示在提问方的对话里 */
-function AskAnswer({ from, answer, href }: { from: string; answer: string; href?: string }) {
-  const [all, setAll] = useState(false);
-  const long = answer.length > 280;
+export function DelegationResultBody({ result }: { result: ReturnedDelegation }) {
+  const currentBotId = useBotId();
+  const href = result.botId && result.conversationId ? `/b/${result.botId}?c=${result.conversationId}` : undefined;
   return (
-    <div className="max-w-md rounded-2xl border border-line bg-panel px-3 py-2 text-[13px]">
-      <div className="mb-0.5 flex items-center gap-2 text-xs text-muted">
-        <span><span className="font-medium text-fg">{from}</span> 回答</span>
-        {href && <Link href={href} className="ml-auto text-accent hover:underline">查看问答 →</Link>}
+    <div className="space-y-1 [overflow-wrap:anywhere]">
+      {result.text && <BotContext.Provider value={result.botId ?? currentBotId}><Markdown text={result.text} /></BotContext.Provider>}
+      {href && <Link href={href} className="inline-block text-accent hover:underline">查看子对话 →</Link>}
+    </div>
+  );
+}
+
+interface TeammateAnswer {
+  answer: string;
+  from?: string;
+  exchangeConversationId?: string;
+  botId?: string;
+}
+
+function readTeammateAnswer(output: unknown): TeammateAnswer | null {
+  if (typeof output === 'string') {
+    try { output = JSON.parse(output); } catch { return null; }
+  }
+  const result = output as Partial<TeammateAnswer> | null | undefined;
+  return typeof result?.answer === 'string' && result.answer.trim() ? result as TeammateAnswer : null;
+}
+
+export function TeammateAnswers({ replies }: { replies: { id: string; output?: unknown; full?: FullSource }[] }) {
+  const [open, setOpen] = useState(false);
+  const groupId = useId();
+  const answers = replies.flatMap(({ id, output, full }, index) => {
+    const answer = readTeammateAnswer(output);
+    return answer ? [{ key: `${id}:${index}`, answer, full }] : [];
+  });
+  if (!answers.length) return null;
+
+  return (
+    <section aria-label="队友回答" className="my-1 max-w-[min(680px,85%)]">
+      <button type="button" aria-expanded={open} aria-controls={groupId} onClick={() => setOpen(!open)}
+        className="group inline-flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
+        <span>队友回答 · {answers.length} 条</span>
+        <span className="group-hover:underline">{open ? '收起' : '查看'}</span>
+      </button>
+      <div id={groupId} hidden={!open} className="mt-1 divide-y divide-line rounded-xl border border-line bg-panel">
+        {open && answers.map(({ key, answer, full }) => <AskAnswer key={key} initial={answer} full={full} single={answers.length === 1} />)}
       </div>
-      <div className="whitespace-pre-wrap">{long && !all ? `${answer.slice(0, 280)}…` : answer}</div>
-      {long && <button type="button" className="mt-0.5 text-xs text-muted hover:text-fg" onClick={() => setAll(!all)}>{all ? '收起' : '展开全部'}</button>}
+    </section>
+  );
+}
+
+function AskAnswer({ initial, full, single }: { initial: TeammateAnswer; full?: FullSource; single: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const [loaded, setLoaded] = useState<TeammateAnswer | null>(null);
+  const detailId = useId();
+  const showDetails = single || expanded;
+  const { from, answer, botId, exchangeConversationId } = loaded ?? initial;
+  const href = botId && exchangeConversationId ? `/b/${botId}?c=${exchangeConversationId}` : undefined;
+  const resultMsg = full?.resultMsg;
+  const toolCallId = full?.toolCallId;
+
+  useEffect(() => {
+    if (!showDetails || loaded || !resultMsg || !toolCallId) return;
+    let current = true;
+    loadFull({ toolCallId, resultMsg }).then(({ output }) => {
+      if (current) setLoaded(readTeammateAnswer(output));
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [showDetails, loaded, resultMsg, toolCallId]);
+
+  return (
+    <div className="px-3.5 py-2.5 text-[13px]">
+      <div className="flex items-center gap-2 text-muted">
+        <span className="min-w-0 truncate"><span className="font-medium text-fg">{from ?? '队友'}</span> 回答</span>
+        {!single && <button type="button" aria-expanded={expanded} aria-controls={detailId}
+          className="ml-auto shrink-0 rounded-sm text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? '收起' : '展开回答'}
+        </button>}
+      </div>
+      <div id={detailId} hidden={!showDetails}>
+        {showDetails && <div className="mt-2 space-y-2 border-t border-line pt-2">
+          <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{answer}</div>
+          {href && <Link href={href} className="inline-block text-xs text-accent hover:underline">查看问答 →</Link>}
+        </div>}
+      </div>
     </div>
   );
 }

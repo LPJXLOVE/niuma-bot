@@ -1,11 +1,12 @@
 /**
- * 直接驱动本机的 Agent CLI（Codex / Claude Code）完成任务。
+ * 直接驱动本机的 Agent CLI（Codex / Claude Code / Antigravity）完成任务。
  * 把它们的 JSON 事件流翻译成 OpenBot 的实时事件，并存成 ModelMessage 格式，前端无需区分来源。
  */
 import { syncNativeSkills } from '../lib/skill-native.js';
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -207,6 +208,29 @@ interface AgentSpec {
   args: string[];
   /** 处理一行 JSON 事件 */
   onEvent: (e: any) => Promise<void>;
+  /** 进程结束后清理临时文件 / 还原工作区配置 */
+  cleanup?: () => void;
+}
+
+/** 临时改写工作区里的 JSON 配置文件（如 .agents/mcp_config.json），返回还原函数 */
+function patchJsonFile(filePath: string, transform: (cur: Record<string, any>) => Record<string, any>): () => void {
+  const existed = existsSync(filePath);
+  const original = existed ? readFileSync(filePath, 'utf8') : null;
+  let cur: Record<string, any> = {};
+  if (original) {
+    try {
+      const parsed = JSON.parse(original);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cur = parsed;
+    } catch {}
+  }
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, JSON.stringify(transform(cur), null, 2));
+  return () => {
+    try {
+      if (existed && original !== null) writeFileSync(filePath, original);
+      else unlinkSync(filePath);
+    } catch {}
+  };
 }
 
 export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: { content: string }[]; skills: { id: string; name: string; description: string; content: string }[] }) {
@@ -296,6 +320,156 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
               const out = codexToolOutput(it);
               t.toolResult(it.id, call.name, out.value, out.isError);
               await emit({ type: 'tool-result', runId, toolCallId: it.id, toolName: call.name, output: out.value, isError: out.isError });
+            }
+          }
+        }
+      },
+    };
+  } else if (bot.engine === 'antigravity') {
+    // Antigravity CLI（agy）
+    const cleanups: (() => void)[] = [];
+    const prompt = sessionId ? taskText : `${context}\n\n---\n\n## 任务\n${taskText}`;
+    const args = ['-p', prompt, '--output-format', 'stream-json'];
+    if (sessionId) args.push('--conversation', sessionId);
+    if (cfg.model) args.push('--model', cfg.model);
+
+    const policy = bot.agentConfig?.mcpToolPolicy ?? {};
+    const disabledFor = (k: string) => {
+      const prefix = `mcp__${k}__`;
+      return Object.entries(policy)
+        .filter(([full, v]) => full.startsWith(prefix) && v === 'block')
+        .map(([full]) => full.slice(prefix.length));
+    };
+    const mcpServers: Record<string, any> = {};
+    for (const s of (bot.mcpServers ?? []).filter((x) => !x.disabled)) {
+      try {
+        const k = sanitizeMcpName(s.name);
+        const disabledTools = disabledFor(k);
+        mcpServers[k] =
+          s.type === 'stdio'
+            ? { command: s.command, args: s.args ?? [], env: mcpEnv(await resolveSecretRefs(bot.teamId, s.env)), timeoutSeconds: 3600, ...(disabledTools.length ? { disabledTools } : {}) }
+            : { serverUrl: s.url, headers: (await resolveSecretRefs(bot.teamId, s.headers)) ?? {}, timeoutSeconds: 3600, ...(disabledTools.length ? { disabledTools } : {}) };
+      } catch (e: any) {
+        console.warn('[mcp]', s.name, e?.message ?? e);
+      }
+    }
+    for (const c of await connectorsForBot(bot).catch(() => [])) {
+      try {
+        const k = sanitizeMcpName(c.name);
+        const disabledTools = disabledFor(k);
+        mcpServers[k] = { serverUrl: c.url, headers: await connectorHeaders(bot.teamId, c), timeoutSeconds: 3600, ...(disabledTools.length ? { disabledTools } : {}) };
+      } catch (e: any) {
+        console.warn('[connector]', c.name, e?.message ?? e);
+      }
+    }
+    mcpServers.openbot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange'), timeoutSeconds: 3600 };
+
+    cleanups.push(
+      patchJsonFile(path.join(cwd, '.agents', 'mcp_config.json'), (cur) => ({
+        ...cur,
+        mcpServers: { ...(cur.mcpServers ?? {}), ...mcpServers },
+      })),
+    );
+
+    // 委派关系里其他本机 Agent 的工作目录：读得到对方交回 / 交来的文件
+    const [self] = await db.select({ parentBotId: schema.runs.parentBotId }).from(schema.runs).where(eq(schema.runs.id, runId));
+    for (const dir of await relatedAgentRoots(bot, conversationId, self?.parentBotId).catch(() => [])) args.push('--add-dir', dir);
+
+    const hasAskOrBlock = Object.values(policy).some((v) => v === 'ask' || v === 'block') || (bot.approvalRules ?? []).some((r) => r.effect === 'ask');
+    if (ctx.trigger === 'exchange') {
+      args.push('--mode', 'plan', '--settings', JSON.stringify({ permissions: { allow: ['mcp(openbot/*)'] } }));
+    } else if (bot.approvalMode === 'auto' && !hasAskOrBlock) {
+      args.push('--dangerously-skip-permissions');
+    } else {
+      // 通过 PreToolUse 钩子把权限判断和审批卡片接入 OpenBot（token 放临时文件，不进 agy 环境变量）
+      const authFile = path.join(os.tmpdir(), `openbot-agy-${runId}.json`);
+      writeFileSync(authFile, JSON.stringify({ api: `http://127.0.0.1:${config.apiPort}`, runId, token: approvalToken(runId) }), { mode: 0o600 });
+      cleanups.push(() => { try { unlinkSync(authFile); } catch {} });
+      const hookScript = path.resolve(here, '../../agent-bridge/agy-approval-hook.mjs');
+      const hookCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)} ${JSON.stringify(authFile)}`;
+      cleanups.push(
+        patchJsonFile(path.join(cwd, '.agents', 'hooks.json'), (cur) => ({
+          ...cur,
+          'openbot-approval': { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: hookCmd, timeout: 3600 }] }] },
+        })),
+      );
+    }
+
+    const stepText = new Map<number, string>();
+    const turnUsage = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 };
+    let hasStepUsage = false;
+
+    spec = {
+      command: 'agy',
+      args,
+      cleanup: () => { for (const fn of cleanups.reverse()) fn(); },
+      onEvent: async (e) => {
+        if (e.event === 'init') {
+          if (e.conversation_id) sessionId = e.conversation_id;
+        } else if (e.event === 'step_update') {
+          const su = e.step_update ?? {};
+          if (su.conversation_id) sessionId = su.conversation_id;
+          if (su.state === 'DONE' && su.usage && typeof su.usage === 'object') {
+            hasStepUsage = true;
+            turnUsage.input_tokens += Number(su.usage.input_tokens ?? 0);
+            turnUsage.output_tokens += Number(su.usage.output_tokens ?? 0);
+            turnUsage.thinking_tokens += Number(su.usage.thinking_tokens ?? 0);
+            turnUsage.cache_read_tokens += Number(su.usage.cache_read_tokens ?? 0);
+            turnUsage.total_tokens += Number(su.usage.total_tokens ?? 0);
+          }
+          if (su.step_type === 'agent_response') {
+            const idx = Number(su.step_index ?? 0);
+            if (typeof su.text_delta === 'string' && su.text_delta) {
+              const firstChunk = !stepText.has(idx);
+              stepText.set(idx, (stepText.get(idx) ?? '') + su.text_delta);
+              await emit({ type: 'text-delta', runId, text: (firstChunk && streamedText ? '\n\n' : '') + su.text_delta });
+              streamedText = true;
+            }
+            if (su.state === 'DONE') {
+              const full = stepText.get(idx);
+              if (full) {
+                t.text(full);
+                stepText.delete(idx);
+              }
+            }
+          } else if (su.step_type === 'tool') {
+            const callId = `step_${su.step_index ?? toolNames.size}`;
+            const done = su.state === 'DONE' || su.state === 'ERROR';
+            const call = agyToolCall(su);
+            if (call) {
+              if (!toolNames.has(callId)) {
+                toolNames.set(callId, call.name);
+                callInputs.set(callId, JSON.stringify(call.input));
+                t.toolCall(callId, call.name, call.input);
+                await emit({ type: 'tool-call', runId, toolCallId: callId, toolName: call.name, input: call.input });
+                streamedText = false;
+                if (bringsExternalContent(call.name, call.input)) await markTainted(runId, toolTitle(call.name), bot.id).catch(() => {});
+              } else if (done && callInputs.get(callId) !== JSON.stringify(call.input)) {
+                callInputs.set(callId, JSON.stringify(call.input));
+                t.updateCall(callId, call.input);
+                await emit({ type: 'tool-call', runId, toolCallId: callId, toolName: call.name, input: call.input });
+              }
+              if (done) {
+                const out = agyToolOutput(su);
+                t.toolResult(callId, call.name, out.value, out.isError);
+                await emit({ type: 'tool-result', runId, toolCallId: callId, toolName: call.name, output: out.value, isError: out.isError });
+              }
+            }
+          }
+        } else if (e.event === 'result') {
+          const res = e.result ?? {};
+          if (res.conversation_id) sessionId = res.conversation_id;
+          usage = hasStepUsage ? turnUsage : (res.usage ?? null);
+          if (res.status && res.status !== 'SUCCESS') {
+            failure = (typeof res.error === 'string' && res.error) || `Antigravity 执行失败（${res.status}）`;
+          } else if (!t.finalText().trim()) {
+            if (typeof res.response === 'string' && res.response.trim()) {
+              t.text(res.response);
+              await emit({ type: 'text-delta', runId, text: res.response });
+            } else if (Array.isArray(res.denied_actions) && res.denied_actions.length) {
+              const msg = `操作未获得权限（${res.denied_actions.map((a: any) => a.display_name || a.action).join('、')}）`;
+              t.text(msg);
+              await emit({ type: 'text-delta', runId, text: msg });
             }
           }
         }
@@ -426,6 +600,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     code = await exit;
   } finally {
     ctx.abortSignal?.removeEventListener('abort', onAbort);
+    spec.cleanup?.();
   }
   await chain;
   t.flush();
@@ -493,4 +668,63 @@ function codexToolOutput(it: any): { value: unknown; isError: boolean } {
     default:
       return { value: { status: it.status ?? 'completed' }, isError: it.status === 'failed' };
   }
+}
+
+// ---------- Antigravity CLI 事件 → 工具调用 ----------
+export function agyToolCall(su: any): { name: string; input: unknown } | null {
+  const info = su.tool_info ?? {};
+  const rawName = String(info.name || su.tool_name || '');
+  if (!rawName) return null;
+  const p = info.parameters && typeof info.parameters === 'object' ? info.parameters : {};
+  switch (rawName) {
+    case 'run_command':
+      return { name: 'bash', input: { command: String(p.CommandLine ?? '') } };
+    case 'read_file':
+    case 'view_file':
+      return { name: 'read_file', input: { path: String(p.Path ?? p.AbsolutePath ?? '') } };
+    case 'write_file':
+    case 'write_to_file':
+      return { name: 'Write', input: { file_path: String(p.Path ?? p.TargetFile ?? '') } };
+    case 'edit_file':
+    case 'replace_file_content':
+    case 'multi_replace_file_content':
+      return { name: 'Edit', input: { file_path: String(p.Path ?? p.TargetFile ?? '') } };
+    case 'list_dir':
+      return { name: 'LS', input: { path: String(p.DirectoryPath ?? '') } };
+    case 'find_by_name':
+      return { name: 'Glob', input: { pattern: String(p.Pattern ?? ''), path: String(p.SearchDirectory ?? '') } };
+    case 'grep_search':
+      return { name: 'Grep', input: { pattern: String(p.Query ?? ''), path: String(p.SearchPath ?? '') } };
+    case 'search_web':
+      return { name: 'web_search', input: { query: String(p.query ?? '') } };
+    case 'read_url_content':
+      return { name: 'web_fetch', input: { url: String(p.Url ?? '') } };
+    case 'call_mcp_tool':
+      return { name: displayName(`mcp__${p.ServerName ?? ''}__${p.ToolName ?? ''}`), input: p.Arguments ?? {} };
+    case 'invoke_subagent':
+    case 'define_subagent':
+      return { name: 'Agent', input: { description: String(p.Role ?? p.Name ?? p.TypeName ?? ''), ...p } };
+    default:
+      return { name: rawName, input: p };
+  }
+}
+
+export function agyToolOutput(su: any): { value: unknown; isError: boolean } {
+  const info = su.tool_info ?? {};
+  const isError = su.state === 'ERROR' || !!info.error;
+  if (info.error) {
+    const msg = typeof info.error === 'string' ? info.error : (info.error.message ?? JSON.stringify(info.error));
+    return { value: msg, isError: true };
+  }
+  const out = info.output;
+  if (typeof out === 'string') {
+    const trimmed = out.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        return { value: JSON.parse(trimmed), isError };
+      } catch {}
+    }
+    return { value: out, isError };
+  }
+  return { value: out ?? { status: su.state ?? 'DONE' }, isError };
 }

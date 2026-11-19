@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useEffect, useState } from 'react';
 import { KeyIcon } from '@/components/icons';
 import { PageHeader } from '@/components/shell';
@@ -17,6 +18,7 @@ const KIND: Record<Kind, { label: string; hint: string }> = {
 const empty: Draft = { name: '', kind: 'login', description: '', domain: '', username: '', password: '', value: '' };
 
 export default function VaultPage() {
+  const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Secret[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +41,7 @@ export default function VaultPage() {
   }
 
   async function remove(s: Secret) {
-    if (!confirm(`删除凭据 ${s.name}？用到它的 Bot 将无法再登录或调用相关接口。`)) return;
+    if (!await confirmDelete({ title: `删除凭据「${s.name}」？`, description: '用到它的 Bot 将无法再登录或调用相关接口。' })) return;
     await api(`/api/secrets/${s.id}`, { method: 'DELETE' });
     load();
   }

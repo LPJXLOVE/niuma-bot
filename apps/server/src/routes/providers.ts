@@ -8,7 +8,7 @@ import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
 import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
-import { claudeModels, codexModels } from '../lib/agent-models.js';
+import { antigravityModels, claudeModels, codexModels } from '../lib/agent-models.js';
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
 import { providerOf, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
@@ -54,10 +54,12 @@ async function detect(command: string) {
 
 export async function providerRoutes(app: FastifyInstance) {
   app.get('/api/local-agents', async () => {
-    const [codex, claude] = await Promise.all([detect('codex'), detect('claude')]);
+    const [codex, claude, agy] = await Promise.all([detect('codex'), detect('claude'), detect('agy')]);
+    const agyModels = agy.installed ? await antigravityModels() : { models: [], defaultModel: null };
     return [
       { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels() },
       { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels() },
+      { id: 'antigravity', name: 'Antigravity', vendor: 'Google', ...agy, ...agyModels },
     ];
   });
 

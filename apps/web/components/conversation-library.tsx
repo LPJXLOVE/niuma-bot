@@ -167,7 +167,7 @@ function FileDetails({ entry, src, download, onClose }: { entry: Entry; src: str
   const kind = entryKind(entry);
   return (
     <dialog ref={dialog} aria-label={entry.title} onCancel={(event) => { event.preventDefault(); onClose(); }}
-      className={`m-auto w-[calc(100%-2rem)] overflow-hidden rounded-xl border border-line bg-panel text-fg shadow-soft backdrop:bg-black/60 ${kind === 'pdf' ? 'max-w-[920px]' : 'max-w-[460px]'}`}>
+      className={`dialog-panel ${kind === 'pdf' ? 'max-w-[920px]' : 'max-w-[460px]'}`}>
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={entry.title}>{entry.title}</h2>
         <PreviewDownload href={download} />

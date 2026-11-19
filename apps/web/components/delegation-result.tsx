@@ -1,40 +1,39 @@
-'use client';
-import { mediaUrl } from '@/lib/api';
-import { Markdown } from './markdown';
-import { BotContext, FileChip } from './media';
-
-/** 委派结果的正文和「产出」文件分开 */
-export function splitProduced(text: string) {
-  const i = text.lastIndexOf('\n产出：\n');
-  if (i < 0) return { body: text.trim(), files: [] as string[] };
-  const files = text.slice(i + 5).split('\n').map((l) => l.replace(/^-\s*/, '').trim()).filter((l) => l && !l.startsWith('网页「'));
-  return { body: text.slice(0, i).trim(), files };
+export interface ReturnedDelegation {
+  conversationId?: string;
+  runId?: string;
+  botId?: string;
+  name: string;
+  status: '已完成' | '失败' | '已停止';
+  text: string;
 }
 
-/** 收起时显示的一句话 */
-export function resultPreview(text: string) {
-  const { body } = splitProduced(text);
-  const line = body.replace(/[#>*`|_-]+/g, ' ').split('\n').map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
-  return line.length > 60 ? `${line.slice(0, 60)}…` : line;
-}
+/** 内部回传只进入进度详情，主对话显示上游 Bot 的答复。 */
+export function readDelegationResults(text: string): ReturnedDelegation[] | null {
+  const parts = text.startsWith('【委派结果汇总】') ? text.split('\n<!-- next -->\n').slice(1) : [text];
+  const returned = parts.flatMap((part): ReturnedDelegation[] => {
+    const header = part.match(/^【委派结果：([^\n]+?)】(?:（(失败|已停止)）)?\n?/);
+    if (!header) return [];
+    const child = part.match(/<!-- child:([^:\s]+):([^:\s]+)(?::([^:\s]+))? -->\s*$/);
+    const body = part.slice(header[0].length, child?.index).replace(/^<!-- task-title: [^\n]+ -->\n/, '').trim();
+    return [{ botId: child?.[1], conversationId: child?.[2], runId: child?.[3], name: header[1],
+      status: (header[2] as '失败' | '已停止' | undefined) ?? '已完成', text: body }];
+  });
+  if (returned.length) return returned;
 
-/**
- * 委派结果的内容：按正文格式显示（链接、图片可以打开），文件在交回结果的那个 Bot 的工作目录里。
- */
-export function DelegationResult({ botId, text }: { botId?: string; text: string }) {
-  const { body, files } = splitProduced(text);
-  const inner = (
-    <div className="mt-1.5 space-y-2 text-[13px] text-fg">
-      {body && <Markdown text={body} />}
-      {files.length > 0 && (
-        <div>
-          <div className="mb-1 text-xs text-muted">产出 {files.length} 个文件</div>
-          <div className="flex flex-wrap gap-1.5">
-            {files.map((f) => <FileChip key={f} name={f.split('/').pop() ?? f} href={botId ? mediaUrl(botId, f) : undefined} />)}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-  return botId ? <BotContext.Provider value={botId}>{inner}</BotContext.Provider> : inner;
+  const fanout = text.match(/^【成员回复：[^\n]+ 的并行任务】\n*([\s\S]*)$/);
+  if (!fanout || !/^### .+/m.test(fanout[1])) return null;
+  const members = fanout[1];
+  const marker = /<!-- thread:([^:\s]+):([^\s]+) -->/g;
+  let start = 0;
+  const parseMember = (part: string, botId?: string, conversationId?: string): ReturnedDelegation[] => {
+    const header = part.trim().match(/^### ([^\n]+?)((?:（失败）|（已停止）))?\n([\s\S]*)$/);
+    if (!header) return [];
+    return [{ botId, conversationId, name: header[1], status: header[2] === '（失败）' ? '失败' : header[2] === '（已停止）' ? '已停止' : '已完成', text: header[3].trim() }];
+  };
+  const results: ReturnedDelegation[] = [];
+  for (const thread of members.matchAll(marker)) {
+    results.push(...parseMember(members.slice(start, thread.index), thread[1], thread[2]));
+    start = thread.index + thread[0].length;
+  }
+  return start ? results : members.split(/\n(?=### )/).flatMap((part) => parseMember(part));
 }

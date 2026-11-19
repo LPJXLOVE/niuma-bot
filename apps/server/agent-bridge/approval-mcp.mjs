@@ -163,10 +163,10 @@ try {
   // OpenBot 暂时连不上：只提供基础工具
 }
 const remoteNames = new Set(remoteTools.map((t) => t.name));
-// approve 只给 Claude Code 当权限确认工具用，Codex 看不到
-// Codex 设成「只读」时不提供 copy_from_cloud：这个进程不受 Codex 沙箱限制，不能让它替只读的 Agent 写文件
+// approve 只给 Claude Code 当权限确认工具用，Codex / Antigravity 看不到
+// 只读模式时不提供 copy_from_cloud：这个进程不受沙箱限制，不能让它替只读的 Agent 写文件
 const transfer = TRANSFER.filter((t) => t.name !== 'copy_from_cloud' || OPENBOT_READONLY !== '1');
-const local = [...STATIC.filter((t) => t.name !== 'approve' || OPENBOT_ENGINE !== 'codex'), ...(OPENBOT_CLOUD === '1' && remoteTools.some((t) => t.name.startsWith('cloud_') || t.description.startsWith('【云电脑】')) ? transfer : [])];
+const local = [...STATIC.filter((t) => t.name !== 'approve' || OPENBOT_ENGINE === 'claude-code'), ...(OPENBOT_CLOUD === '1' && remoteTools.some((t) => t.name.startsWith('cloud_') || t.description.startsWith('【云电脑】')) ? transfer : [])];
 const byName = new Map(local.map((t) => [t.name, t]));
 
 const server = new Server({ name: 'openbot', version: '0.2.0' }, { capabilities: { tools: {} } });

@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar } from '@/components/avatar';
@@ -26,6 +27,7 @@ const STEP_TONE: Record<StepStatus, string> = {
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
 
 export default function FactoriesPage() {
+  const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Factory[] | null>(null);
   const [bots, setBots] = useState<BotOverview[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -117,7 +119,7 @@ export default function FactoriesPage() {
                   </button>
                 )}
                 <button className="btn py-1 text-sm" onClick={() => setDraft({ id: f.id, name: f.name, steps: f.steps.map((s) => ({ ...s })), cron: f.cron, timezone: f.timezone })}>编辑</button>
-                <button className="rounded-full px-2 text-sm text-muted hover:text-err" onClick={async () => { if (confirm(`删除流水线「${f.name}」？`)) { await api(`/api/factories/${f.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
+                <button className="rounded-full px-2 text-sm text-muted hover:text-err" onClick={async () => { if (await confirmDelete({ title: `删除流水线「${f.name}」？` })) { await api(`/api/factories/${f.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
               </div>
 
               {/* 步骤：头像 → 头像 → … */}

@@ -2,11 +2,16 @@
  * 本机 Agent 可选的模型：
  * - Codex：读取 Codex 自己缓存的模型列表（~/.codex/models_cache.json，只取 Codex 选择器里显示的）和 config.toml 里的默认模型
  * - Claude Code：没有列出模型的命令，提供它支持的别名（自动指向最新版本），默认模型读 ~/.claude/settings.json
+ * - Antigravity：执行 `agy models` 读取可用模型（带短时缓存），默认模型读 ~/.gemini/antigravity-cli/settings.json
  * 都可以在界面上手动输入完整的模型名。
  */
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
 
 export interface AgentModel { id: string; name: string; description: string }
 export interface AgentModels { models: AgentModel[]; defaultModel: string | null }
@@ -41,4 +46,47 @@ export function claudeModels(home = os.homedir()): AgentModels {
     defaultModel = JSON.parse(read(path.join(home, '.claude', 'settings.json')) ?? '{}').model ?? null;
   } catch {}
   return { models: CLAUDE_ALIASES, defaultModel };
+}
+
+/** 解析 `agy models` 的输出（每行 `<slug>\t<display name>`） */
+export function parseAntigravityModels(stdout: string): AgentModel[] {
+  const seen = new Set<string>();
+  const models: AgentModel[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || !line.includes('\t')) continue;
+    const [id, ...rest] = line.split('\t');
+    const slug = id.trim();
+    const name = rest.join('\t').trim();
+    if (!slug || !/^[A-Za-z0-9._:-]+$/.test(slug) || seen.has(slug)) continue;
+    seen.add(slug);
+    models.push({ id: slug, name: name || slug, description: '' });
+  }
+  return models;
+}
+
+let agyCache: { at: number; models: AgentModel[] } | null = null;
+const AGY_CACHE_TTL = 60_000;
+
+export async function antigravityModels(opts?: { home?: string; command?: string; skipCli?: boolean }): Promise<AgentModels> {
+  const home = opts?.home ?? os.homedir();
+  let defaultModel: string | null = null;
+  try {
+    defaultModel = JSON.parse(read(path.join(home, '.gemini', 'antigravity-cli', 'settings.json')) ?? '{}').model ?? null;
+  } catch {}
+
+  if (opts?.skipCli) return { models: [], defaultModel };
+
+  const useCache = !opts?.command;
+  if (useCache && agyCache && Date.now() - agyCache.at < AGY_CACHE_TTL) {
+    return { models: agyCache.models, defaultModel };
+  }
+  try {
+    const { stdout } = await run(opts?.command ?? 'agy', ['models'], { timeout: 10_000 });
+    const models = parseAntigravityModels(stdout);
+    if (useCache) agyCache = { at: Date.now(), models };
+    return { models, defaultModel };
+  } catch {
+    return { models: useCache ? (agyCache?.models ?? []) : [], defaultModel };
+  }
 }

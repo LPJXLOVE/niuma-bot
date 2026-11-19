@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useId, useState } from 'react';
-import { findMediaPaths, kindOf, uploadUrl, type Attachment, type ConversationDetail, type StoredMessage } from '@/lib/api';
+import { findMediaPaths, kindOf, uploadUrl, type Attachment, type ConversationDetail, type StoredMessage, type UserForm } from '@/lib/api';
 import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
 
@@ -11,8 +11,8 @@ import { Markdown } from './markdown';
 import { useMe } from './me';
 import { FeedbackBar, type Feedback } from './learning';
 import { splitFinal, Turn, type Step } from './turn';
-import { CopyButton } from './tool-card';
-import { DelegationResult, resultPreview } from './delegation-result';
+import { CopyButton, readDelegationTarget } from './tool-card';
+import { readDelegationResults, type ReturnedDelegation } from './delegation-result';
 import { DelegationToggle } from './delegation-card';
 import { EditIcon, QuoteIcon, RefreshIcon } from './icons';
 
@@ -75,7 +75,8 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onEdit, onQuote, editingId, delegatedFrom, askedFrom }: {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms }: {
+  userForms?: UserForm[];
   delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
   /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
@@ -92,6 +93,87 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
 
   // 每轮回复的最后一条（下一条不是助理消息）显示 👍/👎
   const visible = messages.filter((m) => m.role !== 'tool');
+  // 结果卡出现后，发起记录留在活动详情里，已回传的进度卡可以直接隐藏。
+  const delegationResultMessages = new Set<string>();
+  const returnedRuns = new Map<string, ReturnedDelegation>();
+  const returnedCalls = new Map<string, ReturnedDelegation>();
+  const unlinkedResults = new Map<string, ReturnedDelegation[]>();
+  const launchedRuns = new Set<string>();
+  const pendingByThread = new Map<string, { key: string; runId?: string }[]>();
+  const transfersByBot = new Map<string, { key: string; runId?: string }[]>();
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      for (const part of message.content.content ?? []) {
+        if (part.type !== 'tool-result') continue;
+        const key = `${message.runId}:${part.toolCallId}`;
+        const target = readDelegationTarget(part.toolName, results.get(key)?.value);
+        if (!target?.conversationId) continue;
+        const delivery = { key, runId: target.runId };
+        if (target.runId) launchedRuns.add(target.runId);
+        const pending = pendingByThread.get(target.conversationId) ?? [];
+        pending.push(delivery);
+        pendingByThread.set(target.conversationId, pending);
+        if (part.toolName === 'transfer_task' && target.botId) {
+          const transfers = transfersByBot.get(target.botId) ?? [];
+          transfers.push(delivery);
+          transfersByBot.set(target.botId, transfers);
+        }
+      }
+    } else if (message.role === 'assistant') {
+      const runId = message.content.transferredRunId;
+      const transferred: ReturnedDelegation = { name: speakers?.get(message.authorBotId ?? '')?.name ?? '接手的 Bot', status: '已完成', text: '' };
+      if (typeof runId === 'string') {
+        returnedRuns.set(runId, transferred);
+      } else if (message.authorBotId && typeof message.content.content === 'string'
+        && /^（这件事已转交给「[^\n]+」，下面是 ta 的结果）\n/.test(message.content.content)) {
+        const pending = transfersByBot.get(message.authorBotId)?.find((item) =>
+          !returnedCalls.has(item.key) && (!item.runId || !returnedRuns.has(item.runId)));
+        if (pending) returnedCalls.set(pending.key, transferred);
+      }
+    } else if (message.role === 'user') {
+      const returned = readDelegationResults(userText(message.content.content));
+      if (!returned) continue;
+      delegationResultMessages.add(message.id);
+      for (const result of returned) {
+        if (result.runId && launchedRuns.has(result.runId)) {
+          returnedRuns.set(result.runId, result);
+          continue;
+        }
+        // 旧回传只有子对话 ID，匹配该对话最早一条尚未回传的委派。
+        const pending = !result.runId && result.conversationId
+          ? pendingByThread.get(result.conversationId)?.find((item) =>
+            !returnedCalls.has(item.key) && (!item.runId || !returnedRuns.has(item.runId)))
+          : undefined;
+        if (pending) {
+          returnedCalls.set(pending.key, result);
+        } else if (message.runId) {
+          const unlinked = unlinkedResults.get(message.runId) ?? [];
+          unlinked.push(result);
+          unlinkedResults.set(message.runId, unlinked);
+        }
+      }
+    }
+  }
+  const formsByMessage = new Map<string, UserForm[]>();
+  if (userForms?.length) {
+    const lastByRun = new Map<string, string>();
+    const callMessages = new Map<string, string>();
+    for (const message of visible) {
+      if (message.role !== 'assistant' || !message.runId) continue;
+      lastByRun.set(message.runId, message.id);
+      const parts = message.content.content;
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        if (part.type === 'tool-call' && part.toolName === 'request_user_form') {
+          callMessages.set(`${message.runId}:${part.toolCallId}`, message.id);
+        }
+      }
+    }
+    for (const form of userForms) {
+      const id = callMessages.get(`${form.runId}:${form.toolCallId}`) ?? lastByRun.get(form.runId);
+      if (id) formsByMessage.set(id, [...formsByMessage.get(id) ?? [], form]);
+    }
+  }
   const turnEnd = new Set(visible.filter((m, i) => m.role === 'assistant' && visible[i + 1]?.role !== 'assistant' && userText(m.content.content).trim()).map((m) => m.id));
 
   let lastTime = 0;
@@ -122,7 +204,10 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
         if (p.type === 'text' && p.text?.trim()) steps.push({ kind: 'text', text: p.text });
         else if (p.type === 'reasoning' && p.text) steps.push({ kind: 'reasoning', text: p.text });
         else if (p.type === 'tool-call') {
-          const r = results.get(`${m.runId}:${p.toolCallId}`);
+          const key = `${m.runId}:${p.toolCallId}`;
+          const r = results.get(key);
+          const target = readDelegationTarget(p.toolName, r?.value);
+          const delegationResult = returnedCalls.get(key) ?? (target?.runId ? returnedRuns.get(target.runId) : undefined);
           const truncated = !!p.truncated || !!r?.truncated;
           steps.push({
             kind: 'tool',
@@ -131,6 +216,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
             input: p.input,
             output: r?.value,
             isError: r?.isError,
+            delegationResult,
             full: truncated ? { toolCallId: p.toolCallId, callMsg: p.truncated ? m.id : undefined, resultMsg: r?.truncated ? r.msgId : undefined } : undefined,
           });
         }
@@ -146,7 +232,8 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
             <Avatar id={who!.id} emoji={who!.avatar} size={20} /> {who!.name}
           </div>
         )}
-        <Turn steps={steps} durationMs={durationMs} />
+        <Turn steps={steps} durationMs={durationMs} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
+          delegationResults={[...new Set(msgs.map((message) => message.runId))].flatMap((id) => id ? unlinkedResults.get(id) ?? [] : [])} />
         {(() => {
           const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();
           const isLast = msgs.includes(lastVisible);
@@ -184,6 +271,12 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
 
   for (const m of messages) {
     if (m.role === 'tool') continue;
+    if (delegationResultMessages.has(m.id)) {
+      flush();
+      lastSpeaker = null;
+      lastUserTime = new Date(m.createdAt).getTime();
+      continue;
+    }
     if (m.role === 'assistant') {
       if (group.length && group[0].authorBotId !== m.authorBotId) flush();
       group.push(m);
@@ -197,33 +290,6 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
         lastUserTime = t;
         if (m.role === 'user') {
           const text = userText(m.content.content);
-          // 群聊：并行任务的汇总结果
-          const fan = text.match(/^【成员回复：(.+?) 的并行任务】\n*([\s\S]*)$/);
-          if (fan) {
-            lastSpeaker = null;
-            const parts = fan[2].split(/\n(?=### )/).filter((x) => x.trim());
-            return (
-              <div key={m.id}>
-                {divider}
-                <SystemLine icon={<BoltIcon className="size-3.5" />}>{parts.length} 个成员完成了 {fan[1]} 分派的并行任务</SystemLine>
-                <div className="mx-auto mt-1 max-w-[85%] space-y-1">
-                  {parts.map((p, i) => {
-                    const head = p.match(/^### (.+)\n/)?.[1] ?? '成员';
-                    const link = p.match(/<!-- thread:([^:]+):(\S+) -->/);
-                    return (
-                      <details key={i} className="rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
-                        <summary className="cursor-pointer select-none">
-                          <span className="font-medium text-fg">{head}</span>
-                          {link && <a className="ml-2 text-accent hover:underline" href={`/b/${link[1]}?c=${link[2]}`} onClick={(e) => e.stopPropagation()}>子线程 →</a>}
-                        </summary>
-                        <div className="mt-1 whitespace-pre-wrap">{p.replace(/^### .+\n/, '').replace(/<!--[\s\S]*?-->/g, '').trim()}</div>
-                      </details>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          }
           // 群聊：交接、交回和提示
           const back = text.match(/^【交回：(.+?) → (.+?)】/);
           if (back) {
@@ -273,39 +339,8 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                 {divider}
                 <SystemLine icon={<ClockIcon className="size-3.5" />}>
                   {progress[1]} {progress[2].replace(/任务 ID：\S+。/, '').split('。')[0].trim()}
-                  {progress[3] && <Link className="ml-1.5 text-accent hover:underline" href={`/b/${progress[3]}?c=${progress[4]}`}>查看 →</Link>}
+                  {progress[3] && <Link className="ml-1.5 text-accent hover:underline" href={`/b/${progress[3]}?c=${progress[4]}`}>{progress[2].includes('等待用户补充信息') ? '填写信息 →' : '查看 →'}</Link>}
                 </SystemLine>
-              </div>
-            );
-          }
-          // 委派结果：一个，或多个合并成一条（【委派结果汇总】）
-          const parseCallback = (t: string) => t.match(/^【委派结果：(.+?)】(?:（(失败|已停止)）)?\n?([\s\S]*?)(?:\n*<!-- child:([^:]+):([^ ]+) -->)?\s*$/);
-          const batch = text.startsWith('【委派结果汇总】') ? text.split('\n<!-- next -->\n') : null;
-          const callbacks = (batch ? batch.slice(1) : [text]).map(parseCallback).filter((x): x is RegExpMatchArray => !!x);
-          if (callbacks.length && (batch || parseCallback(text))) {
-            lastSpeaker = null;
-            const failed = callbacks.filter((x) => x[2]).length;
-            return (
-              <div key={m.id}>
-                {divider}
-                <SystemLine icon={<BoltIcon className="size-3.5" />}>
-                  {batch
-                    ? `${callbacks.length} 个委派任务都结束了${failed ? `（${failed} 个没完成）` : ''}`
-                    : `${callbacks[0][1]} ${callbacks[0][2] ? `委派任务${callbacks[0][2]}` : '交回了委派结果'}`}
-                </SystemLine>
-                <div className="mx-auto mt-1 max-w-[85%] space-y-1">
-                  {callbacks.map((cb, i) => (
-                    <details key={i} className="rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted">
-                      <summary className="cursor-pointer select-none">
-                        <span className="font-medium text-fg">{cb[1]}</span>
-                        <span className={`ml-1.5 text-xs ${cb[2] ? 'text-err' : 'text-ok'}`}>{cb[2] ?? '完成'}</span>
-                        {cb[4] && <Link className="ml-2 text-accent hover:underline" href={`/b/${cb[4]}?c=${cb[5]}`} onClick={(e) => e.stopPropagation()}>查看对话 →</Link>}
-                        {resultPreview(cb[3]) && <span className="mt-0.5 block truncate text-xs">{resultPreview(cb[3])}</span>}
-                      </summary>
-                      <DelegationResult botId={cb[4]} text={cb[3]} />
-                    </details>
-                  ))}
-                </div>
               </div>
             );
           }

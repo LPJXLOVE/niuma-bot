@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/shell';
 import { API_URL, api, refreshSidebar, type Bot, type Provider } from '@/lib/api';
 import { isGrokRosterFile, readGrokRoster } from './grok-roster';
 
-type Template = { id: string; name: string; avatar: string; summary: string; role: string; engine: 'model' | 'codex' | 'claude-code'; skills: number; routines: number };
+type Template = { id: string; name: string; avatar: string; summary: string; role: string; engine: 'model' | 'codex' | 'claude-code' | 'antigravity'; skills: number; routines: number };
 type ImportResult = { bot: Bot; notes: string[] };
 type GrokChoice = { id: string; name: string; request: { template: unknown } | { grokBotId: string } };
 
@@ -120,7 +120,7 @@ export default function NewBotPage() {
           {error && <div className="text-center text-err">{error}</div>}
           {providers.length === 0 && (
             <div className="rounded-2xl bg-hover px-4 py-3 text-center text-sm text-muted">
-              还没有接入模型服务商：可以直接用下面的 Codex / Claude Code 模板（驱动本机已登录的 Agent），或者 <Link href="/models" className="font-medium text-accent">接入模型 API →</Link>
+              还没有接入模型服务商：可以直接用下面的 Codex / Claude Code / Antigravity 模板（驱动本机已登录的 Agent），或者 <Link href="/models" className="font-medium text-accent">接入模型 API →</Link>
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2">

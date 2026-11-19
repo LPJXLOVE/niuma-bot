@@ -38,15 +38,12 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState | null; onClose
         });
       }
       if (e.key === 'Enter') {
-        setFocus((f) => {
-          const it = menu.items[f];
-          if (it && it !== 'sep' && !it.disabled) {
-            e.preventDefault();
-            onClose();
-            it.onClick();
-          }
-          return f;
-        });
+        const it = menu.items[focus];
+        if (it && it !== 'sep' && !it.disabled) {
+          e.preventDefault();
+          onClose();
+          it.onClick();
+        }
       }
     };
     const onDown = (e: MouseEvent | TouchEvent) => ref.current && !ref.current.contains(e.target as Node) && onClose();
@@ -65,7 +62,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState | null; onClose
       window.removeEventListener('resize', close);
       window.removeEventListener('blur', close);
     };
-  }, [menu, onClose]);
+  }, [menu, onClose, focus]);
 
   if (!menu) return null;
   return (

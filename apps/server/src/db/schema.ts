@@ -38,6 +38,7 @@ export type McpServerConfig =
 
 /** 本机 Agent 引擎的配置 */
 export interface AgentConfig {
+  webSearchEnabled?: boolean;
   /** 工作目录（绝对路径），默认 data/agents/<botId> */
   cwd?: string;
   /** 同一时间只做一件事，其余任务排队。本机 Agent 始终如此；模型 Bot 可以单独开启 */
@@ -93,8 +94,8 @@ export const bots = pgTable('bots', {
   avatar: text('avatar').notNull().default('🤖'),
   /** 角色说明，会进入系统提示词 */
   role: text('role').notNull().default(''),
-  /** model: 通过模型 API 运行内置智能体；codex / claude-code: 直接驱动本机 Agent CLI */
-  engine: text('engine', { enum: ['model', 'codex', 'claude-code'] }).notNull().default('model'),
+  /** model: 通过模型 API 运行内置智能体；codex / claude-code / antigravity: 直接驱动本机 Agent CLI */
+  engine: text('engine', { enum: ['model', 'codex', 'claude-code', 'antigravity'] }).notNull().default('model'),
   agentConfig: jsonb('agent_config').$type<AgentConfig>().notNull().default({}),
   providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
   modelId: text('model_id'),

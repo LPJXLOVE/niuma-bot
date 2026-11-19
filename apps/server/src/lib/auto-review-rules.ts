@@ -5,7 +5,7 @@ import type { Decision } from './policy.js';
 export function bringsExternalContent(tool: string, input: any): boolean {
   if (tool.startsWith('browser_') && tool !== 'browser_fill_secret') return true;
   if (tool.startsWith('mcp__') && !tool.startsWith('mcp__openbot__')) return true;
-  if (['web_search', 'WebSearch', 'WebFetch', 'cloud_task'].includes(tool)) return true;
+  if (['web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'cloud_task'].includes(tool)) return true;
   if (tool === 'bash' || tool === 'cloud_bash' || tool === 'Bash') {
     return /\b(curl|wget|lynx|w3m|http(ie)?|gh\s+api|git\s+(clone|pull|fetch))\b|https?:\/\//i.test(String(input?.command ?? ''));
   }

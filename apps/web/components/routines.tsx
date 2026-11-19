@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { API_URL, api, type GithubEvent, type Routine } from '@/lib/api';
@@ -370,6 +371,7 @@ function EventStatus({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean,
 }
 
 export function RoutinesTab({ botId }: { botId: string }) {
+  const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Routine[]>([]);
   // 正在编辑的：'new' 或任务 ID
   const [editing, setEditing] = useState<string | null>(null);
@@ -432,7 +434,7 @@ export function RoutinesTab({ botId }: { botId: string }) {
                   立即运行
                 </button>
                 <button className="hover:text-fg" onClick={() => setEditing(r.id)}>编辑</button>
-                <button className="hover:text-err" onClick={async () => { if (confirm(`删除「${r.name}」？`)) { await api(`/api/routines/${r.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
+                <button className="hover:text-err" onClick={async () => { if (await confirmDelete({ title: `删除定时任务「${r.name}」？` })) { await api(`/api/routines/${r.id}`, { method: 'DELETE' }); load(); } }}>删除</button>
               </span>
             </div>
             {r.triggerType === 'event_source' && <EventStatus r={r} flash={flash} onChanged={load} />}

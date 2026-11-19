@@ -9,26 +9,15 @@ import { summarize } from './tool-card';
 interface Brief {
   id: string; conversationId: string; botId: string; botName: string; avatar: string;
   status: 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
-  error: string | null; createdAt: string; finishedAt: string | null;
+  createdAt: string; finishedAt: string | null;
+  waitingForInput?: boolean;
   waitingApproval: { id: string; toolName: string; input?: unknown; reason?: string | null } | null;
   lastTool: { name: string; input: unknown } | null;
-  usage?: { inputTokens: number; outputTokens: number; costUsd: number | null };
 }
 
-/** 用量：「1.2 万 tokens · $0.03」 */
-function usageText(u?: Brief['usage']) {
-  if (!u) return '';
-  const t = u.inputTokens + u.outputTokens;
-  if (!t && !u.costUsd) return '';
-  const tok = t >= 10_000 ? `${(t / 10_000).toFixed(1)} 万 tokens` : `${t} tokens`;
-  return u.costUsd ? `${tok} · $${u.costUsd.toFixed(2)}` : tok;
-}
-
-const ACTIVE = new Set(['queued', 'running', 'waiting_approval']);
-const LABEL: Record<Brief['status'], string> = { queued: '排队中', running: '正在做', waiting_approval: '等你批准', succeeded: '已完成', failed: '失败了', cancelled: '已停止' };
-const TONE: Record<Brief['status'], string> = {
-  queued: 'text-muted', running: 'text-accent', waiting_approval: 'text-warn', succeeded: 'text-ok', failed: 'text-err', cancelled: 'text-muted',
-};
+const LABEL = { queued: '排队中', running: '正在做', waiting_approval: '等你批准' } as const;
+const TONE = { queued: 'text-muted', running: 'text-accent', waiting_approval: 'text-warn' } as const;
+const isActive = (status: Brief['status']): status is keyof typeof LABEL => Object.hasOwn(LABEL, status);
 
 function elapsed(from: string, to: string | null) {
   const s = Math.max(0, Math.round(((to ? new Date(to).getTime() : Date.now()) - new Date(from).getTime()) / 1000));
@@ -60,7 +49,6 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
   const [deciding, setDeciding] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const taskId = useId();
-  const active = !brief || ACTIVE.has(brief.status);
 
   useEffect(() => {
     if (!runId) return;
@@ -70,7 +58,7 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
       .then((b) => {
         if (!alive) return;
         setBrief(b);
-        if (ACTIVE.has(b.status)) timer = setTimeout(load, 3000);
+        if (isActive(b.status)) timer = setTimeout(load, 3000);
       })
       .catch(() => {});
     load();
@@ -79,7 +67,7 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
 
   // 进行中时每秒刷新一下用时
   useEffect(() => {
-    if (!brief || !ACTIVE.has(brief.status)) return;
+    if (!brief || !isActive(brief.status)) return;
     const t = setInterval(() => tick((x) => x + 1), 1000);
     return () => clearInterval(t);
   }, [brief]);
@@ -96,9 +84,9 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
   );
   if (!runId || !brief) {
     return (
-      <div>
+      <div className="ml-6">
         <div className="flex items-center gap-1">
-          <Link href={href} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs text-accent hover:bg-hover">
+          <Link href={href} className="inline-flex items-center gap-1.5 py-1 text-xs text-accent hover:underline">
             已交给 {name} <span aria-hidden="true">→</span>
           </Link>
           {toggle}
@@ -107,11 +95,12 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
       </div>
     );
   }
+  if (!isActive(brief.status)) return null;
   const step = brief.waitingApproval
     ? `${toolLabel(brief.waitingApproval.toolName)}，需要你批准`
     : brief.status === 'running' && brief.lastTool
       ? `${toolLabel(brief.lastTool.name)} ${summarize(brief.lastTool.name, brief.lastTool.input) ?? ''}`.trim()
-      : brief.status === 'failed' ? (brief.error ?? '') : '';
+      : '';
   const approval = brief.waitingApproval;
   const decide = async (decision: 'approve' | 'deny') => {
     if (!approval) return;
@@ -120,22 +109,20 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
     setBrief(await api<Brief>(`/api/runs/${brief.id}/brief`).catch(() => brief));
     setDeciding(false);
   };
-  const used = !active ? usageText(brief.usage) : '';
   const what = approval ? summarize(approval.toolName, approval.input as any) : '';
   return (
-    <div className="w-full max-w-md rounded-2xl border border-line bg-panel">
+    <div className="ml-6 max-w-md border-l border-line">
     <div className="flex items-center gap-2.5 px-3 py-2">
       <Avatar id={brief.botId} emoji={brief.avatar} size={28} busy={brief.status === 'running'} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5 text-[13px]">
           <span className="truncate font-medium">{brief.botName}</span>
-          <span className={`shrink-0 text-xs ${TONE[brief.status]}`}>{LABEL[brief.status]}</span>
+          <span className={`shrink-0 text-xs ${TONE[brief.status]}`}>{brief.waitingForInput ? '等待补充信息' : LABEL[brief.status]}</span>
           <span className="ml-auto shrink-0 text-[11px] text-muted tabular-nums">{elapsed(brief.createdAt, brief.finishedAt)}</span>
         </div>
-        {step && <div className={`truncate text-xs ${brief.waitingApproval ? 'text-warn' : brief.status === 'failed' ? 'text-err' : 'text-muted'}`} title={step}>{step}</div>}
+        {step && <div className={`truncate text-xs ${brief.waitingApproval ? 'text-warn' : 'text-muted'}`} title={step}>{step}</div>}
       </div>
-      {active && (
-        <button
+      <button
           type="button"
           title="停止这个任务"
           aria-label="停止这个任务"
@@ -149,8 +136,7 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
           }}
         >
           <StopIcon className="size-3" />
-        </button>
-      )}
+      </button>
       <Link href={href} className="shrink-0 rounded-full px-2 py-1 text-xs text-accent hover:bg-hover">查看 →</Link>
       {toggle}
     </div>
@@ -166,7 +152,6 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
         </div>
       </div>
     )}
-    {used && <div className="border-t border-line px-3 py-1 text-[11px] text-muted">用量 {used}</div>}
     </div>
   );
 }

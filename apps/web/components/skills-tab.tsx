@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillPolicy, type TeamSkill } from '@/lib/api';
@@ -11,6 +12,7 @@ const Badge = ({ children, tone }: { children: React.ReactNode; tone?: 'accent' 
 );
 
 export function SkillsTab({ botId }: { botId: string }) {
+  const confirmDelete = useDeleteConfirmation();
   const router = useRouter();
   const [list, setList] = useState<Skill[]>([]);
   const [team, setTeam] = useState<TeamSkill[]>([]);
@@ -96,7 +98,7 @@ export function SkillsTab({ botId }: { botId: string }) {
               <button className="btn text-xs" onClick={() => setHistoryOf(s)}>历史</button>
               {s.source?.required
                 ? <span className="px-1 text-xs text-muted" title="管理员可以在技能库里取消必装">团队必装，不能删除</span>
-                : <button className="btn-danger text-xs" onClick={async () => { if (confirm('删除技能？')) { try { await api(`/api/skills/${s.id}`, { method: 'DELETE' }); load(); } catch (e: any) { setError(e.message); } } }}>删除</button>}
+                : <button className="btn-danger text-xs" onClick={async () => { if (await confirmDelete({ title: `删除技能「${s.name}」？` })) { try { await api(`/api/skills/${s.id}`, { method: 'DELETE' }); load(); } catch (e: any) { setError(e.message); } } }}>删除</button>}
             </div>
           </div>
         );
@@ -107,6 +109,7 @@ export function SkillsTab({ botId }: { botId: string }) {
 }
 
 function TeamLibrary({ team, list, policy, busy, onInstall, onChanged, onPolicy, setError }: { team: TeamSkill[]; list: Skill[]; policy: SkillPolicy; busy: string | null; onInstall: (id: string, overwrite?: boolean) => void; onChanged: () => void; onPolicy: () => void; setError: (e: string | null) => void }) {
+  const confirmDelete = useDeleteConfirmation();
   const [open, setOpen] = useState(false);
   const guard = async (fn: () => Promise<unknown>) => { try { setError(null); await fn(); } catch (e: any) { setError(e.message); } };
   return (
@@ -144,8 +147,8 @@ function TeamLibrary({ team, list, policy, busy, onInstall, onChanged, onPolicy,
                     guard(async () => { await api(`/api/team-skills/${t.id}/required`, { method: 'PUT', body: { required: !t.required } }); onChanged(); });
                   }}>{t.required ? '取消必装' : '设为必装'}</button>
                 )}
-                <button className="btn-danger text-xs" onClick={() => {
-                  if (!confirm(`从${priv ? '我的库' : '团队技能库'}删除「${t.name}」？已添加的 Bot 不受影响。`)) return;
+                <button className="btn-danger text-xs" onClick={async () => {
+                  if (!await confirmDelete({ title: `从${priv ? '我的库' : '团队技能库'}删除「${t.name}」？`, description: '已添加到 Bot 的副本会保留。' })) return;
                   guard(async () => { await api(`/api/team-skills/${t.id}`, { method: 'DELETE' }); onChanged(); });
                 }}>删除</button>
               </div>
@@ -185,6 +188,7 @@ function Editor({ edit, setEdit, error, onSave, onCancel, onFiles }: { edit: Par
 }
 
 function SkillFiles({ skillId, files, onChange }: { skillId: string; files: SkillFile[]; onChange: (f: SkillFile[]) => void }) {
+  const confirmDelete = useDeleteConfirmation();
   const input = useRef<HTMLInputElement>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -215,7 +219,7 @@ function SkillFiles({ skillId, files, onChange }: { skillId: string; files: Skil
           <a className="min-w-0 flex-1 truncate font-mono text-xs text-accent hover:underline" href={fileHref(skillId, f.path)} target="_blank" rel="noreferrer">{f.path}</a>
           <span className="text-xs text-muted">{fmtSize(f.size)}</span>
           <button className="btn-danger text-xs" onClick={async () => {
-            if (!confirm(`删除 ${f.path}？`)) return;
+            if (!await confirmDelete({ title: `删除附件「${f.path}」？` })) return;
             try { await api(`/api/skills/${skillId}/files?path=${encodeURIComponent(f.path)}`, { method: 'DELETE' }); await reload(); } catch (e: any) { setErr(e.message); }
           }}>删除</button>
         </div>

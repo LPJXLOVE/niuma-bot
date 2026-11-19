@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
@@ -16,6 +16,8 @@ import { newId } from '../lib/id.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.js';
 import { forDisplay } from '../lib/display.js';
+import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
+import { listUserForms, submitUserForm } from '../lib/user-forms.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_approval'] as const;
 
@@ -41,7 +43,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const [messages, activeRuns, pending] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conv.id)).orderBy(asc(schema.messages.seq)),
       db.select().from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE]))),
-      db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, conv.id), eq(schema.approvals.status, 'pending'))),
+      db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, conv.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL))),
     ]);
     let groupMembers: { id: string; name: string; avatar: string; engine: string }[] | undefined;
     if (conv.kind === 'group') {
@@ -71,7 +73,11 @@ export async function chatRoutes(app: FastifyInstance) {
       )
       select id from descendant
     )`;
-    const delegations = await db.select({ runId: schema.runs.id, botId: schema.runs.botId, botName: schema.bots.name, status: schema.runs.status, conversationId: schema.runs.conversationId })
+    const delegations = await db.select({
+      runId: schema.runs.id, botId: schema.runs.botId, botName: schema.bots.name, status: schema.runs.status, conversationId: schema.runs.conversationId,
+      waitingForInput: sql<boolean>`exists (select 1 from approvals as pending where pending.run_id = ${schema.runs.id}
+        and pending.tool_name = ${USER_FORM_TOOL} and pending.status = 'pending')`,
+    })
       .from(schema.runs).innerJoin(schema.bots, eq(schema.bots.id, schema.runs.botId))
       .where(and(eq(schema.bots.teamId, teamId), inArray(schema.runs.parentConversationId, descendants),
         inArray(schema.runs.trigger, ['delegate', 'callback']), inArray(schema.runs.status, [...ACTIVE])));
@@ -80,7 +86,12 @@ export async function chatRoutes(app: FastifyInstance) {
     const [askedFrom] = conv.kind === 'exchange' && conv.parentConversationId
       ? await db.select({ botId: schema.conversations.botId, conversationId: schema.conversations.id, kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, conv.parentConversationId))
       : [];
-    return { ...conv, askedFrom, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
+    const formRunIds = [...new Set([
+      ...activeRuns.map((run) => run.id),
+      ...messages.flatMap((message) => message.role === 'assistant' && message.runId ? [message.runId] : []),
+    ])];
+    const userForms = await listUserForms(conv.id, formRunIds);
+    return { ...conv, askedFrom, userForms, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
   });
 
   /**
@@ -158,7 +169,7 @@ export async function chatRoutes(app: FastifyInstance) {
               await redis.set(cancelKey(id), '1', 'EX', 3600);
               const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, id), eq(schema.approvals.status, 'pending')));
               for (const a of pend) {
-                await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+                await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(and(eq(schema.approvals.id, a.id), eq(schema.approvals.status, 'pending')));
                 await redis.rpush(approvalChannel(a.id), 'denied');
               }
             }
@@ -224,8 +235,9 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/runs/:id/brief', async (req) => {
     const run = await runOf(req, req.params.id);
     const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(eq(schema.bots.id, run.botId));
-    const [pending] = await db.select({ id: schema.approvals.id, toolName: schema.approvals.toolName, input: schema.approvals.input, reason: schema.approvals.reason }).from(schema.approvals)
-      .where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending'))).limit(1);
+    const waiting = await db.select({ id: schema.approvals.id, toolName: schema.approvals.toolName, input: schema.approvals.input, reason: schema.approvals.reason }).from(schema.approvals)
+      .where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, 'pending')));
+    const pending = waiting.find((item) => item.toolName !== USER_FORM_TOOL);
     const recent = await db.select({ content: schema.messages.content }).from(schema.messages)
       .where(and(eq(schema.messages.runId, run.id), eq(schema.messages.role, 'assistant'))).orderBy(desc(schema.messages.seq)).limit(5);
     let lastTool: { name: string; input: unknown } | null = null;
@@ -241,6 +253,7 @@ export async function chatRoutes(app: FastifyInstance) {
     return {
       id: run.id, conversationId: run.conversationId, botId: run.botId, botName: bot?.name ?? '', avatar: bot?.avatar ?? '',
       status: run.status, error: run.error, createdAt: run.createdAt, finishedAt: run.finishedAt,
+      waitingForInput: waiting.some((item) => item.toolName === USER_FORM_TOOL),
       waitingApproval: pending ? { id: pending.id, toolName: pending.toolName, input: pending.input, reason: pending.reason } : null, lastTool,
       usage: { inputTokens: run.inputTokens, outputTokens: run.outputTokens, costUsd: run.costUsd },
     };
@@ -333,6 +346,19 @@ export async function chatRoutes(app: FastifyInstance) {
     return { ok: true, status };
   });
 
+  app.post<{ Params: { id: string } }>('/api/user-forms/:id/submit', async (req, reply) => {
+    const { values } = z.object({
+      values: z.record(z.string().max(48), z.union([z.string().max(2000), z.boolean()])),
+    }).parse(req.body);
+    const row = await approvalOf(req, req.params.id);
+    await conversationOf(req, row.conversationId);
+    const result = await submitUserForm(row, values);
+    if (result.missing) return reply.code(404).send({ error: '表单不存在' });
+    if (result.closed) return reply.code(409).send({ error: '这个表单已关闭，请刷新对话' });
+    if (result.errors) return reply.code(422).send({ error: '请检查标记的字段', fields: result.errors });
+    return result.form;
+  });
+
   /** SSE：先恢复当前运行，再从同一游标继续读取实时进度。 */
   app.get<{ Params: { id: string } }>('/api/conversations/:id/events', async (req, reply) => {
     await conversationOf(req, req.params.id);
@@ -353,7 +379,7 @@ export async function chatRoutes(app: FastifyInstance) {
       const [[activeRun], pending, followups] = await Promise.all([
         db.select({ id: schema.runs.id, botId: schema.runs.botId, status: schema.runs.status, createdAt: schema.runs.createdAt })
           .from(schema.runs).where(and(eq(schema.runs.conversationId, req.params.id), inArray(schema.runs.status, [...ACTIVE]))).limit(1),
-        db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, req.params.id), eq(schema.approvals.status, 'pending'))),
+        db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, req.params.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL))),
         listFollowups(req.params.id),
       ]);
       const pendingApprovals = pending.filter((approval) => approval.runId === activeRun?.id);

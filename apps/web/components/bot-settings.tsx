@@ -1,4 +1,5 @@
 'use client';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { McpTab } from '@/components/mcp-tab';
 import { SkillsTab } from '@/components/skills-tab';
 import Link from 'next/link';
@@ -25,6 +26,7 @@ export const settingsTab = (t: string | null | undefined): Tab | undefined => {
 
 /** Bot 设置：在对话右侧的面板里打开（和 Canvas、云电脑画面、资料库一样），不再是单独的整页 */
 export function BotSettings({ id, initialTab, onClose }: { id: string; initialTab?: string; onClose: () => void }) {
+  const confirmDelete = useDeleteConfirmation();
   const router = useRouter();
   const [bot, setBot] = useState<Bot | null>(null);
   const [tab, setTab] = useState<Tab>(settingsTab(initialTab) ?? '基本设置');
@@ -81,7 +83,7 @@ export function BotSettings({ id, initialTab, onClose }: { id: string; initialTa
   }
 
   async function remove() {
-    if (!confirm(`删除「${bot?.name}」？它的对话、记忆、技能和定时任务都会删除，无法恢复。`)) return;
+    if (!await confirmDelete({ title: `删除「${bot?.name}」？`, description: '它的对话、记忆、技能和定时任务都会删除，无法恢复。' })) return;
     await api(`/api/bots/${id}`, { method: 'DELETE' });
     setDirty(false);
     refreshSidebar();
@@ -309,7 +311,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
   const approvalOptions = [
     { value: 'smart' as const, title: '智能（推荐）', desc: '删除、推送、外发数据、付款、填凭据时问我' },
     { value: 'ask' as const, title: '每次都问', desc: '只读操作以外都问我' },
-    { value: 'auto' as const, title: '全部自动', desc: f.engine === 'claude-code' ? '跳过所有确认，谨慎' : '适合无人值守；规则里的「询问」仍生效' },
+    { value: 'auto' as const, title: '全部自动', desc: f.engine === 'claude-code' || f.engine === 'antigravity' ? '跳过所有确认，谨慎' : '适合无人值守；规则里的「询问」仍生效' },
   ];
 
   return (
@@ -345,7 +347,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
           compact
           value={f.engine}
           onChange={(e) => setF({ ...f, engine: e, ...(e !== f.engine ? { agentConfig: { ...(f.agentConfig ?? {}), model: undefined } } : {}) })}
-          options={(['model', 'codex', 'claude-code'] as Engine[]).map((e) => {
+          options={(['model', 'codex', 'claude-code', 'antigravity'] as Engine[]).map((e) => {
             const a = agents.find((x) => x.id === e);
             return {
               value: e,
@@ -403,7 +405,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
             )}
             {providers.length === 0 && (
               <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
-                还没有服务商，请先到 <Link className="underline" href="/models">模型</Link> 页面添加；或者改用本机的 Codex / Claude Code。
+                还没有服务商，请先到 <Link className="underline" href="/models">模型</Link> 页面添加；或者改用本机的 Codex / Claude Code / Antigravity。
               </p>
             )}
             <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">

@@ -1,12 +1,14 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
-import { kindOf, mediaUrl, toolLabel } from '@/lib/api';
+import { kindOf, mediaUrl, toolLabel, type UserForm } from '@/lib/api';
 import { BotFile, FileChip, useBotId } from './media';
+import type { ReturnedDelegation } from './delegation-result';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { UserFormCard } from './user-form';
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
-import { failureOf, readDeliveryResult, ToolCard, type FullSource } from './tool-card';
-import { Elapsed, liveDoing, Spinner, type RunInfo } from './run-status';
+import { DelegationResultBody, failureOf, readDeliveryResult, TeammateAnswers, ToolCard, type FullSource } from './tool-card';
+import { Elapsed, liveDoing, RunAvatar, RunLine, type RunInfo } from './run-status';
 import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } from './cloud-artifacts';
 
 /**
@@ -16,7 +18,7 @@ import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } f
 export type Step =
   | { kind: 'text'; text: string }
   | { kind: 'reasoning'; text: string }
-  | { kind: 'tool'; id: string; name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource };
+  | { kind: 'tool'; id: string; name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; delegationResult?: ReturnedDelegation };
 
 /** 实时事件里的片段（对话页、群聊页共用） */
 export type LiveSeg =
@@ -34,7 +36,7 @@ export function splitFinal(steps: Step[]): { process: Step[]; final: Step[] } {
 }
 
 /** 这些工具的产出（网页报告、审阅、委派）折叠时也要看得到 */
-const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot', 'delegate_task', 'transfer_task', 'ask_bot']);
+const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot']);
 
 function summary(process: Step[]) {
   const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
@@ -48,7 +50,7 @@ const duration = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1
 function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
   if (s.kind === 'reasoning') return <Reasoning text={s.text} />;
   if (s.kind === 'text') return s.text.trim() ? <div className="max-w-[min(680px,85%)] py-0.5 pl-1 text-[13px] whitespace-pre-wrap text-muted">{s.text.trim()}</div> : null;
-  return <ToolCard name={s.name} input={s.input} output={s.output} isError={s.isError} pending={s.pending} full={s.full} deliveryShown={deliveryShown} />;
+  return <ToolCard name={s.name} input={s.input} output={s.output} isError={s.isError} pending={s.pending} full={s.full} deliveryShown={deliveryShown} delegationResult={s.delegationResult} />;
 }
 
 /** 运行中只显示最近这么多步 */
@@ -132,17 +134,18 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   return { primary, additional, paths, deliverySteps, local, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
 }
 
-export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: Step[]; live?: boolean; durationMs?: number | null; streaming?: boolean; runInfo?: RunInfo }) {
+export function Turn({ steps, live, durationMs, streaming, runInfo, userForms, delegationResults = [] }: { steps: Step[]; live?: boolean; durationMs?: number | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; delegationResults?: ReturnedDelegation[] }) {
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
   const { copies, upload } = useContext(CloudCopiesContext);
   const delivery = live ? null : turnFiles(process, final, botId, copies);
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const meaningful = process.some((s) => s.kind !== 'text' || s.text.trim());
+  const meaningful = delegationResults.length > 0 || process.some((s) => s.kind !== 'text' || s.text.trim());
   const s = summary(process);
   // 进行中也要让这些工具卡片一直挂着：Canvas 靠「执行中 → 完成」的瞬间在侧边自动打开；执行中的卡片本身不显示内容
   const kept = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && KEEP_VISIBLE.has(x.name) && (live || !x.pending));
+  const teammateReplies = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && x.name === 'ask_bot' && !x.pending);
   const tail = live && !showAll ? process.slice(-LIVE_TAIL) : process;
   const hidden = process.length - tail.length;
 
@@ -152,7 +155,7 @@ export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: S
         (live ? (
           <div>
             <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-2 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg" aria-expanded={open}>
-              <Spinner still={!!runInfo?.waiting} />
+              <RunAvatar info={runInfo} />
               <span className="min-w-0 truncate">{liveDoing(process, runInfo)}</span>
               {s.steps > 0 && <span className="shrink-0 tabular-nums">· 第 {s.steps} 步</span>}
               {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
@@ -174,14 +177,22 @@ export function Turn({ steps, live, durationMs, streaming, runInfo }: { steps: S
           <div>
             <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg" aria-expanded={open}>
               <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
-              {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : '思考过程'}</span>}
+              {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : delegationResults.length ? '委派进度' : '思考过程'}</span>}
               {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
               {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
             </button>
-            {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}</div>}
+            {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}
+              {delegationResults.map((result, i) => <details key={result.runId ?? result.conversationId ?? i} className="pl-1 text-[13px] text-muted">
+                <summary className="cursor-pointer py-1">{result.name} · {result.status}</summary>
+                <div className="pl-3 text-xs"><DelegationResultBody result={result} /></div>
+              </details>)}
+            </div>}
           </div>
         ))}
       {!open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} pending={t.pending} full={t.full} extrasOnly />)}
+      <TeammateAnswers replies={teammateReplies} />
+      {!meaningful && runInfo?.waitingForInput && <RunLine info={runInfo} />}
+      {userForms?.map((form) => <UserFormCard key={form.id} form={form} />)}
       {final.map((x, i) => {
         if (x.kind !== 'text' || !x.text.trim()) return null;
         const fail = /^⚠️ 任务(?:失败：([\s\S]*)|已停止)$/.exec(x.text.trim());
@@ -233,7 +244,7 @@ function RunEnded({ error }: { error?: string }) {
   const [open, setOpen] = useState(false);
   if (error === undefined) return <div className="pl-1 text-[13px] text-muted">已停止</div>;
   return (
-    <div className="max-w-[min(560px,85%)] rounded-2xl border border-err/30 bg-err/5 px-3.5 py-2 text-sm">
+    <div className="mr-auto w-full max-w-[min(680px,85%)] rounded-2xl border border-err/30 bg-err/5 px-3.5 py-2 text-sm">
       <div className="text-err">没做完：{friendlyError(error)}</div>
       <button type="button" className="mt-0.5 text-xs text-muted hover:text-fg" onClick={() => setOpen(!open)}>{open ? '收起详情' : '详情'}</button>
       {open && <pre className="mt-1 max-h-48 overflow-auto rounded-lg bg-code p-2 font-mono text-xs whitespace-pre-wrap text-muted">{error}</pre>}
