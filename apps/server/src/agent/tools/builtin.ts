@@ -482,11 +482,18 @@ export function memoryTools(ctx: RunContext): ToolSet {
       description: '读取长期记忆的正文。提示词里「更多记忆」只列了标题；任务可能用到某条时，用 ids 读取，或用 query（关键词，空格分隔）搜索标题和正文。',
       inputSchema: z.object({ ids: z.array(z.string()).max(20).optional(), query: z.string().max(200).optional() }),
       execute: async ({ ids, query }) => {
-        const all = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, ctx.bot.id), eq(schema.memories.trust, 'trusted')));
+        const [botRows, teamRows] = await Promise.all([
+          db.select().from(schema.memories).where(and(eq(schema.memories.botId, ctx.bot.id), eq(schema.memories.trust, 'trusted'))),
+          db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, ctx.bot.teamId)),
+        ]);
+        const all = [
+          ...teamRows.map((m) => ({ ...m, scope: 'team' as const })),
+          ...botRows.map((m) => ({ ...m, scope: 'bot' as const })),
+        ];
         const picked = [...(ids?.length ? all.filter((m) => ids.includes(m.id)) : []), ...(query ? searchMemories(all, query) : [])];
         const seen = new Set<string>();
         const list = picked.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true))).slice(0, 12);
-        return { memories: list.map((m) => ({ id: m.id, type: m.kind, title: titleOf(m), content: m.content, updatedAt: m.updatedAt })), ...(list.length ? {} : { note: '没有找到匹配的记忆' }) };
+        return { memories: list.map((m) => ({ id: m.id, scope: m.scope, type: m.kind, title: titleOf(m), content: m.content, updatedAt: m.updatedAt })), ...(list.length ? {} : { note: '没有找到匹配的记忆' }) };
       },
     }),
     forget: tool({

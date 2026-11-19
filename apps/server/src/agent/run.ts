@@ -223,10 +223,11 @@ export async function executeRun(runId: string) {
 
     // 上次在别的对话里学到的东西，这次就要用上：先把还没复盘的对话复盘完
     if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
-    const [history, memories, skills, roster] = await Promise.all([
+    const [history, memories, teamMemories, skills, roster] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
       // 最多取 300 条；提示词里按预算放全文或只放标题，其余用 recall 读
       db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'))).orderBy(desc(schema.memories.updatedAt)).limit(300),
+      db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, bot.teamId)).orderBy(desc(schema.teamMemories.updatedAt)).limit(100),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
       teamRoster(bot),
     ]);
@@ -282,6 +283,7 @@ export async function executeRun(runId: string) {
         sessionId,
         sessionKey: engineKey,
         memories,
+        teamMemories,
         skills,
       });
       let seq = await nextSeq(conversationId);
@@ -403,6 +405,7 @@ export async function executeRun(runId: string) {
           content: buildTaskContext({
             bot,
             memories,
+            teamMemories,
             skills,
             mcpErrors: mcp.errors,
             trigger: run.trigger,

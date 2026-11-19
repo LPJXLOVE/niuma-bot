@@ -46,6 +46,7 @@ const TRIGGERS: Record<string, string> = {
 export function buildTaskContext(opts: {
   bot: Bot;
   memories: MemoryRow[];
+  teamMemories?: MemoryRow[];
   skills: { name: string; description: string }[];
   mcpErrors: string[];
   trigger: string;
@@ -54,12 +55,12 @@ export function buildTaskContext(opts: {
   /** 群聊说明、看板、较早对话的摘要等 */
   extra?: string[];
 }) {
-  const { bot, memories, skills } = opts;
+  const { bot, memories, teamMemories = [], skills } = opts;
   const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
   return [
     `# 本次任务的背景\n你是「${bot.name}」。当前时间：${now}（Asia/Shanghai）。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
     bot.role ? `## 你的角色\n${bot.role}` : '',
-    renderMemories(memories, opts.query),
+    renderMemories(memories, opts.query, undefined, teamMemories),
     skills.length ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     opts.mcpErrors.length ? `## 注意\n${opts.mcpErrors.join('\n')}` : '',
     ...(opts.extra ?? []),

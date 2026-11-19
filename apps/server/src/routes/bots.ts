@@ -1,5 +1,5 @@
 import type { McpServerConfig } from '../db/schema.js';
-import { cleanMemory } from '../lib/memory.js';
+import { cleanMemory, looksSensitive } from '../lib/memory.js';
 import { randomBytes } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -366,6 +366,59 @@ export async function botRoutes(app: FastifyInstance) {
     await botOf(req, req.params.id);
     const { listTrash } = await import('../lib/memory-trash.js');
     return listTrash(req.params.id);
+  });
+  /** 把一条 Bot 私有记忆一键提升为全团队共享共识 */
+  app.post<{ Params: { mid: string } }>('/api/memories/:mid/promote', async (req) => {
+    const m = await childOf(req, schema.memories, req.params.mid, '记忆');
+    const { teamId } = tenant(req);
+    const existing = await db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, teamId));
+    const dup = existing.find((x) => x.content.trim() === m.content.trim());
+    if (dup) return { ...dup, existed: true };
+    const [created] = await db
+      .insert(schema.teamMemories)
+      .values({ id: newId('tmem'), teamId, content: m.content, title: m.title, kind: m.kind })
+      .returning();
+    return { ...created, existed: false };
+  });
+
+  // ---------------- 团队共享记忆（全团队所有 Bot 只读共享） ----------------
+  app.get('/api/team-memories', async (req) => {
+    const { teamId } = tenant(req);
+    return db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, teamId)).orderBy(desc(schema.teamMemories.updatedAt));
+  });
+  app.post('/api/team-memories', async (req) => {
+    const { teamId } = tenant(req);
+    const body = z.object({ content: z.string().min(1), kind: z.enum(['user', 'feedback', 'project', 'reference']).optional(), title: z.string().optional() }).parse(req.body);
+    const clean = cleanMemory(body);
+    if (!clean) throw Object.assign(new Error('内容不能为空'), { statusCode: 400 });
+    if (looksSensitive(clean.content)) throw Object.assign(new Error('看起来包含密码或密钥，请存进保险箱而不是共享记忆'), { statusCode: 400 });
+    const existing = await db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, teamId));
+    const dup = existing.find((x) => x.content.trim() === clean.content);
+    if (dup) return dup;
+    const [m] = await db
+      .insert(schema.teamMemories)
+      .values({ id: newId('tmem'), teamId, content: clean.content, title: clean.title, kind: clean.kind })
+      .returning();
+    return m;
+  });
+  app.patch<{ Params: { mid: string } }>('/api/team-memories/:mid', async (req) => {
+    const { teamId } = tenant(req);
+    const body = z.object({ content: z.string().min(1), kind: z.enum(['user', 'feedback', 'project', 'reference']).nullable().optional(), title: z.string().nullable().optional() }).parse(req.body);
+    const clean = cleanMemory({ content: body.content, kind: body.kind ?? undefined, title: body.title ?? undefined });
+    if (!clean) throw Object.assign(new Error('内容不能为空'), { statusCode: 400 });
+    if (looksSensitive(clean.content)) throw Object.assign(new Error('看起来包含密码或密钥，请存进保险箱而不是共享记忆'), { statusCode: 400 });
+    const [updated] = await db
+      .update(schema.teamMemories)
+      .set({ content: clean.content, title: clean.title, kind: clean.kind, updatedAt: new Date() })
+      .where(and(eq(schema.teamMemories.id, req.params.mid), eq(schema.teamMemories.teamId, teamId)))
+      .returning();
+    if (!updated) throw Object.assign(new Error('团队共享记忆不存在'), { statusCode: 404 });
+    return updated;
+  });
+  app.delete<{ Params: { mid: string } }>('/api/team-memories/:mid', async (req) => {
+    const { teamId } = tenant(req);
+    await db.delete(schema.teamMemories).where(and(eq(schema.teamMemories.id, req.params.mid), eq(schema.teamMemories.teamId, teamId)));
+    return { ok: true };
   });
 
   // ---------- MCP：测试连接（列出工具） ----------

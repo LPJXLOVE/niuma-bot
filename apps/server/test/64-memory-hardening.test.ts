@@ -38,3 +38,21 @@ it('动态相关性召回：预算吃紧时把与当前问题相关的旧项目�
   assert.ok(rendered.includes('抖音口播视频底部字幕字号 48px'));
   assert.ok(rendered.includes('更多记忆'));
 });
+
+it('团队共享共识：即使新建 Bot 尚无私有记忆，也自动注入全员只读共识与防注入声明', () => {
+  const shared: MemoryRow[] = [
+    { id: 'tmem_1', kind: 'user', title: '老板风格', content: '所有汇报结论先行，用简洁中文，不要堆砌空话。', updatedAt: '2026-11-19T00:00:00Z' },
+  ];
+  const renderedNewBot = renderMemories([], undefined, 3000, shared);
+  assert.ok(renderedNewBot.includes('团队共享共识（全员只读）'));
+  assert.ok(renderedNewBot.includes(MEMORY_DATA_NOTICE));
+  assert.ok(renderedNewBot.includes('所有汇报结论先行'));
+  assert.equal(renderedNewBot.includes('你的长期记忆'), false);
+
+  const botMem: MemoryRow[] = [
+    { id: 'mem_1', kind: 'project', title: '当前项目', content: '本周重点做 EP07 剪辑。', updatedAt: '2026-11-19T00:00:00Z', trust: 'trusted' },
+  ];
+  const renderedBoth = renderMemories(botMem, undefined, 3000, shared);
+  assert.ok(renderedBoth.includes('团队共享共识（全员只读）'));
+  assert.ok(renderedBoth.includes('你的长期记忆'));
+});

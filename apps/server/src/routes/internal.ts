@@ -70,11 +70,19 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
     const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
-    const all = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, run.botId), eq(schema.memories.trust, 'trusted')));
+    const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
+    const [botRows, teamRows] = await Promise.all([
+      db.select().from(schema.memories).where(and(eq(schema.memories.botId, run.botId), eq(schema.memories.trust, 'trusted'))),
+      bot ? db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, bot.teamId)) : Promise.resolve([]),
+    ]);
+    const all = [
+      ...teamRows.map((m) => ({ ...m, scope: 'team' as const })),
+      ...botRows.map((m) => ({ ...m, scope: 'bot' as const })),
+    ];
     const picked = [...(b.ids?.length ? all.filter((m) => b.ids!.includes(m.id)) : []), ...(b.query ? searchMemories(all, b.query) : [])];
     const seen = new Set<string>();
     const list = picked.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true))).slice(0, 12);
-    return { memories: list.map((m) => ({ id: m.id, type: m.kind, title: titleOf(m), content: m.content, updatedAt: m.updatedAt })) };
+    return { memories: list.map((m) => ({ id: m.id, scope: m.scope, type: m.kind, title: titleOf(m), content: m.content, updatedAt: m.updatedAt })) };
   });
 
   /** 本机 Agent 通过 MCP 工具 forget 删除过时记忆（保护用户手动记忆并入回收站） */

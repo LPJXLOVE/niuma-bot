@@ -80,7 +80,7 @@ class Transcript {
 }
 
 /** 提供给 Agent 的团队上下文：角色、长期记忆、技能清单 */
-function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string) {
+function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string, teamMemories: MemoryRow[] = []) {
   return [
     `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 OpenBot 的 deliver_files，提交已生成且可读取的文件路径。',
@@ -88,7 +88,7 @@ function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[]
     cloud !== 'off' && bot.agentConfig.deliveryLocation === 'cloud' ? '当前 Bot 的交付位置是云电脑。渲染可以在本机做；最终成品必须通过 deliver_files 交付，工具会复制并验证云端文件。汇报时使用工具返回的云端路径；如果工具报告交付失败，说明本机已生成、云端尚未交付。' : '',
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
-    renderMemories(memories, query, 6000),
+    renderMemories(memories, query, 6000, teamMemories),
     skills.length ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     cloud === 'delegate'
       ? [
@@ -235,7 +235,7 @@ function patchJsonFile(filePath: string, transform: (cur: Record<string, any>) =
   };
 }
 
-export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: MemoryRow[]; skills: { id: string; name: string; description: string; content: string }[] }) {
+export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: MemoryRow[]; teamMemories?: MemoryRow[]; skills: { id: string; name: string; description: string; content: string }[] }) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
   const cwd = cfg.cwd || defaultAgentCwd(bot.id);
@@ -255,7 +255,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const emit = (e: Parameters<typeof publish>[1]) => publish(conversationId, e);
   // Agent 一直在本机运行；云电脑只是通过 MCP 提供的一组工具
   const cloud = cfg.cloudComputer !== false;
-  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt);
+  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt, opts.teamMemories ?? []);
 
   // 附件复制到工作目录，并在任务里写明路径
   const attPaths = opts.attachments.length ? await copyToDir(cwd, opts.attachments) : [];

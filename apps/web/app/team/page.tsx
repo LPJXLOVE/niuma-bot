@@ -9,11 +9,12 @@ import { SlackSettings } from '@/components/slack-settings';
 import { ImessageSettings } from '@/components/imessage-settings';
 import { DigestSettings } from '@/components/digest-settings';
 import { PageHeader } from '@/components/shell';
-import { api, TEAM_ROLE_LABEL, type AuthState, type TeamRole } from '@/lib/api';
+import { api, MEMORY_KIND_LABEL, TEAM_ROLE_LABEL, type AuthState, type MemoryKind, type TeamRole } from '@/lib/api';
 
 interface Member { userId: string; email: string; role: TeamRole; joinedAt: string }
+interface TeamMemory { id: string; content: string; kind: MemoryKind | null; title: string | null; createdAt: string; updatedAt: string }
 
-const TEAM_TABS = ['成员', '消息渠道', '邮箱', '每日简报', '团队'] as const;
+const TEAM_TABS = ['成员', '共享记忆', '消息渠道', '邮箱', '每日简报', '团队'] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 
 export default function TeamPage() {
@@ -104,6 +105,7 @@ export default function TeamPage() {
             </>
           )}
 
+          {tab === '共享记忆' && <TeamMemoriesPanel />}
           {tab === '消息渠道' && <Channels isAdmin={isAdmin} />}
           {tab === '邮箱' && (isAdmin ? <div className="card space-y-3 p-4"><p className="text-xs text-muted">用于「收到邮件时」的定时任务，以及每个 Bot 的专属邮箱。密码填授权码 / 应用专用密码。</p><MailboxSettings embedded /></div> : <p className="text-sm text-muted">只有管理员可以设置团队邮箱。</p>)}
           {tab === '每日简报' && <div className="card space-y-3 p-4"><p className="text-xs text-muted">主 Bot 每天汇总各个 Bot 做完了什么、哪里失败、哪些在等你确认。不消耗模型用量。</p><DigestSettings isAdmin={isAdmin} embedded /></div>}
@@ -255,5 +257,115 @@ function AddMember({ isOwner, onDone }: { isOwner: boolean; onDone: (msg: string
       {error && <div className="text-sm text-err">{error}</div>}
       <button className="btn">添加</button>
     </form>
+  );
+}
+
+function TeamMemoriesPanel() {
+  const [list, setList] = useState<TeamMemory[]>([]);
+  const [text, setText] = useState('');
+  const [kind, setKind] = useState<MemoryKind | ''>('user');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const [editKind, setEditKind] = useState<MemoryKind | ''>('');
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    api<TeamMemory[]>('/api/team-memories').then(setList).catch(() => {});
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function add() {
+    if (!text.trim()) return;
+    setError(null);
+    try {
+      await api('/api/team-memories', { method: 'POST', body: { content: text.trim(), ...(kind ? { kind } : {}) } });
+      setText('');
+      load();
+    } catch (e: any) {
+      setError(e?.message ?? '添加失败');
+    }
+  }
+
+  async function saveEdit(id: string) {
+    if (!editText.trim()) return;
+    setError(null);
+    try {
+      await api(`/api/team-memories/${id}`, { method: 'PATCH', body: { content: editText.trim(), kind: editKind || null } });
+      setEditingId(null);
+      load();
+    } catch (e: any) {
+      setError(e?.message ?? '保存失败');
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">
+        全团队所有 Bot 自动共享且只读（如你的身份偏好、品牌调性、通用输出规范、公共资料路径）。新创建的 Bot 第一秒就能记住这些共识，Bot 无法自行改写。
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <select className="input w-auto shrink-0" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
+          <option value="">不分类</option>
+          {(Object.keys(MEMORY_KIND_LABEL) as MemoryKind[]).map((k) => (
+            <option key={k} value={k}>{MEMORY_KIND_LABEL[k]}</option>
+          ))}
+        </select>
+        <input
+          className="input min-w-0 flex-1"
+          placeholder="例如：所有对外文案和报告结论先行，用简洁中文，不要堆砌空话"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void add()}
+        />
+        <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={() => void add()}>添加</button>
+      </div>
+      {error && <div className="text-sm text-err">{error}</div>}
+      {list.length === 0 ? (
+        <div className="card p-6 text-center text-sm text-muted">暂无团队共享记忆。也可以在任意 Bot 的「设置 → 记忆」里点击「共享给全员」一键提升。</div>
+      ) : (
+        <div className="space-y-2">
+          {list.map((m) => (
+            <div key={m.id} className="card p-3">
+              {editingId === m.id ? (
+                <div className="space-y-2">
+                  <div className="flex gap-2">
+                    <select className="input w-auto shrink-0 text-sm" value={editKind} onChange={(e) => setEditKind(e.target.value as MemoryKind | '')}>
+                      <option value="">不分类</option>
+                      {(Object.keys(MEMORY_KIND_LABEL) as MemoryKind[]).map((k) => (
+                        <option key={k} value={k}>{MEMORY_KIND_LABEL[k]}</option>
+                      ))}
+                    </select>
+                    <input className="input flex-1 text-sm" value={editText} onChange={(e) => setEditText(e.target.value)} />
+                  </div>
+                  <div className="flex gap-2">
+                    <button className="btn-primary h-7 px-3 text-xs" onClick={() => void saveEdit(m.id)}>保存</button>
+                    <button className="btn h-7 px-3 text-xs" onClick={() => setEditingId(null)}>取消</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1 whitespace-pre-wrap text-sm">
+                    {m.kind && <span className="mr-1.5 rounded-full bg-hover px-2 py-0.5 align-middle text-[11px] font-medium text-muted">{MEMORY_KIND_LABEL[m.kind]}</span>}
+                    {m.content}
+                  </div>
+                  <button
+                    className="shrink-0 text-xs text-muted hover:text-fg"
+                    onClick={() => { setEditingId(m.id); setEditText(m.content); setEditKind(m.kind ?? ''); }}
+                  >
+                    编辑
+                  </button>
+                  <button
+                    className="shrink-0 text-xs text-muted hover:text-err"
+                    onClick={async () => { await api(`/api/team-memories/${m.id}`, { method: 'DELETE' }); load(); }}
+                  >
+                    删除
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

@@ -82,22 +82,40 @@ export function trustFor(taintedBy: string | null): { trust: 'trusted' | 'pendin
 
 const tag = (m: MemoryRow) => (isKind(m.kind) ? `[${KIND_LABEL[m.kind]}] ` : '');
 
-/** 提示词里的「长期记忆」一节；没有记忆返回空串 */
-export function renderMemories(all: MemoryRow[], query?: string, budget = INLINE_BUDGET): string {
+/** 提示词里的「长期记忆」一节（支持可选的团队共享共识）；均为空时返回空串 */
+export function renderMemories(all: MemoryRow[], query?: string, budget = INLINE_BUDGET, shared: MemoryRow[] = []): string {
   all = all.filter(isActive);
-  if (!all.length) return '';
-  const { inline, indexed, recalled } = splitMemories(all, budget, query);
-  const parts = [`## 你的长期记忆（可用 forget 删除过时的条目）\n${MEMORY_DATA_NOTICE}\n${inline.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n') || '（正文放不下，见下面的索引）'}`];
-  if (indexed.length) {
-    const shown = indexed.slice(0, MAX_INDEX);
-    parts.push(
-      `### 更多记忆（只列标题；任务可能用到时，先用 recall 按 id 或关键词读正文，再动手）\n${shown.map((m) => `- (${m.id}) ${tag(m)}${titleOf(m)}`).join('\n')}${indexed.length > shown.length ? `\n- …还有 ${indexed.length - shown.length} 条，用 recall 的 query 搜索` : ''}`,
-    );
+  shared = shared.filter(isActive);
+  if (!all.length && !shared.length) return '';
+
+  const parts: string[] = [];
+  if (shared.length) {
+    const s = splitMemories(shared, Math.min(2000, budget), query);
+    parts.push(`## 团队共享共识（全员只读）\n${MEMORY_DATA_NOTICE}\n${s.inline.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n') || '（正文放不下，见下面的索引）'}`);
+    if (s.indexed.length) {
+      const shown = s.indexed.slice(0, MAX_INDEX);
+      parts.push(`### 更多团队共识（只列标题；需要时用 recall 读取）\n${shown.map((m) => `- (${m.id}) ${tag(m)}${titleOf(m)}`).join('\n')}`);
+    }
+    if (s.recalled.length) {
+      parts.push(`### 与当前问题相关的团队共识\n${s.recalled.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n')}`);
+    }
   }
-  if (recalled.length) {
-    parts.push(
-      `### 与当前问题相关的补充记忆\n${recalled.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n')}`,
-    );
+
+  if (all.length) {
+    const { inline, indexed, recalled } = splitMemories(all, budget, query);
+    const notice = shared.length ? '' : `${MEMORY_DATA_NOTICE}\n`;
+    parts.push(`## 你的长期记忆（可用 forget 删除过时的条目）\n${notice}${inline.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n') || '（正文放不下，见下面的索引）'}`);
+    if (indexed.length) {
+      const shown = indexed.slice(0, MAX_INDEX);
+      parts.push(
+        `### 更多记忆（只列标题；任务可能用到时，先用 recall 按 id 或关键词读正文，再动手）\n${shown.map((m) => `- (${m.id}) ${tag(m)}${titleOf(m)}`).join('\n')}${indexed.length > shown.length ? `\n- …还有 ${indexed.length - shown.length} 条，用 recall 的 query 搜索` : ''}`,
+      );
+    }
+    if (recalled.length) {
+      parts.push(
+        `### 与当前问题相关的补充记忆\n${recalled.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n')}`,
+      );
+    }
   }
   return parts.join('\n\n');
 }

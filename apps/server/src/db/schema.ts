@@ -238,6 +238,17 @@ export const memories = pgTable('memories', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** 团队共享记忆：全团队所有 Bot 只读共享（如用户画像、通用风格规范、公共资料指针），由人工维护或从 Bot 记忆一键提升 */
+export const teamMemories = pgTable('team_memories', {
+  id: id(),
+  teamId: teamId(),
+  content: text('content').notNull(),
+  kind: text('kind', { enum: ['user', 'feedback', 'project', 'reference'] }),
+  title: text('title'),
+  createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** 用户对 Bot 回复的评价：复盘时作为最重要的信号 */
 export const feedback = pgTable(
   'feedback',

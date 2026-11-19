@@ -573,6 +573,7 @@ function MemoryTab({ botId }: { botId: string }) {
   const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [promoted, setPromoted] = useState<Record<string, boolean>>({});
   const load = useCallback(() => api<Memory[]>(`/api/bots/${botId}/memories`).then(setList), [botId]);
   useEffect(() => { load(); }, [load]);
   return (
@@ -633,7 +634,19 @@ function MemoryTab({ botId }: { botId: string }) {
             {m.source === 'reflection' ? '🧠 复盘' : m.source === 'user' ? '✍️ 手动' : '💬 对话中'}
             {m.conversationId && <> · <Link className="underline" href={`/b/${botId}?c=${m.conversationId}`}>来源</Link></>}
           </span>
-          <button className="text-muted hover:text-err" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
+          <button
+            className={`shrink-0 text-xs transition ${promoted[m.id] ? 'text-ok' : 'text-muted hover:text-accent'}`}
+            disabled={promoted[m.id]}
+            title="复制到团队共享记忆，全团队所有 Bot 自动生效"
+            onClick={async () => {
+              const r = await api<{ existed?: boolean }>(`/api/memories/${m.id}/promote`, { method: 'POST' });
+              setPromoted((p) => ({ ...p, [m.id]: true }));
+              setNote(r.existed ? '这条记忆已经在「团队设置 → 共享记忆」里了' : '已共享给全团队所有 Bot（可在「团队设置 → 共享记忆」统一管理）');
+            }}
+          >
+            {promoted[m.id] ? '已共享' : '共享给全员'}
+          </button>
+          <button className="shrink-0 text-xs text-muted hover:text-err" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
         </div>
       ))}
     </div>
