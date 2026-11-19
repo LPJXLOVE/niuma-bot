@@ -18,7 +18,8 @@ import { audit } from './audit.js';
 import { newId } from './id.js';
 import { createRedis, redis } from './redis.js';
 import { normalizeUsage } from './usage.js';
-import { cleanMemory, isKind, looksSensitive, redactSecrets } from './memory.js';
+import { cleanMemory, isKind, looksSensitive, redactSecrets, trustFor } from './memory.js';
+import { taintedBy } from './auto-review.js';
 import { fingerprint, trashMemory } from './memory-trash.js';
 import { REFLECT_PROMPT } from './reflect-prompt.js';
 import { scrub, sensitiveStrings } from './vault.js';
@@ -189,7 +190,10 @@ export async function reflectConversation(conversationId: string) {
     const plan = parsePlan(r.text);
     // 重复检查每个 Bot 每天最多一次
     if (needSuggestion && requests.length >= 3) await redis.set(SUGGEST_CHECKED(bot.id), '1', 'EX', 86_400);
-    const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => m.id));
+    const freshRunIds = [...new Set(fresh.map((m) => m.runId).filter((id): id is string => !!id))];
+    const taintResults = await Promise.all(freshRunIds.map((rid) => taintedBy(rid).catch(() => null)));
+    const taintedSource = taintResults.find(Boolean) ?? null;
+    const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => m.id), taintedSource);
 
     // 记账：复盘的 token 也算在团队用量里（不算一次“任务”）
     const u = normalizeUsage(r.usage);
@@ -213,18 +217,19 @@ export async function reflectConversation(conversationId: string) {
   }
 }
 
-async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan, knownIds: string[]) {
+async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan, knownIds: string[], taintedSource: string | null = null) {
   const applied = { added: [] as string[], updated: [] as string[], deleted: [] as string[], suggestion: null as string | null };
   const actor = { type: 'bot' as const, id: bot.id, name: bot.name };
   const existing = await db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id));
   const norm = (s: string) => s.replace(/[\s，。,.!！？?：:；;“”"'、]/g, '').toLowerCase();
+  const trust = trustFor(taintedSource);
   for (const op of plan.memories.slice(0, 10)) {
     if (op.op === 'add') {
       const c = cleanMemory({ content: op.content, title: op.title, kind: op.type });
       if (!c || looksSensitive(c.content) || existing.some((m) => norm(m.content) === norm(c.content))) continue;
       const content = c.content;
       const id = newId('mem');
-      await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title, kind: c.kind, source: 'reflection', conversationId });
+      await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title, kind: c.kind, source: 'reflection', conversationId, ...trust });
       existing.push({ id, botId: bot.id, content } as any);
       applied.added.push(content);
     } else if (op.op === 'update' && knownIds.includes(op.id)) {
@@ -232,10 +237,22 @@ async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan,
       if (!c || looksSensitive(c.content)) continue;
       const content = c.content;
       const old = existing.find((m) => m.id === op.id);
-      if (old) await trashMemory(bot.id, { id: old.id, content: old.content, title: old.title ?? null, kind: old.kind ?? null, reason: 'reflect', how: 'rewrite' }).catch(() => {});
+      if (!old || old.source === 'user') continue;
+      if (taintedSource) {
+        if (existing.some((m) => norm(m.content) === norm(content))) continue;
+        const id = newId('mem');
+        await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title ?? old.title, kind: c.kind ?? old.kind, source: 'reflection', conversationId, ...trust });
+        existing.push({ id, botId: bot.id, content } as any);
+        applied.added.push(content);
+        continue;
+      }
+      await trashMemory(bot.id, { id: old.id, content: old.content, title: old.title ?? null, kind: old.kind ?? null, reason: 'reflect', how: 'rewrite' }).catch(() => {});
       await db.update(schema.memories).set({ content, ...(c.title ? { title: c.title } : {}), ...(c.kind ? { kind: c.kind } : {}), source: 'reflection', conversationId, updatedAt: new Date(), version: sql`${schema.memories.version} + 1` }).where(and(eq(schema.memories.id, op.id), eq(schema.memories.botId, bot.id)));
       applied.updated.push(content);
     } else if (op.op === 'delete' && knownIds.includes(op.id)) {
+      if (taintedSource) continue;
+      const old = existing.find((m) => m.id === op.id);
+      if (!old || old.source === 'user') continue;
       const [m] = await db.delete(schema.memories).where(and(eq(schema.memories.id, op.id), eq(schema.memories.botId, bot.id))).returning();
       if (m) {
         applied.deleted.push(m.content);

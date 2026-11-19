@@ -462,9 +462,14 @@ export function memoryTools(ctx: RunContext): ToolSet {
       },
     }),
     forget: tool({
-      description: '删除一条已经过时或错误的长期记忆',
+      description: '删除一条已经过时或错误的长期记忆（用户手动添加的记忆只读，不能自动删除）',
       inputSchema: z.object({ id: z.string() }),
       execute: async ({ id }) => {
+        const [row] = await db.select().from(schema.memories).where(and(eq(schema.memories.id, id), eq(schema.memories.botId, ctx.bot.id))).limit(1);
+        if (!row) return { ok: true, note: '记忆不存在或已删除' };
+        if (row.source === 'user') return { ok: false, error: '这是用户手动添加的记忆，不能自动删除；如需移除请让用户在设置页操作。' };
+        const { trashMemory } = await import('../../lib/memory-trash.js');
+        await trashMemory(ctx.bot.id, { id: row.id, content: row.content, title: row.title, kind: row.kind, reason: 'forget', how: 'delete' }).catch(() => {});
         await db.delete(schema.memories).where(and(eq(schema.memories.id, id), eq(schema.memories.botId, ctx.bot.id)));
         return { ok: true };
       },

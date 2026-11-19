@@ -19,7 +19,8 @@ import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { defaultAgentCwd } from '../lib/paths.js';
 import { toolTitle } from './tool-names.js';
-import { bringsExternalContent, markTainted } from '../lib/auto-review.js';
+import { bringsExternalContent, markTainted, taintedBy } from '../lib/auto-review.js';
+import { cleanMemory, looksSensitive, renderMemories, trustFor, type MemoryRow } from '../lib/memory.js';
 import { connectorHeaders, connectorsForBot } from '../lib/connectors.js';
 import { sanitizeMcpName } from '../lib/mcp-keys.js';
 import { resolveSecretRefs } from '../lib/secret-refs.js';
@@ -79,7 +80,7 @@ class Transcript {
 }
 
 /** 提供给 Agent 的团队上下文：角色、长期记忆、技能清单 */
-function buildContext(bot: RunContext['bot'], cwd: string, memories: { content: string }[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate') {
+function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string) {
   return [
     `你是 OpenBot 团队里的「${bot.name}」，用户通过 OpenBot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 OpenBot 的 deliver_files，提交已生成且可读取的文件路径。',
@@ -87,7 +88,7 @@ function buildContext(bot: RunContext['bot'], cwd: string, memories: { content: 
     cloud !== 'off' && bot.agentConfig.deliveryLocation === 'cloud' ? '当前 Bot 的交付位置是云电脑。渲染可以在本机做；最终成品必须通过 deliver_files 交付，工具会复制并验证云端文件。汇报时使用工具返回的云端路径；如果工具报告交付失败，说明本机已生成、云端尚未交付。' : '',
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
     bot.role ? `## 你的角色\n${bot.role}` : '',
-    memories.length ? `## 关于用户的长期记忆\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',
+    renderMemories(memories, query, 6000),
     skills.length ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     cloud === 'delegate'
       ? [
@@ -111,7 +112,7 @@ function buildContext(bot: RunContext['bot'], cwd: string, memories: { content: 
           '- 要给用户看的数据、图表、对比用 canvas_write 发布成 Canvas（React 页面，会在聊天旁边打开）；静态报告可以用 publish_page 发布成网页',
         ].join('\n')
       : '',
-    '## 记忆\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 OpenBot 的 remember 工具（MCP 服务 openbot）存下来；工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。',
+    '## 记忆\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 OpenBot 的 remember 工具（MCP 服务 openbot）存下来；需要查阅索引里的旧记忆用 recall；过时或错误的记忆用 forget 删除（用户手动记忆只读）。remember 工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -234,7 +235,7 @@ function patchJsonFile(filePath: string, transform: (cur: Record<string, any>) =
   };
 }
 
-export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: { content: string }[]; skills: { id: string; name: string; description: string; content: string }[] }) {
+export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: MemoryRow[]; skills: { id: string; name: string; description: string; content: string }[] }) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
   const cwd = cfg.cwd || defaultAgentCwd(bot.id);
@@ -254,7 +255,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const emit = (e: Parameters<typeof publish>[1]) => publish(conversationId, e);
   // Agent 一直在本机运行；云电脑只是通过 MCP 提供的一组工具
   const cloud = cfg.cloudComputer !== false;
-  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self');
+  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt);
 
   // 附件复制到工作目录，并在任务里写明路径
   const attPaths = opts.attachments.length ? await copyToDir(cwd, opts.attachments) : [];
@@ -639,10 +640,20 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   }
   const remembered = [...t.finalText().matchAll(/<remember>([\s\S]*?)<\/remember>/g)].map((m) => m[1].trim()).filter(Boolean);
   if (remembered.length) {
-    // 已经用 remember 工具存过的不再重复存
-    const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, bot.id))).map((m) => m.content));
-    const fresh = [...new Set(remembered)].filter((c) => !have.has(c));
-    if (fresh.length) await db.insert(schema.memories).values(fresh.map((content) => ({ id: newId('mem'), botId: bot.id, content })));
+    // 与 remember 工具对齐：清理截断、拦截密钥、按规范化去重、并检查本轮污点
+    const norm = (s: string) => s.replace(/[\s，。,.!！？?：:；;“”"'、]/g, '').toLowerCase();
+    const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, bot.id))).map((m) => norm(m.content)));
+    const trust = trustFor(await taintedBy(runId).catch(() => null));
+    const toInsert = [];
+    for (const raw of remembered) {
+      const m = cleanMemory({ content: raw });
+      if (!m || looksSensitive(m.content)) continue;
+      const key = norm(m.content);
+      if (have.has(key)) continue;
+      have.add(key);
+      toInsert.push({ id: newId('mem'), botId: bot.id, content: m.content, title: m.title, kind: m.kind, source: 'bot' as const, conversationId, ...trust });
+    }
+    if (toInsert.length) await db.insert(schema.memories).values(toInsert);
   }
 
   if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');

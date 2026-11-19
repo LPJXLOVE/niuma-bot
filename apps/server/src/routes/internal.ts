@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
-import { cleanMemory, looksSensitive, trustFor } from '../lib/memory.js';
-import { eq } from 'drizzle-orm';
+import { cleanMemory, looksSensitive, searchMemories, titleOf, trustFor } from '../lib/memory.js';
+import { trashMemory } from '../lib/memory-trash.js';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { newId } from '../lib/id.js';
@@ -60,6 +61,33 @@ export async function internalRoutes(app: FastifyInstance) {
     if (looksSensitive(m.content)) return { ok: false, error: '看起来包含密码或密钥，不能写进长期记忆' };
     const existing = await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, run.botId));
     if (!existing.some((x) => x.content === m.content)) await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: m.content, title: m.title, kind: m.kind, ...trustFor(await taintedBy(run.id)) });
+    return { ok: true };
+  });
+
+  /** 本机 Agent 通过 MCP 工具 recall 读取或搜索长期记忆 */
+  app.post('/api/internal/memories/recall', async (req, reply) => {
+    const b = z.object({ runId: z.string(), token: z.string(), ids: z.array(z.string()).max(20).optional(), query: z.string().max(200).optional() }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const all = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, run.botId), eq(schema.memories.trust, 'trusted')));
+    const picked = [...(b.ids?.length ? all.filter((m) => b.ids!.includes(m.id)) : []), ...(b.query ? searchMemories(all, b.query) : [])];
+    const seen = new Set<string>();
+    const list = picked.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true))).slice(0, 12);
+    return { memories: list.map((m) => ({ id: m.id, type: m.kind, title: titleOf(m), content: m.content, updatedAt: m.updatedAt })) };
+  });
+
+  /** 本机 Agent 通过 MCP 工具 forget 删除过时记忆（保护用户手动记忆并入回收站） */
+  app.post('/api/internal/memories/forget', async (req, reply) => {
+    const b = z.object({ runId: z.string(), token: z.string(), id: z.string().min(1) }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const [row] = await db.select().from(schema.memories).where(and(eq(schema.memories.id, b.id), eq(schema.memories.botId, run.botId))).limit(1);
+    if (!row) return { ok: true, note: '记忆不存在或已删除' };
+    if (row.source === 'user') return { ok: false, error: '这是用户手动添加的记忆，不能自动删除；如需移除请让用户在设置页操作。' };
+    await trashMemory(run.botId, { id: row.id, content: row.content, title: row.title, kind: row.kind, reason: 'forget', how: 'delete' }).catch(() => {});
+    await db.delete(schema.memories).where(and(eq(schema.memories.id, b.id), eq(schema.memories.botId, run.botId)));
     return { ok: true };
   });
 

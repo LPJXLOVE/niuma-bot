@@ -16,8 +16,8 @@ export interface TrashedMemory {
   content: string;
   title: string | null;
   kind: string | null;
-  /** 为什么进回收站：consolidate（整理）、reflect（复盘）、sync（文件回写） */
-  reason: 'consolidate' | 'reflect' | 'sync';
+  /** 为什么进回收站：consolidate（整理）、reflect（复盘）、sync（文件回写）、forget（Bot 主动删除） */
+  reason: 'consolidate' | 'reflect' | 'sync' | 'forget';
   /** delete：被删除；rewrite：被改写（这是改写前的内容） */
   how: 'delete' | 'rewrite';
   at: string;

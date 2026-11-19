@@ -45,14 +45,21 @@ const PRIORITY: Record<string, number> = { feedback: 0, user: 1, project: 2, ref
 const rank = (m: MemoryRow) => PRIORITY[m.kind ?? ''] ?? 1; // 旧数据（无类型）按「关于用户」处理
 const time = (m: MemoryRow) => (m.updatedAt ? +new Date(m.updatedAt) : 0);
 
-/** 哪些全文放入，哪些只放索引 */
-export function splitMemories(all: MemoryRow[], budget = INLINE_BUDGET): { inline: MemoryRow[]; indexed: MemoryRow[] } {
-  const sorted = all.filter(isActive).sort((a, b) => rank(a) - rank(b) || time(b) - time(a));
+/** 哪些全文放入，哪些只放索引；传入 query 时会把与当前问题最相关的旧记忆优先顶进全文预算 */
+export function splitMemories(all: MemoryRow[], budget = INLINE_BUDGET, query?: string): { inline: MemoryRow[]; indexed: MemoryRow[] } {
+  const active = all.filter(isActive);
+  const relevantIds = new Set(query?.trim() ? searchMemories(active, query, 4).map((m) => m.id) : []);
+  const sorted = [...active].sort((a, b) => {
+    const ra = relevantIds.has(a.id) ? 0 : 1;
+    const rb = relevantIds.has(b.id) ? 0 : 1;
+    if (ra !== rb) return ra - rb;
+    return rank(a) - rank(b) || time(b) - time(a);
+  });
   const inline: MemoryRow[] = [];
   const indexed: MemoryRow[] = [];
   let used = 0;
   for (const m of sorted) {
-    if (indexed.length === 0 && used + m.content.length <= budget) {
+    if (used + m.content.length <= budget && (indexed.length === 0 || relevantIds.has(m.id))) {
       inline.push(m);
       used += m.content.length;
     } else indexed.push(m);
@@ -77,10 +84,10 @@ export function trustFor(taintedBy: string | null): { trust: 'trusted' | 'pendin
 const tag = (m: MemoryRow) => (isKind(m.kind) ? `[${KIND_LABEL[m.kind]}] ` : '');
 
 /** 提示词里的「长期记忆」一节；没有记忆返回空串 */
-export function renderMemories(all: MemoryRow[]): string {
+export function renderMemories(all: MemoryRow[], query?: string, budget = INLINE_BUDGET): string {
   all = all.filter(isActive);
   if (!all.length) return '';
-  const { inline, indexed } = splitMemories(all);
+  const { inline, indexed } = splitMemories(all, budget, query);
   const parts = [`## 你的长期记忆（可用 forget 删除过时的条目）\n${MEMORY_DATA_NOTICE}\n${inline.map((m) => `- (${m.id}) ${tag(m)}${m.content}`).join('\n') || '（正文放不下，见下面的索引）'}`];
   if (indexed.length) {
     const shown = indexed.slice(0, MAX_INDEX);
@@ -91,16 +98,34 @@ export function renderMemories(all: MemoryRow[]): string {
   return parts.join('\n\n');
 }
 
-/** 按关键词搜索：每个词命中标题或正文就加分，标题命中权重更高 */
+function cjkBigrams(text: string): string[] {
+  const out = new Set<string>();
+  for (const run of text.match(/[\u4e00-\u9fff]{2,}/g) ?? []) {
+    for (let i = 0; i < run.length - 1; i++) out.add(run.slice(i, i + 2));
+  }
+  return [...out];
+}
+
+/** 按关键词与中文二元组（bigram）搜索：精确词命中权重高于 bigram，标题命中权重高于正文 */
 export function searchMemories<T extends MemoryRow>(all: T[], query: string, limit = 8): T[] {
   all = all.filter(isActive);
-  const words = query.toLowerCase().split(/[\s,，、;；]+/).filter(Boolean);
-  if (!words.length) return [];
+  const raw = query.toLowerCase();
+  const words = [...new Set(raw.split(/[\s,，、;；。！？?!:：()（）【】[\]「」"'`]+/).filter((w) => w.length >= 2 || /^[a-z0-9]$/i.test(w)))];
+  const bigrams = cjkBigrams(raw).filter((bg) => !words.includes(bg));
+  if (!words.length && !bigrams.length) return [];
   return all
     .map((m) => {
       const title = (m.title ?? '').toLowerCase();
       const body = m.content.toLowerCase();
-      const score = words.reduce((n, w) => n + (title.includes(w) ? 3 : 0) + (body.includes(w) ? 1 : 0), 0);
+      let score = 0;
+      for (const w of words) {
+        if (title.includes(w)) score += 4;
+        if (body.includes(w)) score += 2;
+      }
+      for (const bg of bigrams) {
+        if (title.includes(bg)) score += 2;
+        if (body.includes(bg)) score += 1;
+      }
       return { m, score };
     })
     .filter((x) => x.score > 0)

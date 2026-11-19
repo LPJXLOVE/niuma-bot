@@ -106,6 +106,38 @@ const STATIC = [
       return res.ok && j.ok !== false ? text(`已记住：${content}`) : text(`保存失败：${j.error ?? res.status}`, true);
     },
   },
+  {
+    name: 'recall',
+    description: '读取或搜索 OpenBot 长期记忆的正文。提示词里「更多记忆」只列了标题；任务可能用到某条时，用 ids 读取，或用 query（关键词）搜索标题和正文。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ids: { type: 'array', items: { type: 'string' }, maxItems: 20 },
+        query: { type: 'string', maxLength: 200 },
+      },
+    },
+    async call({ ids, query }) {
+      const res = await post('/api/internal/memories/recall', { ...(ids ? { ids } : {}), ...(query ? { query } : {}) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return text(`查询失败：${j.error ?? res.status}`, true);
+      const list = Array.isArray(j.memories) ? j.memories : [];
+      return text(list.length ? JSON.stringify(list, null, 2) : '没有找到匹配的记忆');
+    },
+  },
+  {
+    name: 'forget',
+    description: '删除一条已经过时或错误的 OpenBot 长期记忆（用户手动添加的记忆只读，不能自动删除）。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', minLength: 1 } },
+      required: ['id'],
+    },
+    async call({ id }) {
+      const res = await post('/api/internal/memories/forget', { id });
+      const j = await res.json().catch(() => ({}));
+      return res.ok && j.ok !== false ? text(`已删除记忆：${id}`) : text(`删除失败：${j.error ?? res.status}`, true);
+    },
+  },
 ];
 
 const TRANSFER = [

@@ -49,6 +49,8 @@ export function buildTaskContext(opts: {
   skills: { name: string; description: string }[];
   mcpErrors: string[];
   trigger: string;
+  /** 当前用户问题，用于动态召回最相关的旧记忆 */
+  query?: string;
   /** 群聊说明、看板、较早对话的摘要等 */
   extra?: string[];
 }) {
@@ -57,7 +59,7 @@ export function buildTaskContext(opts: {
   return [
     `# 本次任务的背景\n你是「${bot.name}」。当前时间：${now}（Asia/Shanghai）。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
     bot.role ? `## 你的角色\n${bot.role}` : '',
-    renderMemories(memories),
+    renderMemories(memories, opts.query),
     skills.length ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     opts.mcpErrors.length ? `## 注意\n${opts.mcpErrors.join('\n')}` : '',
     ...(opts.extra ?? []),

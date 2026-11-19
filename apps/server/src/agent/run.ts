@@ -23,7 +23,6 @@ import { initialGroups, toolsUsedIn, wantsImage, withToolLoading } from './tools
 import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
-import { splitMemories } from '../lib/memory.js';
 import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
 import { normalizeResources } from '../lib/collab.js';
 import { runExternalAgent } from './external.js';
@@ -282,8 +281,7 @@ export async function executeRun(runId: string) {
         attachments: attachmentsOf(c),
         sessionId,
         sessionKey: engineKey,
-        // 本机 Agent 没有 recall 工具：只给放得下全文的那部分
-        memories: splitMemories(memories, 6000).inline,
+        memories,
         skills,
       });
       let seq = await nextSeq(conversationId);
@@ -408,6 +406,7 @@ export async function executeRun(runId: string) {
             skills,
             mcpErrors: mcp.errors,
             trigger: run.trigger,
+            query: lastText,
             extra: [
               group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '',
               team,
