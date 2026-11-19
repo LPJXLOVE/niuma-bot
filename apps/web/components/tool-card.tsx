@@ -144,7 +144,8 @@ async function loadFull(f: FullSource): Promise<{ input?: unknown; output?: unkn
   return { input: call?.input, output: out && typeof out === 'object' && 'value' in out ? out.value : out };
 }
 
-type DeliveryResult = { files?: { id: string; botId: string; path: string; sourcePath?: string; sourceRef?: string }[]; unavailable?: string[]; cloudFailures?: { path: string; message: string }[] };
+type DeliveryMeta = { width?: number; height?: number; durationSec?: number; hasVideo?: boolean; hasAudio?: boolean; summary?: string };
+type DeliveryResult = { files?: { id: string; botId: string; path: string; sourcePath?: string; sourceRef?: string; meta?: DeliveryMeta }[]; unavailable?: string[]; invalid?: { path: string; reason: string }[]; warnings?: string[]; cloudFailures?: { path: string; message: string }[] };
 
 export function readDeliveryResult(output: unknown): DeliveryResult | null {
   if (typeof output === 'string') {

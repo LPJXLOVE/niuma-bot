@@ -55,7 +55,7 @@ function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
 
 /** 运行中只显示最近这么多步 */
 const LIVE_TAIL = 6;
-type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string };
+type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string; meta?: { summary?: string } };
 const basename = (path: string) => path.split('/').pop() || path;
 const deliveryKey = ({ botId, path }: DeliveryFile) => `${botId}:${path}`;
 const deliveryOrder = { video: 0, image: 1, audio: 2, markdown: 3, pdf: 3, file: 5 };
@@ -274,6 +274,7 @@ function DeliveryMediaCard({
           <a href={dl} download className="min-w-0 flex-1 truncate text-muted hover:text-fg" title={name}>
             下载 {name}
           </a>
+          {file.meta?.summary && <span className="shrink-0 text-[11px] text-muted/75">{file.meta.summary}</span>}
           {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
         </div>
       </div>
@@ -297,6 +298,7 @@ function DeliveryMediaCard({
             <a href={dl} download className="min-w-0 flex-1 truncate text-muted hover:text-fg" title={name}>
               下载 {name}
             </a>
+            {file.meta?.summary && <span className="shrink-0 text-[11px] text-muted/75">{file.meta.summary}</span>}
             {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
           </div>
         </div>

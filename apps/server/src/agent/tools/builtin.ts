@@ -325,8 +325,11 @@ export function deliveryTools(ctx: RunContext): ToolSet {
       inputSchema: z.object({ paths: z.array(z.string().trim().min(1).max(2000)).min(1).max(12) }),
       execute: async ({ paths }) => {
         const { registerFile, verifyDeliverable } = await import('../../lib/artifacts.js');
+        const { inspectDeliverable } = await import('../../lib/deliverable-check.js');
         const files = [];
         const unavailable: string[] = [];
+        const invalid: { path: string; reason: string }[] = [];
+        const warnings: string[] = [];
         const cloudFailures: { path: string; message: string }[] = [];
         const toCloud = ctx.bot.engine !== 'model' && ctx.bot.agentConfig.cloudComputer !== false && ctx.bot.agentConfig.deliveryLocation !== 'local';
         const checked = new Set<string>();
@@ -336,11 +339,17 @@ export function deliveryTools(ctx: RunContext): ToolSet {
           if (!verified) { unavailable.push(input); continue; }
           if (checked.has(verified.path)) continue;
           checked.add(verified.path);
+          const inspection = await inspectDeliverable(verified.path, verified.size, !verified.path.startsWith('/workspace/'));
+          if (!inspection.ok) {
+            invalid.push({ path: verified.path, reason: inspection.reason ?? '文件校验失败' });
+            continue;
+          }
+          if (inspection.warnings?.length) warnings.push(...inspection.warnings);
           if (toCloud && !verified.path.startsWith('/workspace/')) {
             try {
               const { copyArtifactToCloud } = await import('../../lib/cloud-delivery.js');
               const file = await copyArtifactToCloud(ctx.bot, ctx.conversationId, verified.path);
-              files.push({ id: file.id, botId: ctx.bot.id, path: file.path!, title: file.title, size: file.size, sourcePath: verified.path, sourceRef: input });
+              files.push({ id: file.id, botId: ctx.bot.id, path: file.path!, title: file.title, size: file.size, sourcePath: verified.path, sourceRef: input, ...(inspection.meta ? { meta: inspection.meta } : {}) });
               continue;
             } catch (e: any) {
               // 显式指定 deliveryLocation === 'cloud' 时报告云端失败；默认自动同步失败则无缝降级为本机交付，不打断用户
@@ -352,9 +361,23 @@ export function deliveryTools(ctx: RunContext): ToolSet {
             }
           }
           const file = await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size);
-          if (file) files.push({ id: file.id, botId: ctx.bot.id, path: verified.path, title: file.title, size: file.size });
+          if (file) files.push({ id: file.id, botId: ctx.bot.id, path: verified.path, title: file.title, size: file.size, ...(inspection.meta ? { meta: inspection.meta } : {}) });
         }
-        return { files, unavailable, ...(cloudFailures.length ? { cloudFailures } : {}), ...(!files.length ? { error: cloudFailures.length ? '成品已在本机生成，但云端交付失败' : '这些文件无法读取，请检查路径后重新交付' } : {}) };
+        const error = !files.length
+          ? invalid.length
+            ? `交付被质量门禁拦截：${invalid.map((i) => `${i.path.split('/').pop()}（${i.reason}）`).join('；')}`
+            : cloudFailures.length
+              ? '成品已在本机生成，但云端交付失败'
+              : '这些文件无法读取，请检查路径后重新交付'
+          : undefined;
+        return {
+          files,
+          unavailable,
+          ...(invalid.length ? { invalid } : {}),
+          ...(warnings.length ? { warnings } : {}),
+          ...(cloudFailures.length ? { cloudFailures } : {}),
+          ...(error ? { error } : {}),
+        };
       },
     }),
     update_plan: tool({
