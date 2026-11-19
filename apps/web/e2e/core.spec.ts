@@ -332,6 +332,7 @@ test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与�
   let approved = false;
   let reviewed = false;
   let memoryApproved = false;
+  let routineRerun = false;
   await mockBaseApi(page, { id: CONV_ID, botId: BOT_ID, title: '收件箱测试', activeRun: null, pendingApprovals: [], userForms: [], messages: [] });
   await page.route('**/api/inbox', async (route) => {
     const approvals = approved
@@ -381,6 +382,19 @@ test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与�
           trustNote: '读过「网页」的内容之后写的',
           createdAt: new Date().toISOString(),
         }];
+    const failedRoutines = routineRerun
+      ? []
+      : [{
+          routineId: 'rtn_e2e1',
+          routineName: '每日热点巡检',
+          botId: BOT_ID,
+          botName: MOCK_BOT.name,
+          botAvatar: MOCK_BOT.avatar,
+          conversationId: CONV_ID,
+          runId: 'run_fail1',
+          error: '上游接口限流 429',
+          failedAt: new Date().toISOString(),
+        }];
     return route.fulfill({
       status: 200,
       headers: CORS,
@@ -388,6 +402,7 @@ test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与�
         approvals,
         reviews,
         memories,
+        failedRoutines,
         deliveries: [{
           id: 'art_e2e1',
           kind: 'file',
@@ -402,7 +417,7 @@ test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与�
           conversationId: CONV_ID,
           conversationTitle: 'EP06 发布任务',
         }],
-        counts: { approvals: approvals.length, reviews: reviews.length, memories: memories.length, total: approvals.length + reviews.length + memories.length },
+        counts: { approvals: approvals.length, reviews: reviews.length, memories: memories.length, failedRoutines: failedRoutines.length, total: approvals.length + reviews.length + memories.length + failedRoutines.length },
       },
     });
   });
@@ -418,15 +433,20 @@ test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与�
     memoryApproved = true;
     return route.fulfill({ status: 200, headers: CORS, json: { ok: true } });
   });
+  await page.route('**/api/routines/rtn_e2e1/run', async (route) => {
+    routineRerun = true;
+    return route.fulfill({ status: 200, headers: CORS, json: { runId: 'run_retry1' } });
+  });
 
   await page.goto('/inbox');
   await expect(page.getByRole('heading', { name: /待我处理/ })).toBeVisible();
   await expect(page.locator('section[aria-label="待你批准"]')).toBeVisible();
   await expect(page.locator('section[aria-label="待你审阅"]')).toContainText('EP06 最终成片验收');
   await expect(page.locator('section[aria-label="待你确认的记忆"]')).toContainText('晚上 20:00 发布');
+  await expect(page.locator('section[aria-label="异常定时任务"]')).toContainText('每日热点巡检');
   await expect(page.locator('section[aria-label="近期交付"]')).toContainText('cover.jpg');
 
-  // 就地批准审批、通过审阅、信任记忆
+  // 就地批准审批、通过审阅、信任记忆、重跑异常定时任务
   await page.locator('section[aria-label="待你批准"]').getByRole('button', { name: '允许', exact: true }).click();
   await expect(page.locator('section[aria-label="待你批准"]')).toHaveCount(0);
 
@@ -435,6 +455,9 @@ test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与�
 
   await page.locator('section[aria-label="待你确认的记忆"]').getByRole('button', { name: '信任并生效', exact: true }).click();
   await expect(page.locator('section[aria-label="待你确认的记忆"]')).toHaveCount(0);
+
+  await page.locator('section[aria-label="异常定时任务"]').getByRole('button', { name: '立即重跑', exact: true }).click();
+  await expect(page.locator('section[aria-label="异常定时任务"]')).toHaveCount(0);
   await expect(page.getByText('全部处理完毕')).toBeVisible();
 });
 
@@ -447,6 +470,9 @@ test('中断任务断点续跑：展示「从断点继续 →」并附带已完�
     activeRun: null,
     pendingApprovals: [],
     userForms: [],
+    runStats: {
+      run_resume1: { inputTokens: 12000, cachedInputTokens: 9600, outputTokens: 1600, costUsd: 0.03, durationMs: 20000 },
+    },
     messages: [
       { id: 'msg_u1', seq: 1, runId: 'run_resume1', role: 'user', content: { role: 'user', content: '制作短视频并导出封面' }, createdAt: '2026-11-19T10:00:00.000Z' },
       {
@@ -504,6 +530,7 @@ test('中断任务断点续跑：展示「从断点继续 →」并附带已完�
   });
 
   await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+  await expect(page.getByText('13.6k tok · $0.03')).toBeVisible();
   const resumeBtn = page.getByRole('button', { name: '从断点继续 →' });
   await expect(resumeBtn).toBeVisible();
   await expect(page.getByRole('button', { name: '重头再试' })).toBeVisible();

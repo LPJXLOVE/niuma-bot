@@ -63,12 +63,25 @@ interface InboxMemory {
   createdAt: string;
 }
 
+interface InboxFailedRoutine {
+  routineId: string;
+  routineName: string;
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  conversationId: string;
+  runId: string;
+  error: string;
+  failedAt: string;
+}
+
 interface InboxData {
   approvals: InboxApproval[];
   reviews: InboxReview[];
   memories?: InboxMemory[];
+  failedRoutines?: InboxFailedRoutine[];
   deliveries: InboxDelivery[];
-  counts: { approvals: number; reviews: number; memories?: number; total: number };
+  counts: { approvals: number; reviews: number; memories?: number; failedRoutines?: number; total: number };
 }
 
 const convHref = (botId: string, convId: string, kind?: string) => (kind === 'group' ? `/g/${convId}` : `/b/${botId}?c=${convId}`);
@@ -254,6 +267,16 @@ export default function InboxPage() {
     }
   }
 
+  async function rerunRoutine(routineId: string) {
+    try {
+      await api(`/api/routines/${routineId}/run`, { method: 'POST' });
+      await load();
+      window.dispatchEvent(new Event('openbot:refresh'));
+    } catch (e: any) {
+      setError(e?.message ?? '重试启动失败');
+    }
+  }
+
   // 近期交付按对话分组
   const deliveryGroups = (() => {
     const map = new Map<string, { key: string; botId: string; botName: string; botAvatar: string; conversationId: string; conversationTitle: string; conversationKind?: string; updatedAt: string; items: InboxDelivery[] }>();
@@ -372,6 +395,35 @@ export default function InboxPage() {
                         </button>
                         <button type="button" onClick={() => void decideMemory(m.id, 'delete')} className="btn h-8 px-3 text-xs text-muted hover:text-err">
                           丢弃
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {data && (data.failedRoutines?.length ?? 0) > 0 && (
+              <section aria-label="异常定时任务" className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">异常定时任务 · {data.failedRoutines!.length}</h2>
+                <div className="space-y-2.5">
+                  {data.failedRoutines!.map((r) => (
+                    <div key={r.routineId} className="rounded-2xl border border-err/25 bg-panel p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <Avatar id={r.botId} emoji={r.botAvatar} size={20} />
+                          <span className="font-medium text-fg">{r.botName}</span>
+                          <span className="truncate font-medium text-err">· {r.routineName}</span>
+                          <span className="shrink-0 text-muted">· {relTime(r.failedAt)}</span>
+                        </div>
+                        <Link href={convHref(r.botId, r.conversationId)} className="shrink-0 text-accent hover:underline">
+                          查看对话 →
+                        </Link>
+                      </div>
+                      <p className="line-clamp-2 text-xs text-muted">{r.error}</p>
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <button type="button" onClick={() => void rerunRoutine(r.routineId)} className="btn-primary h-8 px-3 text-xs">
+                          立即重跑
                         </button>
                       </div>
                     </div>

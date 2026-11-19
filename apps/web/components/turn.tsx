@@ -1,6 +1,6 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
-import { kindOf, mediaUrl, toolLabel, type UserForm } from '@/lib/api';
+import { kindOf, mediaUrl, toolLabel, type RunStat, type UserForm } from '@/lib/api';
 import { BotFile, FileChip, Lightbox, useBotId } from './media';
 import type { ReturnedDelegation } from './delegation-result';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
@@ -156,7 +156,34 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   return { primary, additional, paths, deliverySteps, local, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
 }
 
-export function Turn({ steps, live, durationMs, streaming, runInfo, userForms, delegationResults = [] }: { steps: Step[]; live?: boolean; durationMs?: number | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; delegationResults?: ReturnedDelegation[] }) {
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(n);
+}
+
+function fmtCost(usd: number | null | undefined): string | null {
+  if (usd == null || usd <= 0) return null;
+  if (usd < 0.01) return '<$0.01';
+  return `$${usd.toFixed(2)}`;
+}
+
+function formatRunStat(stat: RunStat | null | undefined): { compact: string; detail: string } | null {
+  if (!stat) return null;
+  const total = stat.inputTokens + stat.outputTokens;
+  if (total <= 0 && !stat.costUsd) return null;
+  const cost = fmtCost(stat.costUsd);
+  const cachePct = stat.inputTokens > 0 && stat.cachedInputTokens > 0 ? Math.min(100, Math.round((stat.cachedInputTokens / stat.inputTokens) * 100)) : 0;
+  const compact = [total > 0 ? `${fmtTokens(total)} tok` : null, cost].filter(Boolean).join(' · ');
+  const detail = [
+    stat.inputTokens > 0 ? `输入 ${fmtTokens(stat.inputTokens)}${cachePct > 0 ? `（缓存 ${cachePct}%）` : ''}` : null,
+    stat.outputTokens > 0 ? `输出 ${fmtTokens(stat.outputTokens)}` : null,
+    cost,
+  ].filter(Boolean).join(' · ');
+  return compact ? { compact, detail } : null;
+}
+
+export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, delegationResults = [] }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; delegationResults?: ReturnedDelegation[] }) {
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
   const { copies, upload } = useContext(CloudCopiesContext);
@@ -198,24 +225,38 @@ export function Turn({ steps, live, durationMs, streaming, runInfo, userForms, d
           </div>
         ) : (
           <div>
-            <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg" aria-expanded={open}>
-              <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
-              {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : delegationResults.length ? '委派进度' : '思考过程'}</span>}
-              {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
-              {(() => {
-                const plan = extractPlan(process);
-                if (!plan?.length) return null;
-                const done = plan.filter((p) => p.status === 'done').length;
-                return <span className="shrink-0 tabular-nums">· 计划 {done}/{plan.length}</span>;
-              })()}
-              {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
-            </button>
-            {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}
-              {delegationResults.map((result, i) => <details key={result.runId ?? result.conversationId ?? i} className="pl-1 text-[13px] text-muted">
-                <summary className="cursor-pointer py-1">{result.name} · {result.status}</summary>
-                <div className="pl-3 text-xs"><DelegationResultBody result={result} /></div>
-              </details>)}
-            </div>}
+            {(() => {
+              const statView = formatRunStat(runStat);
+              return (
+                <>
+                  <button
+                    onClick={() => setOpen(!open)}
+                    title={statView ? `本轮消耗：${statView.detail}` : undefined}
+                    className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg"
+                    aria-expanded={open}
+                  >
+                    <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
+                    {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : delegationResults.length ? '委派进度' : '思考过程'}</span>}
+                    {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
+                    {(() => {
+                      const plan = extractPlan(process);
+                      if (!plan?.length) return null;
+                      const done = plan.filter((p) => p.status === 'done').length;
+                      return <span className="shrink-0 tabular-nums">· 计划 {done}/{plan.length}</span>;
+                    })()}
+                    {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
+                    {statView && <span className="shrink-0 text-xs tabular-nums text-muted/80">· {statView.compact}</span>}
+                  </button>
+                  {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}
+                    {delegationResults.map((result, i) => <details key={result.runId ?? result.conversationId ?? i} className="pl-1 text-[13px] text-muted">
+                      <summary className="cursor-pointer py-1">{result.name} · {result.status}</summary>
+                      <div className="pl-3 text-xs"><DelegationResultBody result={result} /></div>
+                    </details>)}
+                    {statView && <div className="pt-1 pl-1 text-[11px] tabular-nums text-muted/80">本轮消耗：{statView.detail}</div>}
+                  </div>}
+                </>
+              );
+            })()}
           </div>
         ))}
       {!open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} pending={t.pending} full={t.full} extrasOnly />)}

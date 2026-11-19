@@ -1,5 +1,5 @@
 import { getPrefs, updatePrefs } from '../lib/sidebar-prefs.js';
-import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
 import { z } from 'zod';
@@ -9,10 +9,11 @@ import { tenant } from '../lib/tenant.js';
 import { createRedis } from '../lib/redis.js';
 
 export async function notificationRoutes(app: FastifyInstance) {
-  /** 待我处理（异步审阅收件箱）：聚合全团队待审批、待审阅、待确认记忆和近期交付物 */
+  /** 待我处理（异步审阅收件箱）：聚合全团队待审批、待审阅、待确认记忆、异常定时任务和近期交付物 */
   app.get('/api/inbox', async (req) => {
     const { teamId } = tenant(req);
-    const [pendingApprovals, pendingReviews, pendingMemories, recentArtifacts] = await Promise.all([
+    const weekAgo = new Date(Date.now() - 7 * 86_400_000);
+    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts] = await Promise.all([
       db
         .select({
           a: schema.approvals,
@@ -55,6 +56,20 @@ export async function notificationRoutes(app: FastifyInstance) {
         .limit(30),
       db
         .select({
+          run: schema.runs,
+          routineName: schema.routines.name,
+          routineEnabled: schema.routines.enabled,
+          botName: schema.bots.name,
+          botAvatar: schema.bots.avatar,
+        })
+        .from(schema.runs)
+        .innerJoin(schema.routines, eq(schema.routines.id, schema.runs.routineId))
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.runs.botId))
+        .where(and(eq(schema.bots.teamId, teamId), isNotNull(schema.runs.routineId), gte(schema.runs.createdAt, weekAgo)))
+        .orderBy(desc(schema.runs.createdAt))
+        .limit(100),
+      db
+        .select({
           art: schema.artifacts,
           botName: schema.bots.name,
           botAvatar: schema.bots.avatar,
@@ -68,6 +83,27 @@ export async function notificationRoutes(app: FastifyInstance) {
         .orderBy(desc(schema.artifacts.updatedAt))
         .limit(24),
     ]);
+
+    // 只保留「启用中且最近一次运行仍失败」的定时任务，一旦重跑成功或正在运行就自动消失
+    const latestByRoutine = new Map<string, (typeof recentRoutineRuns)[number]>();
+    for (const row of recentRoutineRuns) {
+      const rid = row.run.routineId;
+      if (rid && !latestByRoutine.has(rid)) latestByRoutine.set(rid, row);
+    }
+    const failedRoutines = [...latestByRoutine.values()]
+      .filter((x) => x.routineEnabled && x.run.status === 'failed')
+      .slice(0, 20)
+      .map((x) => ({
+        routineId: x.run.routineId!,
+        routineName: x.routineName,
+        botId: x.run.botId,
+        botName: x.botName,
+        botAvatar: x.botAvatar,
+        conversationId: x.run.conversationId,
+        runId: x.run.id,
+        error: x.run.error ?? '执行失败',
+        failedAt: x.run.finishedAt ?? x.run.createdAt,
+      }));
 
     const syncedSources = new Set(
       recentArtifacts
@@ -121,12 +157,14 @@ export async function notificationRoutes(app: FastifyInstance) {
         trustNote: x.m.trustNote,
         createdAt: x.m.createdAt,
       })),
+      failedRoutines,
       deliveries,
       counts: {
         approvals: pendingApprovals.length,
         reviews: pendingReviews.length,
         memories: pendingMemories.length,
-        total: pendingApprovals.length + pendingReviews.length + pendingMemories.length,
+        failedRoutines: failedRoutines.length,
+        total: pendingApprovals.length + pendingReviews.length + pendingMemories.length + failedRoutines.length,
       },
     };
   });

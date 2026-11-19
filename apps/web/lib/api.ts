@@ -74,12 +74,21 @@ export interface GroupInfo { id: string; title: string; members: { id: string; n
 
 export interface Followup { id: string; text: string; attachments: { id: string; name: string; mediaType: string; size: number }[]; status: 'queued' | 'sending' | 'delivered'; step: number | null; createdAt: string }
 
+export interface RunStat {
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  durationMs: number | null;
+}
+
 export interface ConversationDetail extends Conversation {
   kind?: 'direct' | 'group' | 'thread' | 'exchange';
   members?: string[] | null;
   groupMembers?: { id: string; name: string; avatar: string; engine: Engine }[];
   messages: StoredMessage[];
   userForms?: UserForm[];
+  runStats?: Record<string, RunStat>;
   activeRun: { id: string; botId?: string; status: string; createdAt?: string; reason?: string } | null;
   /** 这个对话派出去、还在做的任务 */
   activeDelegations?: { runId: string; botId: string; botName: string; status: string; conversationId: string; waitingForInput?: boolean }[];

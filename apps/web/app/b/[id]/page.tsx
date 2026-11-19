@@ -466,7 +466,7 @@ function BotChatPage({ botId }: { botId: string }) {
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} onSettings={() => openSettings()} />}
           {convId && !currentDetail && !pendingUser && !error && <ThreadSkeleton />}
-          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
+          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} runStats={currentDetail.runStats} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
             onResume={!runId ? (prompt) => send(prompt) : undefined}
             onRetry={!runId ? () => {

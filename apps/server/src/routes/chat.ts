@@ -90,8 +90,36 @@ export async function chatRoutes(app: FastifyInstance) {
       ...activeRuns.map((run) => run.id),
       ...messages.flatMap((message) => message.role === 'assistant' && message.runId ? [message.runId] : []),
     ])];
-    const userForms = await listUserForms(conv.id, formRunIds);
-    return { ...conv, askedFrom, userForms, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
+    const [userForms, statRows] = await Promise.all([
+      listUserForms(conv.id, formRunIds),
+      formRunIds.length
+        ? db
+            .select({
+              id: schema.runs.id,
+              inputTokens: schema.runs.inputTokens,
+              cachedInputTokens: schema.runs.cachedInputTokens,
+              outputTokens: schema.runs.outputTokens,
+              costUsd: schema.runs.costUsd,
+              createdAt: schema.runs.createdAt,
+              finishedAt: schema.runs.finishedAt,
+            })
+            .from(schema.runs)
+            .where(inArray(schema.runs.id, formRunIds))
+        : Promise.resolve([]),
+    ]);
+    const runStats = Object.fromEntries(
+      statRows.map((r) => [
+        r.id,
+        {
+          inputTokens: r.inputTokens,
+          cachedInputTokens: r.cachedInputTokens,
+          outputTokens: r.outputTokens,
+          costUsd: r.costUsd,
+          durationMs: r.finishedAt ? Math.max(0, +new Date(r.finishedAt) - +new Date(r.createdAt)) : null,
+        },
+      ]),
+    );
+    return { ...conv, askedFrom, userForms, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
   });
 
   /**

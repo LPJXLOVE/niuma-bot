@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useId, useState } from 'react';
-import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type StoredMessage, type UserForm } from '@/lib/api';
+import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type StoredMessage, type UserForm } from '@/lib/api';
 import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
 
@@ -75,8 +75,9 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms }: {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, runStats }: {
   userForms?: UserForm[];
+  runStats?: Record<string, RunStat>;
   delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
   /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
@@ -224,7 +225,22 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
       }
     }
     const end = msgs.find((m) => turnEnd.has(m.id));
-    const durationMs = lastUserTime ? lastTime - lastUserTime : null;
+    const runIds = [...new Set(msgs.map((m) => m.runId).filter((id): id is string => !!id))];
+    const turnStat: RunStat | null = runStats && runIds.length
+      ? runIds.reduce<RunStat | null>((acc, id) => {
+          const st = runStats[id];
+          if (!st) return acc;
+          if (!acc) return { ...st };
+          return {
+            inputTokens: acc.inputTokens + st.inputTokens,
+            cachedInputTokens: acc.cachedInputTokens + st.cachedInputTokens,
+            outputTokens: acc.outputTokens + st.outputTokens,
+            costUsd: acc.costUsd != null || st.costUsd != null ? (acc.costUsd ?? 0) + (st.costUsd ?? 0) : null,
+            durationMs: acc.durationMs != null || st.durationMs != null ? (acc.durationMs ?? 0) + (st.durationMs ?? 0) : null,
+          };
+        }, null)
+      : null;
+    const durationMs = turnStat?.durationMs ?? (lastUserTime ? lastTime - lastUserTime : null);
     const body = (
       <div key={first.id} className="space-y-1.5">
         {divider}
@@ -233,8 +249,8 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
             <Avatar id={who!.id} emoji={who!.avatar} size={20} /> {who!.name}
           </div>
         )}
-        <Turn steps={steps} durationMs={durationMs} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
-          delegationResults={[...new Set(msgs.map((message) => message.runId))].flatMap((id) => id ? unlinkedResults.get(id) ?? [] : [])} />
+        <Turn steps={steps} durationMs={durationMs} runStat={turnStat} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
+          delegationResults={runIds.flatMap((id) => unlinkedResults.get(id) ?? [])} />
         {(() => {
           const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();
           const isLast = msgs.includes(lastVisible);
