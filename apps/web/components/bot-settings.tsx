@@ -184,7 +184,7 @@ function ShareLink({ botId }: { botId: string }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 text-sm">
           <div className="font-medium">分享链接</div>
-          <div className="text-xs text-muted">别人在「新建 Bot」里粘贴链接就能导入；不含密钥，改了设置后点「更新」</div>
+          <div className="text-xs text-muted">他人可在「新建 Bot」中粘贴链接导入（不含密钥）；修改设置后需点更新</div>
         </div>
         {s ? (
           <div className="flex gap-1.5">
@@ -203,7 +203,7 @@ function ShareLink({ botId }: { botId: string }) {
       )}
       <label className="flex items-center gap-2 text-xs text-muted">
         <input type="checkbox" checked={withMem} onChange={(e) => setWithMem(e.target.checked)} />
-        包含记忆（{s ? '更新后生效' : '生成时'}；记忆里可能有私人信息）
+        包含记忆（可能含隐私信息）
       </label>
     </div>
   );
@@ -296,7 +296,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
   });
 
   async function exportTemplate() {
-    const withMem = confirm('导出为模板文件，可以分享或导入到别的团队。\n密钥不会导出。\n\n要一起导出它的记忆吗？（确定 = 包含记忆，取消 = 不包含）');
+    const withMem = confirm('导出为模板文件（不含密钥）。\n\n是否同时包含记忆？（确定 = 包含，取消 = 不包含）');
     const t = await api(`/api/bots/${bot.id}/export${withMem ? '?memories=1' : ''}`);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(t, null, 2)], { type: 'application/json' }));
@@ -305,19 +305,19 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
     URL.revokeObjectURL(a.href);
   }
   async function duplicate() {
-    const name = prompt('复制出一个新 Bot：设置、技能、定时任务和头像会一起复制，对话和记忆不复制。\n\n新 Bot 的名字：', `${bot.name}（副本）`);
+    const name = prompt('复制 Bot（包含设置、技能与定时任务，不含对话和记忆）\n\n新名称：', `${bot.name}（副本）`);
     if (!name) return;
     const r = await api<{ botId: string; routines: number }>(`/api/bots/${bot.id}/duplicate`, { method: 'POST', body: { name } });
     refreshSidebar();
-    if (r.routines) alert(`已复制。${r.routines} 个定时任务默认是暂停的，检查后再打开。`);
+    if (r.routines) alert(`已复制，其中 ${r.routines} 个定时任务默认暂停，请检查后再开启。`);
     router.push(`/b/${r.botId}?settings=基本设置`);
   }
 
   const [avatarOpen, setAvatarOpen] = useState(false);
   const approvalOptions = [
-    { value: 'smart' as const, title: '智能（推荐）', desc: '删除、推送、外发数据、付款、填凭据时问我' },
-    { value: 'ask' as const, title: '每次都问', desc: '只读操作以外都问我' },
-    { value: 'auto' as const, title: '全部自动', desc: f.engine === 'claude-code' || f.engine === 'antigravity' ? '跳过所有确认，谨慎' : '适合无人值守；规则里的「询问」仍生效' },
+    { value: 'smart' as const, title: '智能（推荐）', desc: '涉及删除、外发、付款或填密码时先确认' },
+    { value: 'ask' as const, title: '每次确认', desc: '除只读查看外，每次执行前询问' },
+    { value: 'auto' as const, title: '自动执行', desc: f.engine === 'claude-code' || f.engine === 'antigravity' ? '跳过所有确认，请谨慎开启' : '自动放行，但下方的「询问」规则仍生效' },
   ];
   const ruleCount = (bot.approvalRules?.length ?? 0) + (bot.allowInstructions?.length ?? 0) + (bot.blockInstructions?.length ?? 0) + bot.alwaysAllow.length;
 
@@ -350,12 +350,12 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
         </Field>
         <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
           <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
-            <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>更多：主 Bot、通知与专属邮箱</span>
+            <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>主 Bot、通知与邮箱</span>
             <span className="text-[11px] text-muted/80">{[f.isPrimary ? '主 Bot' : null, ac.notifyOnUpdates === false ? '已静音' : null, email ? '已开邮箱' : null].filter(Boolean).join(' · ') || '默认'}</span>
           </summary>
           <div className="space-y-3">
-            <Toggle checked={f.isPrimary} onChange={(isPrimary) => setF({ ...f, isPrimary })} title="设为主 Bot" desc="处理日常请求，可以把任务分派给其他 Bot" />
-            <Toggle checked={ac.notifyOnUpdates !== false} onChange={(v) => setAc({ notifyOnUpdates: v })} title="接收更新通知" desc="关闭后完成与建议通知静音；审批、接管与失败仍会提醒" />
+            <Toggle checked={f.isPrimary} onChange={(isPrimary) => setF({ ...f, isPrimary })} title="设为主 Bot" desc="作为默认入口，可把任务分派给其他 Bot" />
+            <Toggle checked={ac.notifyOnUpdates !== false} onChange={(v) => setAc({ notifyOnUpdates: v })} title="任务完成通知" desc="关闭后不再推送完成与建议；审批、接管和失败仍会提醒" />
             <div>
               <span className="label">专属邮箱</span>
               {email ? (
@@ -364,7 +364,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                   <CopyButton text={email} />
                 </div>
               ) : (
-                <p className="text-xs text-muted">未开通 · <Link className="underline" href="/team?tab=邮箱">在团队设置里连接邮箱</Link></p>
+                <p className="text-xs text-muted">未开通 · <Link className="underline" href="/team?tab=邮箱">前往团队设置连接邮箱</Link></p>
               )}
             </div>
           </div>
@@ -409,21 +409,21 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
             </div>
             {providerMissing && (
               <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
-                {f.providerId ? '原来的服务商已经被删除' : '还没有选择服务商'}，这个 Bot 现在无法运行。请选择服务商和模型。
+                {f.providerId ? '原服务商已删除' : '尚未选择服务商'}，请选择服务商和模型后再使用。
               </p>
             )}
             {providers.length === 0 && (
               <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
-                还没有服务商，请先到 <Link className="underline" href="/models">模型</Link> 页面添加；或者改用本机的 Codex / Claude Code / Antigravity。
+                暂无可用服务商，请先到 <Link className="underline" href="/models">模型</Link> 页添加，或改用本机引擎。
               </p>
             )}
             <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
               <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
-                <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>进阶：图片模型、温度与步数</span>
+                <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>图片模型、温度与步数</span>
                 <span className="text-[11px] text-muted/80">{[ac.imageModel?.modelId ? '已配生图' : null, f.temperature != null ? `T=${f.temperature}` : null, f.maxSteps > 0 ? `≤${f.maxSteps}步` : null].filter(Boolean).join(' · ') || '默认'}</span>
               </summary>
               <div className="space-y-3">
-                <Field label="图片模型（可选）" hint={providers.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length) ? <>启用后支持生成图片；管理与限额在 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link>。</> : <>暂未登记图片模型，可到 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link> 添加。</>}>
+                <Field label="图片模型" hint={providers.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length) ? <>启用后可生成图片，限额在 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link> 设置。</> : <>暂未添加图片模型，可前往 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link> 配置。</>}>
                   <select
                     className="input"
                     value={ac.imageModel ? `${ac.imageModel.providerId}::${ac.imageModel.modelId}` : ''}
@@ -447,7 +447,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                   <Field label="温度">
                     <input className="input" type="number" step="0.1" min="0" max="2" placeholder="默认" value={f.temperature ?? ''} onChange={(e) => setF({ ...f, temperature: e.target.value === '' ? null : Number(e.target.value) })} />
                   </Field>
-                  <Field label="单次最多步数" hint="0 = 不限制">
+                  <Field label="最大步数" hint="0 表示不限">
                     <input className="input" type="number" min="0" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
                   </Field>
                 </div>
@@ -464,14 +464,14 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
               {f.engine === 'codex' && (
                 <Field label="沙箱级别">
                   <select className="input" value={ac.sandbox ?? 'workspace-write'} onChange={(e) => setAc({ sandbox: e.target.value as AgentConfig['sandbox'] })}>
-                    <option value="read-only">只读（只能查看）</option>
-                    <option value="workspace-write">可写工作目录（推荐）</option>
+                    <option value="read-only">只读</option>
+                    <option value="workspace-write">仅写工作目录（推荐）</option>
                     <option value="danger-full-access">完全访问（谨慎）</option>
                   </select>
                 </Field>
               )}
             </div>
-            <Field label="工作目录" hint="绝对路径；留空使用独立目录">
+            <Field label="工作目录" hint="绝对路径，留空则使用默认目录">
               <input className="input font-mono text-xs" placeholder={`data/agents/${bot.id}`} value={ac.cwd ?? ''} onChange={(e) => setAc({ cwd: e.target.value })} />
             </Field>
           </>
@@ -479,18 +479,19 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
       </Section>
 
       <Section
-        title="审批"
-        desc={f.engine === 'codex' ? (cloud ? '仅管云电脑操作；本机由沙箱级别控制' : '本机操作由沙箱级别控制') : undefined}
+        title="操作审批"
+        desc={f.engine === 'codex' ? (cloud ? '仅控制云电脑操作，本机权限由沙箱级别决定' : '本机权限由沙箱级别决定') : undefined}
       >
         {(f.engine !== 'codex' || cloud) && (
           <>
             <Choice value={f.approvalMode} onChange={(approvalMode) => setF({ ...f, approvalMode })} options={approvalOptions} />
             <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
               <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
-                <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>精细规则与始终允许（改动立即生效）</span>
+                <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>自定义规则与白名单</span>
                 <span className="text-[11px] tabular-nums text-muted/80">{ruleCount > 0 ? `${ruleCount} 条` : '未配置'}</span>
               </summary>
               <div className="space-y-3">
+                <p className="text-[11px] text-muted">以下规则修改后立即生效，无需点击保存。</p>
                 <ApprovalRules botId={bot.id} rules={bot.approvalRules ?? []} onChange={(approvalRules) => patch({ approvalRules })} />
                 {f.approvalMode === 'smart' && (
                   <NaturalRules
@@ -515,17 +516,17 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
         )}
       </Section>
 
-      <Section title="云电脑与交付">
+      <Section title="云电脑与文件">
         {local && <Toggle
           checked={ac.cloudComputer !== false}
           onChange={(v) => setAc({ cloudComputer: v })}
           title="启用云电脑"
-          desc="浏览器、终端与凭据保险箱；不需要上网可关闭"
+          desc="提供浏览器、终端与凭据填充，纯本地任务可关闭"
         />}
         {local && cloud && (
-          <Field label="产物交付位置" hint="默认自动同步到云电脑（单文件上限 50 MB，失败自动保留本机）。">
+          <Field label="文件保存位置" hint="单文件上限 50 MB，同步失败时保留在本机。">
             <select className="input" value={ac.deliveryLocation ?? 'cloud'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'local' ? 'local' : 'cloud' })}>
-              <option value="cloud">云电脑（自动同步，推荐）</option>
+              <option value="cloud">云电脑（推荐）</option>
               <option value="local">仅本机</option>
             </select>
           </Field>
@@ -533,10 +534,10 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
         {cloud && (
           <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
             <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
-              <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>高级：单独指定云电脑操作模型</span>
+              <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>云电脑专用模型</span>
               <span className="text-[11px] text-muted/80">{ac.cloudDelegate?.modelId ?? '跟随主模型'}</span>
             </summary>
-            <Field label="云电脑操作交给" hint="可单独指定负责浏览器、终端与文件操作的模型。">
+            <Field label="执行模型" hint="单独指定用于浏览器、终端与文件操作的模型。">
               <select
                 className="input"
                 value={ac.cloudDelegate ? `${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}` : ''}
@@ -545,7 +546,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                   setAc({ cloudDelegate: e.target.value ? { providerId, modelId: rest.join('::') } : null });
                 }}
               >
-                <option value="">{local ? `${engineName} 自己` : '使用 Bot 主模型'}</option>
+                <option value="">{local ? `跟随 ${engineName}` : '跟随主模型'}</option>
                 {providers.filter((p) => p.models.length).map((p) => (
                   <optgroup key={p.id} label={p.name}>
                     {p.models.map((m) => <option key={m} value={`${p.id}::${m}`}>{p.name} · {m}</option>)}
@@ -586,7 +587,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
       <div className="flex items-center justify-between gap-3 rounded-2xl border border-err/25 bg-panel px-4 py-3">
         <div className="min-w-0">
           <div className="text-sm font-medium text-err">删除 Bot</div>
-          <div className="text-xs text-muted">对话、记忆、技能与定时任务将一并删除</div>
+          <div className="text-xs text-muted">将永久删除对话、记忆、技能与定时任务</div>
         </div>
         <button className="btn-danger h-8 shrink-0 px-3 text-xs" onClick={onRemove}>删除</button>
       </div>
@@ -597,7 +598,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
           {dirty ? (
             <>
               <span className="size-2 shrink-0 rounded-full bg-warn" />
-              <span className="min-w-0 flex-1 truncate text-sm">有未保存的修改</span>
+              <span className="min-w-0 flex-1 truncate text-sm">有未保存的更改</span>
               <button className="btn" onClick={() => setF(base)} disabled={saving}>放弃</button>
               <button className="btn-primary" onClick={save} disabled={saving} title="⌘S">{saving ? '保存中…' : '保存'}</button>
             </>
@@ -623,9 +624,9 @@ function MemoryTab({ botId }: { botId: string }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted">对话后自动记下你的偏好和纠正，也可以手动添加。记忆多了以后，放不下的只给 Bot 看标题，它需要时会自己查正文。</p>
+        <p className="text-xs text-muted">自动记录你的偏好与习惯，也可手动补充。</p>
         <div className="flex shrink-0 gap-2">
-          <button className="btn text-sm" disabled={busy} title="合并重复、清掉过时的记忆；你手动添加的不会动，改动会记在审计日志里" onClick={async () => {
+          <button className="btn h-8 px-2.5 text-xs" disabled={busy} title="合并重复并清理过时记忆，不会改动手动添加的条目" onClick={async () => {
             setBusy(true);
             setNote('');
             try {
@@ -638,10 +639,10 @@ function MemoryTab({ botId }: { botId: string }) {
               setBusy(false);
             }
           }}>{busy ? '整理中…' : '整理记忆'}</button>
-          <button className="btn text-sm" onClick={() => setImporting(!importing)}>从其他 AI 助手导入</button>
+          <button className="btn h-8 px-2.5 text-xs" onClick={() => setImporting(!importing)}>导入记忆</button>
         </div>
       </div>
-      {note && <div className="text-sm text-muted">{note}</div>}
+      {note && <div className="text-xs text-muted">{note}</div>}
       {importing && <MemoryImport botId={botId} onDone={() => { setImporting(false); load(); }} />}
       <div className="flex gap-2">
         <select className="input w-auto shrink-0" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
@@ -653,8 +654,8 @@ function MemoryTab({ botId }: { botId: string }) {
       </div>
       {list.some((m) => m.trust === 'pending') && (
         <div className="space-y-2 rounded-2xl border border-warn/30 bg-warn-soft p-3">
-          <div className="text-sm font-medium">待你确认</div>
-          <p className="text-xs text-muted">这些是 Bot 读过网页、邮件等外部内容之后想记的。外部内容里可能夹带冒充你的「以后都…」，确认前不会生效。</p>
+          <div className="text-sm font-medium">待确认</div>
+          <p className="text-xs text-muted">来自网页、邮件等外部内容，可能含不可信指令，确认后才会生效。</p>
           {list.filter((m) => m.trust === 'pending').map((m) => (
             <div key={m.id} className="flex items-start gap-2 rounded-xl bg-panel/80 p-2.5 text-sm">
               <div className="min-w-0 flex-1">
@@ -675,7 +676,7 @@ function MemoryTab({ botId }: { botId: string }) {
             {m.content}
           </div>
           <span className="shrink-0 text-xs text-muted" title={new Date(m.updatedAt ?? m.createdAt).toLocaleString('zh-CN')}>
-            {m.source === 'reflection' ? '🧠 复盘' : m.source === 'user' ? '✍️ 手动' : '💬 对话中'}
+            {m.source === 'reflection' ? '复盘' : m.source === 'user' ? '手动' : '对话'}
             {m.conversationId && <> · <Link className="underline" href={`/b/${botId}?c=${m.conversationId}`}>来源</Link></>}
           </span>
           <button
@@ -685,10 +686,10 @@ function MemoryTab({ botId }: { botId: string }) {
             onClick={async () => {
               const r = await api<{ existed?: boolean }>(`/api/memories/${m.id}/promote`, { method: 'POST' });
               setPromoted((p) => ({ ...p, [m.id]: true }));
-              setNote(r.existed ? '这条记忆已经在「团队设置 → 共享记忆」里了' : '已共享给全团队所有 Bot（可在「团队设置 → 共享记忆」统一管理）');
+              setNote(r.existed ? '该记忆已在团队共享记忆中' : '已共享给全员（可在「团队设置 → 共享记忆」管理）');
             }}
           >
-            {promoted[m.id] ? '已共享' : '共享给全员'}
+            {promoted[m.id] ? '已共享' : '共享'}
           </button>
           <button className="shrink-0 text-xs text-muted hover:text-err" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
         </div>
