@@ -736,7 +736,7 @@ export function teamTools(ctx: RunContext): ToolSet {
         inputSchema: z.object({
           name: z.string().trim().min(1).max(60).describe('新 Bot 的名称'),
           role: z.string().trim().min(1).max(20000).describe('角色指令，描述职责、工作方法和期望交付'),
-          engine: z.enum(['model', 'claude-code', 'codex', 'antigravity']).optional().describe('运行引擎：默认 model（云端 API 模型），或本机 Agent（antigravity / claude-code / codex）'),
+          engine: z.enum(['model', 'claude-code', 'codex', 'antigravity', 'acp']).optional().describe('运行引擎：默认 model（云端 API 模型），或本机 Agent（antigravity / claude-code / codex / acp）'),
           provider: z.string().trim().max(120).optional().describe('可选：API 服务商名称或 ID（如 DeepSeek、OpenAI、Anthropic）'),
           model: z.string().trim().max(120).optional().describe('可选：模型 ID 或关键字（如 deepseek-flash、gpt-6.1-sol、gemini-3.8-flash-medium）'),
           updateExisting: z.boolean().optional().describe('可选：若同名 Bot 已存在，是否直接更新它的职责与模型配置'),

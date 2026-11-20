@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
-import { openSecret, publicSecret, sealSecret, SECRET_NAME } from '../lib/vault.js';
+import { isOpRef, openSecret, publicSecret, sealSecret, SECRET_NAME, testOpRef } from '../lib/vault.js';
 import { secretOf, tenant } from '../lib/tenant.js';
 
 const body = z.object({
@@ -104,6 +104,14 @@ export async function secretRoutes(app: FastifyInstance) {
       .returning();
     await auditReq(req, { action: 'secret.update', target: { type: 'secret', id: u.id }, summary: `修改凭据 ${u.name}${b.password || b.value ? '（更新了值）' : ''}` });
     return publicSecret(u);
+  });
+
+  app.post('/api/secrets/test-op', async (req, reply) => {
+    const { ref } = z.object({ ref: z.string().trim().min(1).max(500) }).parse(req.body);
+    if (!isOpRef(ref)) return reply.code(400).send({ ok: false, error: '引用格式应为 op://vault/item/field' });
+    const result = await testOpRef(ref);
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
   });
 
   app.delete<{ Params: { id: string } }>('/api/secrets/:id', async (req) => {

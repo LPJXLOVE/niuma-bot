@@ -28,6 +28,7 @@ import { sanitizeMcpName } from '../lib/mcp-keys.js';
 import { resolveSecretRefs } from '../lib/secret-refs.js';
 import type { RunContext } from './approval.js';
 import { copyToDir, type UploadRefPart } from './attachments.js';
+import { runAcpAgent } from './adapters/acp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export { defaultAgentCwd } from '../lib/paths.js';
@@ -275,6 +276,95 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const imagePaths = attPaths.filter((_, i) => opts.attachments[i].isImage);
   const taskText =
     (opts.prompt || '请查看附件') + (attPaths.length ? `\n\n用户上传的附件（已放在工作目录里）：\n${attPaths.map((p) => `- ${p}`).join('\n')}` : '');
+
+  // ---------- 通用 ACP 引擎（Agent Client Protocol over stdio） ----------
+  if (bot.engine === 'acp') {
+    const command = cfg.acpCommand?.trim();
+    if (!command) {
+      return { messages: [], usage: null, failure: '请先在 Bot 设置中填写 ACP 启动命令（例如 opencode、cursor-agent、dsh 等）' };
+    }
+    const extraEnv = await resolveSecretRefs(bot.teamId, cfg.acpEnv).catch((e: any) => {
+      throw new Error(`解析 ACP 环境变量失败：${e?.message ?? e}`);
+    });
+    const bridge = openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange');
+    const mcpServers: Array<
+      | { name: string; command: string; args?: string[]; env?: Array<{ name: string; value: string }> }
+      | { type: 'http'; name: string; url: string; headers?: Array<{ name: string; value: string }> }
+    > = [
+      {
+        name: 'openbot',
+        command: bridge.command,
+        args: bridge.args,
+        env: Object.entries(bridge.env).map(([name, value]) => ({ name, value })),
+      },
+    ];
+    for (const s of (bot.mcpServers ?? []).filter((x) => !x.disabled)) {
+      try {
+        if (s.type === 'stdio') {
+          const env = await resolveSecretRefs(bot.teamId, s.env);
+          mcpServers.push({
+            name: sanitizeMcpName(s.name) || 'mcp',
+            command: s.command,
+            args: s.args ?? [],
+            env: Object.entries(mcpEnv(env)).map(([name, value]) => ({ name, value })),
+          });
+        } else {
+          const headers = await resolveSecretRefs(bot.teamId, s.headers);
+          mcpServers.push({
+            type: 'http',
+            name: sanitizeMcpName(s.name) || 'mcp',
+            url: s.url,
+            headers: Object.entries(headers ?? {}).map(([name, value]) => ({ name, value })),
+          });
+        }
+      } catch (e: any) {
+        console.warn('[acp:mcp]', s.name, e?.message ?? e);
+      }
+    }
+    const prompt = sessionId ? taskText : `${context}\n\n---\n\n## 任务\n${taskText}`;
+    const acpRes = await runAcpAgent(ctx, {
+      command,
+      args: cfg.acpArgs ?? [],
+      cwd,
+      env: { ...agentEnv(), ...(extraEnv ?? {}) },
+      prompt,
+      model: cfg.model || undefined,
+      sessionId,
+      mcpServers,
+      onSessionId: async (newSid) => {
+        sessionId = newSid;
+        if (opts.sessionKey) {
+          await db
+            .update(schema.conversations)
+            .set({ agentSessions: sql`${schema.conversations.agentSessions} || ${JSON.stringify({ [opts.sessionKey]: newSid })}::jsonb` })
+            .where(eq(schema.conversations.id, conversationId));
+        } else {
+          await db.update(schema.conversations).set({ agentSessionId: newSid }).where(eq(schema.conversations.id, conversationId));
+        }
+      },
+    });
+    if (acpRes.usage) {
+      usage = acpRes.usage;
+      await saveUsage();
+    }
+    const remembered = [...acpRes.finalText.matchAll(/<remember>([\s\S]*?)<\/remember>/g)].map((m) => m[1].trim()).filter(Boolean);
+    if (remembered.length) {
+      const norm = (s: string) => s.replace(/[\s，。,.!！？?：:；;“”"'、]/g, '').toLowerCase();
+      const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, bot.id))).map((m) => norm(m.content)));
+      const trust = trustFor(await taintedBy(runId).catch(() => null));
+      const toInsert = [];
+      for (const raw of remembered) {
+        const m = cleanMemory({ content: raw });
+        if (!m || looksSensitive(m.content)) continue;
+        const key = norm(m.content);
+        if (have.has(key)) continue;
+        have.add(key);
+        toInsert.push({ id: newId('mem'), botId: bot.id, content: m.content, title: m.title, kind: m.kind, source: 'bot' as const, conversationId, ...trust });
+      }
+      if (toInsert.length) await db.insert(schema.memories).values(toInsert);
+    }
+    return { messages: acpRes.messages, usage: acpRes.usage, failure: acpRes.failure ?? null };
+  }
 
   let spec: AgentSpec;
 

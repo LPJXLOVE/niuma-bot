@@ -1,10 +1,11 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
-import { kindOf, mediaUrl, toolLabel, type RunStat, type UserForm } from '@/lib/api';
+import { kindOf, mediaUrl, toolLabel, type RunStat, type SecretRequest, type UserForm } from '@/lib/api';
 import { BotFile, FileChip, Lightbox, useBotId } from './media';
 import type { ReturnedDelegation } from './delegation-result';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { UserFormCard } from './user-form';
+import { SecretRequestCard } from './secret-request-card';
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
 import { DelegationResultBody, failureOf, readDeliveryResult, TeammateAnswers, ToolCard, type FullSource } from './tool-card';
@@ -183,7 +184,7 @@ function formatRunStat(stat: RunStat | null | undefined): { compact: string; det
   return compact ? { compact, detail } : null;
 }
 
-export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, delegationResults = [] }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; delegationResults?: ReturnedDelegation[] }) {
+export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, secretRequests, delegationResults = [] }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; secretRequests?: SecretRequest[]; delegationResults?: ReturnedDelegation[] }) {
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
   const { copies, upload } = useContext(CloudCopiesContext);
@@ -263,6 +264,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
       <TeammateAnswers replies={teammateReplies} />
       {!meaningful && runInfo?.waitingForInput && <RunLine info={runInfo} />}
       {userForms?.map((form) => <UserFormCard key={form.id} form={form} />)}
+      {secretRequests?.map((req) => <SecretRequestCard key={req.id} request={req} />)}
       {final.map((x, i) => {
         if (x.kind !== 'text' || !x.text.trim()) return null;
         const fail = /^⚠️ 任务(?:失败：([\s\S]*)|已停止)$/.exec(x.text.trim());

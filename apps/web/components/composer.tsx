@@ -10,7 +10,7 @@ export interface Mentionable { id: string; name: string; avatar: string; descrip
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false, runningHint, queueLabel = '排队', sending = false, stopping = false }: {
+export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false, runningHint, queueLabel = '排队', sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
   name: string; disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
@@ -26,6 +26,9 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   sending?: boolean;
   /** 已经点了停止，在等它停下 */
   stopping?: boolean;
+  /** 在「+」菜单中提供本对话切换引擎/模型入口 */
+  onSwitchEngine?: () => void;
+  activeEngineLabel?: string;
 }) {
   const [text, setText] = useState('');
   const [menu, setMenu] = useState(false);
@@ -117,16 +120,31 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
             {menu && <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />}
             <div className="absolute bottom-full z-20 mb-2 w-full max-w-sm overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
               {menu && (
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover"
-                  onClick={() => {
-                    flushSync(() => setMenu(false));
-                    fileInput.current?.click();
-                  }}
-                >
-                  <FolderIcon className="size-4" /> 上传图片、视频或文件
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover"
+                    onClick={() => {
+                      flushSync(() => setMenu(false));
+                      fileInput.current?.click();
+                    }}
+                  >
+                    <FolderIcon className="size-4" /> 上传图片、视频或文件
+                  </button>
+                  {onSwitchEngine && (
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover"
+                      onClick={() => {
+                        setMenu(false);
+                        onSwitchEngine();
+                      }}
+                    >
+                      <span className="flex items-center gap-2">⇄ 切换本对话引擎 / 模型</span>
+                      {activeEngineLabel && <span className="max-w-[120px] truncate text-xs text-muted">{activeEngineLabel}</span>}
+                    </button>
+                  )}
+                </>
               )}
               {(menu ? skills : slash).length > 0 && <div className="px-3 pt-2 pb-1 text-xs text-muted">技能</div>}
               {(menu ? skills : slash).map((s) => (

@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useId, useState } from 'react';
-import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type StoredMessage, type UserForm } from '@/lib/api';
+import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type SecretRequest, type StoredMessage, type UserForm } from '@/lib/api';
 import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
 
@@ -75,8 +75,9 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, runStats }: {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats }: {
   userForms?: UserForm[];
+  secretRequests?: SecretRequest[];
   runStats?: Record<string, RunStat>;
   delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
@@ -176,6 +177,26 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
       if (id) formsByMessage.set(id, [...formsByMessage.get(id) ?? [], form]);
     }
   }
+  const secretsByMessage = new Map<string, SecretRequest[]>();
+  if (secretRequests?.length) {
+    const lastByRun = new Map<string, string>();
+    const callMessages = new Map<string, string>();
+    for (const message of visible) {
+      if (message.role !== 'assistant' || !message.runId) continue;
+      lastByRun.set(message.runId, message.id);
+      const parts = message.content.content;
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        if (part.type === 'tool-call' && part.toolName === 'request_secret') {
+          callMessages.set(`${message.runId}:${part.toolCallId}`, message.id);
+        }
+      }
+    }
+    for (const req of secretRequests) {
+      const id = callMessages.get(`${req.runId}:${req.toolCallId}`) ?? lastByRun.get(req.runId);
+      if (id) secretsByMessage.set(id, [...secretsByMessage.get(id) ?? [], req]);
+    }
+  }
   const turnEnd = new Set(visible.filter((m, i) => m.role === 'assistant' && visible[i + 1]?.role !== 'assistant' && userText(m.content.content).trim()).map((m) => m.id));
 
   let lastTime = 0;
@@ -250,6 +271,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
           </div>
         )}
         <Turn steps={steps} durationMs={durationMs} runStat={turnStat} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
+          secretRequests={msgs.flatMap((message) => secretsByMessage.get(message.id) ?? [])}
           delegationResults={runIds.flatMap((id) => unlinkedResults.get(id) ?? [])} />
         {(() => {
           const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();

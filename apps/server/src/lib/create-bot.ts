@@ -31,7 +31,7 @@ export function pickDistinctAvatar(existingAvatars: string[], name = ''): string
 export interface ChatModelRequest {
   providerId: string | null;
   modelId: string | null;
-  requestedEngine?: 'model' | 'claude-code' | 'codex' | 'antigravity';
+  requestedEngine?: 'model' | 'claude-code' | 'codex' | 'antigravity' | 'acp';
   requestedProvider?: string;
   requestedModel?: string;
   updateExisting?: boolean;

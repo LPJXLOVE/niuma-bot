@@ -44,7 +44,7 @@ const botBody = z.object({
   name: z.string().min(1),
   avatar: z.string().optional(),
   role: z.string().optional(),
-  engine: z.enum(['model', 'codex', 'claude-code', 'antigravity']).optional(),
+  engine: z.enum(['model', 'codex', 'claude-code', 'antigravity', 'acp']).optional(),
   agentConfig: z
     .object({
       cwd: z.string().refine((v) => !v || v.startsWith('/'), '工作目录必须是绝对路径').optional(),
@@ -60,6 +60,9 @@ const botBody = z.object({
       notifyOnUpdates: z.boolean().optional(),
       imageModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),
       mcpToolPolicy: z.record(z.string().max(120), z.enum(['allow', 'ask', 'block'])).refine((r) => Object.keys(r).length <= 500, '最多 500 个工具').nullish(),
+      acpCommand: z.string().trim().max(300).optional(),
+      acpArgs: z.array(z.string().max(300)).max(30).optional(),
+      acpEnv: z.record(z.string().max(120), z.string().max(2000)).optional(),
     })
     .optional(),
   providerId: z.string().nullish(),

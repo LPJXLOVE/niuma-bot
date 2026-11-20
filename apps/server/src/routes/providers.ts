@@ -10,6 +10,8 @@ import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
 import { antigravityModels, claudeModels, codexModels } from '../lib/agent-models.js';
 import { cancelLoginSession, detectAgentAuth, getLoginSession, logoutAgent, startAgentLogin } from '../lib/local-agent-auth.js';
+import { ENGINE_CAPABILITIES } from '../agent/adapters/types.js';
+import { probeAcpCommand } from '../agent/adapters/acp.js';
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
 import { providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
@@ -63,10 +65,35 @@ export async function providerRoutes(app: FastifyInstance) {
       agy.installed ? antigravityModels() : Promise.resolve({ models: [], defaultModel: null }),
     ]);
     return [
-      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels(), auth: codexAuth },
-      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels(), auth: claudeAuth },
-      { id: 'antigravity', name: 'Antigravity', vendor: 'Google', ...agy, ...agyModels, auth: agyAuth },
+      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels(), auth: codexAuth, capabilities: ENGINE_CAPABILITIES.codex },
+      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels(), auth: claudeAuth, capabilities: ENGINE_CAPABILITIES['claude-code'] },
+      { id: 'antigravity', name: 'Antigravity', vendor: 'Google', ...agy, ...agyModels, auth: agyAuth, capabilities: ENGINE_CAPABILITIES.antigravity },
+      {
+        id: 'acp',
+        name: 'ACP 通用引擎',
+        vendor: 'ACP Protocol',
+        installed: true,
+        version: 'ACP v1',
+        path: null,
+        models: [],
+        defaultModel: null,
+        auth: { loggedIn: null, account: '由自定义 ACP 命令自行管理', supportsLogin: false },
+        capabilities: ENGINE_CAPABILITIES.acp,
+      },
     ];
+  });
+
+  app.post('/api/local-agents/acp/probe', async (req, reply) => {
+    requireTeamAdmin(req);
+    const { command, args } = z
+      .object({
+        command: z.string().trim().min(1).max(300),
+        args: z.array(z.string().max(300)).max(30).optional(),
+      })
+      .parse(req.body);
+    const result = await probeAcpCommand(command, args ?? []);
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
   });
 
   app.post<{ Params: { id: string } }>('/api/local-agents/:id/login', async (req, reply) => {

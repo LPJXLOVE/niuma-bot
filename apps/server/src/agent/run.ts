@@ -27,8 +27,11 @@ import { flushReflections, scheduleReflection } from '../lib/reflect.js';
 import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
 import { normalizeResources } from '../lib/collab.js';
 import { runExternalAgent } from './external.js';
+import { engineLabel } from './adapters/types.js';
 import { guardTools } from './guard.js';
 import { userFormTools } from '../lib/user-forms.js';
+import { secretRequestTools } from '../lib/secret-requests.js';
+import { buildPortableHandoff } from '../lib/context-handoff.js';
 import { webSearchTools } from './tools/web-search.js';
 import { localNodeTools } from './tools/local-node.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
@@ -206,15 +209,43 @@ export async function executeRun(runId: string) {
   await publish(conversationId, { type: 'run-start', runId, botId: run.botId, createdAt: run.createdAt.toISOString() });
   const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
   const group = conv?.kind === 'group';
+  // 对话中途切换的引擎/模型覆盖（仅单聊生效）
+  const override = !group ? conv?.engineOverride : null;
+  const activeBot =
+    bot && override
+      ? {
+          ...bot,
+          engine: override.engine,
+          providerId: override.engine === 'model' ? (override.providerId ?? bot.providerId) : bot.providerId,
+          modelId: override.engine === 'model' ? (override.modelId ?? bot.modelId) : bot.modelId,
+          agentConfig:
+            override.engine !== 'model' && override.agentModel !== undefined
+              ? { ...(bot.agentConfig ?? {}), model: override.agentModel || undefined }
+              : bot.agentConfig,
+        }
+      : bot;
+  if (activeBot) {
+    ctx.bot = activeBot;
+    if (override) {
+      await db
+        .update(schema.runs)
+        .set({
+          providerId: activeBot.engine === 'model' ? (activeBot.providerId ?? null) : null,
+          modelId: activeBot.engine === 'model' ? (activeBot.modelId ?? null) : (activeBot.agentConfig?.model ?? activeBot.engine),
+        })
+        .where(eq(schema.runs.id, runId))
+        .catch(() => {});
+    }
+  }
   const members = group ? await groupMembers(conv) : [];
   const names = new Map(members.map((m) => [m.id, m.name]));
   if (group) await addUserNames(names, conv!.id);
   const boardText = group ? await renderBoard(conv!, names).catch(() => '') : '';
-  if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
+  if (activeBot) await publishTeam(activeBot.teamId, { type: 'bots-changed' });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
-  const connectors = bot && bot.engine === 'model' ? await connectorsForBot(bot).catch(() => []) : [];
-  const mcp = await connectMcpServers(bot?.teamId ?? '', bot && bot.engine === 'model' ? bot.mcpServers : [], connectors.map((c) => ({ teamId: bot!.teamId, connector: c })));
+  const connectors = activeBot && activeBot.engine === 'model' ? await connectorsForBot(activeBot).catch(() => []) : [];
+  const mcp = await connectMcpServers(activeBot?.teamId ?? '', activeBot && activeBot.engine === 'model' ? activeBot.mcpServers : [], connectors.map((c) => ({ teamId: activeBot!.teamId, connector: c })));
   let status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded';
   let error: string | undefined;
   let persistedFollowups = false;
@@ -246,36 +277,39 @@ export async function executeRun(runId: string) {
     const creationEnabled = run.trigger === 'user' && (!bot.enabledTools || bot.enabledTools.includes('create_bot'));
     const team = teamContext(roster, run.trigger, group, bot.isPrimary, delegationEnabled, creationEnabled);
 
-    // ---------- 本机 Agent 引擎（Codex / Claude Code / Antigravity） ----------
-    if (bot.engine !== 'model') {
+    // ---------- 本机 Agent 引擎（Codex / Claude Code / Antigravity / ACP） ----------
+    if (activeBot!.engine !== 'model') {
       const lastUser = [...history].reverse().find((m) => m.role === 'user');
       const c = (lastUser?.content as any)?.content;
       // 群聊：把它上次发言之后群里的内容作为任务；每个成员按引擎隔离会话，避免切换引擎时把旧引擎的 sessionId 传给新 CLI
       const sessions = conv?.agentSessions ?? {};
-      const engineKey = group ? `${bot.id}:${bot.engine}` : `engine:${bot.engine}`;
-      const hasAnyEngineKey = Object.keys(sessions).some((k) => (group ? k.startsWith(`${bot.id}:`) : k.startsWith('engine:')));
-      const legacySession = group ? (sessions[bot.id] ?? null) : (conv?.agentSessionId ?? null);
+      const engineKey = group ? `${activeBot!.id}:${activeBot!.engine}` : `engine:${activeBot!.engine}`;
+      const hasAnyEngineKey = Object.keys(sessions).some((k) => (group ? k.startsWith(`${activeBot!.id}:`) : k.startsWith('engine:')));
+      const legacySession = group ? (sessions[activeBot!.id] ?? null) : (conv?.agentSessionId ?? null);
       const sessionId = sessions[engineKey] ?? (!hasAnyEngineKey ? legacySession : null);
 
-      // 如果没有可续接的本机 CLI 会话但 OpenBot 里已有历史对话（例如切换了引擎），从 OpenBot 自己的消息记录里拼一段近期摘要，不丢上下文
+      // 如果没有可续接的本机 CLI 会话（例如中途切换了引擎），或刚从其他引擎切回来，生成结构化的便携式上下文交接摘要
       let priorRecap = '';
-      if (!group && !sessionId && lastUser) {
-        const prior = history
-          .filter((m) => m.seq < lastUser.seq && (m.role === 'user' || m.role === 'assistant'))
-          .map((m) => {
-            const raw = (m.content as any)?.content;
-            const txt = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.filter((p: any) => p?.type === 'text').map((p: any) => p.text ?? '').join('\n') : '';
-            const clean = txt.trim();
-            if (!clean || clean.startsWith('⚠️ 任务')) return null;
-            return `${m.role === 'user' ? '用户' : bot.name}：${clean.length > 400 ? `${clean.slice(0, 400)}…` : clean}`;
-          })
-          .filter((x): x is string => !!x)
-          .slice(-6);
-        if (prior.length) priorRecap = `\n\n## 本对话近期记录（供衔接上下文）\n${prior.join('\n\n')}`;
+      if (!group && lastUser) {
+        if (!sessionId) {
+          priorRecap = buildPortableHandoff(history, {
+            botName: activeBot!.name,
+            fromLabel: override?.handoffFromLabel,
+            beforeSeq: lastUser.seq,
+          });
+        } else if (override?.handoffFromSeq && override.handoffFromSeq < lastUser.seq) {
+          // 切回之前用过的本机引擎时，把中间其他引擎产生的增量对话交接给它
+          priorRecap = buildPortableHandoff(history, {
+            botName: activeBot!.name,
+            fromLabel: override.handoffFromLabel,
+            afterSeq: override.handoffFromSeq,
+            beforeSeq: lastUser.seq,
+          });
+        }
       }
 
       const prompt = group
-        ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(history, bot.id, names)}`
+        ? `${groupContext(conv!, members, activeBot!.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(history, activeBot!.id, names)}`
         : typeof c === 'string'
           ? c
           : (c ?? []).map((p: any) => p.text ?? '').join('');
@@ -290,7 +324,7 @@ export async function executeRun(runId: string) {
       });
       let seq = await nextSeq(conversationId);
       if (r.messages.length) {
-        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: bot.id, content: m as any, seq: seq++ })));
+        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot!.id, content: m as any, seq: seq++ })));
       }
       await db.update(schema.runs).set({ usage: r.usage as any, ...normalizeUsage(r.usage) }).where(eq(schema.runs.id, runId));
       const results = new Map<string, boolean>();
@@ -300,17 +334,17 @@ export async function executeRun(runId: string) {
           if (p.type !== 'tool-call' || results.get(p.toolCallId)) continue;
           const inp = p.input as any;
           const paths: string[] = p.toolName === 'edit_files' ? (inp?.changes ?? []).filter((c: any) => c.kind !== 'delete').map((c: any) => c.path) : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(p.toolName) && inp?.file_path ? [inp.file_path] : [];
-          for (const fp of paths) await registerFile(bot, conversationId, fp).catch(() => {});
+          for (const fp of paths) await registerFile(activeBot!, conversationId, fp).catch(() => {});
         }
       for (const m of r.messages)
         for (const p of m.content)
           if (p.type === 'tool-call')
             await audit({
-              teamId: bot.teamId,
-              actor: { type: 'bot', id: bot.id, name: bot.name },
+              teamId: activeBot!.teamId,
+              actor: { type: 'bot', id: activeBot!.id, name: activeBot!.name },
               action: 'tool.call',
               target: { type: 'conversation', id: conversationId },
-              summary: `${toolTitle(p.toolName)}（${bot.engine === 'codex' ? 'Codex' : bot.engine === 'antigravity' ? 'Antigravity' : 'Claude Code'}）`,
+              summary: `${toolTitle(p.toolName)}（${engineLabel(activeBot!.engine)}）`,
               detail: { tool: p.toolName, runId, input: p.input },
               status: results.get(p.toolCallId) ? 'error' : 'ok',
             });
@@ -318,7 +352,7 @@ export async function executeRun(runId: string) {
       return;
     }
 
-    const model = await getModelForBot(bot);
+    const model = await getModelForBot(activeBot!);
     ctx.imagesInToolResults = supportsImagesInToolResults(model);
 
     // 本次消息的附件放进云电脑，历史里的附件引用换成真实内容
@@ -336,6 +370,7 @@ export async function executeRun(runId: string) {
       ...await localNodeTools(ctx),
       ...await webSearchTools(ctx),
       ...userFormTools(ctx),
+      ...secretRequestTools(ctx),
       ...pageTools(ctx),
       ...deliveryTools(ctx),
       ...(imageOn ? imageTools(ctx) : {}),

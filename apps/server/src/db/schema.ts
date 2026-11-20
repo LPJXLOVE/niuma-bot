@@ -62,6 +62,23 @@ export interface AgentConfig {
   notifyOnUpdates?: boolean;
   /** 这个 Bot 用哪个图片模型生成图片（服务商 + 模型）；不设置就没有 generate_image 工具 */
   imageModel?: { providerId: string; modelId: string } | null;
+  /** 通用 ACP 引擎的可执行命令（如 opencode、cursor-agent、dsh、kiro-cli 等） */
+  acpCommand?: string;
+  /** 通用 ACP 引擎的启动参数（如 ['acp'] 或 ['--profile', 'acp']） */
+  acpArgs?: string[];
+  /** 通用 ACP 引擎的额外环境变量（支持 {{secret:NAME}}） */
+  acpEnv?: Record<string, string>;
+}
+
+/** 单条对话中临时切换的引擎/模型配置（支持便携式上下文交接） */
+export interface ConversationOverride {
+  engine: 'model' | 'codex' | 'claude-code' | 'antigravity' | 'acp';
+  providerId?: string | null;
+  modelId?: string | null;
+  agentModel?: string | null;
+  switchedAt?: string;
+  handoffFromSeq?: number;
+  handoffFromLabel?: string;
 }
 
 /** 条件触发（对应 Grok Bot 的 event_source）：每隔一段时间调用连接器的只读工具，按条件过滤，有符合的新内容才叫醒 Bot；没有就什么都不发生（不调用模型、不留消息） */
@@ -96,8 +113,8 @@ export const bots = pgTable('bots', {
   avatar: text('avatar').notNull().default('🤖'),
   /** 角色说明，会进入系统提示词 */
   role: text('role').notNull().default(''),
-  /** model: 通过模型 API 运行内置智能体；codex / claude-code / antigravity: 直接驱动本机 Agent CLI */
-  engine: text('engine', { enum: ['model', 'codex', 'claude-code', 'antigravity'] }).notNull().default('model'),
+  /** model: 通过模型 API 运行内置智能体；codex / claude-code / antigravity / acp: 直接驱动本机 Agent CLI */
+  engine: text('engine', { enum: ['model', 'codex', 'claude-code', 'antigravity', 'acp'] }).notNull().default('model'),
   agentConfig: jsonb('agent_config').$type<AgentConfig>().notNull().default({}),
   providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
   modelId: text('model_id'),
@@ -143,6 +160,8 @@ export const conversations = pgTable(
     /** 长对话压缩：较早消息的摘要，以及它覆盖到的消息序号 */
     contextSummary: text('context_summary'),
     contextSummarySeq: integer('context_summary_seq').notNull().default(0),
+    /** 对话中途切换的引擎/模型覆盖（便携式上下文交接） */
+    engineOverride: jsonb('engine_override').$type<ConversationOverride | null>(),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

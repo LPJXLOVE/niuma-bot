@@ -16,6 +16,10 @@ interface Secret {
   username: string | null;
   hasPassword: boolean;
   hasValue: boolean;
+  passwordIsOpRef?: boolean;
+  valueIsOpRef?: boolean;
+  passwordRef?: string | null;
+  valueRef?: string | null;
   updatedAt: string;
   useCount30d?: number;
   lastUsedAt?: string | null;
@@ -40,6 +44,8 @@ export default function VaultPage() {
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<Kind | 'all'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [opTesting, setOpTesting] = useState(false);
+  const [opTestMsg, setOpTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const load = () => api<Secret[]>('/api/secrets').then(setList).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
@@ -50,7 +56,22 @@ export default function VaultPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [draft]);
 
-  const openDraft = (d: Draft) => { setFormError(null); setDraft(d); };
+  const openDraft = (d: Draft) => { setFormError(null); setOpTestMsg(null); setDraft(d); };
+
+  async function testOpReference(ref: string) {
+    const clean = ref.trim();
+    if (!clean) return;
+    setOpTesting(true);
+    setOpTestMsg(null);
+    try {
+      const res = await api<{ ok: boolean; masked?: string; error?: string }>('/api/secrets/test-op', { method: 'POST', body: { ref: clean } });
+      setOpTestMsg({ ok: true, text: `1Password 读取成功（${res.masked ?? '***'}）` });
+    } catch (err: any) {
+      setOpTestMsg({ ok: false, text: err?.message || '读取失败' });
+    } finally {
+      setOpTesting(false);
+    }
+  }
 
   const q = query.trim().toLowerCase();
   const visible = list.filter((s) => {
@@ -158,10 +179,21 @@ export default function VaultPage() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono text-sm font-medium">{s.name}</span>
                         <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted">{KIND[s.kind].label}</span>
+                        {(s.passwordIsOpRef || s.valueIsOpRef) && (
+                          <span className="rounded-full bg-ok/15 px-2 py-0.5 text-[11px] font-medium text-ok" title={s.passwordRef ?? s.valueRef ?? '1Password 引用'}>
+                            1Password
+                          </span>
+                        )}
                         {s.domain && <span className="rounded-full bg-accent-soft/70 px-2 py-0.5 text-[11px] text-accent" title="仅允许在该域名自动填入">{s.domain}</span>}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                        <span>{s.kind === 'login' ? `账号 ${s.username ?? '未填'}` : '已加密'}</span>
+                        <span>
+                          {s.kind === 'login'
+                            ? `账号 ${s.username ?? '未填'}`
+                            : s.valueIsOpRef
+                              ? `引用 ${s.valueRef}`
+                              : '已加密'}
+                        </span>
                         {s.description && <span className="truncate">· {s.description}</span>}
                         <span className="text-muted/75">
                           · {s.lastUsedAt ? `${relTime(s.lastUsedAt)}用过（30 天 ${s.useCount30d ?? 0} 次）` : '近 30 天未使用'}
@@ -259,23 +291,59 @@ export default function VaultPage() {
             </label>
 
             {draft.kind === 'login' ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label>
-                  <span className="label">账号{draft.id && '（留空不修改）'}</span>
-                  <input className="input" autoComplete="off" placeholder={draft.existingUsername ? `当前：${draft.existingUsername}` : '手机号 / 邮箱 / 用户名'} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} />
-                </label>
-                <label>
-                  <span className="label">密码{draft.id && '（留空不修改）'}</span>
-                  <input className="input" type="password" autoComplete="new-password" placeholder={draft.id ? '••••••' : '输入密码'} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} />
-                </label>
+              <div className="space-y-2">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label>
+                    <span className="label">账号{draft.id && '（留空不修改）'}</span>
+                    <input className="input" autoComplete="off" placeholder={draft.existingUsername ? `当前：${draft.existingUsername}` : '手机号 / 邮箱 / op://...'} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} />
+                  </label>
+                  <label>
+                    <span className="label">密码或 op:// 引用{draft.id && '（留空不修改）'}</span>
+                    <input
+                      className="input font-mono text-xs"
+                      type={draft.password.trim().startsWith('op://') ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder={draft.id ? '••••••' : '输入密码或 op://vault/item/password'}
+                      value={draft.password}
+                      onChange={(e) => { setOpTestMsg(null); setDraft({ ...draft, password: e.target.value }); }}
+                    />
+                  </label>
+                </div>
+                {draft.password.trim().startsWith('op://') && (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted">将通过本机 1Password CLI (`op read`) 实时读取，不存明文</span>
+                    <button type="button" disabled={opTesting} onClick={() => testOpReference(draft.password)} className="btn-ghost h-7 px-2.5 text-xs">
+                      {opTesting ? '测试中…' : '测试读取'}
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
-              <label className="block">
-                <span className="label">密钥或内容{draft.id && '（留空不修改）'}</span>
-                <textarea className="input font-mono text-xs" rows={3} autoComplete="off" spellCheck={false} placeholder={draft.id ? '••••••' : '粘贴密钥、令牌或机密内容'} value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} />
-              </label>
+              <div className="space-y-2">
+                <label className="block">
+                  <span className="label">密钥、内容或 1Password 引用（op://）{draft.id && '（留空不修改）'}</span>
+                  <textarea
+                    className="input font-mono text-xs"
+                    rows={3}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={draft.id ? '••••••' : '粘贴密钥/令牌，或填 op://Private/GitHub/token 实时读取 1Password'}
+                    value={draft.value}
+                    onChange={(e) => { setOpTestMsg(null); setDraft({ ...draft, value: e.target.value }); }}
+                  />
+                </label>
+                {draft.value.trim().startsWith('op://') && (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted">将通过本机 1Password CLI (`op read`) 实时读取，不存明文</span>
+                    <button type="button" disabled={opTesting} onClick={() => testOpReference(draft.value)} className="btn-ghost h-7 px-2.5 text-xs">
+                      {opTesting ? '测试中…' : '测试读取'}
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
 
+            {opTestMsg && <div className={`rounded-xl px-3 py-2 text-xs ${opTestMsg.ok ? 'bg-ok/10 text-ok' : 'bg-err/10 text-err'}`}>{opTestMsg.text}</div>}
             {formError && <div className="rounded-xl bg-err/10 px-3 py-2 text-xs text-err">{formError}</div>}
 
             <div className="flex justify-end gap-2 pt-1">

@@ -10,6 +10,7 @@ import { LiveView } from '@/components/live-view';
 import { BotSettings } from '@/components/bot-settings';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
+import { EngineOverrideBar, EngineSwitcherDialog } from '@/components/engine-switcher';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
@@ -62,6 +63,7 @@ function BotChatPage({ botId }: { botId: string }) {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [enginePickerOpen, setEnginePickerOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   // 对话旁边的 Canvas：Bot 发布后自动打开，也可以点聊天里的卡片打开
   const [canvasId, setCanvasId] = useState<string | null>(null);
@@ -225,6 +227,7 @@ function BotChatPage({ botId }: { botId: string }) {
   const run = synced ? streamedRun : currentDetail?.activeRun;
   const runId = run?.id ?? null;
   const activeForms = currentDetail?.userForms?.filter((form) => form.runId === runId) ?? [];
+  const activeSecretRequests = currentDetail?.secretRequests?.filter((req) => req.runId === runId) ?? [];
   const canDelegate = bot && (!bot.enabledTools || bot.enabledTools.includes('delegate_task'));
   const mentions = [
     ...(canDelegate ? teammates.map(({ id, name, avatar, role }) => ({ id, name, avatar, description: role })) : []),
@@ -553,7 +556,7 @@ function BotChatPage({ botId }: { botId: string }) {
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
           {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} onSettings={() => openSettings()} />}
           {convId && !currentDetail && !pendingUser && !error && <ThreadSkeleton />}
-          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} runStats={currentDetail.runStats} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
+          {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} secretRequests={currentDetail.secretRequests} runStats={currentDetail.runStats} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
             onResume={!runId ? (prompt) => send(prompt) : undefined}
             onRetry={!runId ? () => {
@@ -573,7 +576,7 @@ function BotChatPage({ botId }: { botId: string }) {
                 onEdit={() => { fillRef.current?.(pendingUser.text, 'replace'); setPendingUser(null); }}
                 onDiscard={() => setPendingUser(null)} />
             : <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />)}
-          {(live.length > 0 || activeForms.length > 0) && <Turn userForms={activeForms} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />}
+          {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && <Turn userForms={activeForms} secretRequests={activeSecretRequests} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />}
           {approvals.map((a) =>
             a.toolName === 'request_human_takeover' ? (
               <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-accent/40 bg-accent-soft p-3.5">
@@ -589,7 +592,7 @@ function BotChatPage({ botId }: { botId: string }) {
             <ApprovalCard key={a.id} a={a} who={bot?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />
             ),
           )}
-          {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && !pendingUser?.error && <RunLine info={runInfo} />}
+          {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && activeSecretRequests.length === 0 && !pendingUser?.error && <RunLine info={runInfo} />}
           {convId && <FollowupList conversationId={convId} items={followups} steerable={bot?.engine === 'model'} />}
           {pendingUser && runId && (pendingUser.error
             ? <FailedSend {...pendingUser} error={pendingUser.error}
@@ -627,26 +630,56 @@ function BotChatPage({ botId }: { botId: string }) {
           {' · '}<button type="button" className="text-accent hover:underline" onClick={newChat}>和 {bot?.name} 开新对话</button>
         </div>
       ) : (
-        <Composer
-          name={bot?.name ?? ''}
-          disabled={!bot || !ready}
-          sending={submitting}
-          running={!!runId}
-          stopping={stopping}
-          queueWhileRunning
-          queueLabel="发送"
-          runningHint={bot?.engine === 'model'
-            ? `${bot.name} 还在做。现在发的消息会在它下一步时交给它，不用等它做完；点「打断」会停下当前任务，马上处理这条。`
-            : `${bot?.name ?? 'Bot'} 还在做。本机 Agent 中途接不了新消息，这条会在它做完后马上处理；点「打断」会停下当前任务。`}
-          onSend={send}
-          onStop={stop}
-          skills={skills}
-          addFilesRef={addFilesRef}
-          fillRef={fillRef}
-          banner={editing ? { text: '编辑消息：发送后会从这条开始重新回答，后面的内容会被替换', onCancel: () => setEditing(null) } : null}
-          mentions={mentions}
-          mentionLabel="提及队友或连接器"
-        />
+        <>
+          {convId && bot && currentDetail?.engineOverride && (
+            <EngineOverrideBar
+              conversationId={convId}
+              bot={bot}
+              override={currentDetail.engineOverride}
+              disabled={!!runId || submitting}
+              onOpenPicker={() => setEnginePickerOpen(true)}
+              onChanged={() => loadDetail(convId).catch(() => {})}
+            />
+          )}
+          <Composer
+            name={bot?.name ?? ''}
+            disabled={!bot || !ready}
+            sending={submitting}
+            running={!!runId}
+            stopping={stopping}
+            queueWhileRunning
+            queueLabel="发送"
+            runningHint={bot?.engine === 'model'
+              ? `${bot.name} 还在做。现在发的消息会在它下一步时交给它，不用等它做完；点「打断」会停下当前任务，马上处理这条。`
+              : `${bot?.name ?? 'Bot'} 还在做。本机 Agent 中途接不了新消息，这条会在它做完后马上处理；点「打断」会停下当前任务。`}
+            onSend={send}
+            onStop={stop}
+            skills={skills}
+            addFilesRef={addFilesRef}
+            fillRef={fillRef}
+            banner={editing ? { text: '编辑消息：发送后会从这条开始重新回答，后面的内容会被替换', onCancel: () => setEditing(null) } : null}
+            mentions={mentions}
+            mentionLabel="提及队友或连接器"
+            onSwitchEngine={convId && bot && !runId && !submitting ? () => setEnginePickerOpen(true) : undefined}
+            activeEngineLabel={
+              bot
+                ? ((currentDetail?.engineOverride?.engine ?? bot.engine) === 'model'
+                    ? (currentDetail?.engineOverride?.modelId ?? bot.modelId ?? '模型 API')
+                    : ENGINE_LABEL[currentDetail?.engineOverride?.engine ?? bot.engine])
+                : undefined
+            }
+          />
+          {convId && bot && (
+            <EngineSwitcherDialog
+              open={enginePickerOpen}
+              onClose={() => setEnginePickerOpen(false)}
+              conversationId={convId}
+              bot={bot}
+              override={currentDetail?.engineOverride}
+              onChanged={() => loadDetail(convId).catch(() => {})}
+            />
+          )}
+        </>
       )}
     </div>
     {libraryOpen && currentDetail && !screen.open && !canvasId && !settings.open && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}

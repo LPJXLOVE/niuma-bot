@@ -1,0 +1,226 @@
+import './unit-env.js';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { redis } from '../src/lib/redis.js';
+import { pool } from '../src/db/index.js';
+
+after(async () => {
+  redis.disconnect();
+  await pool.end().catch(() => {});
+});
+import { ENGINE_CAPABILITIES, engineLabel, getEngineCapabilities } from '../src/agent/adapters/types.js';
+import { probeAcpCommand, runAcpAgent } from '../src/agent/adapters/acp.js';
+import { buildPortableHandoff, compactHandoffText } from '../src/lib/context-handoff.js';
+import { clearOpCache, isOpRef, resolveOpRef, testOpRef } from '../src/lib/vault.js';
+import { secretRequestSchema } from '../src/lib/secret-requests.js';
+
+describe('1. Adapter 能力声明与通用 ACP 协议', () => {
+  it('声明全部 5 种引擎的能力矩阵', () => {
+    assert.equal(engineLabel('acp'), 'ACP 通用引擎');
+    assert.equal(getEngineCapabilities('acp').supportsCustomCommand, true);
+    assert.equal(getEngineCapabilities('acp').supportsApprovalCard, true);
+    assert.equal(getEngineCapabilities('codex').supportsSandboxMode, true);
+    assert.equal(getEngineCapabilities('model').isLocal, false);
+    assert.deepEqual(Object.keys(ENGINE_CAPABILITIES).sort(), ['acp', 'antigravity', 'claude-code', 'codex', 'model']);
+  });
+
+  it('probeAcpCommand 与 runAcpAgent 可与真实 stdio JSON-RPC ACP 进程交互', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'openbot-acp-test-'));
+    const scriptPath = path.join(dir, 'fake-acp.mjs');
+    writeFileSync(
+      scriptPath,
+      `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let pendingPermResolve = null;
+
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
+    if (pendingPermResolve) { pendingPermResolve(msg.result); pendingPermResolve = null; }
+    return;
+  }
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'MockACP', version: '0.9.1' }, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'acp_sess_42' } });
+  } else if (msg.method === 'session/set_model') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'tool_call', toolCallId: 'tc_1', title: 'bash', kind: 'execute', rawInput: { command: 'echo hi' } } } });
+    send({
+      jsonrpc: '2.0',
+      id: 9001,
+      method: 'session/request_permission',
+      params: {
+        toolCall: { toolCallId: 'tc_1', title: 'bash', rawInput: { command: 'echo hi' } },
+        options: [{ optionId: 'opt_allow', name: 'Allow once', kind: 'allow_once' }, { optionId: 'opt_deny', name: 'Reject', kind: 'reject_once' }],
+      },
+    });
+    pendingPermResolve = (permRes) => {
+      const ok = permRes?.outcome?.optionId === 'opt_allow';
+      send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc_1', status: ok ? 'completed' : 'failed', content: [{ type: 'text', text: ok ? 'hi' : 'denied' }] } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ACP 执行完成：' + (ok ? '已批准' : '被拒绝') } } } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 12, outputTokens: 8 } } });
+    };
+  }
+});
+`,
+    );
+
+    try {
+      const probe = await probeAcpCommand(process.execPath, [scriptPath], process.env, dir);
+      assert.equal(probe.ok, true);
+      assert.equal(probe.agentName, 'MockACP');
+      assert.equal(probe.agentVersion, '0.9.1');
+      assert.equal(probe.protocolVersion, 1);
+
+      let savedSid = '';
+      const fakeCtx: any = {
+        runId: 'run_acp_1',
+        conversationId: 'conv_acp_1',
+        userId: 'team_1',
+        delegationDepth: 0,
+        trigger: 'user',
+        bot: { id: 'bot_1', teamId: 'team_1', name: 'ACP Bot', engine: 'acp', approvalMode: 'auto' },
+      };
+      const res = await runAcpAgent(fakeCtx, {
+        command: process.execPath,
+        args: [scriptPath],
+        cwd: dir,
+        env: process.env,
+        prompt: '跑一个命令',
+        model: 'mock-model',
+        onSessionId: (sid) => {
+          savedSid = sid;
+        },
+      });
+      assert.equal(res.failure, undefined);
+      assert.equal(savedSid, 'acp_sess_42');
+      assert.equal(res.sessionId, 'acp_sess_42');
+      assert.match(res.finalText, /ACP 执行完成：已批准/);
+      assert.ok(res.messages.some((m) => m.role === 'tool'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('2. 便携式上下文交接（Portable Context Handoff）', () => {
+  it('compactHandoffText 压缩空白并按预算截断', () => {
+    assert.equal(compactHandoffText('  hello   \n\n  world  '), 'hello world');
+    const long = 'a'.repeat(50);
+    const out = compactHandoffText(long, 10);
+    assert.equal(out.length, 10);
+    assert.ok(out.endsWith('…'));
+  });
+
+  it('提取消息、命令、文件变更并支持增量切片', () => {
+    const history = [
+      { seq: 1, role: 'user' as const, content: { role: 'user', content: '帮我重构 vault.ts 并跑测试' } },
+      {
+        seq: 2,
+        role: 'assistant' as const,
+        content: {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: '好的，我先修改文件再跑测试。' },
+            { type: 'tool-call', toolCallId: 'c1', toolName: 'Edit', input: { file_path: 'apps/server/src/lib/vault.ts' } },
+            { type: 'tool-call', toolCallId: 'c2', toolName: 'bash', input: { command: 'npm test' } },
+          ],
+        },
+      },
+      {
+        seq: 3,
+        role: 'tool' as const,
+        content: {
+          role: 'tool',
+          content: [
+            { type: 'tool-result', toolCallId: 'c1', toolName: 'Edit', output: { type: 'text', value: 'ok' } },
+            { type: 'tool-result', toolCallId: 'c2', toolName: 'bash', output: { type: 'error-text', value: 'fail' } },
+          ],
+        },
+      },
+      { seq: 4, role: 'assistant' as const, content: { role: 'assistant', content: '⚠️ 任务失败：超时' } },
+      { seq: 5, role: 'user' as const, content: { role: 'user', content: '换成 Codex 继续修' } },
+    ];
+
+    const summary = buildPortableHandoff(history, { botName: '研发助手', fromLabel: 'Claude Code', beforeSeq: 5 });
+    assert.match(summary, /来自 Claude Code/);
+    assert.match(summary, /\[用户\] 帮我重构 vault\.ts 并跑测试/);
+    assert.match(summary, /\[文件变更\/完成\] apps\/server\/src\/lib\/vault\.ts/);
+    assert.match(summary, /\[命令\/失败\] `npm test`/);
+    assert.match(summary, /涉及文件：`apps\/server\/src\/lib\/vault\.ts`/);
+    assert.ok(!summary.includes('⚠️ 任务失败'));
+    assert.ok(!summary.includes('换成 Codex 继续修'));
+  });
+});
+
+describe('4. 凭据保险箱增强（1Password op:// 引用 + 凭据请求 Schema）', () => {
+  it('正确识别合法与非法的 op:// 引用', () => {
+    assert.equal(isOpRef('op://Private/GitHub/token'), true);
+    assert.equal(isOpRef('op://Work/AWS/section/secret_key'), true);
+    assert.equal(isOpRef('op://only-vault/item'), false);
+    assert.equal(isOpRef('sk-1234567890'), false);
+    assert.equal(isOpRef(null), false);
+  });
+
+  it('resolveOpRef 与 testOpRef 通过 op CLI 读取并脱敏', async () => {
+    clearOpCache();
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'openbot-op-test-'));
+    const fakeOp = path.join(dir, 'fake-op');
+    writeFileSync(
+      fakeOp,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'read' && args[1] === 'op://Private/Stripe/api_key') {
+  process.stdout.write('sk_live_secret_9988');
+  process.exit(0);
+}
+process.stderr.write('item not found\\n');
+process.exit(1);
+`,
+    );
+    chmodSync(fakeOp, 0o755);
+
+    try {
+      const val = await resolveOpRef('op://Private/Stripe/api_key', { command: fakeOp });
+      assert.equal(val, 'sk_live_secret_9988');
+
+      const tested = await testOpRef('op://Private/Stripe/api_key', { command: fakeOp });
+      assert.equal(tested.ok, true);
+      if (tested.ok) {
+        assert.equal(tested.masked, 'sk***88');
+        assert.ok(!tested.masked.includes('secret'));
+      }
+
+      const missing = await testOpRef('op://Private/Missing/field', { command: fakeOp });
+      assert.equal(missing.ok, false);
+    } finally {
+      clearOpCache();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('secretRequestSchema 校验凭据名称与字段', () => {
+    const parsed = secretRequestSchema.parse({
+      name: 'stripe_api_key',
+      kind: 'token',
+      title: '需要 Stripe API Key',
+      reason: '用于查询近期账单状态',
+    });
+    assert.equal(parsed.name, 'STRIPE_API_KEY');
+    assert.throws(() =>
+      secretRequestSchema.parse({
+        name: '123-invalid',
+        kind: 'token',
+        title: 'x',
+        reason: 'y',
+      }),
+    );
+  });
+});

@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/shell';
 import { API_URL, api, refreshSidebar, type Bot, type Provider } from '@/lib/api';
 import { isGrokRosterFile, readGrokRoster } from './grok-roster';
 
-type Template = { id: string; name: string; avatar: string; summary: string; role: string; engine: 'model' | 'codex' | 'claude-code' | 'antigravity'; skills: number; routines: number };
+type Template = { id: string; name: string; avatar: string; summary: string; role: string; engine: 'model' | 'codex' | 'claude-code' | 'antigravity' | 'acp'; skills: number; routines: number };
 type ImportResult = { bot: Bot; notes: string[] };
 type GrokChoice = { id: string; name: string; request: { template: unknown } | { grokBotId: string } };
 

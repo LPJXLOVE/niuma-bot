@@ -18,7 +18,7 @@ export const TOOL_GROUPS = {
       'browser_screenshot', 'request_human_takeover',
     ],
   },
-  vault: { label: '保险箱：查看保存的账号和密钥，把凭据填进网页（需要同时加载 browser）', tools: ['list_secrets', 'browser_fill_secret'] },
+  vault: { label: '保险箱：查看保存的账号和密钥，向用户私密请求缺少的凭据，把凭据填进网页（需要同时加载 browser）', tools: ['list_secrets', 'request_secret', 'browser_fill_secret'] },
   team: { label: '团队：查看团队成员、创建 Bot、委派任务', tools: ['list_bots', 'create_bot', 'delegate_task', 'transfer_task', 'stop_delegation', 'ask_bot'] },
   email: { label: '邮件：用团队邮箱发信或回复收到的邮件（发出前用户会确认）', tools: ['send_email'] },
   image: { label: '图片生成：按文字描述生成图片（插画、海报、封面、示意图、头像），保存在工作区并显示在对话里', tools: ['generate_image'] },

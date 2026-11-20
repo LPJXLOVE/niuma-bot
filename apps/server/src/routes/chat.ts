@@ -18,6 +18,8 @@ import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.
 import { forDisplay } from '../lib/display.js';
 import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
 import { listUserForms, submitUserForm } from '../lib/user-forms.js';
+import { denySecretRequest, listSecretRequests, SECRET_REQUEST_TOOL, submitSecretRequest } from '../lib/secret-requests.js';
+import { ALL_ENGINES, engineLabel } from '../agent/adapters/types.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_approval'] as const;
 
@@ -43,7 +45,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const [messages, activeRuns, pending] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conv.id)).orderBy(asc(schema.messages.seq)),
       db.select().from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE]))),
-      db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, conv.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL))),
+      db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, conv.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL), ne(schema.approvals.toolName, SECRET_REQUEST_TOOL))),
     ]);
     let groupMembers: { id: string; name: string; avatar: string; engine: string }[] | undefined;
     if (conv.kind === 'group') {
@@ -90,8 +92,9 @@ export async function chatRoutes(app: FastifyInstance) {
       ...activeRuns.map((run) => run.id),
       ...messages.flatMap((message) => message.role === 'assistant' && message.runId ? [message.runId] : []),
     ])];
-    const [userForms, statRows] = await Promise.all([
+    const [userForms, secretRequests, statRows] = await Promise.all([
       listUserForms(conv.id, formRunIds),
+      listSecretRequests(conv.id, formRunIds),
       formRunIds.length
         ? db
             .select({
@@ -119,7 +122,7 @@ export async function chatRoutes(app: FastifyInstance) {
         },
       ]),
     );
-    return { ...conv, askedFrom, userForms, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
+    return { ...conv, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
   });
 
   /**
@@ -374,6 +377,63 @@ export async function chatRoutes(app: FastifyInstance) {
     return { ok: true, status };
   });
 
+  /** 对话中途切换引擎/模型（启用便携式上下文交接，不影响 Bot 默认设置） */
+  app.patch<{ Params: { id: string } }>('/api/conversations/:id/engine', async (req, reply) => {
+    const conv = await conversationOf(req, req.params.id);
+    if (conv.kind !== 'direct') return reply.code(400).send({ error: '仅单聊支持中途切换引擎或模型' });
+    const body = z
+      .object({
+        reset: z.boolean().optional(),
+        engine: z.enum(ALL_ENGINES).optional(),
+        providerId: z.string().nullish(),
+        modelId: z.string().nullish(),
+        agentModel: z.string().max(160).nullish(),
+      })
+      .parse(req.body);
+
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, conv.botId));
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+
+    if (body.reset) {
+      await db.update(schema.conversations).set({ engineOverride: null }).where(eq(schema.conversations.id, conv.id));
+      await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
+      return { engineOverride: null };
+    }
+
+    if (!body.engine) return reply.code(400).send({ error: '请指定要切换的引擎' });
+    if (body.engine === 'model' && (!body.providerId || !body.modelId)) {
+      return reply.code(400).send({ error: '切换到模型 API 时请选择服务商和模型' });
+    }
+
+    const prevEngine = conv.engineOverride?.engine ?? bot.engine;
+    const prevModel =
+      prevEngine === 'model'
+        ? (conv.engineOverride?.modelId ?? bot.modelId ?? '模型 API')
+        : (conv.engineOverride?.agentModel ?? bot.agentConfig?.model ?? engineLabel(prevEngine));
+    const fromLabel = prevEngine === 'model' ? prevModel : `${engineLabel(prevEngine)}${prevModel && prevModel !== engineLabel(prevEngine) ? ` (${prevModel})` : ''}`;
+
+    const [lastMsg] = await db
+      .select({ seq: schema.messages.seq })
+      .from(schema.messages)
+      .where(eq(schema.messages.conversationId, conv.id))
+      .orderBy(desc(schema.messages.seq))
+      .limit(1);
+
+    const nextOverride: schema.ConversationOverride = {
+      engine: body.engine,
+      providerId: body.engine === 'model' ? (body.providerId ?? null) : null,
+      modelId: body.engine === 'model' ? (body.modelId ?? null) : null,
+      agentModel: body.engine !== 'model' ? (body.agentModel?.trim() || null) : null,
+      switchedAt: new Date().toISOString(),
+      handoffFromSeq: lastMsg?.seq ?? 0,
+      handoffFromLabel: fromLabel,
+    };
+
+    await db.update(schema.conversations).set({ engineOverride: nextOverride }).where(eq(schema.conversations.id, conv.id));
+    await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
+    return { engineOverride: nextOverride };
+  });
+
   app.post<{ Params: { id: string } }>('/api/user-forms/:id/submit', async (req, reply) => {
     const { values } = z.object({
       values: z.record(z.string().max(48), z.union([z.string().max(2000), z.boolean()])),
@@ -385,6 +445,32 @@ export async function chatRoutes(app: FastifyInstance) {
     if (result.closed) return reply.code(409).send({ error: '这个表单已关闭，请刷新对话' });
     if (result.errors) return reply.code(422).send({ error: '请检查标记的字段', fields: result.errors });
     return result.form;
+  });
+
+  app.post<{ Params: { id: string } }>('/api/secret-requests/:id/submit', async (req, reply) => {
+    const payload = z
+      .object({
+        username: z.string().max(500).optional(),
+        password: z.string().max(5000).optional(),
+        value: z.string().max(20000).optional(),
+      })
+      .parse(req.body);
+    const row = await approvalOf(req, req.params.id);
+    await conversationOf(req, row.conversationId);
+    const result = await submitSecretRequest(row, tenant(req).teamId, payload, actorOf(req));
+    if ('missing' in result) return reply.code(404).send({ error: '凭据请求不存在' });
+    if ('closed' in result) return reply.code(409).send({ error: '这个凭据请求已关闭，请刷新对话' });
+    if ('error' in result) return reply.code(422).send({ error: result.error });
+    return result.request;
+  });
+
+  app.post<{ Params: { id: string } }>('/api/secret-requests/:id/deny', async (req, reply) => {
+    const row = await approvalOf(req, req.params.id);
+    await conversationOf(req, row.conversationId);
+    const result = await denySecretRequest(row);
+    if ('missing' in result) return reply.code(404).send({ error: '凭据请求不存在' });
+    if ('closed' in result) return reply.code(409).send({ error: '这个凭据请求已关闭，请刷新对话' });
+    return result.request;
   });
 
   /** SSE：先恢复当前运行，再从同一游标继续读取实时进度。 */
@@ -407,7 +493,7 @@ export async function chatRoutes(app: FastifyInstance) {
       const [[activeRun], pending, followups] = await Promise.all([
         db.select({ id: schema.runs.id, botId: schema.runs.botId, status: schema.runs.status, createdAt: schema.runs.createdAt })
           .from(schema.runs).where(and(eq(schema.runs.conversationId, req.params.id), inArray(schema.runs.status, [...ACTIVE]))).limit(1),
-        db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, req.params.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL))),
+        db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, req.params.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL), ne(schema.approvals.toolName, SECRET_REQUEST_TOOL))),
         listFollowups(req.params.id),
       ]);
       const pendingApprovals = pending.filter((approval) => approval.runId === activeRun?.id);

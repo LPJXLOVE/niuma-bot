@@ -62,6 +62,7 @@ function GroupChat({ id }: { id: string }) {
   const run = synced ? streamedRun : d?.activeRun;
   const runId = run?.id ?? null;
   const activeForms = d?.userForms?.filter((form) => form.runId === runId) ?? [];
+  const activeSecretRequests = d?.secretRequests?.filter((req) => req.runId === runId) ?? [];
   const liveBot = run?.botId ?? null;
 
   const { hasNew, toBottom } = useStickToBottom(scroller, [d, live, approvals, pending], id);
@@ -131,18 +132,18 @@ function GroupChat({ id }: { id: string }) {
               </p>
             </div>
           )}
-          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} speakers={speakers} authors={d.authors} />}
+          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
-          {(live.length > 0 || activeForms.length > 0) && (
+          {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && (
             <BotContext.Provider value={liveBot}>
               <div className="space-y-1.5">
                 {lb && <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted"><Avatar id={lb.id} emoji={lb.avatar} size={20} /> {lb.name}</div>}
-                <Turn userForms={activeForms} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />
+                <Turn userForms={activeForms} secretRequests={activeSecretRequests} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />
               </div>
             </BotContext.Provider>
           )}
           {approvals.map((a) => <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />)}
-          {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && (
+          {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && activeSecretRequests.length === 0 && (
             <RunLine info={runInfo} />
           )}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}

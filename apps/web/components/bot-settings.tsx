@@ -340,10 +340,12 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
   }
 
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [acpProbing, setAcpProbing] = useState(false);
+  const [acpProbeResult, setAcpProbeResult] = useState<{ ok: boolean; text: string } | null>(null);
   const approvalOptions = [
     { value: 'smart' as const, title: '智能（推荐）', desc: '涉及删除、外发、付款或填密码时先确认' },
     { value: 'ask' as const, title: '每次确认', desc: '除只读查看外，每次执行前询问' },
-    { value: 'auto' as const, title: '自动执行', desc: f.engine === 'claude-code' || f.engine === 'antigravity' ? '跳过所有确认，请谨慎开启' : '自动放行，但下方的「询问」规则仍生效' },
+    { value: 'auto' as const, title: '自动执行', desc: f.engine === 'claude-code' || f.engine === 'antigravity' || f.engine === 'acp' ? '跳过所有确认，请谨慎开启' : '自动放行，但下方的「询问」规则仍生效' },
   ];
   const ruleCount = (bot.approvalRules?.length ?? 0) + (bot.allowInstructions?.length ?? 0) + (bot.blockInstructions?.length ?? 0) + bot.alwaysAllow.length;
 
@@ -416,13 +418,13 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
           compact
           value={f.engine}
           onChange={(e) => setF({ ...f, engine: e, ...(e !== f.engine ? { agentConfig: { ...(f.agentConfig ?? {}), model: undefined } } : {}) })}
-          options={(['model', 'codex', 'claude-code', 'antigravity'] as Engine[]).map((e) => {
+          options={(['model', 'codex', 'claude-code', 'antigravity', 'acp'] as Engine[]).map((e) => {
             const a = agents.find((x) => x.id === e);
             return {
               value: e,
               title: ENGINE_LABEL[e],
-              desc: e === 'model' ? 'DeepSeek、Claude、GPT…' : a ? (a.installed ? `本机 · ${a.version}` : '本机未安装') : '检测中…',
-              disabled: e !== 'model' && agents.length > 0 && !a?.installed,
+              desc: e === 'model' ? 'DeepSeek、Claude、GPT…' : e === 'acp' ? '任意本地 ACP 协议 Agent' : a ? (a.installed ? `本机 · ${a.version}` : '本机未安装') : '检测中…',
+              disabled: e !== 'model' && e !== 'acp' && agents.length > 0 && !a?.installed,
             };
           })}
         />
@@ -508,6 +510,60 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
               }
               return null;
             })()}
+            {f.engine === 'acp' && (
+              <div className="space-y-3 rounded-xl border border-line bg-hover/30 p-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="ACP 启动命令" hint="例如 opencode、cursor-agent、dsh、kiro-cli">
+                    <input
+                      className="input font-mono text-xs"
+                      placeholder="opencode"
+                      value={ac.acpCommand ?? ''}
+                      onChange={(e) => { setAcpProbeResult(null); setAc({ acpCommand: e.target.value }); }}
+                    />
+                  </Field>
+                  <Field label="启动参数（空格分隔）" hint="例如 acp 或 --profile acp">
+                    <input
+                      className="input font-mono text-xs"
+                      placeholder="acp"
+                      value={(ac.acpArgs ?? []).join(' ')}
+                      onChange={(e) => {
+                        setAcpProbeResult(null);
+                        const parts = e.target.value.trim() ? e.target.value.trim().split(/\s+/) : [];
+                        setAc({ acpArgs: parts });
+                      }}
+                    />
+                  </Field>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted">通过标准 ACP（JSON-RPC over stdio）接入，权限请求自动转为审批卡片</span>
+                  <button
+                    type="button"
+                    disabled={acpProbing || !ac.acpCommand?.trim()}
+                    onClick={async () => {
+                      setAcpProbing(true);
+                      setAcpProbeResult(null);
+                      try {
+                        const res = await api<{ ok: boolean; agentName?: string; agentVersion?: string; protocolVersion?: number }>('/api/local-agents/acp/probe', {
+                          method: 'POST',
+                          body: { command: ac.acpCommand?.trim(), args: ac.acpArgs ?? [] },
+                        });
+                        setAcpProbeResult({ ok: true, text: `握手成功：${res.agentName ?? ac.acpCommand}${res.agentVersion ? ` v${res.agentVersion}` : ''}（ACP v${res.protocolVersion ?? 1}）` });
+                      } catch (err: any) {
+                        setAcpProbeResult({ ok: false, text: err?.message || 'ACP 探测失败' });
+                      } finally {
+                        setAcpProbing(false);
+                      }
+                    }}
+                    className="btn-ghost h-7 shrink-0 px-2.5 text-xs"
+                  >
+                    {acpProbing ? '探测中…' : '检测 ACP 命令'}
+                  </button>
+                </div>
+                {acpProbeResult && (
+                  <div className={`text-xs ${acpProbeResult.ok ? 'text-ok' : 'text-err'}`}>{acpProbeResult.text}</div>
+                )}
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <span className="label">模型</span>
