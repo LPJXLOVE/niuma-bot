@@ -36,14 +36,14 @@ export const replyImages = (reply: string) =>
 export const agentRoot = (bot: typeof schema.bots.$inferSelect) => bot.agentConfig?.cwd || defaultAgentCwd(bot.id);
 
 /**
- * 同一团队里所有本机 Agent 的工作目录。
- * 委派时，一个 Bot 的回复会引用另一个 Bot 产出的文件；团队成员本来就能看每个 Bot 的文件，
+ * 同一团队里所有 Bot 的本机工作目录（含曾经用过本机 Agent、后来切回模型引擎的 Bot）。
+ * 委派或切换引擎后，对话里仍会引用这些本机目录中的历史文件；团队成员本来就能看每个 Bot 的文件，
  * 所以在任何一个 Bot 的对话里都可以打开。
  */
 export async function teamAgentRoots(teamId: string) {
   const { db, schema: s } = await import('../db/index.js');
-  const { and, eq, ne } = await import('drizzle-orm');
-  const bots = await db.select().from(s.bots).where(and(eq(s.bots.teamId, teamId), ne(s.bots.engine, 'model')));
+  const { eq } = await import('drizzle-orm');
+  const bots = await db.select().from(s.bots).where(eq(s.bots.teamId, teamId));
   return bots.map((b) => ({ botId: b.id, root: agentRoot(b) }));
 }
 

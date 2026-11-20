@@ -183,6 +183,17 @@ export async function sandboxCall<T = any>(userId: string, route: Parameters<San
   }
 }
 
+/** 带一次自动重连的原始文件读取：容器重建换端口后预览/下载不会一直报连不上 */
+export async function sandboxRaw(userId: string, filePath: string, range?: string, as?: string): Promise<Response> {
+  try {
+    return await (await getSandbox(userId)).raw(filePath, range, as);
+  } catch (e: any) {
+    if (e?.name === 'TimeoutError' || !/fetch failed|ECONNREFUSED|socket/i.test(String(e?.message) + String(e?.cause))) throw e;
+    cache.delete(userId);
+    return (await getSandbox(userId)).raw(filePath, range, as);
+  }
+}
+
 /** 删除团队时：移除它的云电脑容器和数据卷（文件、浏览器登录状态） */
 export async function destroySandbox(teamId: string) {
   cache.delete(teamId);

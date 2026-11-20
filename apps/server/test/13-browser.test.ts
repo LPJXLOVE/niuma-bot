@@ -9,6 +9,8 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>浏览器�
 <div id="menu" role="button" aria-label="悬停菜单">悬停这里<div class="item">隐藏菜单项</div></div>
 <button onclick="confirm('确定删除吗？') && (document.getElementById('st').textContent='已确认删除')">删除</button>
 <input type="file" id="f" onchange="document.getElementById('st').textContent='已选择 '+this.files[0].name">
+<label>横封面<input type="file" id="cover" accept="image/*" hidden onchange="document.getElementById('st').textContent='封面已选择 '+this.files[0].name"></label>
+<button onclick="document.getElementById('cover').click()">上传封面</button>
 <div id="drag" draggable="true" role="button" aria-label="拖我" ondragstart="event.dataTransfer.setData('text','x')">拖我</div>
 <div id="drop" role="button" aria-label="放这里" ondragover="event.preventDefault()" ondrop="event.preventDefault();document.getElementById('st').textContent='已放下'">放这里</div>
 <canvas id="cv" width="200" height="100" onclick="document.getElementById('st').textContent='画布点击 '+event.offsetX+','+event.offsetY"></canvas>
@@ -91,6 +93,18 @@ describe('浏览器操作能力', () => {
     const s0 = await call('browser_snapshot');
     const s = await call('browser_upload', { ref: refOf(s0, /\[文件上传\]/), paths: ['/workspace/t/upload.txt'] });
     assert.match(s.text, /已选择 upload\.txt/);
+  });
+
+  it('隐藏封面输入框可被快照发现并上传', async () => {
+    const s0 = await call('browser_snapshot');
+    const s = await call('browser_upload', { ref: refOf(s0, /input\[file\].*横封面.*\[隐藏上传框\]/), paths: ['/workspace/t/upload.txt'] });
+    assert.match(s.text, /封面已选择 upload\.txt/);
+  });
+
+  it('可通过上传按钮的文件选择器上传封面', async () => {
+    const s0 = await call('browser_snapshot');
+    const s = await call('browser_upload', { ref: refOf(s0, /button "上传封面"/), paths: ['/workspace/t/upload.txt'] });
+    assert.match(s.text, /封面已选择 upload\.txt/);
   });
 
   it('拖拽', async () => {

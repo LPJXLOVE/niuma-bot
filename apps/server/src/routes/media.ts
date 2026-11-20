@@ -9,8 +9,8 @@ import { db, schema } from '../db/index.js';
 import { newId } from '../lib/id.js';
 import { mimeOf } from '../lib/media.js';
 import { defaultAgentCwd, uploadsDir } from '../lib/paths.js';
-import { onCloud, teamAgentRoots } from '../lib/bot-files.js';
-import { getSandbox } from '../sandbox/index.js';
+import { agentRoot, onCloud, teamAgentRoots } from '../lib/bot-files.js';
+import { sandboxRaw } from '../sandbox/index.js';
 import { botOf, tenant } from '../lib/tenant.js';
 import { and } from 'drizzle-orm';
 
@@ -90,9 +90,15 @@ export async function mediaRoutes(app: FastifyInstance) {
     // 云电脑：只允许访问 /workspace 下的文件
     const sbPath = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
     if (!sbPath.startsWith('/workspace/')) return reply.code(403).send({ error: '只能访问云电脑 /workspace 里的文件' });
-    const sb = await getSandbox(bot.teamId);
-    const res = await sb.raw(sbPath, req.headers.range);
-    if (!res.ok && res.status !== 206) return reply.code(res.status).send({ error: '文件不存在' });
+    const res = await sandboxRaw(bot.teamId, sbPath, req.headers.range);
+    if (!res.ok && res.status !== 206) {
+      // Bot 曾经是本机 Agent、后来切回模型引擎时，历史消息里的相对路径可能在它的本机目录里
+      if (res.status === 404 && !p.startsWith('/')) {
+        const abs = await resolveInside(agentRoot(bot), p);
+        if (abs) return sendHostFile(req, reply, abs, name);
+      }
+      return reply.code(res.status).send({ error: '文件不存在' });
+    }
     reply.code(res.status);
     for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
       const v = res.headers.get(h);

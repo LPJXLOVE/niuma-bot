@@ -6,6 +6,7 @@ import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as stat
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
+import { collect, uploadToElement } from './browser-dom.mjs';
 import http from 'node:http';
 import path from 'node:path';
 
@@ -444,36 +445,6 @@ function wirePage(pg) {
 }
 
 /** 在一个 frame 里给可交互元素编号，收集文字（在页面里执行） */
-function collect({ prefix, max }) {
-  const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable=true],[onclick]';
-  const out = [];
-  let n = 0;
-  document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
-  for (const el of document.querySelectorAll(sel)) {
-    const r = el.getBoundingClientRect();
-    const style = getComputedStyle(el);
-    if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.display === 'none') continue;
-    const ref = prefix + String(++n);
-    el.setAttribute('data-ob-ref', ref);
-    // 密码框永远不读取内容
-    const value = el.type === 'password' ? (el.value ? '••••••' : '') : el.value;
-    const label = (el.getAttribute('aria-label') || el.innerText || value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '')
-      .trim()
-      .replace(/\s+/g, ' ')
-      .slice(0, 80);
-    const tag = el.tagName.toLowerCase();
-    const type = el.getAttribute('type');
-    let extra = '';
-    if (tag === 'a' && el.href) extra = ` -> ${el.href.slice(0, 120)}`;
-    if (tag === 'select') extra = ` 选项: ${[...el.options].slice(0, 15).map((o) => (o.selected ? `*${o.label}` : o.label)).join(' | ')}`;
-    if (type === 'checkbox' || type === 'radio') extra = el.checked ? ' [已选中]' : ' [未选中]';
-    if (type === 'file') extra = ' [文件上传]';
-    if (el.disabled) extra += ' [不可用]';
-    out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${extra}`);
-    if (n >= max) break;
-  }
-  return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '' };
-}
 
 /** 把编号画到页面上（视觉快照用），只画在当前可见区域 */
 function drawLabels() {
@@ -667,7 +638,7 @@ async function browser(body) {
     case 'upload': {
       const files = [].concat(body.paths).map((x) => resolvePath(x));
       for (const f of files) await assertNotOthersPrivate(f, owner);
-      await locate(p, body.ref).setInputFiles(files, { timeout: 15_000 });
+      await uploadToElement(p, locate(p, body.ref), files);
       await p.waitForTimeout(500);
       return snapshot(p);
     }
