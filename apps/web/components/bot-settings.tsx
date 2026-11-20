@@ -11,10 +11,10 @@ import { ApprovalRules, NaturalRules } from '@/components/approval-rules';
 import { XIcon } from '@/components/icons';
 import { AgentModelPicker } from '@/components/agent-model-picker';
 import { ModelPicker } from '@/components/model-picker';
-import { Choice, Field, Section, Toggle } from '@/components/settings-ui';
+import { Choice, Field, Section, Segmented, Toggle } from '@/components/settings-ui';
 import { RoutinesTab } from '@/components/routines';
 import { CopyButton } from '@/components/tool-card';
-import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type MemoryKind, MEMORY_KIND_LABEL, type Provider, type Routine, type Skill } from '@/lib/api';
+import { API_URL, api, botSubtitle, ENGINE_LABEL, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type MemoryKind, MEMORY_KIND_LABEL, type Provider, type ReasoningEffort, type Routine, type Skill } from '@/lib/api';
 
 export const SETTINGS_TABS = ['基本设置', '记忆', '技能', '定时任务', '连接与工具'] as const;
 const TABS = SETTINGS_TABS;
@@ -224,6 +224,7 @@ function formPayload(f: Bot) {
       ...ac,
       cwd: ac.cwd?.trim() || undefined,
       model: ac.model?.trim() || undefined,
+      reasoningEffort: ac.reasoningEffort ?? null,
       sandbox: ac.sandbox,
       cloudComputer: ac.cloudComputer,
       cloudDelegate: ac.cloudDelegate ?? null,
@@ -234,6 +235,30 @@ function formPayload(f: Bot) {
     approvalMode: f.approvalMode,
   };
 }
+const REASONING_OPTS: { value: ReasoningEffort | 'default'; label: string }[] = [
+  { value: 'default', label: '默认' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'max', label: '最高' },
+];
+
+function ReasoningEffortField({ value, onChange }: { value: ReasoningEffort | null; onChange: (v: ReasoningEffort | null) => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <div className="text-xs font-medium text-muted">推理强度</div>
+        <div className="text-[11px] text-muted/80">仅支持思考/推理的模型生效</div>
+      </div>
+      <Segmented
+        value={value ?? 'default'}
+        onChange={(v) => onChange(v === 'default' ? null : v)}
+        options={REASONING_OPTS}
+      />
+    </div>
+  );
+}
+
 const sameForm = (a: Bot, b: Bot) => JSON.stringify(formPayload(a)) === JSON.stringify(formPayload(b));
 
 function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean>; onRemove: () => void; onDirtyChange: (d: boolean) => void; active: boolean }) {
@@ -432,6 +457,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 暂无可用服务商，请先到 <Link className="underline" href="/models">模型</Link> 页添加，或改用本机引擎。
               </p>
             )}
+            <ReasoningEffortField value={ac.reasoningEffort ?? null} onChange={(reasoningEffort) => setAc({ reasoningEffort })} />
             <details className="group border-t border-line pt-3">
               <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
                 <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>图片模型、温度与步数</span>
@@ -497,6 +523,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 </Field>
               )}
             </div>
+            <ReasoningEffortField value={ac.reasoningEffort ?? null} onChange={(reasoningEffort) => setAc({ reasoningEffort })} />
             <Field label="工作目录" hint="绝对路径，留空则使用默认目录">
               <input className="input font-mono text-xs" placeholder={`data/agents/${bot.id}`} value={ac.cwd ?? ''} onChange={(e) => setAc({ cwd: e.target.value })} />
             </Field>

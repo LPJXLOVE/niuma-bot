@@ -43,7 +43,8 @@ export interface Provider { id: string; name: string; kind: ProviderKind; baseUr
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; /** 停用（比如从模板导入、还没确认的本地命令） */ disabled?: boolean }
 export type Engine = 'model' | 'codex' | 'claude-code' | 'antigravity';
 export interface WebSearchStatus { configured: boolean; provider: 'tavily'; enabled: boolean }
-export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null }
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'max';
+export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; reasoningEffort?: ReasoningEffort | null; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null }
 export type ToolPolicy = 'allow' | 'ask' | 'block';
 export interface McpToolInfo { name: string; description: string; key: string }
 export interface AgentModel { id: string; name: string; description: string }

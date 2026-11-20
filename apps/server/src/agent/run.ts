@@ -443,7 +443,8 @@ export async function executeRun(runId: string) {
       },
       // 0 = 不限制：让模型自己决定什么时候做完（用户随时可以停止）
       stopWhen: stepCountIs(bot.maxSteps > 0 ? bot.maxSteps : Number.MAX_SAFE_INTEGER),
-      temperature: bot.temperature ?? undefined,
+      // 开启显式推理强度时省略 temperature，避免 OpenAI 推理模型与 Anthropic Extended Thinking 报错
+      temperature: bot.agentConfig?.reasoningEffort ? undefined : (bot.temperature ?? undefined),
       abortSignal: abort.signal,
       maxRetries: 2,
     });

@@ -45,6 +45,8 @@ export interface AgentConfig {
   oneAtATime?: boolean;
   /** 交给 Agent 的模型名，留空用 Agent 自己的默认值 */
   model?: string;
+  /** 推理强度：留空/null 表示跟随模型或 CLI 默认值 */
+  reasoningEffort?: 'low' | 'medium' | 'high' | 'max' | null;
   /** Codex 沙箱级别 */
   sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
   /** 让 Agent 通过 MCP 使用云电脑（终端、浏览器、保险箱）；默认开启。Agent 本身始终在本机运行 */

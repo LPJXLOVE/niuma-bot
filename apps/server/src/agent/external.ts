@@ -279,7 +279,13 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   if (bot.engine === 'codex') {
     // Codex 没有“追加系统提示词”的参数：首轮把上下文放在任务前面，续接时会话里已经有了
     const prompt = sessionId ? taskText : `${context}\n\n---\n\n## 任务\n${taskText}`;
-    const common = ['--json', '--skip-git-repo-check', ...(cfg.model ? ['-m', cfg.model] : []), ...imagePaths.flatMap((p) => ['-i', p])];
+    const common = [
+      '--json',
+      '--skip-git-repo-check',
+      ...(cfg.model ? ['-m', cfg.model] : []),
+      ...(cfg.reasoningEffort ? ['-c', `model_reasoning_effort=${JSON.stringify(cfg.reasoningEffort === 'max' ? 'high' : cfg.reasoningEffort)}`] : []),
+      ...imagePaths.flatMap((p) => ['-i', p]),
+    ];
     // 回答别的 Bot 的问题：只读，不改文件（不会和它手头的任务冲突）
     const sandbox = ctx.trigger === 'exchange' ? 'read-only' : (cfg.sandbox ?? 'workspace-write');
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
@@ -346,6 +352,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const args = ['-p', prompt, '--output-format', 'stream-json'];
     if (sessionId) args.push('--conversation', sessionId);
     if (cfg.model) args.push('--model', cfg.model);
+    if (cfg.reasoningEffort) args.push('--effort', cfg.reasoningEffort);
 
     const policy = bot.agentConfig?.mcpToolPolicy ?? {};
     const disabledFor = (k: string) => {
@@ -524,6 +531,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const args = ['-p', taskText, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--append-system-prompt', context];
     if (sessionId) args.push('--resume', sessionId);
     if (cfg.model) args.push('--model', cfg.model);
+    if (cfg.reasoningEffort) args.push('--effort', cfg.reasoningEffort);
     const policy = bot.agentConfig?.mcpToolPolicy ?? {};
     const mcpServers: Record<string, unknown> = {};
     for (const s of (bot.mcpServers ?? []).filter((x) => !x.disabled)) {

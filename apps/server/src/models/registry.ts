@@ -22,14 +22,44 @@ export const providerPresets = [
   { name: 'Ollama（本地）', kind: 'openai-compatible', baseUrl: 'http://localhost:11434/v1', models: [] },
 ] as const;
 
-export function buildModel(p: Provider, modelId: string): LanguageModel {
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'max';
+
+const ANTHROPIC_THINKING_BUDGET: Record<ReasoningEffort, number> = {
+  low: 2048,
+  medium: 8192,
+  high: 16384,
+  max: 32768,
+};
+
+export function buildModel(p: Provider, modelId: string, reasoningEffort?: ReasoningEffort | null): LanguageModel {
   const apiKey = p.apiKeyEnc ? decrypt(p.apiKeyEnc) : undefined;
   const baseURL = p.baseUrl || undefined;
+  const openaiEffort = reasoningEffort === 'max' ? 'high' : reasoningEffort;
   switch (p.kind) {
-    case 'anthropic':
-      return createAnthropic({ apiKey, baseURL })(modelId);
-    case 'openai':
-      return createOpenAI({ apiKey, baseURL }).responses(modelId);
+    case 'anthropic': {
+      const base = createAnthropic({ apiKey, baseURL })(modelId);
+      if (!reasoningEffort) return base;
+      return wrapLanguageModel({
+        model: base,
+        middleware: defaultSettingsMiddleware({
+          settings: {
+            providerOptions: {
+              anthropic: { thinking: { type: 'enabled', budgetTokens: ANTHROPIC_THINKING_BUDGET[reasoningEffort] } },
+            },
+          },
+        }),
+      });
+    }
+    case 'openai': {
+      const base = createOpenAI({ apiKey, baseURL }).responses(modelId);
+      if (!openaiEffort) return base;
+      return wrapLanguageModel({
+        model: base,
+        middleware: defaultSettingsMiddleware({
+          settings: { providerOptions: { openai: { reasoningEffort: openaiEffort } } },
+        }),
+      });
+    }
     case 'openai-responses': {
       if (!baseURL) throw new Error(`服务商 ${p.name} 缺少 Base URL`);
       const provider = createOpenAI({
@@ -44,12 +74,26 @@ export function buildModel(p: Provider, modelId: string): LanguageModel {
       });
       return wrapLanguageModel({
         model: provider.responses(modelId),
-        middleware: defaultSettingsMiddleware({ settings: { providerOptions: { openai: { store: false } } } }),
+        middleware: defaultSettingsMiddleware({
+          settings: {
+            providerOptions: {
+              openai: { store: false, ...(openaiEffort ? { reasoningEffort: openaiEffort } : {}) },
+            },
+          },
+        }),
       });
     }
-    case 'openai-compatible':
+    case 'openai-compatible': {
       if (!baseURL) throw new Error(`服务商 ${p.name} 缺少 Base URL`);
-      return createOpenAICompatible({ name: p.name, baseURL, apiKey, includeUsage: true })(modelId);
+      const base = createOpenAICompatible({ name: p.name, baseURL, apiKey, includeUsage: true })(modelId);
+      if (!openaiEffort) return base;
+      return wrapLanguageModel({
+        model: base,
+        middleware: defaultSettingsMiddleware({
+          settings: { providerOptions: { [p.name]: { reasoningEffort: openaiEffort } } },
+        }),
+      });
+    }
   }
 }
 
@@ -57,7 +101,7 @@ export async function getModelForBot(bot: typeof schema.bots.$inferSelect): Prom
   if (!bot.providerId || !bot.modelId) throw new Error(`Bot「${bot.name}」还没有配置模型，请在 Bot 设置里选择服务商和模型`);
   const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, bot.providerId));
   if (!p) throw new Error('Bot 绑定的模型服务商已被删除');
-  return buildModel(p, bot.modelId);
+  return buildModel(p, bot.modelId, bot.agentConfig?.reasoningEffort);
 }
 
 /**

@@ -49,6 +49,7 @@ const botBody = z.object({
     .object({
       cwd: z.string().refine((v) => !v || v.startsWith('/'), '工作目录必须是绝对路径').optional(),
       model: z.string().optional(),
+      reasoningEffort: z.enum(['low', 'medium', 'high', 'max']).nullish(),
       sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
       cloudComputer: z.boolean().optional(),
       deliveryLocation: z.enum(['local', 'cloud']).optional(),
