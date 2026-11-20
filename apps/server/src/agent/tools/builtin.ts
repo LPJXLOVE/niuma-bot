@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { db, schema } from '../../db/index.js';
 import { newId } from '../../lib/id.js';
 import { getSandbox, sandboxCall } from '../../sandbox/index.js';
-import { getSecret, secretEnv } from '../../lib/vault.js';
+import { domainMatches, getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
 import { createBot, UnmatchedModelError } from '../../lib/create-bot.js';
 import { publishTeam } from '../../lib/notify.js';
@@ -230,6 +230,24 @@ export function vaultTools(ctx: RunContext): ToolSet {
         if (!s) return { error: `保险箱里没有名为 ${name} 的凭据` };
         const text = s.value[field];
         if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
+        // 安全边界：配置了适用网站（domain）时，服务端强制校验当前页面域名，防止钓鱼页或提示词注入跨站窃密
+        if (s.row.domain?.trim()) {
+          const snap = await sandboxCall<{ url?: string }>(ctx.userId, '/browser', { action: 'snapshot', owner: ctx.bot.id }, 30_000).catch(() => null);
+          const currentUrl = typeof snap?.url === 'string' ? snap.url : '';
+          if (!currentUrl || !domainMatches(s.row.domain, currentUrl)) {
+            let currentHost = currentUrl || '未知页面';
+            try { currentHost = new URL(currentUrl).hostname || currentHost; } catch {}
+            await audit({
+              teamId: ctx.bot.teamId,
+              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+              action: 'secret.blocked',
+              target: { type: 'secret', id: s.row.id },
+              summary: `拦截跨站填入凭据 ${name}（仅允许 ${s.row.domain}，当前为 ${currentHost}）`,
+              detail: { runId: ctx.runId, allowedDomain: s.row.domain, currentUrl: currentUrl.slice(0, 300) },
+            });
+            return { error: `安全拦截：凭据 ${name} 仅允许在 ${s.row.domain} 使用，当前页面为 ${currentHost}，已拒绝填入。` };
+          }
+        }
         await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `把凭据 ${name} 的 ${field} 填入网页`, detail: { runId: ctx.runId } });
         return sandboxCall(ctx.userId, '/browser', { action: 'type', ref, text, submit, owner: ctx.bot.id }, 90_000);
       },

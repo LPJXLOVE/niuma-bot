@@ -4,6 +4,7 @@ import { it } from 'node:test';
 import { matchSkills, skillMatchHint } from '../src/lib/skill-match.js';
 import { buildTaskContext, teamContext } from '../src/agent/prompt.js';
 import { BUILTIN_BOT_AVATARS, matchProviderAndModel, pickDistinctAvatar } from '../src/lib/create-bot.js';
+import { domainMatches } from '../src/lib/vault.js';
 
 const SKILLS = [
   { name: '抖音口播', description: '制作竖屏抖音口播短视频，含字幕与响度规范' },
@@ -96,4 +97,15 @@ it('pickDistinctAvatar 自动轮换团队内使用最少的内置头像，连续
     used.push(next);
   }
   assert.equal(new Set(used).size, BUILTIN_BOT_AVATARS.length);
+});
+
+it('browser_fill_secret 域名强校验：放行同域与子域，拦截钓鱼后缀与非 HTTP 协议', () => {
+  assert.equal(domainMatches('xiaohongshu.com', 'https://creator.xiaohongshu.com/login'), true);
+  assert.equal(domainMatches('https://*.github.com/login', 'https://github.com/session'), true);
+  assert.equal(domainMatches('douyin.com, creator.douyin.com', 'https://creator.douyin.com/'), true);
+
+  assert.equal(domainMatches('xiaohongshu.com', 'https://evil-xiaohongshu.com/login'), false);
+  assert.equal(domainMatches('xiaohongshu.com', 'https://xiaohongshu.com.evil.com/login'), false);
+  assert.equal(domainMatches('xiaohongshu.com', 'javascript:alert(1)'), false);
+  assert.equal(domainMatches('xiaohongshu.com', 'file:///etc/passwd'), false);
 });

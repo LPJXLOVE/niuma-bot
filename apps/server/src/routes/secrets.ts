@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, gte } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -18,9 +18,59 @@ const body = z.object({
 });
 
 export async function secretRoutes(app: FastifyInstance) {
-  app.get('/api/secrets', async (req) =>
-    (await db.select().from(schema.secrets).where(eq(schema.secrets.teamId, tenant(req).teamId)).orderBy(schema.secrets.name)).map(publicSecret),
-  );
+  app.get('/api/secrets', async (req) => {
+    const { teamId } = tenant(req);
+    const since = new Date(Date.now() - 30 * 86_400_000);
+    const [rows, useLogs, bots, routines] = await Promise.all([
+      db.select().from(schema.secrets).where(eq(schema.secrets.teamId, teamId)).orderBy(schema.secrets.name),
+      db
+        .select({ targetId: schema.auditLogs.targetId, createdAt: schema.auditLogs.createdAt })
+        .from(schema.auditLogs)
+        .where(and(eq(schema.auditLogs.teamId, teamId), eq(schema.auditLogs.action, 'secret.use'), gte(schema.auditLogs.createdAt, since)))
+        .orderBy(desc(schema.auditLogs.createdAt))
+        .limit(1000),
+      db.select({ id: schema.bots.id, name: schema.bots.name, mcpServers: schema.bots.mcpServers }).from(schema.bots).where(eq(schema.bots.teamId, teamId)),
+      db
+        .select({ name: schema.routines.name, githubFilter: schema.routines.githubFilter, botName: schema.bots.name })
+        .from(schema.routines)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.routines.botId))
+        .where(eq(schema.bots.teamId, teamId)),
+    ]);
+
+    const usageById = new Map<string, { count: number; lastUsedAt: Date }>();
+    for (const log of useLogs) {
+      if (!log.targetId) continue;
+      const cur = usageById.get(log.targetId);
+      if (!cur) usageById.set(log.targetId, { count: 1, lastUsedAt: log.createdAt });
+      else cur.count++;
+    }
+
+    const refsByName = new Map<string, Set<string>>();
+    const addRef = (secretName: string, label: string) => {
+      const set = refsByName.get(secretName) ?? new Set<string>();
+      set.add(label);
+      refsByName.set(secretName, set);
+    };
+    for (const bot of bots) {
+      const serialized = JSON.stringify(bot.mcpServers ?? []);
+      for (const m of serialized.matchAll(/\{\{secret:([A-Z][A-Z0-9_]{1,63})\}\}/g)) {
+        addRef(m[1], `${bot.name}（MCP）`);
+      }
+    }
+    for (const r of routines) {
+      if (r.githubFilter?.secret) addRef(r.githubFilter.secret, `${r.botName}（定时：${r.name}）`);
+    }
+
+    return rows.map((row) => {
+      const u = usageById.get(row.id);
+      return {
+        ...publicSecret(row),
+        useCount30d: u?.count ?? 0,
+        lastUsedAt: u?.lastUsedAt?.toISOString() ?? null,
+        usedBy: [...(refsByName.get(row.name) ?? [])],
+      };
+    });
+  });
 
   app.post('/api/secrets', async (req, reply) => {
     const b = body.parse(req.body);

@@ -66,3 +66,30 @@ export function scrub<T>(value: T, needles: string[]): T {
   };
   return walk(value);
 }
+
+/** 校验当前浏览器页面 URL 是否属于凭据绑定的适用域名（防止钓鱼页或提示词注入跨站窃密） */
+export function domainMatches(allowedDomain: string, pageUrl: string): boolean {
+  let host: string;
+  try {
+    const u = new URL(pageUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    host = u.hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  const rules = allowedDomain
+    .split(/[\s,，;；]+/)
+    .map((raw) =>
+      raw
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/.*$/, '')
+        .replace(/:\d+$/, '')
+        .replace(/^\*\./, '')
+        .replace(/\.$/, ''),
+    )
+    .filter(Boolean);
+  if (!rules.length) return true;
+  return rules.some((d) => host === d || host.endsWith(`.${d}`));
+}
