@@ -397,28 +397,39 @@ function BotChatPage({ botId }: { botId: string }) {
           松开即可添加附件
         </div>
       )}
-      {/* 顶部：居中的胶囊名片 */}
+      {/* 顶部：绝对居中的 Bot 名片（点击打开设置）+ 右上角精简胶囊工具组 */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
         <Link href="/" className="icon-btn pointer-events-auto md:invisible" aria-label="返回"><BackIcon /></Link>
         {bot && (
-          <button type="button" onClick={() => (settings.open ? closeSettings() : openSettings())} className="pointer-events-auto mx-auto flex min-w-0 max-w-[55%] items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3.5 pl-1 shadow-soft transition hover:bg-hover" aria-expanded={settings.open}>
+          <button
+            type="button"
+            title="Bot 设置"
+            onClick={() => (settings.open ? closeSettings() : openSettings())}
+            className={`group pointer-events-auto mx-auto flex min-w-0 max-w-[52%] items-center gap-2 rounded-full border bg-panel/95 py-1 pr-3 pl-1 shadow-soft backdrop-blur-md transition hover:bg-hover md:absolute md:left-1/2 md:mx-0 md:max-w-[40%] md:-translate-x-1/2 ${settings.open ? 'border-accent/50' : 'border-line'}`}
+            aria-expanded={settings.open}
+          >
             <Avatar id={bot.id} emoji={bot.avatar} size={28} />
-            <span className="truncate font-medium">{bot.name}</span>
+            <span className="truncate text-sm font-medium">{bot.name}</span>
             {bot.engine !== 'model' && <span className="shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{ENGINE_LABEL[bot.engine]}</span>}
+            <GearIcon className={`size-3.5 shrink-0 transition ${settings.open ? 'text-accent' : 'text-muted/60 group-hover:text-fg'}`} />
           </button>
         )}
-        <div className="pointer-events-auto relative flex shrink-0 gap-0.5">
-          {/* 本机 Codex / Claude Code 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
-          {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
-            <button className={`icon-btn ${screen.open ? 'bg-active' : ''}`} title="云电脑实时画面" onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon /></button>
-          )}
-          {currentDetail && !screen.open && !canvasId && (
-            <button type="button" className={`icon-btn ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
-              onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon /></button>
-          )}
-          <button className="icon-btn" title="历史对话" onClick={() => setShowHistory(!showHistory)}><HistoryIcon /></button>
-          <button className="icon-btn" title="新对话" onClick={newChat}><EditIcon /></button>
-          <button type="button" className={`icon-btn ${settings.open ? 'bg-active' : ''}`} title="Bot 设置" aria-label="Bot 设置" aria-expanded={settings.open} onClick={() => (settings.open ? closeSettings() : openSettings())}><GearIcon /></button>
+        <div className="pointer-events-auto relative flex shrink-0 items-center">
+          <div className="flex items-center gap-0.5 rounded-full border border-line/80 bg-panel/90 p-0.5 shadow-soft backdrop-blur-md">
+            <button type="button" className="icon-btn size-8" title="新对话" aria-label="新对话" onClick={newChat}><EditIcon className="size-4" /></button>
+            <button type="button" className={`icon-btn size-8 ${showHistory ? 'bg-active text-fg' : ''}`} title="历史对话" aria-label="历史对话" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><HistoryIcon className="size-4" /></button>
+            {((bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false)) || (currentDetail && !screen.open && !canvasId)) && (
+              <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+            )}
+            {/* 本机 Codex / Claude Code / Antigravity 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
+            {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
+              <button type="button" className={`icon-btn size-8 ${screen.open ? 'bg-active text-fg' : ''}`} title="云电脑实时画面" aria-label="云电脑实时画面" aria-expanded={screen.open} onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon className="size-4" /></button>
+            )}
+            {currentDetail && !screen.open && !canvasId && (
+              <button type="button" className={`icon-btn size-8 ${libraryOpen ? 'bg-active text-fg' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
+                onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon className="size-4" /></button>
+            )}
+          </div>
           {showHistory && (
             <>
               <div className="fixed inset-0" onClick={() => setShowHistory(false)} />
