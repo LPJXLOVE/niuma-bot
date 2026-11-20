@@ -463,28 +463,26 @@ function BotChatPage({ botId }: { botId: string }) {
             <>
               <div className="fixed inset-0 z-10" onClick={() => setShowHistory(false)} />
               <div className="absolute top-11 right-0 z-20 flex max-h-[65vh] w-80 flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-lg">
-                <div className="shrink-0 border-b border-line p-2">
-                  <label className="flex items-center gap-2 rounded-xl bg-hover px-2.5 py-1.5">
-                    <SearchIcon className="size-3.5 shrink-0 text-muted" />
-                    <input
-                      autoFocus
-                      className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted"
-                      placeholder="搜索历史对话…"
-                      value={historyQuery}
-                      onChange={(e) => setHistoryQuery(e.target.value)}
-                    />
-                    {historyQuery && (
-                      <button
-                        type="button"
-                        aria-label="清空搜索"
-                        className="rounded-full p-0.5 text-muted hover:bg-panel hover:text-fg"
-                        onClick={() => setHistoryQuery('')}
-                      >
-                        <XIcon className="size-3" />
-                      </button>
-                    )}
-                  </label>
-                </div>
+                <label className="flex shrink-0 items-center gap-2 border-b border-line/70 px-3 py-2.5">
+                  <SearchIcon className="size-3.5 shrink-0 text-muted" />
+                  <input
+                    autoFocus
+                    className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted"
+                    placeholder="搜索对话…"
+                    value={historyQuery}
+                    onChange={(e) => setHistoryQuery(e.target.value)}
+                  />
+                  {historyQuery && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索"
+                      className="rounded-full p-0.5 text-muted hover:text-fg"
+                      onClick={() => setHistoryQuery('')}
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  )}
+                </label>
 
                 <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                   {historyQuery.trim() ? (
@@ -497,47 +495,40 @@ function BotChatPage({ botId }: { botId: string }) {
                           className={`block w-full rounded-xl px-2.5 py-2 text-left transition ${h.conversationId === convId ? 'bg-active' : 'hover:bg-hover'}`}
                           onClick={() => { setConvId(h.conversationId); setShowHistory(false); }}
                         >
-                          <div className="flex items-baseline gap-2">
-                            <span className="min-w-0 flex-1 truncate text-xs font-medium">{h.title}</span>
-                            <span className="shrink-0 text-[10px] text-muted">{relTime(h.createdAt)}</span>
-                          </div>
-                          <div className="mt-0.5 line-clamp-2 text-[11px] text-muted"><HitText text={h.snippet} q={historyQuery.trim()} /></div>
+                          <div className="truncate text-[13px] font-medium">{h.title}</div>
+                          <div className="mt-0.5 line-clamp-1 text-[11px] text-muted"><HitText text={h.snippet} q={historyQuery.trim()} /></div>
                         </button>
                       ))}
                     </div>
                   ) : convs.length === 0 ? (
                     <div className="px-3 py-6 text-center text-xs text-muted">暂无历史对话</div>
                   ) : (
-                    <div className="space-y-2.5 py-0.5">
+                    <div className="space-y-2 py-0.5">
                       {groupedConvs.map(([label, items]) => (
                         <div key={label} className="space-y-0.5">
-                          <div className="px-2.5 py-0.5 text-[11px] font-medium text-muted/80">{label}</div>
+                          <div className="px-2.5 py-0.5 text-[11px] text-muted/75">{label}</div>
                           {items.map((c) => {
                             const active = c.id === convId;
                             return (
                               <div
                                 key={c.id}
-                                className={`group/conv relative flex items-center rounded-xl transition ${active ? 'bg-active' : 'hover:bg-hover'}`}
+                                className={`group/conv flex items-center rounded-xl transition ${active ? 'bg-active' : 'hover:bg-hover'}`}
                               >
                                 <button
                                   type="button"
-                                  className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left"
+                                  className="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-1.5 text-left"
                                   onClick={() => { setConvId(c.id); setShowHistory(false); }}
                                 >
-                                  {active && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
-                                  <span className={`min-w-0 flex-1 truncate text-[13px] ${active ? 'font-medium text-fg' : 'text-fg/90'}`}>
+                                  <span className={`min-w-0 flex-1 truncate text-[13px] ${active ? 'font-medium text-fg' : 'text-fg/85'}`}>
                                     {c.title}
                                   </span>
                                   {c.kind === 'exchange' && (
-                                    <span className="shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] text-muted">问答</span>
+                                    <span className="shrink-0 text-[10px] text-muted">问答</span>
                                   )}
-                                  <span className="shrink-0 text-[11px] text-muted transition group-hover/conv:opacity-0">
-                                    {relTime(c.updatedAt)}
-                                  </span>
                                 </button>
                                 <button
                                   type="button"
-                                  className="icon-btn absolute right-1 size-6 opacity-0 transition hover:text-err group-hover/conv:opacity-100"
+                                  className="icon-btn mr-1 size-6 shrink-0 opacity-0 transition hover:text-err group-hover/conv:opacity-100"
                                   onClick={() => removeConv(c.id)}
                                   aria-label="删除对话"
                                   title="删除"
@@ -552,12 +543,6 @@ function BotChatPage({ botId }: { botId: string }) {
                     </div>
                   )}
                 </div>
-
-                {!historyQuery.trim() && convs.length > 0 && (
-                  <div className="shrink-0 border-t border-line px-3 py-1.5 text-[11px] text-muted">
-                    共 {convs.length} 条对话
-                  </div>
-                )}
               </div>
             </>
           )}
