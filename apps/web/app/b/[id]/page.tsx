@@ -403,31 +403,33 @@ function BotChatPage({ botId }: { botId: string }) {
         {bot && (
           <button
             type="button"
-            title="Bot 设置"
+            aria-label="Bot 设置"
             onClick={() => (settings.open ? closeSettings() : openSettings())}
-            className={`group pointer-events-auto mx-auto flex min-w-0 max-w-[52%] items-center gap-2 rounded-full border bg-panel/95 py-1 pr-3 pl-1 shadow-soft backdrop-blur-md transition hover:bg-hover md:absolute md:left-1/2 md:mx-0 md:max-w-[40%] md:-translate-x-1/2 ${settings.open ? 'border-accent/50' : 'border-line'}`}
+            className={`group pointer-events-auto relative mx-auto flex min-w-0 max-w-[52%] items-center gap-2 rounded-full border bg-panel/95 py-1 pr-3 pl-1 shadow-soft backdrop-blur-md transition hover:bg-hover md:absolute md:left-1/2 md:mx-0 md:max-w-[40%] md:-translate-x-1/2 ${settings.open ? 'border-accent/50' : 'border-line'}`}
             aria-expanded={settings.open}
           >
             <Avatar id={bot.id} emoji={bot.avatar} size={28} />
             <span className="truncate text-sm font-medium">{bot.name}</span>
             {bot.engine !== 'model' && <span className="shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{ENGINE_LABEL[bot.engine]}</span>}
             <GearIcon className={`size-3.5 shrink-0 transition ${settings.open ? 'text-accent' : 'text-muted/60 group-hover:text-fg'}`} />
+            <span className="pointer-events-none absolute top-full left-1/2 z-30 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-fg px-2 py-1 text-[11px] font-normal text-bg opacity-0 shadow-soft transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+              Bot 设置
+            </span>
           </button>
         )}
         <div className="pointer-events-auto relative flex shrink-0 items-center">
           <div className="flex items-center gap-0.5 rounded-full border border-line/80 bg-panel/90 p-0.5 shadow-soft backdrop-blur-md">
-            <button type="button" className="icon-btn size-8" title="新对话" aria-label="新对话" onClick={newChat}><EditIcon className="size-4" /></button>
-            <button type="button" className={`icon-btn size-8 ${showHistory ? 'bg-active text-fg' : ''}`} title="历史对话" aria-label="历史对话" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><HistoryIcon className="size-4" /></button>
+            <HeaderIconBtn label="新对话" onClick={newChat}><EditIcon className="size-4" /></HeaderIconBtn>
+            <HeaderIconBtn label="历史对话" active={showHistory} expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><HistoryIcon className="size-4" /></HeaderIconBtn>
             {((bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false)) || (currentDetail && !screen.open && !canvasId)) && (
               <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
             )}
             {/* 本机 Codex / Claude Code / Antigravity 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
             {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
-              <button type="button" className={`icon-btn size-8 ${screen.open ? 'bg-active text-fg' : ''}`} title="云电脑实时画面" aria-label="云电脑实时画面" aria-expanded={screen.open} onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon className="size-4" /></button>
+              <HeaderIconBtn label="云电脑画面" active={screen.open} expanded={screen.open} alignRight={!(currentDetail && !screen.open && !canvasId)} onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon className="size-4" /></HeaderIconBtn>
             )}
             {currentDetail && !screen.open && !canvasId && (
-              <button type="button" className={`icon-btn size-8 ${libraryOpen ? 'bg-active text-fg' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
-                onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon className="size-4" /></button>
+              <HeaderIconBtn label="资料库" active={libraryOpen} expanded={libraryOpen} alignRight onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon className="size-4" /></HeaderIconBtn>
             )}
           </div>
           {showHistory && (
@@ -608,6 +610,39 @@ function BotChatPage({ botId }: { botId: string }) {
     </BotContext.Provider>
       </CloudCopiesProvider>
     </PreviewConversationContext.Provider>
+  );
+}
+
+function HeaderIconBtn({
+  label,
+  active,
+  expanded,
+  alignRight,
+  onClick,
+  children,
+}: {
+  label: string;
+  active?: boolean;
+  expanded?: boolean;
+  alignRight?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-expanded={expanded}
+      onClick={onClick}
+      className={`group/tip icon-btn relative size-8 ${active ? 'bg-active text-fg' : ''}`}
+    >
+      {children}
+      <span
+        className={`pointer-events-none absolute top-full z-30 mt-1.5 whitespace-nowrap rounded-lg bg-fg px-2 py-1 text-[11px] font-normal text-bg opacity-0 shadow-soft transition-opacity duration-150 group-hover/tip:opacity-100 group-focus-visible/tip:opacity-100 ${alignRight ? 'right-0' : 'left-1/2 -translate-x-1/2'}`}
+      >
+        {label}
+      </span>
+    </button>
   );
 }
 
