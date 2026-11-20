@@ -132,9 +132,11 @@ export const TOOL_LABELS: Record<string, string> = {
   copy_to_cloud: '传文件到云电脑', copy_from_cloud: '从云电脑取回文件',
   browser_navigate: '打开网页', browser_snapshot: '读取页面', browser_click: '点击', browser_type: '输入',
   browser_press: '按键', browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图',
-  // Claude Code / Codex 的工具
+  // Claude Code / Codex / Antigravity 的工具
   Bash: '执行命令', Read: '读取文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件', NotebookEdit: '编辑笔记本',
   Glob: '查找文件', Grep: '搜索内容', LS: '列出文件', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索', web_fetch: '读取网页',
+  run_command: '执行命令', edit_file: '编辑文件', search_web: '网页搜索', schedule: '等待后台任务', manage_task: '查看后台任务',
+  invoke_subagent: '调用子任务', manage_subagents: '管理子任务', run_workflow: '执行工作流', send_message: '发送消息', ask_question: '请求确认', recall: '检索记忆',
   TodoWrite: '更新待办', todo_list: '更新待办', update_plan: '更新计划', Task: '子任务', Agent: '子任务', edit_files: '修改文件', Skill: '使用技能',
   request_human_takeover: '请你接管', publish_page: '发布网页', canvas_write: '发布 Canvas', generate_image: '生成图片', list_pollable_tools: '查看可轮询的工具', preview_event_source: '试查条件触发', canvas_edit: '修改 Canvas', canvas_read: '读取 Canvas', deliver_files: '交付文件', handoff: '交给其他成员', ask_members: '并行分派', board_update: '更新看板', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', create_bot: '创建 Bot', delegate_task: '委派任务', stop_delegation: '停止委派任务', ask_bot: '问队友', get_current_time: '查看时间', cua_repl: '操作电脑',
   transfer_task: '转交任务', request_user_form: '请求补充信息',

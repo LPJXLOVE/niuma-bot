@@ -116,12 +116,12 @@ export function extractPlan(steps: Doing[]): PlanItem[] | null {
 }
 
 const PHASE_OF = (name: string): string | null => {
-  if (/^(web_search|web_fetch|WebSearch|WebFetch|read_file|cloud_read_file|Read|Grep|Glob|LS|list_files|cloud_list_files)$/.test(name)) return '调研查阅';
-  if (/^(write_file|cloud_write_file|Write|Edit|MultiEdit|edit_files|NotebookEdit)$/.test(name)) return '编写制作';
-  if (/^(bash|Bash|cloud_bash)$/.test(name)) return '运行验证';
+  if (/^(web_search|search_web|web_fetch|WebSearch|WebFetch|read_file|cloud_read_file|Read|Grep|Glob|LS|list_files|cloud_list_files|recall)$/.test(name)) return '调研查阅';
+  if (/^(write_file|cloud_write_file|Write|Edit|MultiEdit|edit_file|edit_files|NotebookEdit)$/.test(name)) return '编写制作';
+  if (/^(bash|Bash|cloud_bash|run_command|manage_task|schedule)$/.test(name)) return '运行验证';
   if (/^browser_/.test(name)) return '网页操作';
   if (/^(deliver_files|copy_from_cloud|copy_to_cloud|publish_page|canvas_write|canvas_edit)$/.test(name)) return '打包交付';
-  if (/^(delegate_task|ask_members|cloud_task|Task|Agent)$/.test(name)) return '协作执行';
+  if (/^(delegate_task|ask_members|cloud_task|Task|Agent|invoke_subagent|run_workflow)$/.test(name)) return '协作执行';
   return null;
 };
 
@@ -168,24 +168,25 @@ export function RunProgress({ steps, info, onInspect }: { steps: Doing[]; info?:
 
   const tools = steps.filter((s) => s.kind === 'tool' && s.name && !isInternalNoise(s));
   if (tools.length < 2) return null;
-  const phases: { label: string; count: number; failed: number; active: boolean }[] = [];
+  const phases: { label: string; count: number; failed: number }[] = [];
+  let lastPhaseIdx = -1;
   for (let i = 0; i < tools.length; i++) {
     const t = tools[i];
     const label = PHASE_OF(t.name ?? '');
     if (!label) continue;
-    const isLast = i === tools.length - 1;
     const isFail = !t.pending && !!failureOf(t.output, t.isError);
-    const existing = phases.find((p) => p.label === label);
-    if (existing) {
-      existing.count++;
-      if (isFail) existing.failed++;
-      if (isLast) existing.active = true;
+    let idx = phases.findIndex((p) => p.label === label);
+    if (idx >= 0) {
+      phases[idx].count++;
+      if (isFail) phases[idx].failed++;
     } else {
-      phases.push({ label, count: 1, failed: isFail ? 1 : 0, active: isLast });
+      idx = phases.length;
+      phases.push({ label, count: 1, failed: isFail ? 1 : 0 });
     }
+    lastPhaseIdx = idx;
   }
   if (phases.length < 2) return null;
-  const lastActiveIdx = phases.findLastIndex((p) => p.active);
+  const lastActiveIdx = lastPhaseIdx >= 0 ? lastPhaseIdx : phases.length - 1;
   return (
     <div className="mt-1 ml-7 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted" aria-label="阶段进度">
       {phases.map((p, i) => {
