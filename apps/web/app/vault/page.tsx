@@ -1,7 +1,7 @@
 'use client';
 import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useEffect, useState } from 'react';
-import { KeyIcon } from '@/components/icons';
+import { KeyIcon, XIcon } from '@/components/icons';
 import { PageHeader } from '@/components/shell';
 import { api, relTime } from '@/lib/api';
 import { ChromeImport } from '@/components/chrome-import';
@@ -35,11 +35,22 @@ export default function VaultPage() {
   const [list, setList] = useState<Secret[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<Kind | 'all'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const load = () => api<Secret[]>('/api/secrets').then(setList).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!draft) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDraft(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [draft]);
+
+  const openDraft = (d: Draft) => { setFormError(null); setDraft(d); };
 
   const q = query.trim().toLowerCase();
   const visible = list.filter((s) => {
@@ -59,9 +70,11 @@ export default function VaultPage() {
     window.setTimeout(() => setCopiedId((cur) => (cur === s.id ? null : cur)), 1500);
   }
 
-  async function save() {
-    if (!draft) return;
-    setError(null);
+  async function save(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!draft || saving) return;
+    setFormError(null);
+    setSaving(true);
     const body: Record<string, unknown> = { name: draft.name, kind: draft.kind, description: draft.description, domain: draft.domain || null };
     if (draft.kind === 'login') {
       if (draft.username || !draft.id) body.username = draft.username;
@@ -71,7 +84,11 @@ export default function VaultPage() {
       await api(draft.id ? `/api/secrets/${draft.id}` : '/api/secrets', { method: draft.id ? 'PATCH' : 'POST', body });
       setDraft(null);
       load();
-    } catch (e: any) { setError(e.message); }
+    } catch (err: any) {
+      setFormError(err.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function remove(s: Secret) {
@@ -82,7 +99,7 @@ export default function VaultPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="凭据保险箱" right={<button className="btn-primary h-8 px-3 text-xs" onClick={() => setDraft({ ...empty })}>＋ 添加凭据</button>} />
+      <PageHeader title="凭据保险箱" right={<button className="btn-primary h-8 px-3 text-xs" onClick={() => openDraft({ ...empty })}>＋ 添加凭据</button>} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-5 px-4 py-6">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs text-muted">
@@ -94,59 +111,6 @@ export default function VaultPage() {
           </p>
 
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
-
-          {draft && (
-            <div className="card space-y-3.5 p-4">
-              <div className="flex items-center justify-between">
-                <div className="text-sm font-medium">{draft.id ? `编辑凭据 · ${draft.name}` : '添加凭据'}</div>
-                <div className="flex gap-1 rounded-full bg-hover p-0.5 text-xs">
-                  {(Object.keys(KIND) as Kind[]).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      disabled={!!draft.id}
-                      className={`rounded-full px-2.5 py-1 transition ${draft.kind === k ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'} disabled:opacity-60`}
-                      onClick={() => setDraft({ ...draft, kind: k })}
-                    >
-                      {KIND[k].label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <p className="text-xs text-muted">{KIND[draft.kind].hint}</p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label>
-                  <span className="label">引用名称</span>
-                  <input className="input font-mono uppercase" placeholder={KIND[draft.kind].placeholder} value={draft.name} disabled={!!draft.id} onChange={(e) => setDraft({ ...draft, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })} />
-                </label>
-                {draft.kind === 'login' && (
-                  <label>
-                    <span className="label">适用网站（推荐填写）</span>
-                    <input className="input" placeholder="xiaohongshu.com" value={draft.domain} onChange={(e) => setDraft({ ...draft, domain: e.target.value })} />
-                  </label>
-                )}
-              </div>
-              <label className="block">
-                <span className="label">用途说明</span>
-                <input className="input" placeholder="简短说明用途，方便 Bot 在合适场景调用" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-              </label>
-              {draft.kind === 'login' ? (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label><span className="label">账号{draft.id && '（留空不修改）'}</span><input className="input" autoComplete="off" placeholder={draft.existingUsername ? `当前：${draft.existingUsername}` : '手机号 / 邮箱 / 用户名'} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} /></label>
-                  <label><span className="label">密码{draft.id && '（留空不修改）'}</span><input className="input" type="password" autoComplete="new-password" placeholder={draft.id ? '••••••' : '输入密码'} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} /></label>
-                </div>
-              ) : (
-                <label className="block">
-                  <span className="label">密钥或内容{draft.id && '（留空不修改）'}</span>
-                  <textarea className="input font-mono text-xs" rows={3} autoComplete="off" spellCheck={false} placeholder={draft.id ? '••••••' : '粘贴密钥、令牌或机密内容'} value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} />
-                </label>
-              )}
-              <div className="flex items-center gap-2 pt-1">
-                <button className="btn-primary h-8 px-4 text-xs" onClick={save} disabled={!draft.name}>保存</button>
-                <button className="btn h-8 px-3 text-xs" onClick={() => setDraft(null)}>取消</button>
-              </div>
-            </div>
-          )}
 
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -175,11 +139,11 @@ export default function VaultPage() {
               )}
             </div>
 
-            {list.length === 0 && !draft && (
+            {list.length === 0 && (
               <div className="card space-y-3 p-8 text-center">
                 <div className="text-sm text-muted">还没有保存任何凭据</div>
                 <p className="mx-auto max-w-sm text-xs text-muted/80">添加网站账号或 API 密钥后，Bot 即可在看不到明文的前提下安全登录或调用接口。</p>
-                <button className="btn-primary h-8 px-4 text-xs" onClick={() => setDraft({ ...empty })}>＋ 添加第一条凭据</button>
+                <button className="btn-primary h-8 px-4 text-xs" onClick={() => openDraft({ ...empty })}>＋ 添加第一条凭据</button>
               </div>
             )}
             {list.length > 0 && visible.length === 0 && (
@@ -217,7 +181,7 @@ export default function VaultPage() {
                       </button>
                       <button
                         className="text-muted transition hover:text-fg"
-                        onClick={() => setDraft({ id: s.id, name: s.name, kind: s.kind, description: s.description, domain: s.domain ?? '', username: '', existingUsername: s.username, password: '', value: '' })}
+                        onClick={() => openDraft({ id: s.id, name: s.name, kind: s.kind, description: s.description, domain: s.domain ?? '', username: '', existingUsername: s.username, password: '', value: '' })}
                       >
                         编辑
                       </button>
@@ -235,6 +199,94 @@ export default function VaultPage() {
           </section>
         </div>
       </div>
+
+      {draft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={draft.id ? `编辑凭据 ${draft.name}` : '添加凭据'}
+          onClick={(e) => { if (e.target === e.currentTarget) setDraft(null); }}
+        >
+          <form onSubmit={save} className="w-full max-w-lg space-y-4 rounded-2xl border border-line bg-panel p-5 shadow-soft">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-base font-semibold">{draft.id ? `编辑凭据 · ${draft.name}` : '添加凭据'}</div>
+              <button type="button" className="icon-btn" onClick={() => setDraft(null)} aria-label="关闭">
+                <XIcon className="size-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex w-fit gap-1 rounded-full bg-hover p-1 text-xs">
+                {(Object.keys(KIND) as Kind[]).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    disabled={!!draft.id}
+                    className={`rounded-full px-3 py-1 transition ${draft.kind === k ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'} disabled:opacity-60`}
+                    onClick={() => setDraft({ ...draft, kind: k })}
+                  >
+                    {KIND[k].label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted">{KIND[draft.kind].hint}</p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label>
+                <span className="label">引用名称</span>
+                <input
+                  autoFocus={!draft.id}
+                  className="input font-mono uppercase"
+                  placeholder={KIND[draft.kind].placeholder}
+                  value={draft.name}
+                  disabled={!!draft.id}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })}
+                />
+              </label>
+              {draft.kind === 'login' && (
+                <label>
+                  <span className="label">适用网站（推荐填写）</span>
+                  <input className="input" placeholder="xiaohongshu.com" value={draft.domain} onChange={(e) => setDraft({ ...draft, domain: e.target.value })} />
+                </label>
+              )}
+            </div>
+
+            <label className="block">
+              <span className="label">用途说明</span>
+              <input className="input" placeholder="简短说明用途，方便 Bot 在合适场景调用" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+            </label>
+
+            {draft.kind === 'login' ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label>
+                  <span className="label">账号{draft.id && '（留空不修改）'}</span>
+                  <input className="input" autoComplete="off" placeholder={draft.existingUsername ? `当前：${draft.existingUsername}` : '手机号 / 邮箱 / 用户名'} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} />
+                </label>
+                <label>
+                  <span className="label">密码{draft.id && '（留空不修改）'}</span>
+                  <input className="input" type="password" autoComplete="new-password" placeholder={draft.id ? '••••••' : '输入密码'} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} />
+                </label>
+              </div>
+            ) : (
+              <label className="block">
+                <span className="label">密钥或内容{draft.id && '（留空不修改）'}</span>
+                <textarea className="input font-mono text-xs" rows={3} autoComplete="off" spellCheck={false} placeholder={draft.id ? '••••••' : '粘贴密钥、令牌或机密内容'} value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} />
+              </label>
+            )}
+
+            {formError && <div className="rounded-xl bg-err/10 px-3 py-2 text-xs text-err">{formError}</div>}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="btn h-8 px-3.5 text-xs" onClick={() => setDraft(null)}>取消</button>
+              <button type="submit" className="btn-primary h-8 px-4 text-xs" disabled={!draft.name || saving}>
+                {saving ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
