@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, notificationLink, relTime, type AppNotification, type Suggestion } from '@/lib/api';
+import { getDesktopBridge } from '@/lib/desktop';
 import { Avatar } from './avatar';
 import { BellIcon, XIcon } from './icons';
 
@@ -98,7 +99,7 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
 
   useEffect(() => {
     load();
-    setPerm(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+    setPerm(getDesktopBridge() ? 'granted' : typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
   }, [load]);
 
   // 新通知到达
@@ -113,19 +114,41 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
       api('/api/notifications/read', { method: 'POST', body: { ids: [incoming.id] } }).then(load).catch(() => {});
       return;
     }
-    if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      const n = new Notification(`${incoming.botName}：${incoming.title}`, { body: incoming.body.slice(0, 120), tag: incoming.id, icon: '/logo.png' });
-      n.onclick = () => {
-        window.focus();
-        router.push(notificationLink(incoming));
-        n.close();
-      };
+    if (document.hidden) {
+      const desktop = getDesktopBridge();
+      if (desktop) {
+        desktop.notify({
+          title: `${incoming.botName}：${incoming.title}`,
+          body: incoming.body.slice(0, 120),
+          link: notificationLink(incoming),
+          tag: incoming.id,
+        });
+      } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        const n = new Notification(`${incoming.botName}：${incoming.title}`, { body: incoming.body.slice(0, 120), tag: incoming.id, icon: '/logo.png' });
+        n.onclick = () => {
+          window.focus();
+          router.push(notificationLink(incoming));
+          n.close();
+        };
+      }
     }
     setToasts((t) => [incoming, ...t].slice(0, 3));
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== incoming.id)), incoming.kind === 'approval' || incoming.kind === 'takeover' ? 15000 : 6000);
   }, [incoming, load, router]);
 
   const unread = items.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    desktop.setBadgeCount(unread);
+  }, [unread]);
+
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    return desktop.onNavigate((link) => router.push(link));
+  }, [router]);
 
   async function openItem(n: AppNotification) {
     setOpen(false);

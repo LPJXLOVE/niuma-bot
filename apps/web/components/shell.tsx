@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from '@/lib/push';
 import { MeContext, TeamIdContext } from './me';
 import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
@@ -70,18 +70,22 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   useEffect(() => { api<SidebarPrefs>('/api/sidebar-prefs').then(setPrefs).catch(() => {}); }, []);
   const notice = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(null), 2500); }, []);
 
+  const refreshId = useRef(0);
   const load = useCallback(() => {
+    const request = ++refreshId.current;
     api<BotOverview[]>('/api/bots/overview')
-      .then((b) => { setBots(b); setOffline(false); })
-      .catch(() => setOffline(true));
-    api<GroupInfo[]>('/api/groups').then(setGroups).catch(() => {});
-    api<{ counts?: { total?: number } }>('/api/inbox').then((r) => setInboxCount(r?.counts?.total ?? 0)).catch(() => {});
+      .then((b) => { if (request === refreshId.current) { setBots(b); setOffline(false); } })
+      .catch(() => { if (request === refreshId.current) setOffline(true); });
+    api<GroupInfo[]>('/api/groups').then((g) => { if (request === refreshId.current) setGroups(g); }).catch(() => {});
+    api<{ counts?: { total?: number } }>('/api/inbox').then((r) => { if (request === refreshId.current) setInboxCount(r?.counts?.total ?? 0); }).catch(() => {});
   }, []);
 
   useEffect(() => {
     load();
     // 实时：通知和 Bot 状态变化；轮询只作为兜底
     const es = openEvents(globalEventsUrl());
+    // Pub/sub 不回放断线期间的事件，重连时读取一次数据库状态。
+    es.onopen = load;
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       if (e.type === 'notification') setIncoming(e.notification);
@@ -90,8 +94,17 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
       load();
     };
     const t = setInterval(load, 60_000);
+    const visible = () => { if (document.visibilityState === 'visible') load(); };
+    window.addEventListener('focus', load);
+    document.addEventListener('visibilitychange', visible);
     window.addEventListener('openbot:refresh', load);
-    return () => { es.close(); clearInterval(t); window.removeEventListener('openbot:refresh', load); };
+    return () => {
+      ++refreshId.current;
+      es.close(); clearInterval(t);
+      window.removeEventListener('focus', load);
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener('openbot:refresh', load);
+    };
   }, [load]);
 
   const activeBot = path.match(/^\/b\/([^/]+)/)?.[1];

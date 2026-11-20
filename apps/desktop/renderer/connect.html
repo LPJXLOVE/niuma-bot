@@ -1,0 +1,1000 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenBot 桌面端</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --fg: #111827;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --warn: #b45309;
+      --err: #b91c1c;
+      --err-bg: #fee2e2;
+      --chip: #f3f4f6;
+      --log-bg: #111318;
+      --log-fg: #e5e7eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115;
+        --panel: #171a21;
+        --fg: #f3f4f6;
+        --muted: #9ca3af;
+        --line: #272b36;
+        --accent: #3b82f6;
+        --accent-hover: #60a5fa;
+        --ok: #4ade80;
+        --ok-bg: rgba(34, 197, 94, 0.14);
+        --warn: #fbbf24;
+        --err: #f87171;
+        --err-bg: rgba(239, 68, 68, 0.14);
+        --chip: #20242e;
+        --log-bg: #0b0d11;
+        --log-fg: #d1d5db;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 28px 20px;
+      -webkit-app-region: drag;
+    }
+    .card {
+      -webkit-app-region: no-drag;
+      width: 100%;
+      max-width: 660px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 24px 26px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.14);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .header img {
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 650;
+    }
+    .header p {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 10px;
+      margin-bottom: 16px;
+    }
+    .tab {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 12px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 550;
+      cursor: pointer;
+    }
+    .tab:hover { background: var(--chip); color: var(--fg); }
+    .tab.active {
+      background: var(--chip);
+      border-color: var(--line);
+      color: var(--fg);
+    }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .banner {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .banner.err { display: block; background: var(--err-bg); color: var(--err); }
+    .banner.ok { display: block; background: var(--ok-bg); color: var(--ok); }
+    label.field {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 6px;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .row.wrap { flex-wrap: wrap; }
+    input[type="text"], input[type="url"], select {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    button {
+      border: 1px solid var(--line);
+      background: var(--chip);
+      color: var(--fg);
+      padding: 8px 13px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.danger {
+      color: var(--err);
+    }
+    button.sm {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+    .section {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    .section-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      letter-spacing: 0.03em;
+      margin: 0 0 10px;
+    }
+    .servers, .services {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .server-item, .service-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+    }
+    .server-info, .service-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .server-info { cursor: pointer; }
+    .server-name, .service-name {
+      font-size: 13px;
+      font-weight: 550;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .server-url, .service-meta {
+      font-size: 12px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-top: 2px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot.running { background: var(--ok); }
+    .dot.starting { background: var(--warn); }
+    .dot.error { background: var(--err); }
+    .deps-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .dep-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .dep-pill.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.35); }
+    .dep-pill.bad { color: var(--err); border-color: rgba(239, 68, 68, 0.35); }
+    .log-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .log-toolbar .spacer { flex: 1; }
+    .log-box {
+      background: var(--log-bg);
+      color: var(--log-fg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      height: 200px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .log-line { margin: 0; }
+    .log-line .tag { color: #60a5fa; margin-right: 6px; }
+    .log-line.stderr { color: #fca5a5; }
+    .log-line.system { color: #93c5fd; }
+    .toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 0;
+      font-size: 13px;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .footer {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="header">
+      <img src="../assets/icon.png" alt="OpenBot" />
+      <div>
+        <h1>OpenBot 桌面端</h1>
+        <p>连接远程服务器，或直接托管本机 OpenBot 服务</p>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button type="button" class="tab active" data-tab="connect">服务器连接</button>
+      <button type="button" class="tab" data-tab="node">本机节点桥接 <span id="nodeBadge"></span></button>
+      <button type="button" class="tab" data-tab="local">本机服务托管 <span id="localBadge"></span></button>
+      <button type="button" class="tab" data-tab="settings">桌面端设置</button>
+    </div>
+
+    <div id="status" class="banner"></div>
+
+    <!-- Tab 1: 服务器连接 -->
+    <div id="pane-connect" class="tab-pane active">
+      <form id="connectForm">
+        <label class="field" for="serverUrl">服务器地址</label>
+        <div class="row">
+          <input id="serverUrl" type="url" placeholder="http://localhost:3000 或 https://bot.example.com" required />
+          <button type="button" id="testBtn">检测</button>
+          <button type="submit" id="connectBtn" class="primary">连接</button>
+        </div>
+        <div style="margin-top: 8px;">
+          <input id="serverName" type="text" placeholder="备注名称（可选，如：公司团队 / 本机）" />
+        </div>
+      </form>
+
+      <section class="section">
+        <div class="section-title">已保存的服务器</div>
+        <div id="serverList" class="servers"></div>
+      </section>
+    </div>
+
+    <!-- Tab 2: 本机节点桥接（云端 + 本机协同） -->
+    <div id="pane-node" class="tab-pane">
+      <div class="toggle">
+        <span><strong>启用本机节点桥接</strong>（把授权目录与本机 Agent 暴露给当前连接的 OpenBot）</span>
+        <input type="checkbox" id="nodeEnabled" />
+      </div>
+
+      <div class="deps-bar" style="margin-top: 6px;">
+        <span id="nodeStatePill" class="dep-pill"><span class="dot"></span>未启用</span>
+        <span id="nodeAgentsPill" class="dep-pill">本机 Agent：检测中…</span>
+        <button type="button" id="nodeReconnectBtn" class="sm" style="margin-left: auto;">重新连接</button>
+      </div>
+      <div id="nodeErrorHint" class="hint" style="color: var(--err); display: none;"></div>
+
+      <div style="margin-top: 12px;">
+        <label class="field" for="nodeDeviceName">设备名称</label>
+        <div class="row">
+          <input id="nodeDeviceName" type="text" placeholder="如：我的 MacBook Pro" />
+          <button type="button" id="saveNodeNameBtn">保存</button>
+        </div>
+      </div>
+
+      <section class="section">
+        <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+          <span class="section-title" style="margin: 0;">授权目录白名单（云端 Bot 仅可访问这些目录）</span>
+          <button type="button" id="addNodeRootBtn" class="sm primary">+ 添加目录</button>
+        </div>
+        <div id="nodeRootList" class="servers"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-title">本机执行权限（写入 / 命令 / Agent 仍会触发 OpenBot 审批卡片）</div>
+        <div class="toggle">
+          <span>允许写入本机文件（<code>local_write_file</code>）</span>
+          <input type="checkbox" id="nodeAllowWrite" />
+        </div>
+        <div class="toggle">
+          <span>允许在本机授权目录执行命令（<code>local_bash</code>）</span>
+          <input type="checkbox" id="nodeAllowShell" />
+        </div>
+        <div class="toggle">
+          <span>允许调用本机 Agent CLI（<code>local_agent_task</code>：Codex / Claude Code / Antigravity）</span>
+          <input type="checkbox" id="nodeAllowAgents" />
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="log-toolbar">
+          <span class="section-title" style="margin: 0;">云端调用记录</span>
+          <span class="spacer"></span>
+          <button type="button" class="sm" id="clearNodeActivityBtn">清空</button>
+        </div>
+        <div id="nodeActivityBox" class="log-box" style="height: 140px;"></div>
+      </section>
+    </div>
+
+    <!-- Tab 3: 本机服务托管 -->
+    <div id="pane-local" class="tab-pane">
+      <label class="field" for="projectDir">OpenBot 仓库目录</label>
+      <div class="row">
+        <input id="projectDir" type="text" placeholder="/path/to/openbot" />
+        <button type="button" id="pickDirBtn">浏览…</button>
+        <button type="button" id="saveDirBtn">保存</button>
+      </div>
+      <div class="hint">需确保本机 Postgres / Redis 已启动（如 <code>docker compose up -d</code>）。</div>
+
+      <div class="deps-bar">
+        <span id="depPg" class="dep-pill"><span class="dot"></span>Postgres</span>
+        <span id="depRedis" class="dep-pill"><span class="dot"></span>Redis</span>
+        <span id="depApi" class="dep-pill"><span class="dot"></span>API :4000</span>
+        <span id="depWeb" class="dep-pill"><span class="dot"></span>Web :3000</span>
+        <button type="button" id="refreshDepsBtn" class="sm" style="margin-left: auto;">刷新环境检测</button>
+      </div>
+
+      <div class="row wrap" style="margin-top: 12px;">
+        <button type="button" id="startAndOpenBtn" class="primary">一键启动并打开</button>
+        <button type="button" id="startAllBtn">仅启动全部</button>
+        <button type="button" id="stopAllBtn" class="danger">停止全部</button>
+        <button type="button" id="restartAllBtn">重启全部</button>
+        <select id="localMode" style="width: auto; margin-left: auto;">
+          <option value="dev">开发模式 (dev)</option>
+          <option value="prod">生产模式 (start)</option>
+        </select>
+      </div>
+
+      <div class="toggle" style="margin-top: 8px;">
+        <span>启动桌面端时自动拉起本机服务</span>
+        <input type="checkbox" id="localAutoStart" />
+      </div>
+
+      <section class="section">
+        <div class="section-title">服务状态</div>
+        <div id="serviceList" class="services"></div>
+      </section>
+
+      <section class="section">
+        <div class="log-toolbar">
+          <span class="section-title" style="margin: 0;">实时日志</span>
+          <button type="button" class="sm log-filter primary" data-filter="all">全部</button>
+          <button type="button" class="sm log-filter" data-filter="api">API</button>
+          <button type="button" class="sm log-filter" data-filter="worker">Worker</button>
+          <button type="button" class="sm log-filter" data-filter="web">Web</button>
+          <span class="spacer"></span>
+          <button type="button" class="sm" id="clearLogsBtn">清空</button>
+        </div>
+        <div id="logBox" class="log-box"></div>
+      </section>
+    </div>
+
+    <!-- Tab 3: 桌面端设置 -->
+    <div id="pane-settings" class="tab-pane">
+      <div class="toggle">
+        <span>关闭窗口时最小化到系统托盘</span>
+        <input type="checkbox" id="minimizeToTray" />
+      </div>
+      <div class="toggle" id="loginRow">
+        <span>开机自动启动</span>
+        <input type="checkbox" id="launchAtLogin" />
+      </div>
+      <div style="margin-top: 12px;">
+        <label class="field" for="globalShortcut">全局快捷对话快捷键</label>
+        <div class="row">
+          <input id="globalShortcut" type="text" placeholder="CommandOrControl+Shift+K" />
+          <button type="button" id="saveShortcutBtn">保存</button>
+        </div>
+        <div class="hint">在任何应用中按下此快捷键，立即唤出 OpenBot 并打开快捷对话（留空可禁用）。</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span id="versionText">OpenBot Desktop</span>
+      <span>提示：随时可在菜单栏 / 托盘中切换服务器或管理本机服务</span>
+    </div>
+  </main>
+
+  <script>
+    const api = window.openbotConnect;
+    const statusEl = document.getElementById('status');
+    const urlInput = document.getElementById('serverUrl');
+    const nameInput = document.getElementById('serverName');
+    const testBtn = document.getElementById('testBtn');
+    const connectBtn = document.getElementById('connectBtn');
+    const serverList = document.getElementById('serverList');
+    const minimizeEl = document.getElementById('minimizeToTray');
+    const launchEl = document.getElementById('launchAtLogin');
+    const loginRow = document.getElementById('loginRow');
+    const shortcutEl = document.getElementById('globalShortcut');
+    const saveShortcutBtn = document.getElementById('saveShortcutBtn');
+    const versionText = document.getElementById('versionText');
+
+    // 本机服务控件
+    const projectDirEl = document.getElementById('projectDir');
+    const pickDirBtn = document.getElementById('pickDirBtn');
+    const saveDirBtn = document.getElementById('saveDirBtn');
+    const localModeEl = document.getElementById('localMode');
+    const localAutoStartEl = document.getElementById('localAutoStart');
+    const startAndOpenBtn = document.getElementById('startAndOpenBtn');
+    const startAllBtn = document.getElementById('startAllBtn');
+    const stopAllBtn = document.getElementById('stopAllBtn');
+    const restartAllBtn = document.getElementById('restartAllBtn');
+    const refreshDepsBtn = document.getElementById('refreshDepsBtn');
+    const depPg = document.getElementById('depPg');
+    const depRedis = document.getElementById('depRedis');
+    const depApi = document.getElementById('depApi');
+    const depWeb = document.getElementById('depWeb');
+    const serviceList = document.getElementById('serviceList');
+    const localBadge = document.getElementById('localBadge');
+    const logBox = document.getElementById('logBox');
+    const clearLogsBtn = document.getElementById('clearLogsBtn');
+
+    let allLogs = [];
+    let logFilter = 'all';
+
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === tabName);
+      });
+      document.querySelectorAll('.tab-pane').forEach((pane) => {
+        pane.classList.toggle('active', pane.id === `pane-${tabName}`);
+      });
+    }
+
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    function showStatus(type, msg) {
+      statusEl.className = type ? `banner ${type}` : 'banner';
+      statusEl.textContent = msg || '';
+    }
+
+    function renderServers(config) {
+      const list = config.recentServers || [];
+      serverList.innerHTML = '';
+      if (!list.length) {
+        serverList.innerHTML = '<div class="hint">暂无已保存的服务器</div>';
+        return;
+      }
+      for (const s of list) {
+        const item = document.createElement('div');
+        item.className = 'server-item';
+
+        const info = document.createElement('div');
+        info.className = 'server-info';
+        info.onclick = async () => {
+          urlInput.value = s.url;
+          nameInput.value = s.name || '';
+          await doConnect(s.url, s.name);
+        };
+
+        const name = document.createElement('div');
+        name.className = 'server-name';
+        name.textContent = s.name || s.url;
+
+        const url = document.createElement('div');
+        url.className = 'server-url';
+        url.textContent = s.url;
+
+        info.appendChild(name);
+        info.appendChild(url);
+
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button';
+        useBtn.textContent = s.url === config.serverUrl ? '重新连接' : '连接';
+        useBtn.onclick = () => doConnect(s.url, s.name);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = '删除';
+        delBtn.onclick = async () => {
+          const res = await api.removeServer(s.url);
+          renderServers(res.config);
+        };
+
+        item.appendChild(info);
+        item.appendChild(useBtn);
+        item.appendChild(delBtn);
+        serverList.appendChild(item);
+      }
+    }
+
+    const STATUS_LABEL = {
+      stopped: '未运行',
+      starting: '启动中…',
+      running: '运行中',
+      error: '异常',
+    };
+
+    function renderServices(states) {
+      const running = states.filter((s) => s.status === 'running' || s.status === 'starting').length;
+      localBadge.textContent = running > 0 ? `(${running}/${states.length})` : '';
+      serviceList.innerHTML = '';
+      for (const s of states) {
+        const item = document.createElement('div');
+        item.className = 'service-item';
+
+        const info = document.createElement('div');
+        info.className = 'service-info';
+
+        const title = document.createElement('div');
+        title.className = 'service-name';
+        const dot = document.createElement('span');
+        dot.className = `dot ${s.status}`;
+        title.appendChild(dot);
+        title.appendChild(document.createTextNode(s.label));
+
+        const meta = document.createElement('div');
+        meta.className = 'service-meta';
+        if (s.lastError) {
+          meta.textContent = `${STATUS_LABEL[s.status]} · ${s.lastError}`;
+        } else if (s.pid) {
+          meta.textContent = `${STATUS_LABEL[s.status]} · PID ${s.pid}`;
+        } else {
+          meta.textContent = STATUS_LABEL[s.status];
+        }
+
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sm';
+        const active = s.status === 'running' || s.status === 'starting';
+        btn.textContent = active ? '停止' : '启动';
+        if (active) btn.classList.add('danger');
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            if (active) {
+              await api.stopService(s.name);
+            } else {
+              const res = await api.startService(s.name);
+              if (!res.ok) showStatus('err', res.error);
+            }
+          } finally {
+            btn.disabled = false;
+          }
+        };
+
+        item.appendChild(info);
+        item.appendChild(btn);
+        serviceList.appendChild(item);
+      }
+    }
+
+    function appendLogDom(entry) {
+      if (logFilter !== 'all' && entry.service !== logFilter) return;
+      const p = document.createElement('div');
+      p.className = `log-line ${entry.stream}`;
+      const time = new Date(entry.ts).toLocaleTimeString('zh-CN', { hour12: false });
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = `[${time} ${entry.service}]`;
+      p.appendChild(tag);
+      p.appendChild(document.createTextNode(entry.line));
+      logBox.appendChild(p);
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function renderLogs() {
+      logBox.innerHTML = '';
+      for (const entry of allLogs) {
+        appendLogDom(entry);
+      }
+    }
+
+    document.querySelectorAll('.log-filter').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        logFilter = btn.dataset.filter;
+        document.querySelectorAll('.log-filter').forEach((b) => b.classList.toggle('primary', b === btn));
+        renderLogs();
+      });
+    });
+
+    clearLogsBtn.addEventListener('click', async () => {
+      await api.clearServiceLogs(logFilter);
+      allLogs = logFilter === 'all' ? [] : allLogs.filter((l) => l.service !== logFilter);
+      renderLogs();
+    });
+
+    async function doTest() {
+      const url = urlInput.value.trim();
+      if (!url) return showStatus('err', '请先输入服务器地址');
+      testBtn.disabled = true;
+      showStatus('', '');
+      try {
+        const res = await api.testServer(url);
+        if (res.ok) {
+          urlInput.value = res.url;
+          const extra = res.needsSetup ? '（首次初始化）' : res.loggedIn ? '（已登录）' : '';
+          showStatus('ok', `连接成功 · ${res.latencyMs}ms ${extra}`);
+        } else {
+          showStatus('err', `连接失败：${res.error}`);
+        }
+      } finally {
+        testBtn.disabled = false;
+      }
+    }
+
+    async function doConnect(url, name) {
+      connectBtn.disabled = true;
+      showStatus('', '');
+      try {
+        const res = await api.testServer(url);
+        if (!res.ok) {
+          showStatus('err', `无法连接到 ${url}：${res.error}`);
+          return;
+        }
+        await api.connectServer(res.url, name);
+      } catch (err) {
+        showStatus('err', err?.message || '连接失败');
+      } finally {
+        connectBtn.disabled = false;
+      }
+    }
+
+    document.getElementById('connectForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await doConnect(urlInput.value, nameInput.value);
+    });
+    testBtn.addEventListener('click', doTest);
+
+    // 本机服务操作
+    pickDirBtn.addEventListener('click', async () => {
+      const res = await api.pickProjectDir();
+      if (res.canceled) return;
+      if (!res.ok) {
+        showStatus('err', res.error);
+      } else {
+        projectDirEl.value = res.dir;
+        showStatus('ok', '已更新 OpenBot 仓库目录');
+      }
+    });
+
+    saveDirBtn.addEventListener('click', async () => {
+      const res = await api.updateLocalConfig({ projectDir: projectDirEl.value });
+      if (!res.ok) showStatus('err', res.error);
+      else showStatus('ok', '已保存目录配置');
+    });
+
+    localModeEl.addEventListener('change', async () => {
+      await api.updateLocalConfig({ mode: localModeEl.value });
+    });
+
+    localAutoStartEl.addEventListener('change', async () => {
+      await api.updateLocalConfig({ autoStart: localAutoStartEl.checked });
+    });
+
+    function setDepPill(el, label, ok) {
+      el.className = `dep-pill ${ok ? 'ok' : 'bad'}`;
+      el.innerHTML = `<span class="dot ${ok ? 'running' : 'error'}"></span>${label}`;
+    }
+
+    async function refreshDeps() {
+      refreshDepsBtn.disabled = true;
+      try {
+        const d = await api.checkLocalDeps();
+        setDepPill(depPg, `Postgres :${d.postgres.port}`, d.postgres.ok);
+        setDepPill(depRedis, `Redis :${d.redis.port}`, d.redis.ok);
+        setDepPill(depApi, `API :${d.apiPort.port}`, d.apiPort.ok);
+        setDepPill(depWeb, `Web :${d.webPort.port}`, d.webPort.ok);
+      } finally {
+        refreshDepsBtn.disabled = false;
+      }
+    }
+
+    refreshDepsBtn.addEventListener('click', () => { void refreshDeps(); });
+
+    startAndOpenBtn.addEventListener('click', async () => {
+      startAndOpenBtn.disabled = true;
+      showStatus('ok', '正在启动本机服务并等待 API (:4000) 与 Web (:3000) 端口就绪…');
+      try {
+        const res = await api.startAndOpenLocal();
+        if (!res.ok) {
+          showStatus('err', res.error || '启动失败');
+          void refreshDeps();
+        }
+      } finally {
+        startAndOpenBtn.disabled = false;
+      }
+    });
+
+    startAllBtn.addEventListener('click', async () => {
+      showStatus('', '');
+      const res = await api.startAllServices();
+      if (!res.ok) showStatus('err', res.error);
+      else showStatus('ok', '已触发启动全部本机服务，等待端口就绪后状态会自动变绿');
+    });
+
+    stopAllBtn.addEventListener('click', async () => {
+      stopAllBtn.disabled = true;
+      try {
+        await api.stopAllServices();
+        showStatus('ok', '已停止全部本机服务');
+        void refreshDeps();
+      } finally {
+        stopAllBtn.disabled = false;
+      }
+    });
+
+    restartAllBtn.addEventListener('click', async () => {
+      restartAllBtn.disabled = true;
+      try {
+        const res = await api.restartAllServices();
+        if (!res.ok) showStatus('err', res.error);
+        else showStatus('ok', '已重启全部本机服务');
+      } finally {
+        restartAllBtn.disabled = false;
+      }
+    });
+
+    // 本机节点桥接控件
+    const nodeBadge = document.getElementById('nodeBadge');
+    const nodeEnabledEl = document.getElementById('nodeEnabled');
+    const nodeStatePill = document.getElementById('nodeStatePill');
+    const nodeAgentsPill = document.getElementById('nodeAgentsPill');
+    const nodeReconnectBtn = document.getElementById('nodeReconnectBtn');
+    const nodeErrorHint = document.getElementById('nodeErrorHint');
+    const nodeDeviceNameEl = document.getElementById('nodeDeviceName');
+    const saveNodeNameBtn = document.getElementById('saveNodeNameBtn');
+    const addNodeRootBtn = document.getElementById('addNodeRootBtn');
+    const nodeRootList = document.getElementById('nodeRootList');
+    const nodeAllowWriteEl = document.getElementById('nodeAllowWrite');
+    const nodeAllowShellEl = document.getElementById('nodeAllowShell');
+    const nodeAllowAgentsEl = document.getElementById('nodeAllowAgents');
+    const nodeActivityBox = document.getElementById('nodeActivityBox');
+    const clearNodeActivityBtn = document.getElementById('clearNodeActivityBtn');
+
+    let nodeActivities = [];
+
+    function renderNodeStatus(st) {
+      if (!st) return;
+      const map = {
+        disabled: { cls: '', dot: '', text: '未启用', badge: '' },
+        connecting: { cls: '', dot: 'starting', text: '连接中…', badge: '(连接中)' },
+        connected: { cls: 'ok', dot: 'running', text: `已连接 · ${st.nodeId || ''}`, badge: '(在线)' },
+        error: { cls: 'bad', dot: 'error', text: '连接异常', badge: '(异常)' },
+      };
+      const m = map[st.state] || map.disabled;
+      nodeStatePill.className = `dep-pill ${m.cls}`;
+      nodeStatePill.innerHTML = `<span class="dot ${m.dot}"></span>${m.text}`;
+      nodeBadge.textContent = m.badge;
+      const agents = (st.agents || []).length ? st.agents.join(' / ') : '未检测到';
+      nodeAgentsPill.textContent = `本机 Agent：${agents}`;
+      if (st.error) {
+        nodeErrorHint.style.display = 'block';
+        nodeErrorHint.textContent = st.error;
+      } else {
+        nodeErrorHint.style.display = 'none';
+      }
+    }
+
+    function renderNodeRoots(roots) {
+      nodeRootList.innerHTML = '';
+      if (!roots || !roots.length) {
+        nodeRootList.innerHTML = '<div class="hint">尚未添加授权目录，点击右上角「+ 添加目录」授权给云端 Bot。</div>';
+        return;
+      }
+      for (const dir of roots) {
+        const item = document.createElement('div');
+        item.className = 'server-item';
+        const info = document.createElement('div');
+        info.className = 'service-info';
+        info.innerHTML = `<div class="server-url" style="color: var(--fg);">${dir}</div>`;
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'sm danger';
+        del.textContent = '移除';
+        del.onclick = async () => {
+          const res = await api.removeNodeRoot(dir);
+          renderNodeRoots(res.config.nodeBridge.allowedRoots);
+        };
+        item.appendChild(info);
+        item.appendChild(del);
+        nodeRootList.appendChild(item);
+      }
+    }
+
+    function renderNodeActivities() {
+      nodeActivityBox.innerHTML = '';
+      if (!nodeActivities.length) {
+        nodeActivityBox.innerHTML = '<div class="log-line" style="color: var(--muted);">暂无云端 Bot 调用记录</div>';
+        return;
+      }
+      for (const a of nodeActivities) {
+        const div = document.createElement('div');
+        div.className = `log-line ${a.ok ? '' : 'stderr'}`;
+        const time = new Date(a.ts).toLocaleTimeString('zh-CN', { hour12: false });
+        div.textContent = `[${time}] ${a.ok ? '✓' : '✗'} ${a.method} ${a.summary}${a.error ? ` — ${a.error}` : ''}`;
+        nodeActivityBox.appendChild(div);
+      }
+    }
+
+    nodeEnabledEl.addEventListener('change', async () => {
+      const res = await api.updateNodeConfig({ enabled: nodeEnabledEl.checked });
+      renderNodeStatus(res.status);
+    });
+    nodeAllowWriteEl.addEventListener('change', async () => {
+      await api.updateNodeConfig({ allowWrite: nodeAllowWriteEl.checked });
+    });
+    nodeAllowShellEl.addEventListener('change', async () => {
+      await api.updateNodeConfig({ allowShell: nodeAllowShellEl.checked });
+    });
+    nodeAllowAgentsEl.addEventListener('change', async () => {
+      await api.updateNodeConfig({ allowAgents: nodeAllowAgentsEl.checked });
+    });
+    saveNodeNameBtn.addEventListener('click', async () => {
+      const res = await api.updateNodeConfig({ deviceName: nodeDeviceNameEl.value });
+      renderNodeStatus(res.status);
+      showStatus('ok', '已更新设备名称');
+    });
+    addNodeRootBtn.addEventListener('click', async () => {
+      const res = await api.addNodeRoot();
+      if (!res.canceled && res.ok) {
+        renderNodeRoots(res.config.nodeBridge.allowedRoots);
+        showStatus('ok', '已添加授权目录');
+      }
+    });
+    nodeReconnectBtn.addEventListener('click', async () => {
+      const res = await api.reconnectNode();
+      renderNodeStatus(res.status);
+    });
+    clearNodeActivityBtn.addEventListener('click', async () => {
+      await api.clearNodeActivity();
+      nodeActivities = [];
+      renderNodeActivities();
+    });
+
+    api.onNodeStatus((st) => renderNodeStatus(st));
+    api.onNodeActivity((entry) => {
+      nodeActivities.unshift(entry);
+      if (nodeActivities.length > 100) nodeActivities.pop();
+      renderNodeActivities();
+    });
+
+    // 桌面端设置
+    minimizeEl.addEventListener('change', async () => {
+      await api.updateSettings({ minimizeToTray: minimizeEl.checked });
+    });
+    launchEl.addEventListener('change', async () => {
+      await api.updateSettings({ launchAtLogin: launchEl.checked });
+    });
+    saveShortcutBtn.addEventListener('click', async () => {
+      const res = await api.updateSettings({ globalShortcut: shortcutEl.value });
+      if (res.shortcutWarning) {
+        showStatus('err', res.shortcutWarning);
+      } else {
+        showStatus('ok', res.config.globalShortcut ? `已启用全局快捷键：${res.config.globalShortcut}` : '已禁用全局快捷键');
+      }
+    });
+
+    api.onLocalStatus((states) => {
+      renderServices(states);
+      void refreshDeps();
+    });
+    api.onLocalLog((entry) => {
+      allLogs.push(entry);
+      if (allLogs.length > 400) allLogs.shift();
+      appendLogDom(entry);
+    });
+
+    (async () => {
+      const params = new URLSearchParams(window.location.search);
+      const initialTab = params.get('tab');
+      if (initialTab === 'local' || initialTab === 'node' || initialTab === 'settings' || initialTab === 'connect') {
+        switchTab(initialTab);
+      }
+
+      const state = await api.getState();
+      const { config, platform, version, lastError, localStates, localLogs, nodeStatus, nodeActivities: initActivities } = state;
+      versionText.textContent = `OpenBot Desktop v${version}`;
+      urlInput.value = config.serverUrl || 'http://localhost:3000';
+      minimizeEl.checked = Boolean(config.minimizeToTray);
+      launchEl.checked = Boolean(config.launchAtLogin);
+      shortcutEl.value = config.globalShortcut || '';
+      projectDirEl.value = config.localServices?.projectDir || '';
+      localModeEl.value = config.localServices?.mode || 'dev';
+      localAutoStartEl.checked = Boolean(config.localServices?.autoStart);
+      // 本机节点桥接初始化
+      nodeEnabledEl.checked = Boolean(config.nodeBridge?.enabled);
+      nodeDeviceNameEl.value = config.nodeBridge?.deviceName || '';
+      nodeAllowWriteEl.checked = Boolean(config.nodeBridge?.allowWrite);
+      nodeAllowShellEl.checked = Boolean(config.nodeBridge?.allowShell);
+      nodeAllowAgentsEl.checked = Boolean(config.nodeBridge?.allowAgents);
+      renderNodeRoots(config.nodeBridge?.allowedRoots || []);
+      renderNodeStatus(nodeStatus);
+      nodeActivities = initActivities || [];
+      renderNodeActivities();
+      if (platform !== 'darwin' && platform !== 'win32') {
+        loginRow.style.display = 'none';
+      }
+      renderServers(config);
+      renderServices(localStates || []);
+      void refreshDeps();
+      allLogs = localLogs || [];
+      renderLogs();
+      if (lastError) {
+        showStatus('err', lastError);
+      }
+    })();
+  </script>
+</body>
+</html>

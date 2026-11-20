@@ -1,0 +1,51 @@
+appId: ai.openbot.desktop
+productName: OpenBot
+copyright: Copyright © 2026 OpenBot
+electronVersion: 35.7.5
+
+directories:
+  output: release
+  buildResources: assets
+
+files:
+  - dist/**/*
+  - renderer/**/*
+  - assets/**/*
+  - package.json
+
+mac:
+  category: public.app-category.productivity
+  icon: assets/icon.png
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  title: OpenBot
+
+win:
+  icon: assets/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+
+linux:
+  icon: assets/icon.png
+  category: Utility
+  target:
+    - target: AppImage
+      arch:
+        - x64

@@ -128,7 +128,8 @@ export async function botRoutes(app: FastifyInstance) {
     const rows = await db.execute(sql`
       select b.*, c.id as conv_id, c.updated_at as conv_updated_at, m.content as last_content, m.role as last_role,
         exists(select 1 from runs r where r.bot_id = b.id and r.status in ('queued','running','waiting_approval')) as busy,
-        exists(select 1 from runs r where r.bot_id = b.id and r.status = 'waiting_approval') as waiting,
+        exists(select 1 from approvals a join runs r on r.id = a.run_id
+          where r.bot_id = b.id and r.status in ('queued','running','waiting_approval') and a.status = 'pending') as waiting,
         (select count(*)::int from notifications n where n.bot_id = b.id and n.read = false) as unread
       from bots b
       left join lateral (select id, updated_at from conversations where bot_id = b.id and kind = 'direct' order by updated_at desc limit 1) c on true

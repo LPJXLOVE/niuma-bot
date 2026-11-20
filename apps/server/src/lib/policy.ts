@@ -24,6 +24,7 @@ export const SAFE_TOOLS = new Set([
   'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
   'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'update_plan', 'remember', 'recall', 'forget', 'use_skill',
   'list_bots', 'generate_image', 'list_pollable_tools', 'preview_event_source', 'get_current_time', 'delegate_task', 'transfer_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_factories', 'list_routines', 'run_routine',
+  'local_list_nodes', 'local_list_files', 'local_read_file',
 ]);
 
 /** 规则匹配的“主参数”：命令、网址、路径、元素名称 */
@@ -173,6 +174,12 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
     case 'Edit':
     case 'MultiEdit':
       return { action: 'allow', reason: '修改工作目录里的文件' };
+    case 'local_write_file':
+      return { action: 'ask', reason: `将在你的本机电脑写入文件：${input?.path ?? ''}` };
+    case 'local_bash':
+      return { action: 'ask', reason: `将在你的本机电脑执行命令：${String(input?.command ?? '').slice(0, 80)}` };
+    case 'local_agent_task':
+      return { action: 'ask', reason: `将在你的本机电脑调用 ${input?.agent ?? '本机 Agent'}（目录：${input?.cwd ?? ''}）` };
     default:
       return { action: 'ask', reason: '未知操作' };
   }

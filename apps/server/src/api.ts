@@ -35,6 +35,7 @@ import { webSearchRoutes } from './routes/web-search.js';
 import { providerRoutes } from './routes/providers.js';
 import { pushRoutes } from './routes/push.js';
 import { reviewRoutes } from './routes/reviews.js';
+import { nodeRoutes } from './routes/nodes.js';
 
 if (config.runMigrations) await runMigrations();
 
@@ -103,5 +104,6 @@ await app.register(groupRoutes);
 await app.register(pushRoutes);
 await app.register(reviewRoutes);
 await app.register(groupBoardRoutes);
+await app.register(nodeRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

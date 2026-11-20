@@ -5,7 +5,7 @@ import { approvalChannel, publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { createRedis } from '../lib/redis.js';
 import { markWaiting } from '../lib/slots.js';
-import { notify } from '../lib/notify.js';
+import { notify, publishTeam } from '../lib/notify.js';
 import { toolTitle } from './tool-names.js';
 
 export interface RunContext {
@@ -43,6 +43,7 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
     proposedReplaces: proposal?.replaces ?? null,
   });
   await db.update(schema.runs).set({ status: 'waiting_approval' }).where(eq(schema.runs.id, ctx.runId));
+  await publishTeam(ctx.bot.teamId, { type: 'bots-changed' });
   await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input, reason, ...(proposal ? { proposedRule: proposal.rule, proposedReplaces: proposal.replaces } : {}) });
   await notify({
     botId: ctx.bot.id,
@@ -68,6 +69,7 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
     await db.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() }).where(eq(schema.approvals.id, approvalId));
   }
   await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, ctx.runId));
+  await publishTeam(ctx.bot.teamId, { type: 'bots-changed' });
   await publish(ctx.conversationId, { type: 'approval-resolved', runId: ctx.runId, approvalId, status });
   const { telegramApprovalResolved } = await import('../lib/telegram/service.js');
   await telegramApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});

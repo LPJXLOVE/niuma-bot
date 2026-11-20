@@ -1,0 +1,1016 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  screen,
+  session,
+  shell,
+  Tray,
+  type MenuItemConstructorOptions,
+} from 'electron';
+import path from 'node:path';
+import {
+  loadConfig,
+  normalizeServerUrl,
+  recordServer,
+  removeServer,
+  saveConfig,
+  type DesktopConfig,
+} from './config.js';
+import {
+  ALL_SERVICES,
+  checkLocalDeps,
+  LocalServiceManager,
+  validateProjectDir,
+  type ServiceLogEntry,
+  type ServiceName,
+  type ServiceState,
+} from './local-services.js';
+import {
+  DesktopNodeClient,
+  type NodeActivityEntry,
+  type NodeBridgeStatus,
+} from './node-client.js';
+
+// 单实例锁：避免重复打开多个桌面端窗口
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+const APP_NAME = 'OpenBot';
+const ASSETS_DIR = path.join(__dirname, '..', 'assets');
+const CONNECT_HTML = path.join(__dirname, '..', 'renderer', 'connect.html');
+const QUICK_HTML = path.join(__dirname, '..', 'renderer', 'quick-chat.html');
+const PRELOAD_JS = path.join(__dirname, 'preload.js');
+
+let config: DesktopConfig;
+let mainWindow: BrowserWindow | null = null;
+let quickWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let cleanupDone = false;
+let unreadCount = 0;
+let lastLoadError: string | null = null;
+let registeredShortcut: string | null = null;
+let localServices: LocalServiceManager;
+let nodeClient: DesktopNodeClient;
+
+function appIcon() {
+  return nativeImage.createFromPath(path.join(ASSETS_DIR, 'icon.png'));
+}
+
+function trayIcon() {
+  const img = nativeImage.createFromPath(path.join(ASSETS_DIR, 'tray.png'));
+  return img.resize({ width: process.platform === 'darwin' ? 18 : 24, height: process.platform === 'darwin' ? 18 : 24 });
+}
+
+function getAllowedOrigin(): string | null {
+  if (!config.serverUrl) return null;
+  try {
+    return new URL(config.serverUrl).origin;
+  } catch {
+    return null;
+  }
+}
+
+function isFileSender(event: Electron.IpcMainInvokeEvent): boolean {
+  const url = event.senderFrame?.url ?? event.sender.getURL();
+  return url.startsWith('file://');
+}
+
+function showWindow(focus = true) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  if (focus) {
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    mainWindow.focus();
+  }
+}
+
+function createQuickWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 640,
+    height: 224,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: PRELOAD_JS,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.on('blur', () => {
+    if (!win.isDestroyed() && win.isVisible()) win.hide();
+  });
+  win.on('closed', () => {
+    if (quickWindow === win) quickWindow = null;
+  });
+  void win.loadFile(QUICK_HTML);
+  return win;
+}
+
+function positionQuickWindow(win: BrowserWindow) {
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const { x, y, width, height } = display.workArea;
+  const [winW] = win.getSize();
+  const targetX = Math.round(x + (width - winW) / 2);
+  const targetY = Math.round(y + Math.min(180, height * 0.2));
+  win.setPosition(targetX, targetY, false);
+}
+
+function triggerQuickChat() {
+  if (!quickWindow || quickWindow.isDestroyed()) {
+    quickWindow = createQuickWindow();
+    quickWindow.once('ready-to-show', () => {
+      if (!quickWindow || quickWindow.isDestroyed()) return;
+      positionQuickWindow(quickWindow);
+      quickWindow.show();
+      if (process.platform === 'darwin') app.focus({ steal: true });
+      quickWindow.focus();
+      quickWindow.webContents.send('quick:shown');
+    });
+    return;
+  }
+  if (quickWindow.isVisible() && quickWindow.isFocused()) {
+    quickWindow.hide();
+    return;
+  }
+  positionQuickWindow(quickWindow);
+  quickWindow.show();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  quickWindow.focus();
+  quickWindow.webContents.send('quick:shown');
+}
+
+/** 根据已配置的 serverUrl 解析实际 API 基址（兼容本地开发 :3000 -> :4000 与生产同域 Caddy） */
+async function resolveApiBase(): Promise<string | null> {
+  if (!config.serverUrl) return null;
+  const base = config.serverUrl;
+  try {
+    const res = await session.defaultSession.fetch(`${base}/api/auth/state`);
+    if (res.ok) return base;
+  } catch {
+    // 尝试开发端口回退
+  }
+  try {
+    const u = new URL(base);
+    if ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') && u.port === '3000') {
+      const devApi = `${u.protocol}//${u.hostname}:4000`;
+      const res = await session.defaultSession.fetch(`${devApi}/api/auth/state`);
+      if (res.ok) return devApi;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function openConnectPage(errorMsg?: string | null, tab: 'connect' | 'local' | 'node' | 'settings' = 'connect') {
+  lastLoadError = errorMsg ?? null;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(true, tab);
+    return;
+  }
+  showWindow(true);
+  void mainWindow.loadFile(CONNECT_HTML, { query: { tab } });
+}
+
+function loadConfiguredServer() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!config.serverUrl) {
+    void mainWindow.loadFile(CONNECT_HTML);
+    return;
+  }
+  lastLoadError = null;
+  void mainWindow.loadURL(config.serverUrl);
+}
+
+function updateUnreadBadge(count: number) {
+  unreadCount = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    app.setBadgeCount(unreadCount);
+  }
+  if (tray && !tray.isDestroyed()) {
+    tray.setToolTip(unreadCount > 0 ? `${APP_NAME}（${unreadCount} 条未读）` : APP_NAME);
+  }
+}
+
+function registerAppShortcut(): { ok: boolean; error?: string } {
+  if (registeredShortcut) {
+    globalShortcut.unregister(registeredShortcut);
+    registeredShortcut = null;
+  }
+  const accel = config.globalShortcut.trim();
+  if (!accel) return { ok: true };
+  try {
+    const ok = globalShortcut.register(accel, () => triggerQuickChat());
+    if (!ok) {
+      return { ok: false, error: `快捷键 ${accel} 已被其他应用占用` };
+    }
+    registeredShortcut = accel;
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message ?? '无效的快捷键格式' };
+  }
+}
+
+function applyLaunchAtLogin() {
+  try {
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      app.setLoginItemSettings({ openAtLogin: config.launchAtLogin });
+    }
+  } catch {
+    // 开发模式下部分环境不支持 setLoginItemSettings，静默忽略
+  }
+}
+
+function buildTrayMenu(): Menu {
+  const recentItems: MenuItemConstructorOptions[] = config.recentServers.map((s) => ({
+    label: s.name ? `${s.name} (${s.url})` : s.url,
+    type: 'radio',
+    checked: s.url === config.serverUrl,
+    click: () => {
+      config = recordServer(config, s.url, s.name);
+      refreshMenus();
+      showWindow(true);
+      loadConfiguredServer();
+    },
+  }));
+
+  const states = localServices ? localServices.getStates() : [];
+  const running = localServices ? localServices.runningCount() : 0;
+  const localMenuItems: MenuItemConstructorOptions[] = [
+    {
+      label: '启动全部本机服务',
+      enabled: running < ALL_SERVICES.length,
+      click: () => {
+        const res = localServices.startAll(config.localServices.projectDir, config.localServices.mode);
+        if (!res.ok) openConnectPage(res.error, 'local');
+      },
+    },
+    {
+      label: '停止全部本机服务',
+      enabled: running > 0,
+      click: () => { void localServices.stopAll(); },
+    },
+    {
+      label: '重启全部本机服务',
+      enabled: running > 0,
+      click: () => { void localServices.restartAll(config.localServices.projectDir, config.localServices.mode); },
+    },
+    { type: 'separator' },
+    ...states.map((st): MenuItemConstructorOptions => ({
+      label: `${st.status === 'running' ? '● ' : st.status === 'error' ? '▲ ' : '○ '}${st.label}`,
+      click: () => {
+        if (st.status === 'running' || st.status === 'starting') {
+          void localServices.stop(st.name);
+        } else {
+          const res = localServices.start(st.name, config.localServices.projectDir, config.localServices.mode);
+          if (!res.ok) openConnectPage(res.error, 'local');
+        }
+      },
+    })),
+    { type: 'separator' },
+    { label: '打开本机服务面板与日志…', click: () => openConnectPage(null, 'local') },
+  ];
+
+  return Menu.buildFromTemplate([
+    {
+      label: mainWindow?.isVisible() ? '隐藏 OpenBot' : '打开 OpenBot',
+      click: () => {
+        if (mainWindow?.isVisible()) {
+          mainWindow.hide();
+        } else {
+          showWindow(true);
+        }
+        refreshMenus();
+      },
+    },
+    {
+      label: '快捷对话',
+      accelerator: config.globalShortcut || undefined,
+      click: () => triggerQuickChat(),
+    },
+    { type: 'separator' },
+    {
+      label: `本机服务（运行中 ${running}/${ALL_SERVICES.length}）`,
+      submenu: localMenuItems,
+    },
+    {
+      label: `本机节点桥接（${nodeClient?.getStatus().state === 'connected' ? '已连接' : config.nodeBridge.enabled ? '重连中' : '未启用'}）`,
+      submenu: [
+        {
+          label: config.nodeBridge.enabled ? '暂停本机节点桥接' : '启用本机节点桥接',
+          click: () => {
+            config = saveConfig({ ...config, nodeBridge: { ...config.nodeBridge, enabled: !config.nodeBridge.enabled } });
+            nodeClient.updateConfig(config.nodeBridge);
+            refreshMenus();
+          },
+        },
+        { label: '管理授权目录与权限…', click: () => openConnectPage(null, 'node') },
+      ],
+    },
+    {
+      label: '切换服务器',
+      submenu: [
+        ...recentItems,
+        ...(recentItems.length ? [{ type: 'separator' as const }] : []),
+        { label: '服务器与客户端设置…', click: () => openConnectPage(null, 'connect') },
+      ],
+    },
+    {
+      label: '重新加载页面',
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.webContents.getURL().startsWith('file://') && config.serverUrl) {
+            loadConfiguredServer();
+          } else {
+            mainWindow.webContents.reload();
+          }
+        }
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '关闭窗口时最小化到托盘',
+      type: 'checkbox',
+      checked: config.minimizeToTray,
+      click: (item) => {
+        config = saveConfig({ ...config, minimizeToTray: item.checked });
+        refreshMenus();
+      },
+    },
+    ...(process.platform === 'darwin' || process.platform === 'win32'
+      ? [{
+          label: '开机自动启动',
+          type: 'checkbox' as const,
+          checked: config.launchAtLogin,
+          click: (item: Electron.MenuItem) => {
+            config = saveConfig({ ...config, launchAtLogin: item.checked });
+            applyLaunchAtLogin();
+            refreshMenus();
+          },
+        }]
+      : []),
+    { type: 'separator' },
+    {
+      label: '退出 OpenBot',
+      accelerator: 'CommandOrControl+Q',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+}
+
+function buildAppMenu(): Menu {
+  const isMac = process.platform === 'darwin';
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [{
+          label: APP_NAME,
+          submenu: [
+            { role: 'about' as const, label: '关于 OpenBot' },
+            { type: 'separator' as const },
+            { label: '服务器与客户端设置…', accelerator: 'Command+,', click: () => openConnectPage(null) },
+            { type: 'separator' as const },
+            { role: 'hide' as const, label: '隐藏 OpenBot' },
+            { role: 'hideOthers' as const, label: '隐藏其他' },
+            { role: 'unhide' as const, label: '全部显示' },
+            { type: 'separator' as const },
+            {
+              label: '退出 OpenBot',
+              accelerator: 'Command+Q',
+              click: () => {
+                isQuitting = true;
+                app.quit();
+              },
+            },
+          ],
+        }]
+      : [{
+          label: '文件',
+          submenu: [
+            { label: '服务器与客户端设置…', accelerator: 'Ctrl+,', click: () => openConnectPage(null) },
+            { type: 'separator' as const },
+            {
+              label: '退出',
+              accelerator: 'Ctrl+Q',
+              click: () => {
+                isQuitting = true;
+                app.quit();
+              },
+            },
+          ],
+        }]),
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { label: '快捷对话', click: () => triggerQuickChat() },
+        { type: 'separator' },
+        { role: 'reload', label: '重新加载' },
+        { role: 'forceReload', label: '强制重新加载' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '切换全屏' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'zoom', label: '缩放' },
+        ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const, label: '前置全部窗口' }] : [{ role: 'close' as const, label: '关闭窗口' }]),
+      ],
+    },
+  ];
+  return Menu.buildFromTemplate(template);
+}
+
+function refreshMenus() {
+  Menu.setApplicationMenu(buildAppMenu());
+  if (tray && !tray.isDestroyed()) {
+    tray.setContextMenu(buildTrayMenu());
+  }
+}
+
+function createTray() {
+  if (tray && !tray.isDestroyed()) return;
+  tray = new Tray(trayIcon());
+  tray.setToolTip(APP_NAME);
+  tray.setContextMenu(buildTrayMenu());
+  tray.on('click', () => {
+    if (process.platform === 'darwin') return;
+    if (mainWindow?.isVisible()) {
+      mainWindow.hide();
+    } else {
+      showWindow(true);
+    }
+    refreshMenus();
+  });
+}
+
+function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'local' | 'node' | 'settings' = 'connect') {
+  const bounds = config.windowBounds;
+  mainWindow = new BrowserWindow({
+    title: APP_NAME,
+    width: bounds.width,
+    height: bounds.height,
+    x: bounds.x,
+    y: bounds.y,
+    minWidth: 900,
+    minHeight: 620,
+    icon: appIcon(),
+    show: false,
+    backgroundColor: '#0f1115',
+    webPreferences: {
+      preload: PRELOAD_JS,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  if (bounds.maximized) {
+    mainWindow.maximize();
+  }
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+  });
+
+  // 记住窗口位置与大小
+  let saveTimer: NodeJS.Timeout | null = null;
+  const scheduleBoundsSave = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const maximized = mainWindow.isMaximized();
+      const b = maximized ? config.windowBounds : mainWindow.getBounds();
+      config = saveConfig({
+        ...config,
+        windowBounds: { x: b.x, y: b.y, width: b.width, height: b.height, maximized },
+      });
+    }, 300);
+  };
+  mainWindow.on('resize', scheduleBoundsSave);
+  mainWindow.on('move', scheduleBoundsSave);
+  mainWindow.on('show', () => refreshMenus());
+  mainWindow.on('hide', () => refreshMenus());
+
+  // 关闭窗口时默认最小化到托盘
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && config.minimizeToTray) {
+      event.preventDefault();
+      mainWindow?.hide();
+      refreshMenus();
+    }
+  });
+
+  // 外部链接用系统默认浏览器打开
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const allowedOrigin = getAllowedOrigin();
+    try {
+      const target = new URL(url);
+      if (allowedOrigin && target.origin === allowedOrigin) {
+        return { action: 'allow' };
+      }
+    } catch {
+      return { action: 'deny' };
+    }
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  // 加载失败时回到内置服务器设置页并提示原因
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 /* ERR_ABORTED */) return;
+    if (validatedURL.startsWith('file://')) return;
+    openConnectPage(`无法连接到 ${validatedURL}（${errorDescription || `错误码 ${errorCode}`}）`);
+  });
+
+  if (forceConnectPage || !config.serverUrl) {
+    void mainWindow.loadFile(CONNECT_HTML, { query: { tab: initialTab } });
+  } else {
+    loadConfiguredServer();
+  }
+}
+
+async function testOpenBotServer(rawUrl: string): Promise<{
+  ok: boolean;
+  url?: string;
+  latencyMs?: number;
+  needsSetup?: boolean;
+  loggedIn?: boolean;
+  error?: string;
+}> {
+  let url: string;
+  try {
+    url = normalizeServerUrl(rawUrl);
+    if (!url) return { ok: false, error: '请输入服务器地址' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message ?? '地址格式不正确' };
+  }
+
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    // 优先检测同域 /api/auth/state（生产环境 Caddy 转发），若开发模式前端(:3000)与后端(:4000)分离则回退检测首页
+    const apiRes = await fetch(`${url}/api/auth/state`, { signal: controller.signal }).catch(() => null);
+    if (apiRes && apiRes.ok) {
+      const json = (await apiRes.json().catch(() => null)) as { needsSetup?: boolean; user?: unknown } | null;
+      if (json && typeof json.needsSetup === 'boolean') {
+        return {
+          ok: true,
+          url,
+          latencyMs: Date.now() - started,
+          needsSetup: json.needsSetup,
+          loggedIn: Boolean(json.user),
+        };
+      }
+    }
+
+    const pageRes = await fetch(url, { signal: controller.signal });
+    if (!pageRes.ok) {
+      return { ok: false, url, error: `服务器返回 HTTP ${pageRes.status}` };
+    }
+    return { ok: true, url, latencyMs: Date.now() - started };
+  } catch (err: any) {
+    const msg = err?.name === 'AbortError' ? '连接超时（8 秒）' : (err?.cause?.message || err?.message || '网络不可达');
+    return { ok: false, url, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function registerIpc() {
+  ipcMain.on('desktop:notify', (_event, payload: { title?: string; body?: string; link?: string }) => {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({
+      title: String(payload?.title ?? APP_NAME),
+      body: String(payload?.body ?? ''),
+      icon: appIcon(),
+    });
+    n.on('click', () => {
+      showWindow(true);
+      if (payload?.link && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('openbot:navigate', String(payload.link));
+      }
+    });
+    n.show();
+  });
+
+  ipcMain.on('desktop:set-badge', (_event, count: number) => {
+    updateUnreadBadge(count);
+  });
+
+  ipcMain.on('desktop:open-settings', () => {
+    openConnectPage(null);
+  });
+
+  ipcMain.handle('connect:get-state', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return {
+      config,
+      platform: process.platform,
+      version: app.getVersion(),
+      lastError: lastLoadError,
+      localStates: localServices.getStates(),
+      localLogs: localServices.getLogs('all'),
+      nodeStatus: nodeClient.getStatus(),
+      nodeActivities: nodeClient.getActivities(),
+    };
+  });
+
+  ipcMain.handle('connect:test-server', async (event, rawUrl: string) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return testOpenBotServer(rawUrl);
+  });
+
+  ipcMain.handle('connect:connect-server', async (event, rawUrl: string, name?: string) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const url = normalizeServerUrl(rawUrl);
+    if (!url) throw new Error('请输入有效的服务器地址');
+    config = recordServer(config, url, name);
+    refreshMenus();
+    loadConfiguredServer();
+    nodeClient.reconnectNow();
+    return { ok: true, config };
+  });
+
+  ipcMain.handle('connect:remove-server', (event, url: string) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    config = removeServer(config, url);
+    refreshMenus();
+    return { ok: true, config };
+  });
+
+  ipcMain.handle('connect:update-settings', (event, patch: { globalShortcut?: string; minimizeToTray?: boolean; launchAtLogin?: boolean }) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const prevShortcut = config.globalShortcut;
+    config = saveConfig({
+      ...config,
+      ...(typeof patch.globalShortcut === 'string' ? { globalShortcut: patch.globalShortcut.trim() } : {}),
+      ...(typeof patch.minimizeToTray === 'boolean' ? { minimizeToTray: patch.minimizeToTray } : {}),
+      ...(typeof patch.launchAtLogin === 'boolean' ? { launchAtLogin: patch.launchAtLogin } : {}),
+    });
+    let shortcutWarning: string | undefined;
+    if (config.globalShortcut !== prevShortcut) {
+      const res = registerAppShortcut();
+      if (!res.ok) shortcutWarning = res.error;
+    }
+    applyLaunchAtLogin();
+    refreshMenus();
+    return { ok: true, config, shortcutWarning };
+  });
+
+  // 本机服务托管 IPC
+  ipcMain.handle('local:pick-dir', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择 OpenBot 仓库目录',
+      properties: ['openDirectory'],
+      defaultPath: config.localServices.projectDir || undefined,
+    });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    const chosen = result.filePaths[0];
+    const check = validateProjectDir(chosen);
+    if (!check.ok) return { canceled: false, ok: false, error: check.error, dir: chosen };
+    config = saveConfig({
+      ...config,
+      localServices: { ...config.localServices, projectDir: chosen },
+    });
+    return { canceled: false, ok: true, dir: chosen, config };
+  });
+
+  ipcMain.handle('local:update-config', (event, patch: { projectDir?: string; mode?: 'dev' | 'prod'; autoStart?: boolean }) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    if (typeof patch.projectDir === 'string' && patch.projectDir.trim()) {
+      const check = validateProjectDir(patch.projectDir);
+      if (!check.ok) return { ok: false, error: check.error };
+    }
+    config = saveConfig({
+      ...config,
+      localServices: {
+        ...config.localServices,
+        ...(typeof patch.projectDir === 'string' ? { projectDir: patch.projectDir.trim() } : {}),
+        ...(patch.mode === 'dev' || patch.mode === 'prod' ? { mode: patch.mode } : {}),
+        ...(typeof patch.autoStart === 'boolean' ? { autoStart: patch.autoStart } : {}),
+      },
+    });
+    return { ok: true, config };
+  });
+
+  ipcMain.handle('local:start', (event, name: ServiceName) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    if (!ALL_SERVICES.includes(name)) return { ok: false, error: '未知服务' };
+    return localServices.start(name, config.localServices.projectDir, config.localServices.mode);
+  });
+
+  ipcMain.handle('local:stop', async (event, name: ServiceName) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    if (!ALL_SERVICES.includes(name)) return { ok: false, error: '未知服务' };
+    await localServices.stop(name);
+    return { ok: true };
+  });
+
+  ipcMain.handle('local:start-all', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return localServices.startAll(config.localServices.projectDir, config.localServices.mode);
+  });
+
+  ipcMain.handle('local:stop-all', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    await localServices.stopAll();
+    return { ok: true };
+  });
+
+  ipcMain.handle('local:restart-all', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return localServices.restartAll(config.localServices.projectDir, config.localServices.mode);
+  });
+
+  ipcMain.handle('local:check-deps', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return checkLocalDeps(config.localServices.projectDir);
+  });
+
+  ipcMain.handle('local:start-and-open', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const started = localServices.startAll(config.localServices.projectDir, config.localServices.mode);
+    if (!started.ok) return started;
+    const ready = await localServices.waitUntilReady(30000);
+    if (!ready.ok) return ready;
+    config = recordServer(config, 'http://localhost:3000', '本机开发服务');
+    refreshMenus();
+    loadConfiguredServer();
+    return { ok: true };
+  });
+
+  ipcMain.handle('local:get-logs', (event, service?: ServiceName | 'all') => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return localServices.getLogs(service);
+  });
+
+  ipcMain.handle('local:clear-logs', (event, service?: ServiceName | 'all') => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    localServices.clearLogs(service);
+    return { ok: true };
+  });
+
+  // Spotlight 悬浮快捷对话窗 IPC（使用 defaultSession.fetch 自动复用主窗口登录态 Cookie）
+  ipcMain.handle('quick:load-bots', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    if (!config.serverUrl) return { ok: false, error: '尚未配置 OpenBot 服务器地址' };
+    const apiBase = await resolveApiBase();
+    if (!apiBase) return { ok: false, error: `无法连接到 OpenBot 服务（${config.serverUrl}）` };
+    try {
+      const authRes = await session.defaultSession.fetch(`${apiBase}/api/auth/state`);
+      const authJson = (await authRes.json().catch(() => null)) as { user?: unknown } | null;
+      if (!authJson?.user) return { ok: false, error: '请先在 OpenBot 主窗口登录账号' };
+
+      const botsRes = await session.defaultSession.fetch(`${apiBase}/api/bots/overview`);
+      if (!botsRes.ok) return { ok: false, error: `拉取 Bot 列表失败（HTTP ${botsRes.status}）` };
+      const bots = (await botsRes.json()) as Array<{ id: string; name: string; avatar: string; isPrimary?: boolean }>;
+      return { ok: true, bots };
+    } catch (err: any) {
+      return { ok: false, error: err?.message ?? '加载 Bot 列表失败' };
+    }
+  });
+
+  ipcMain.handle('quick:send', async (event, payload: { botId: string; text: string; openAfter?: boolean }) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const apiBase = await resolveApiBase();
+    if (!apiBase) return { ok: false, error: '无法连接到 OpenBot 服务' };
+    try {
+      const res = await session.defaultSession.fetch(`${apiBase}/api/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ botId: payload.botId, text: payload.text }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { conversationId?: string; error?: string };
+      if (!res.ok) return { ok: false, error: json.error ?? `发送失败（HTTP ${res.status}）` };
+
+      const link = json.conversationId ? `/b/${payload.botId}?c=${json.conversationId}` : `/b/${payload.botId}`;
+      if (payload.openAfter) {
+        if (quickWindow && !quickWindow.isDestroyed()) quickWindow.hide();
+        showWindow(true);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.webContents.getURL().startsWith('file://') && config.serverUrl) {
+            void mainWindow.loadURL(`${config.serverUrl}${link}`);
+          } else {
+            mainWindow.webContents.send('openbot:navigate', link);
+          }
+        }
+      }
+      return { ok: true, conversationId: json.conversationId };
+    } catch (err: any) {
+      return { ok: false, error: err?.message ?? '发送失败' };
+    }
+  });
+
+  ipcMain.on('quick:hide', () => {
+    if (quickWindow && !quickWindow.isDestroyed()) quickWindow.hide();
+  });
+
+  ipcMain.on('quick:open-main', () => {
+    if (quickWindow && !quickWindow.isDestroyed()) quickWindow.hide();
+    showWindow(true);
+  });
+
+  // 本机节点桥接 IPC
+  ipcMain.handle('node:update-config', (event, patch: {
+    enabled?: boolean;
+    deviceName?: string;
+    allowWrite?: boolean;
+    allowShell?: boolean;
+    allowAgents?: boolean;
+  }) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    config = saveConfig({
+      ...config,
+      nodeBridge: {
+        ...config.nodeBridge,
+        ...(typeof patch.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
+        ...(typeof patch.deviceName === 'string' && patch.deviceName.trim() ? { deviceName: patch.deviceName.trim().slice(0, 60) } : {}),
+        ...(typeof patch.allowWrite === 'boolean' ? { allowWrite: patch.allowWrite } : {}),
+        ...(typeof patch.allowShell === 'boolean' ? { allowShell: patch.allowShell } : {}),
+        ...(typeof patch.allowAgents === 'boolean' ? { allowAgents: patch.allowAgents } : {}),
+      },
+    });
+    nodeClient.updateConfig(config.nodeBridge);
+    refreshMenus();
+    return { ok: true, config, status: nodeClient.getStatus() };
+  });
+
+  ipcMain.handle('node:add-root', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择授权给云端 Bot 访问的本机目录',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    const chosen = result.filePaths[0];
+    const roots = Array.from(new Set([...config.nodeBridge.allowedRoots, chosen]));
+    config = saveConfig({
+      ...config,
+      nodeBridge: { ...config.nodeBridge, allowedRoots: roots },
+    });
+    nodeClient.updateConfig(config.nodeBridge);
+    return { canceled: false, ok: true, config, status: nodeClient.getStatus() };
+  });
+
+  ipcMain.handle('node:remove-root', (event, dir: string) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const roots = config.nodeBridge.allowedRoots.filter((r) => r !== dir);
+    config = saveConfig({
+      ...config,
+      nodeBridge: { ...config.nodeBridge, allowedRoots: roots },
+    });
+    nodeClient.updateConfig(config.nodeBridge);
+    return { ok: true, config, status: nodeClient.getStatus() };
+  });
+
+  ipcMain.handle('node:reconnect', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    nodeClient.reconnectNow();
+    return { ok: true, status: nodeClient.getStatus() };
+  });
+
+  ipcMain.handle('node:clear-activity', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    nodeClient.clearActivities();
+    return { ok: true };
+  });
+}
+
+function sendToConnectPage(channel: string, payload: unknown) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.webContents.getURL().startsWith('file://')) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+app.setName(APP_NAME);
+
+app.on('second-instance', () => {
+  showWindow(true);
+});
+
+app.whenReady().then(() => {
+  config = loadConfig();
+
+  localServices = new LocalServiceManager({
+    onStateChange: (states: ServiceState[]) => {
+      sendToConnectPage('local:status', states);
+      refreshMenus();
+    },
+    onLog: (entry: ServiceLogEntry) => {
+      sendToConnectPage('local:log', entry);
+    },
+  });
+
+  nodeClient = new DesktopNodeClient({
+    config: config.nodeBridge,
+    resolveApiBase,
+    onStatusChange: (status: NodeBridgeStatus) => {
+      sendToConnectPage('node:status', status);
+      refreshMenus();
+    },
+    onActivity: (entry: NodeActivityEntry) => {
+      sendToConnectPage('node:activity', entry);
+    },
+  });
+
+  // 允许已配置 OpenBot 域名的通知与剪贴板权限
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    const allowedOrigin = getAllowedOrigin();
+    const url = webContents.getURL();
+    const trusted = Boolean(allowedOrigin && url.startsWith(allowedOrigin));
+    if (trusted && (permission === 'notifications' || permission === 'clipboard-sanitized-write' || permission === 'media')) {
+      return callback(true);
+    }
+    callback(false);
+  });
+
+  registerIpc();
+  createTray();
+  createMainWindow();
+  refreshMenus();
+  registerAppShortcut();
+  applyLaunchAtLogin();
+
+  if (config.localServices.autoStart && config.localServices.projectDir) {
+    localServices.startAll(config.localServices.projectDir, config.localServices.mode);
+  }
+  if (config.nodeBridge.enabled) {
+    void nodeClient.connect();
+  }
+
+  app.on('activate', () => {
+    showWindow(true);
+  });
+});
+
+app.on('before-quit', (event) => {
+  isQuitting = true;
+  nodeClient?.dispose();
+  if (!cleanupDone && localServices && localServices.runningCount() > 0) {
+    event.preventDefault();
+    cleanupDone = true;
+    void localServices.stopAll().finally(() => app.quit());
+  }
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin' && !config?.minimizeToTray) {
+    app.quit();
+  }
+});

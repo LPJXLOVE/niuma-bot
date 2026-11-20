@@ -2,6 +2,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api, refreshSidebar, type BotOverview } from '@/lib/api';
+import { getDesktopBridge } from '@/lib/desktop';
 import { Avatar } from './avatar';
 import { Dialog } from './dialog';
 
@@ -25,6 +26,11 @@ export function QuickChat({ bots }: { bots: BotOverview[] | null }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    return desktop.onQuickChat(() => setOpen(true));
+  }, []);
   useEffect(() => {
     if (!open) setErr(null);
   }, [open]);

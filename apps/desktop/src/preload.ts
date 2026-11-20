@@ -1,0 +1,98 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+export interface DesktopNotifyPayload {
+  title: string;
+  body?: string;
+  link?: string;
+  tag?: string;
+}
+
+const desktopApi = {
+  isDesktop: true as const,
+  platform: process.platform,
+  notify: (payload: DesktopNotifyPayload) => ipcRenderer.send('desktop:notify', payload),
+  setBadgeCount: (count: number) => ipcRenderer.send('desktop:set-badge', count),
+  openServerSettings: () => ipcRenderer.send('desktop:open-settings'),
+  onQuickChat: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('openbot:quick-chat', handler);
+    return () => ipcRenderer.removeListener('openbot:quick-chat', handler);
+  },
+  onNavigate: (callback: (path: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, path: string) => callback(path);
+    ipcRenderer.on('openbot:navigate', handler);
+    return () => ipcRenderer.removeListener('openbot:navigate', handler);
+  },
+};
+
+contextBridge.exposeInMainWorld('openbotDesktop', desktopApi);
+
+// 仅在内置的服务器连接/设置页暴露配置与本机服务托管接口
+if (window.location.protocol === 'file:') {
+  contextBridge.exposeInMainWorld('openbotConnect', {
+    getState: () => ipcRenderer.invoke('connect:get-state'),
+    testServer: (url: string) => ipcRenderer.invoke('connect:test-server', url),
+    connectServer: (url: string, name?: string) => ipcRenderer.invoke('connect:connect-server', url, name),
+    removeServer: (url: string) => ipcRenderer.invoke('connect:remove-server', url),
+    updateSettings: (patch: { globalShortcut?: string; minimizeToTray?: boolean; launchAtLogin?: boolean }) =>
+      ipcRenderer.invoke('connect:update-settings', patch),
+    // 本机服务托管
+    pickProjectDir: () => ipcRenderer.invoke('local:pick-dir'),
+    updateLocalConfig: (patch: { projectDir?: string; mode?: 'dev' | 'prod'; autoStart?: boolean }) =>
+      ipcRenderer.invoke('local:update-config', patch),
+    startService: (name: 'api' | 'worker' | 'web') => ipcRenderer.invoke('local:start', name),
+    stopService: (name: 'api' | 'worker' | 'web') => ipcRenderer.invoke('local:stop', name),
+    startAllServices: () => ipcRenderer.invoke('local:start-all'),
+    stopAllServices: () => ipcRenderer.invoke('local:stop-all'),
+    restartAllServices: () => ipcRenderer.invoke('local:restart-all'),
+    checkLocalDeps: () => ipcRenderer.invoke('local:check-deps'),
+    startAndOpenLocal: () => ipcRenderer.invoke('local:start-and-open'),
+    getServiceLogs: (service?: string) => ipcRenderer.invoke('local:get-logs', service),
+    clearServiceLogs: (service?: string) => ipcRenderer.invoke('local:clear-logs', service),
+    onLocalStatus: (callback: (states: unknown[]) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, states: unknown[]) => callback(states);
+      ipcRenderer.on('local:status', handler);
+      return () => ipcRenderer.removeListener('local:status', handler);
+    },
+    onLocalLog: (callback: (entry: unknown) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, entry: unknown) => callback(entry);
+      ipcRenderer.on('local:log', handler);
+      return () => ipcRenderer.removeListener('local:log', handler);
+    },
+    // 云端 + 本机协同节点桥接
+    updateNodeConfig: (patch: {
+      enabled?: boolean;
+      deviceName?: string;
+      allowWrite?: boolean;
+      allowShell?: boolean;
+      allowAgents?: boolean;
+    }) => ipcRenderer.invoke('node:update-config', patch),
+    addNodeRoot: () => ipcRenderer.invoke('node:add-root'),
+    removeNodeRoot: (dir: string) => ipcRenderer.invoke('node:remove-root', dir),
+    reconnectNode: () => ipcRenderer.invoke('node:reconnect'),
+    clearNodeActivity: () => ipcRenderer.invoke('node:clear-activity'),
+    onNodeStatus: (callback: (status: unknown) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, status: unknown) => callback(status);
+      ipcRenderer.on('node:status', handler);
+      return () => ipcRenderer.removeListener('node:status', handler);
+    },
+    onNodeActivity: (callback: (entry: unknown) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, entry: unknown) => callback(entry);
+      ipcRenderer.on('node:activity', handler);
+      return () => ipcRenderer.removeListener('node:activity', handler);
+    },
+  });
+
+  // Spotlight 式悬浮快捷对话窗接口
+  contextBridge.exposeInMainWorld('openbotQuick', {
+    loadBots: () => ipcRenderer.invoke('quick:load-bots'),
+    sendChat: (payload: { botId: string; text: string; openAfter?: boolean }) => ipcRenderer.invoke('quick:send', payload),
+    hide: () => ipcRenderer.send('quick:hide'),
+    openMain: () => ipcRenderer.send('quick:open-main'),
+    onShown: (callback: () => void) => {
+      const handler = () => callback();
+      ipcRenderer.on('quick:shown', handler);
+      return () => ipcRenderer.removeListener('quick:shown', handler);
+    },
+  });
+}

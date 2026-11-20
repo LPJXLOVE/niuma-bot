@@ -9,3 +9,4 @@ apps/web/public/gen/
 test/.logs/
 apps/web/test-results/
 apps/web/playwright-report/
+apps/desktop/release/

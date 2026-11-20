@@ -138,7 +138,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       execute: (input) => browser({ action: 'drag', ...input }),
     }),
     browser_upload: tool({
-      description: '给文件上传框（快照里标着 [文件上传]）选择云电脑上的文件',
+      description: '上传云电脑上的文件。优先使用快照中 [文件上传] 的编号（支持隐藏上传框）；也可传会打开文件选择器的上传按钮编号。根据名称和接受类型选择对应控件，封面图片不要选视频上传框。',
       inputSchema: z.object({ ref: z.string(), paths: z.array(z.string()).min(1).describe('云电脑里的文件路径，例如 /workspace/report.pdf') }),
       execute: (input) => browser({ action: 'upload', ...input }),
     }),

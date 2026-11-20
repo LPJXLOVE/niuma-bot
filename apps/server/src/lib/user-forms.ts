@@ -7,6 +7,7 @@ import { approvalChannel, publish } from './events.js';
 import { newId } from './id.js';
 import { createRedis, redis } from './redis.js';
 import { markWaiting } from './slots.js';
+import { publishTeam } from './notify.js';
 import { USER_FORM_TOOL, formDefinitionError, userFormSchema, validateFormValues, type FormValues, type UserFormFields } from './user-form-fields.js';
 
 const approvals = schema.approvals;
@@ -62,7 +63,10 @@ async function requestForm(ctx: RunContext, form: UserFormFields, toolCallId: st
   });
   if (!created) return { error: '当前任务已结束或已有表单等待填写。' };
 
-  const refresh = () => publish(ctx.conversationId, { type: 'conversation-updated', conversationId: ctx.conversationId });
+  const refresh = () => Promise.all([
+    publish(ctx.conversationId, { type: 'conversation-updated', conversationId: ctx.conversationId }),
+    publishTeam(ctx.bot.teamId, { type: 'bots-changed' }),
+  ]);
   const connection = createRedis();
   const disconnect = () => connection.disconnect();
   ctx.abortSignal?.addEventListener('abort', disconnect, { once: true });

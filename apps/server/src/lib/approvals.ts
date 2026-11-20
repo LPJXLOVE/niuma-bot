@@ -7,6 +7,7 @@ import { applyProposal } from './rule-classifier.js';
 import { approvalChannel } from './events.js';
 import { redis } from './redis.js';
 import { USER_FORM_TOOL } from './user-form-fields.js';
+import { publishTeam } from './notify.js';
 
 type Approval = typeof schema.approvals.$inferSelect;
 export type Decision = 'approve' | 'deny' | 'always';
@@ -39,6 +40,7 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
     }
   }
   await db.update(schema.approvals).set({ status, decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+  await publishTeam(teamId, { type: 'bots-changed' });
   await redis.rpush(approvalChannel(a.id), status);
   await redis.expire(approvalChannel(a.id), 3600);
   await audit({

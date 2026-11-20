@@ -7,6 +7,8 @@
     "dev:api": "npm run dev:api -w @openbot/server",
     "dev:worker": "npm run dev:worker -w @openbot/server",
     "dev:web": "npm run dev -w @openbot/web",
+    "dev:desktop": "npm run dev -w @openbot/desktop",
+    "dist:desktop": "npm run dist -w @openbot/desktop",
     "db:push": "npm run db:push -w @openbot/server",
     "sandbox:build": "docker build -t openbot-sandbox:latest ./sandbox",
     "typecheck": "npm run typecheck --workspaces --if-present"

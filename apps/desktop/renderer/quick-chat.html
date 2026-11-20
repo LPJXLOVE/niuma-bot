@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenBot 快捷对话</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: rgba(255, 255, 255, 0.94);
+      --fg: #111827;
+      --muted: #6b7280;
+      --line: rgba(17, 24, 39, 0.12);
+      --chip: rgba(17, 24, 39, 0.05);
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.12);
+      --ok: #15803d;
+      --err: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: rgba(22, 25, 33, 0.95);
+        --fg: #f3f4f6;
+        --muted: #9ca3af;
+        --line: rgba(255, 255, 255, 0.12);
+        --chip: rgba(255, 255, 255, 0.06);
+        --accent: #3b82f6;
+        --accent-soft: rgba(59, 130, 246, 0.2);
+        --ok: #4ade80;
+        --err: #f87171;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif;
+      color: var(--fg);
+      user-select: none;
+    }
+    .shell {
+      margin: 10px;
+      border-radius: 16px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      box-shadow: 0 20px 55px rgba(0, 0, 0, 0.32);
+      overflow: hidden;
+      backdrop-filter: blur(22px);
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px 8px;
+      border-bottom: 1px solid var(--line);
+      -webkit-app-region: drag;
+    }
+    .bots {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      flex: 1;
+      scrollbar-width: none;
+      -webkit-app-region: no-drag;
+    }
+    .bots::-webkit-scrollbar { display: none; }
+    .bot-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--chip);
+      color: var(--fg);
+      font-size: 12.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .bot-pill.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      font-weight: 550;
+    }
+    .open-main {
+      -webkit-app-region: no-drag;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    .open-main:hover { background: var(--chip); color: var(--fg); }
+    .body {
+      padding: 10px 14px 12px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 76px;
+      max-height: 160px;
+      resize: none;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--fg);
+      font: inherit;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    textarea::placeholder { color: var(--muted); }
+    .footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px 10px;
+      border-top: 1px solid var(--line);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .status {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--err); }
+    .kbd {
+      padding: 1px 5px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      font-size: 11px;
+      background: var(--chip);
+    }
+    .btn {
+      border: 1px solid var(--line);
+      background: var(--chip);
+      color: var(--fg);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 550;
+      cursor: pointer;
+    }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .empty {
+      padding: 18px 16px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+    }
+    .empty.show { display: flex; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div id="emptyBox" class="empty">
+      <span id="emptyMsg">尚未登录或未连接 OpenBot 服务器</span>
+      <button type="button" id="openMainFromEmpty" class="btn primary">打开 OpenBot</button>
+    </div>
+
+    <div id="composerBox">
+      <div class="top">
+        <div id="botList" class="bots"></div>
+        <button type="button" id="openMainBtn" class="open-main">打开主窗口 ↗</button>
+      </div>
+      <div class="body">
+        <textarea id="input" placeholder="给 Bot 派个活…（Enter 后台发送，⌘Enter 发送并打开对话）"></textarea>
+      </div>
+      <div class="footer">
+        <span id="status" class="status"><span class="kbd">Enter</span> 后台派活 · <span class="kbd">⌘Enter</span> 发送并查看 · <span class="kbd">Tab</span> 切 Bot · <span class="kbd">Esc</span> 隐藏</span>
+        <button type="button" id="sendBtn" class="btn primary" disabled>发送</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const qapi = window.openbotQuick;
+    const emptyBox = document.getElementById('emptyBox');
+    const emptyMsg = document.getElementById('emptyMsg');
+    const composerBox = document.getElementById('composerBox');
+    const botListEl = document.getElementById('botList');
+    const inputEl = document.getElementById('input');
+    const statusEl = document.getElementById('status');
+    const sendBtn = document.getElementById('sendBtn');
+    const openMainBtn = document.getElementById('openMainBtn');
+    const openMainFromEmpty = document.getElementById('openMainFromEmpty');
+
+    const DEFAULT_HINT = '<span class="kbd">Enter</span> 后台派活 · <span class="kbd">⌘Enter</span> 发送并查看 · <span class="kbd">Tab</span> 切 Bot · <span class="kbd">Esc</span> 隐藏';
+
+    let bots = [];
+    let selectedBotId = null;
+    let busy = false;
+
+    function setHint(type, text) {
+      statusEl.className = type ? `status ${type}` : 'status';
+      if (text) statusEl.textContent = text;
+      else statusEl.innerHTML = DEFAULT_HINT;
+    }
+
+    function currentBot() {
+      return bots.find((b) => b.id === selectedBotId) || bots.find((b) => b.isPrimary) || bots[0] || null;
+    }
+
+    function updateSendBtn() {
+      sendBtn.disabled = busy || !inputEl.value.trim() || !currentBot();
+    }
+
+    function renderBots() {
+      botListEl.innerHTML = '';
+      const cur = currentBot();
+      for (const b of bots.slice(0, 10)) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `bot-pill ${cur && cur.id === b.id ? 'active' : ''}`;
+        pill.textContent = `${b.avatar || '🤖'} ${b.name}`;
+        pill.onclick = () => {
+          selectedBotId = b.id;
+          renderBots();
+          inputEl.focus();
+        };
+        botListEl.appendChild(pill);
+      }
+      if (cur) {
+        inputEl.placeholder = `让 ${cur.name} 做点什么…（Enter 后台发送，⌘Enter 发送并查看）`;
+      }
+      updateSendBtn();
+    }
+
+    async function refresh() {
+      setHint('', '');
+      const res = await qapi.loadBots();
+      if (!res.ok) {
+        emptyMsg.textContent = res.error || '请先在 OpenBot 主窗口登录或配置服务器';
+        emptyBox.classList.add('show');
+        composerBox.style.display = 'none';
+        return;
+      }
+      bots = res.bots || [];
+      if (!bots.length) {
+        emptyMsg.textContent = '还没有 Bot，请先在主窗口创建一个 Bot';
+        emptyBox.classList.add('show');
+        composerBox.style.display = 'none';
+        return;
+      }
+      emptyBox.classList.remove('show');
+      composerBox.style.display = 'block';
+      renderBots();
+      setTimeout(() => inputEl.focus(), 20);
+    }
+
+    async function send(openAfter) {
+      const bot = currentBot();
+      const text = inputEl.value.trim();
+      if (!bot || !text || busy) return;
+      busy = true;
+      updateSendBtn();
+      setHint('', `正在派给 ${bot.name}…`);
+      try {
+        const res = await qapi.sendChat({ botId: bot.id, text, openAfter });
+        if (!res.ok) {
+          setHint('err', res.error || '发送失败');
+          return;
+        }
+        inputEl.value = '';
+        if (!openAfter) {
+          setHint('ok', `已派给 ${bot.name}`);
+          setTimeout(() => {
+            setHint('', '');
+            qapi.hide();
+          }, 360);
+        }
+      } finally {
+        busy = false;
+        updateSendBtn();
+      }
+    }
+
+    inputEl.addEventListener('input', updateSendBtn);
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        qapi.hide();
+        return;
+      }
+      if (e.key === 'Tab' && bots.length > 1) {
+        e.preventDefault();
+        const idx = bots.findIndex((b) => b.id === currentBot()?.id);
+        const next = bots[(idx + (e.shiftKey ? -1 : 1) + bots.length) % bots.length];
+        selectedBotId = next.id;
+        renderBots();
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        void send(e.metaKey || e.ctrlKey);
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') qapi.hide();
+    });
+
+    sendBtn.addEventListener('click', () => void send(false));
+    openMainBtn.addEventListener('click', () => qapi.openMain());
+    openMainFromEmpty.addEventListener('click', () => qapi.openMain());
+
+    qapi.onShown(() => { void refresh(); });
+    void refresh();
+  </script>
+</body>
+</html>

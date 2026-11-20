@@ -1,0 +1,403 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+
+export type ServiceName = 'api' | 'worker' | 'web';
+export type ServiceStatus = 'stopped' | 'starting' | 'running' | 'error';
+
+export interface ServiceState {
+  name: ServiceName;
+  label: string;
+  status: ServiceStatus;
+  pid: number | null;
+  startedAt: number | null;
+  exitCode: number | null;
+  lastError: string | null;
+}
+
+export interface ServiceLogEntry {
+  ts: number;
+  service: ServiceName;
+  stream: 'stdout' | 'stderr' | 'system';
+  line: string;
+}
+
+export interface LocalDepsStatus {
+  postgres: { host: string; port: number; ok: boolean };
+  redis: { host: string; port: number; ok: boolean };
+  apiPort: { port: number; ok: boolean };
+  webPort: { port: number; ok: boolean };
+}
+
+const SERVICE_META: Record<ServiceName, { label: string; devArgs: string[]; prodArgs: string[]; healthUrl?: string }> = {
+  api: {
+    label: 'API (:4000)',
+    devArgs: ['run', 'dev:api', '-w', '@openbot/server'],
+    prodArgs: ['run', 'start:api', '-w', '@openbot/server'],
+    healthUrl: 'http://127.0.0.1:4000/api/auth/state',
+  },
+  worker: {
+    label: 'Worker',
+    devArgs: ['run', 'dev:worker', '-w', '@openbot/server'],
+    prodArgs: ['run', 'start:worker', '-w', '@openbot/server'],
+  },
+  web: {
+    label: 'Web (:3000)',
+    devArgs: ['run', 'dev', '-w', '@openbot/web'],
+    prodArgs: ['run', 'start', '-w', '@openbot/web'],
+    healthUrl: 'http://127.0.0.1:3000',
+  },
+};
+
+export const ALL_SERVICES: ServiceName[] = ['api', 'worker', 'web'];
+const MAX_LOGS = 400;
+
+/** TCP 端口可达性探测 */
+export function probeTcp(host: string, port: number, timeoutMs = 1000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
+/** HTTP 端点就绪探测 */
+async function probeHttp(url: string, timeoutMs = 1500): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    return res.status < 500;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 从项目 .env 中解析 Postgres / Redis 地址（若未配置则使用 docker-compose 默认端口） */
+function parseEnvEndpoints(projectDir: string): { pg: { host: string; port: number }; redis: { host: string; port: number } } {
+  let pg = { host: '127.0.0.1', port: 5433 };
+  let redis = { host: '127.0.0.1', port: 6380 };
+  if (!projectDir) return { pg, redis };
+  try {
+    const content = fs.readFileSync(path.join(projectDir, '.env'), 'utf8');
+    const parseUrl = (key: string, fallbackPort: number) => {
+      const m = content.match(new RegExp(`^\\s*${key}\\s*=\\s*["']?([^"'\\r\\n#]+)`, 'm'));
+      if (!m) return null;
+      const u = new URL(m[1].trim());
+      return { host: u.hostname || '127.0.0.1', port: Number(u.port) || fallbackPort };
+    };
+    pg = parseUrl('DATABASE_URL', 5432) ?? pg;
+    redis = parseUrl('REDIS_URL', 6379) ?? redis;
+  } catch {
+    // 使用默认值
+  }
+  return { pg, redis };
+}
+
+/** 检测本机依赖（Postgres / Redis）及 API/Web 端口状态 */
+export async function checkLocalDeps(projectDir: string): Promise<LocalDepsStatus> {
+  const { pg, redis } = parseEnvEndpoints(projectDir);
+  const [pgOk, redisOk, apiOk, webOk] = await Promise.all([
+    probeTcp(pg.host, pg.port),
+    probeTcp(redis.host, redis.port),
+    probeHttp(SERVICE_META.api.healthUrl!),
+    probeHttp(SERVICE_META.web.healthUrl!),
+  ]);
+  return {
+    postgres: { ...pg, ok: pgOk },
+    redis: { ...redis, ok: redisOk },
+    apiPort: { port: 4000, ok: apiOk },
+    webPort: { port: 3000, ok: webOk },
+  };
+}
+
+/** 校验所选目录是否为合法的 OpenBot 仓库目录 */
+export function validateProjectDir(dir: string): { ok: boolean; error?: string } {
+  const trimmed = dir.trim();
+  if (!trimmed) return { ok: false, error: '请先选择 OpenBot 项目目录' };
+  if (!fs.existsSync(trimmed)) return { ok: false, error: '目录不存在' };
+  const pkgPath = path.join(trimmed, 'package.json');
+  if (!fs.existsSync(pkgPath)) return { ok: false, error: '该目录下未找到 package.json' };
+  if (!fs.existsSync(path.join(trimmed, 'apps', 'server')) || !fs.existsSync(path.join(trimmed, 'apps', 'web'))) {
+    return { ok: false, error: '该目录不是有效的 OpenBot 仓库（缺少 apps/server 或 apps/web）' };
+  }
+  return { ok: true };
+}
+
+/** 补全 macOS/Linux GUI 启动时缺失的常用 PATH（Homebrew / nvm / volta 等） */
+function buildSpawnEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: '0' };
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    const extra = ['/opt/homebrew/bin', '/usr/local/bin', `${process.env.HOME ?? ''}/.volta/bin`, `${process.env.HOME ?? ''}/.nodenv/shims`];
+    const current = (env.PATH ?? '').split(':').filter(Boolean);
+    const merged = Array.from(new Set([...extra, ...current]));
+    env.PATH = merged.join(':');
+  }
+  return env;
+}
+
+function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
+  const pid = child.pid;
+  if (!pid) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      process.kill(-pid, signal);
+    }
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // 进程已退出
+    }
+  }
+}
+
+export class LocalServiceManager {
+  private children = new Map<ServiceName, ChildProcess>();
+  private healthTimers = new Map<ServiceName, NodeJS.Timeout>();
+  private stopping = new Set<ServiceName>();
+  private states = new Map<ServiceName, ServiceState>();
+  private logs: ServiceLogEntry[] = [];
+  private onStateChange: (states: ServiceState[]) => void;
+  private onLog: (entry: ServiceLogEntry) => void;
+
+  constructor(opts: {
+    onStateChange: (states: ServiceState[]) => void;
+    onLog: (entry: ServiceLogEntry) => void;
+  }) {
+    this.onStateChange = opts.onStateChange;
+    this.onLog = opts.onLog;
+    for (const name of ALL_SERVICES) {
+      this.states.set(name, {
+        name,
+        label: SERVICE_META[name].label,
+        status: 'stopped',
+        pid: null,
+        startedAt: null,
+        exitCode: null,
+        lastError: null,
+      });
+    }
+  }
+
+  getStates(): ServiceState[] {
+    return ALL_SERVICES.map((n) => ({ ...this.states.get(n)! }));
+  }
+
+  getLogs(service?: ServiceName | 'all'): ServiceLogEntry[] {
+    if (!service || service === 'all') return [...this.logs];
+    return this.logs.filter((l) => l.service === service);
+  }
+
+  clearLogs(service?: ServiceName | 'all') {
+    if (!service || service === 'all') {
+      this.logs = [];
+    } else {
+      this.logs = this.logs.filter((l) => l.service !== service);
+    }
+  }
+
+  runningCount(): number {
+    return this.getStates().filter((s) => s.status === 'running' || s.status === 'starting').length;
+  }
+
+  private clearHealthTimer(name: ServiceName) {
+    const t = this.healthTimers.get(name);
+    if (t) {
+      clearInterval(t);
+      this.healthTimers.delete(name);
+    }
+  }
+
+  private pushLog(service: ServiceName, stream: ServiceLogEntry['stream'], raw: string) {
+    const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const entry: ServiceLogEntry = { ts: Date.now(), service, stream, line };
+      this.logs.push(entry);
+      if (this.logs.length > MAX_LOGS) this.logs.shift();
+      this.onLog(entry);
+    }
+  }
+
+  private setState(name: ServiceName, patch: Partial<ServiceState>) {
+    const prev = this.states.get(name)!;
+    this.states.set(name, { ...prev, ...patch });
+    this.onStateChange(this.getStates());
+  }
+
+  /** 启动后持续探测端口真实就绪，避免“假运行” */
+  private watchReadiness(name: ServiceName) {
+    this.clearHealthTimer(name);
+    const healthUrl = SERVICE_META[name].healthUrl;
+    if (!healthUrl) {
+      // Worker 无 HTTP 端口：存活 1.8 秒未崩溃即视为就绪
+      const timer = setTimeout(() => {
+        this.healthTimers.delete(name);
+        if (this.children.has(name) && this.states.get(name)?.status === 'starting') {
+          this.setState(name, { status: 'running' });
+          this.pushLog(name, 'system', `${SERVICE_META[name].label} 已就绪`);
+        }
+      }, 1800);
+      this.healthTimers.set(name, timer as unknown as NodeJS.Timeout);
+      return;
+    }
+
+    const timer = setInterval(async () => {
+      if (!this.children.has(name)) {
+        this.clearHealthTimer(name);
+        return;
+      }
+      const ok = await probeHttp(healthUrl);
+      if (ok && this.children.has(name)) {
+        this.clearHealthTimer(name);
+        if (this.states.get(name)?.status !== 'running') {
+          this.setState(name, { status: 'running' });
+          this.pushLog(name, 'system', `${SERVICE_META[name].label} 端口已就绪`);
+        }
+      }
+    }, 800);
+    this.healthTimers.set(name, timer);
+  }
+
+  start(name: ServiceName, projectDir: string, mode: 'dev' | 'prod' = 'dev'): { ok: boolean; error?: string } {
+    if (this.children.has(name)) {
+      return { ok: true };
+    }
+    const check = validateProjectDir(projectDir);
+    if (!check.ok) {
+      this.setState(name, { status: 'error', lastError: check.error ?? '目录无效' });
+      return check;
+    }
+
+    const meta = SERVICE_META[name];
+    const args = mode === 'prod' ? meta.prodArgs : meta.devArgs;
+    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+
+    this.stopping.delete(name);
+    this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
+    this.pushLog(name, 'system', `启动 ${meta.label}: ${npmCmd} ${args.join(' ')}`);
+
+    const child = spawn(npmCmd, args, {
+      cwd: projectDir,
+      env: buildSpawnEnv(),
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    this.children.set(name, child);
+    this.setState(name, { pid: child.pid ?? null });
+    this.watchReadiness(name);
+
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => this.pushLog(name, 'stdout', chunk));
+    child.stderr?.on('data', (chunk: string) => this.pushLog(name, 'stderr', chunk));
+
+    child.on('error', (err) => {
+      this.clearHealthTimer(name);
+      this.children.delete(name);
+      this.pushLog(name, 'system', `启动失败: ${err.message}`);
+      this.setState(name, { status: 'error', pid: null, lastError: err.message });
+    });
+
+    child.on('exit', (code, signal) => {
+      this.clearHealthTimer(name);
+      this.children.delete(name);
+      const intentional = this.stopping.has(name);
+      this.stopping.delete(name);
+      if (intentional) {
+        this.pushLog(name, 'system', `已停止 (${signal ?? `code ${code}`})`);
+        this.setState(name, { status: 'stopped', pid: null, exitCode: code ?? 0, lastError: null });
+      } else {
+        const msg = `进程异常退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）`;
+        this.pushLog(name, 'system', msg);
+        this.setState(name, { status: code === 0 ? 'stopped' : 'error', pid: null, exitCode: code, lastError: code === 0 ? null : msg });
+      }
+    });
+
+    return { ok: true };
+  }
+
+  async stop(name: ServiceName): Promise<void> {
+    this.clearHealthTimer(name);
+    const child = this.children.get(name);
+    if (!child) {
+      this.setState(name, { status: 'stopped', pid: null });
+      return;
+    }
+    this.stopping.add(name);
+    this.pushLog(name, 'system', `正在停止 ${SERVICE_META[name].label}…`);
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(forceTimer);
+        resolve();
+      };
+      child.once('exit', done);
+      killProcessTree(child, 'SIGTERM');
+      const forceTimer = setTimeout(() => {
+        if (this.children.has(name)) {
+          killProcessTree(child, 'SIGKILL');
+        }
+        done();
+      }, 3000);
+    });
+  }
+
+  startAll(projectDir: string, mode: 'dev' | 'prod' = 'dev'): { ok: boolean; error?: string } {
+    const check = validateProjectDir(projectDir);
+    if (!check.ok) return check;
+    for (const name of ALL_SERVICES) {
+      const res = this.start(name, projectDir, mode);
+      if (!res.ok) return res;
+    }
+    return { ok: true };
+  }
+
+  /** 等待本机 API 与 Web 端口真正就绪（用于“一键启动并打开”） */
+  async waitUntilReady(timeoutMs = 30000): Promise<{ ok: boolean; error?: string }> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const [apiOk, webOk] = await Promise.all([
+        probeHttp(SERVICE_META.api.healthUrl!),
+        probeHttp(SERVICE_META.web.healthUrl!),
+      ]);
+      if (apiOk && webOk) return { ok: true };
+
+      const apiState = this.states.get('api');
+      const webState = this.states.get('web');
+      if (apiState?.status === 'error') return { ok: false, error: `API 启动失败：${apiState.lastError ?? '请查看日志'}` };
+      if (webState?.status === 'error') return { ok: false, error: `Web 启动失败：${webState.lastError ?? '请查看日志'}` };
+
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    return { ok: false, error: '等待服务就绪超时（30 秒），请查看下方日志排查' };
+  }
+
+  async stopAll(): Promise<void> {
+    await Promise.all(ALL_SERVICES.map((n) => this.stop(n)));
+  }
+
+  async restartAll(projectDir: string, mode: 'dev' | 'prod' = 'dev'): Promise<{ ok: boolean; error?: string }> {
+    await this.stopAll();
+    return this.startAll(projectDir, mode);
+  }
+}
