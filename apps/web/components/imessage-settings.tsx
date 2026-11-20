@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { Switch } from '@/components/settings-ui';
+import { CopyButton } from '@/components/tool-card';
 import { api, type Bot } from '@/lib/api';
 
 interface ImState {
@@ -7,58 +9,127 @@ interface ImState {
   links: { handle: string; email: string; mine: boolean }[];
 }
 
-/** 团队设置里的 iMessage：用手机给 Bot 发消息（只在 macOS 上，需要「完全磁盘访问权限」） */
+/** 团队设置 · iMessage：仅 macOS 支持（需「完全磁盘访问权限」） */
 export function ImessageSettings({ isAdmin, embedded }: { isAdmin: boolean; embedded?: boolean }) {
   const [st, setSt] = useState<ImState | null>(null);
   const [bots, setBots] = useState<Bot[]>([]);
   const [code, setCode] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const load = useCallback(() => api<ImState>('/api/imessage').then(setSt).catch(() => setSt(null)), []);
-  useEffect(() => { load(); api<Bot[]>('/api/bots').then(setBots).catch(() => {}); }, [load]);
+
+  const load = useCallback(async () => {
+    try {
+      const s = await api<ImState>('/api/imessage');
+      setSt(s);
+      if (s.links.some((l) => l.mine)) setCode(null);
+    } catch {
+      setSt(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    api<Bot[]>('/api/bots').then(setBots).catch(() => {});
+  }, [load]);
+
+  // 生成绑定码后自动轮询，绑定成功自动更新
+  useEffect(() => {
+    if (!code) return;
+    const t = setInterval(load, 3000);
+    const stop = setTimeout(() => clearInterval(t), 10 * 60_000);
+    return () => { clearInterval(t); clearTimeout(stop); };
+  }, [code, load]);
+
   if (!st) return null;
-  if (!st.supported) return embedded ? <p className="text-sm text-muted">只能在 macOS 上使用。</p> : null;
-  const save = (body: Partial<ImState>) => api('/api/imessage', { method: 'PUT', body: { enabled: st.enabled, defaultBotId: st.defaultBotId, ...body } }).then(load).catch((e) => setErr(e.message));
+  if (!st.supported) return embedded ? <p className="text-xs text-muted">仅支持在 macOS 主机上启用。</p> : null;
+
+  const save = (body: Partial<ImState>) =>
+    api('/api/imessage', { method: 'PUT', body: { enabled: st.enabled, defaultBotId: st.defaultBotId, ...body } })
+      .then(load)
+      .catch((e) => setErr(e.message));
   const mine = st.links.find((l) => l.mine);
 
   return (
     <div className={embedded ? 'space-y-3' : 'card space-y-3 p-4'}>
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          {!embedded && <div className="font-medium">iMessage</div>}
-          <div className="text-xs text-muted">结果和审批请求发回手机，回复「允许」「拒绝」即可</div>
-        </div>
-        {isAdmin && (
-          <label className="flex shrink-0 items-center gap-2 text-sm">
-            <input type="checkbox" checked={st.enabled} onChange={(e) => save({ enabled: e.target.checked })} />
-            开启
-          </label>
-        )}
-      </div>
-      {!st.readable && <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{st.reason}</p>}
-      {st.enabled && (
-        <>
-          {isAdmin && (
-            <label className="block text-sm">
-              <span className="label">和谁对话</span>
-              <select className="input" value={st.defaultBotId ?? ''} onChange={(e) => save({ defaultBotId: e.target.value || null })}>
-                <option value="">主 Bot</option>
-                {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
-            </label>
-          )}
-          <div className="text-sm">
-            {mine ? (
-              <span className="text-muted">已绑定你的 {mine.handle}</span>
-            ) : code ? (
-              <span>用你的手机给这台 Mac 的 iMessage 账号发：<code className="rounded bg-code px-1.5 py-0.5 font-mono">link {code}</code>（10 分钟内有效）</span>
-            ) : (
-              <button className="btn" onClick={async () => setCode((await api<{ code: string }>('/api/imessage/link-code', { method: 'POST' })).code)}>绑定我的手机</button>
-            )}
+      {!embedded && <div className="font-medium">iMessage</div>}
+
+      {isAdmin && (
+        <div className="space-y-3 rounded-xl bg-hover/60 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-muted">建议在本机「信息」登录独立 Apple ID 作为 Bot 账号，未绑定号码的消息会自动忽略。</span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="text-muted">{st.enabled ? '已开启' : '未开启'}</span>
+              <Switch checked={st.enabled} label="开启 iMessage" onChange={(enabled) => void save({ enabled })} />
+            </div>
           </div>
-          <p className="text-xs text-muted">建议给这台 Mac 的「信息」登录一个单独的 Apple ID 作为 Bot 的账号。没绑定的号码发来的消息会被忽略。</p>
-        </>
+
+          {!st.readable && st.reason && (
+            <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{st.reason}</p>
+          )}
+
+          {st.enabled && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-2.5 text-xs">
+              <label className="flex items-center gap-2 text-muted">
+                <span>默认 Bot</span>
+                <select className="input h-7 w-auto py-0 text-xs text-fg" value={st.defaultBotId ?? ''} onChange={(e) => void save({ defaultBotId: e.target.value || null })}>
+                  <option value="">主 Bot</option>
+                  {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
       )}
-      {err && <div className="text-sm text-err">{err}</div>}
+
+      {st.enabled ? (
+        <div className="space-y-2">
+          {mine ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+              <span className="font-medium text-fg">已绑定我的手机（{mine.handle}）</span>
+              <button
+                type="button"
+                className="ml-auto text-muted hover:text-err"
+                onClick={async () => {
+                  await api(`/api/imessage/links/${encodeURIComponent(mine.handle)}`, { method: 'DELETE' });
+                  void load();
+                }}
+              >
+                解绑
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <button
+                type="button"
+                className="btn h-8 px-3 text-xs"
+                onClick={async () => {
+                  try { setCode((await api<{ code: string }>('/api/imessage/link-code', { method: 'POST' })).code); } catch (e: any) { setErr(e.message); }
+                }}
+              >
+                绑定我的手机
+              </button>
+              {code && (
+                <div className="space-y-1.5 rounded-xl border border-dashed border-line p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2 text-muted">
+                    <span>用手机向本机 iMessage 账号发送以下口令</span>
+                    <span>10 分钟内有效，绑定后自动更新</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <code className="rounded bg-code px-1.5 py-0.5 font-mono select-all">link {code}</code>
+                    <CopyButton text={`link ${code}`} />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {isAdmin && st.links.length > 0 && (
+            <div className="text-[11px] text-muted">已绑定成员（{st.links.length}）：{st.links.map((l) => `${l.email}（${l.handle}）`).join('、')}</div>
+          )}
+        </div>
+      ) : (
+        !isAdmin && <p className="text-xs text-muted">请联系团队管理员开启 iMessage。</p>
+      )}
+
+      {err && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{err}</div>}
     </div>
   );
 }

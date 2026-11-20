@@ -1,5 +1,8 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { useDeleteConfirmation } from '@/components/delete-confirmation';
+import { Switch } from '@/components/settings-ui';
+import { CopyButton } from '@/components/tool-card';
 import { api, type Bot } from '@/lib/api';
 
 interface TgState {
@@ -7,111 +10,171 @@ interface TgState {
   links: { id: string; chatId: string; username: string | null; email: string; notify: boolean; mine: boolean }[];
 }
 
-/** 团队设置里的 Telegram：管理员配置机器人；每个成员连接自己的聊天 */
+/** 团队设置 · Telegram：管理员配置机器人；成员绑定个人 Telegram 账号 */
 export function TelegramSettings({ isAdmin, embedded }: { isAdmin: boolean; embedded?: boolean }) {
+  const confirmDelete = useDeleteConfirmation();
   const [st, setSt] = useState<TgState | null>(null);
   const [bots, setBots] = useState<Bot[]>([]);
   const [token, setToken] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<{ url: string; command: string } | null>(null);
 
   const load = useCallback(async () => {
-    setSt(await api<TgState>('/api/telegram'));
-    setBots(await api<Bot[]>('/api/bots'));
+    const s = await api<TgState>('/api/telegram');
+    setSt(s);
+    if (s.links.some((l) => l.mine)) setLink(null);
   }, []);
-  useEffect(() => { load(); }, [load]);
 
-  async function save(patch: Record<string, unknown>) {
+  useEffect(() => {
+    void load();
+    api<Bot[]>('/api/bots').then(setBots).catch(() => {});
+  }, [load]);
+
+  // 生成绑定码后自动轮询，绑定成功自动更新
+  useEffect(() => {
+    if (!link) return;
+    const t = setInterval(load, 3000);
+    const stop = setTimeout(() => clearInterval(t), 10 * 60_000);
+    return () => { clearInterval(t); clearTimeout(stop); };
+  }, [link, load]);
+
+  async function save(patch: Record<string, unknown>, feedback?: string) {
     setBusy(true);
     setMsg(null);
     try {
       const r = await api<{ botUsername: string }>('/api/telegram', { method: 'PUT', body: patch });
-      setMsg(`✅ 已连接 @${r.botUsername}`);
+      if (feedback !== '') setMsg({ ok: true, text: feedback ?? `已连接 @${r.botUsername}` });
       setToken('');
+      setEditing(false);
       await load();
-    } catch (e: any) { setMsg(`❌ ${e.message}`); } finally { setBusy(false); }
+    } catch (e: any) {
+      setMsg({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function getLink() {
-    try { setLink(await api('/api/telegram/link-code', { method: 'POST' })); } catch (e: any) { setMsg(`❌ ${e.message}`); }
+  async function disconnect() {
+    if (!await confirmDelete({ title: '断开 Telegram 机器人？', description: '断开后所有成员的 Telegram 绑定将同步解除。', confirmLabel: '断开' })) return;
+    setMsg(null);
+    try {
+      await api('/api/telegram', { method: 'DELETE' });
+      setEditing(false);
+      setLink(null);
+      await load();
+    } catch (e: any) {
+      setMsg({ ok: false, text: e.message });
+    }
   }
 
   if (!st) return null;
   const mine = st.links.find((l) => l.mine);
+  const showForm = isAdmin && (!st.configured || editing);
 
   return (
     <div className={embedded ? 'space-y-3' : 'card space-y-3 p-4'}>
-      {!embedded && (
-      <div>
-        <div className="font-medium">✈️ Telegram</div>
-        <p className="mt-0.5 text-xs text-muted">
-          在 Telegram 里直接给 Bot 派活：发文字、图片或文件，结果自动发回；需要审批时消息里带「允许 / 拒绝」按钮。用长轮询接收消息，不需要公网地址。
-        </p>
-      </div>
-      )}
+      {!embedded && <div className="font-medium">Telegram</div>}
 
       {isAdmin && (
-        <div className="space-y-2 rounded-xl bg-hover p-3">
-          {st.configured ? (
-            <div className="text-sm">机器人 <a className="font-medium text-accent" href={`https://t.me/${st.botUsername}`} target="_blank" rel="noreferrer">@{st.botUsername}</a></div>
-          ) : (
-            <p className="text-xs text-muted">在 Telegram 里找 <b>@BotFather</b>，发送 <code className="rounded bg-code px-1">/newbot</code> 创建机器人，把它给你的 token 填在下面。</p>
+        <div className="space-y-3 rounded-xl bg-hover/60 p-3.5">
+          {st.configured && !editing && (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <a className="text-sm font-medium text-accent hover:underline" href={`https://t.me/${st.botUsername}`} target="_blank" rel="noreferrer">
+                  @{st.botUsername}
+                </a>
+                <span className="text-ok">已连接</span>
+                <div className="ml-auto flex items-center gap-2.5">
+                  <button type="button" className="text-muted hover:text-fg" onClick={() => setEditing(true)}>更换</button>
+                  <button type="button" className="text-muted hover:text-err" onClick={() => void disconnect()}>断开</button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-2.5 text-xs">
+                <label className="flex items-center gap-2 text-muted">
+                  <span>默认 Bot</span>
+                  <select className="input h-7 w-auto py-0 text-xs text-fg" value={st.defaultBotId ?? ''} onChange={(e) => void save({ defaultBotId: e.target.value || null }, '')}>
+                    <option value="">主 Bot</option>
+                    {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </label>
+                <div className="flex items-center gap-2 text-muted">
+                  <span>推送任务通知</span>
+                  <Switch checked={st.notify} label="推送任务通知到 Telegram" onChange={(notify) => void save({ notify }, '')} />
+                </div>
+              </div>
+            </>
           )}
-          <div className="flex gap-2">
-            <input className="input font-mono text-sm" type="password" autoComplete="off" placeholder={st.configured ? '换一个机器人：粘贴新的 token' : '123456789:AA…'} value={token} onChange={(e) => setToken(e.target.value)} />
-            <button className="btn-primary shrink-0" disabled={busy || !token.trim()} onClick={() => save({ token: token.trim() })}>{busy ? '验证中…' : st.configured ? '更换' : '连接'}</button>
-          </div>
-          {st.configured && (
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <label className="flex items-center gap-2">
-                默认 Bot
-                <select className="input w-auto py-1" value={st.defaultBotId ?? ''} onChange={(e) => save({ defaultBotId: e.target.value || null })}>
-                  <option value="">主 Bot</option>
-                  {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={st.notify} onChange={(e) => save({ notify: e.target.checked })} />
-                把其他任务的完成、失败、审批通知也推送到 Telegram
-              </label>
-              <button className="ml-auto text-xs text-err" onClick={async () => { if (confirm('断开 Telegram 机器人？所有成员的连接都会解除。')) { await api('/api/telegram', { method: 'DELETE' }); load(); } }}>断开机器人</button>
+
+          {showForm && (
+            <div className="space-y-2.5">
+              <p className="text-xs text-muted">
+                在 Telegram 中向 <b>@BotFather</b> 发送 <code className="rounded bg-code px-1">/newbot</code> 获取 Bot Token，采用长轮询无需公网地址。
+              </p>
+              <div className="flex gap-2">
+                <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder="123456789:AA…" value={token} onChange={(e) => setToken(e.target.value)} />
+                <button type="button" className="btn-primary h-9 shrink-0 px-3 text-xs" disabled={busy || !token.trim()} onClick={() => void save({ token: token.trim() })}>
+                  {busy ? '验证中…' : st.configured ? '保存' : '连接'}
+                </button>
+                {editing && <button type="button" className="btn h-9 shrink-0 px-3 text-xs" onClick={() => { setEditing(false); setToken(''); }}>取消</button>}
+              </div>
             </div>
           )}
-          {st.lastError && <div className="text-xs text-err">最近一次出错：{st.lastError}</div>}
+
+          {st.lastError && <div className="text-xs text-err">连接异常：{st.lastError}</div>}
         </div>
       )}
 
       {st.configured ? (
-        mine ? (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span>✅ 你的 Telegram{mine.username ? `（@${mine.username}）` : ''}已连接</span>
-            <label className="flex items-center gap-1.5 text-xs text-muted">
-              <input type="checkbox" checked={mine.notify} onChange={async (e) => { await api(`/api/telegram/links/${mine.id}`, { method: 'PATCH', body: { notify: e.target.checked } }); load(); }} /> 接收通知
-            </label>
-            <button className="ml-auto text-xs text-err" onClick={async () => { await api(`/api/telegram/links/${mine.id}`, { method: 'DELETE' }); load(); }}>解除连接</button>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <button className="btn" onClick={getLink}>连接我的 Telegram</button>
-            {link && (
-              <div className="rounded-xl border border-dashed border-line p-3 text-sm">
-                <a className="font-medium text-accent" href={link.url} target="_blank" rel="noreferrer">在 Telegram 中打开 →</a>
-                <p className="mt-1 text-xs text-muted">打开后点「开始 / Start」即可完成连接。也可以直接把这条命令发给机器人：<code className="rounded bg-code px-1 select-all">{link.command}</code>（10 分钟内有效，只能用一次）。连接后刷新本页。</p>
+        <div className="space-y-2">
+          {mine ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+              <span className="font-medium text-fg">已绑定我的 Telegram{mine.username ? `（@${mine.username}）` : ''}</span>
+              <div className="flex items-center gap-1.5 text-muted">
+                <span>接收通知</span>
+                <Switch checked={mine.notify} label="接收 Telegram 通知" onChange={async (notify) => { await api(`/api/telegram/links/${mine.id}`, { method: 'PATCH', body: { notify } }); void load(); }} />
               </div>
-            )}
-          </div>
-        )
+              <button type="button" className="ml-auto text-muted hover:text-err" onClick={async () => { await api(`/api/telegram/links/${mine.id}`, { method: 'DELETE' }); void load(); }}>解绑</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <button
+                type="button"
+                className="btn h-8 px-3 text-xs"
+                onClick={async () => {
+                  try { setLink(await api('/api/telegram/link-code', { method: 'POST' })); } catch (e: any) { setMsg({ ok: false, text: e.message }); }
+                }}
+              >
+                绑定我的 Telegram
+              </button>
+              {link && (
+                <div className="space-y-1.5 rounded-xl border border-dashed border-line p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <a className="font-medium text-accent hover:underline" href={link.url} target="_blank" rel="noreferrer">在 Telegram 中打开并点击 Start →</a>
+                    <span className="text-muted">10 分钟内有效，绑定后自动更新</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted">或发送口令：</span>
+                    <code className="rounded bg-code px-1.5 py-0.5 font-mono select-all">{link.command}</code>
+                    <CopyButton text={link.command} />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {isAdmin && st.links.length > 0 && (
+            <div className="text-[11px] text-muted">
+              已绑定成员（{st.links.length}）：{st.links.map((l) => `${l.email}${l.username ? `（@${l.username}）` : ''}`).join('、')}
+            </div>
+          )}
+        </div>
       ) : (
-        !isAdmin && <p className="text-sm text-muted">团队管理员还没有配置 Telegram 机器人。</p>
+        !isAdmin && <p className="text-xs text-muted">请联系团队管理员配置 Telegram 机器人。</p>
       )}
 
-      {isAdmin && st.links.length > 0 && (
-        <div className="text-xs text-muted">
-          已连接的成员：{st.links.map((l) => `${l.email}${l.username ? `（@${l.username}）` : ''}`).join('、')}
-        </div>
-      )}
-      {msg && <div className="text-sm">{msg}</div>}
+      {msg && <div className={`rounded-lg px-3 py-2 text-xs ${msg.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{msg.text}</div>}
     </div>
   );
 }
