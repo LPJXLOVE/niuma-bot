@@ -245,7 +245,7 @@ test('Bot 设置页：正确展示 Antigravity 引擎与模型选择器', async 
   await expect(page.getByText('本机 · 1.5.12')).toBeVisible();
 });
 
-test('长任务阶段进度条：运行中自动展示多阶段进度胶囊', async ({ page }) => {
+test('长任务无显式计划：仅展示干净单行实时态且不伪造阶段胶囊', async ({ page }) => {
   await mockBaseApi(page, {
     id: CONV_ID,
     botId: BOT_ID,
@@ -273,13 +273,13 @@ test('长任务阶段进度条：运行中自动展示多阶段进度胶囊', as
   });
 
   await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
-  const progress = page.locator('[aria-label="阶段进度"]');
-  await expect(progress).toBeVisible();
-  await expect(progress).toContainText('调研查阅');
-  await expect(progress).toContainText('编写制作');
-  await expect(progress).toContainText('运行验证');
-  // 点击阶段胶囊可直接展开步骤详情
-  await progress.getByRole('button', { name: /运行验证/ }).click();
+  // 无 update_plan 时不渲染伪造的阶段胶囊
+  await expect(page.locator('[aria-label="阶段进度"]')).toHaveCount(0);
+  const statusBtn = page.getByRole('button', { name: /正在执行命令/ });
+  await expect(statusBtn).toBeVisible();
+  await expect(statusBtn).toContainText('第 3 步');
+  // 点击单行实时态可展开步骤详情
+  await statusBtn.click();
   await expect(page.getByText('/workspace/a.md')).toBeVisible();
 });
 
