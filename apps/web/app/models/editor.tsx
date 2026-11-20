@@ -34,10 +34,12 @@ export function Editor({ initial, presets, focusImage, onCancel, onSaved }: { in
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
 
   useEffect(() => {
-    root.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const onWinKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
+    window.addEventListener('keydown', onWinKey);
     if (focusImage) setTimeout(() => { imageInput.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); imageInput.current?.focus(); }, 50);
     else if (!initial.id) firstInput.current?.focus();
-  }, [focusImage, initial.id]);
+    return () => window.removeEventListener('keydown', onWinKey);
+  }, [focusImage, initial.id, onCancel]);
 
   const isResponses = d.kind === 'openai-responses';
   const needsUrl = d.kind === 'openai-compatible' || isResponses;
@@ -86,79 +88,98 @@ export function Editor({ initial, presets, focusImage, onCancel, onSaved }: { in
   }
 
   return (
-    <div ref={root} className="card space-y-5 p-4 ring-3 ring-accent/15 sm:p-5" onKeyDown={onKey}>
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="font-semibold">{d.id ? `编辑「${initial.name}」` : initial.name ? `接入 ${initial.name}` : '添加服务商'}</h2>
-        <button className="icon-btn" onClick={onCancel} aria-label="取消"><XIcon className="size-4" /></button>
-      </div>
-
-      {showPresets && (
-        <Step n={1} title="选择服务商" hint="会自动填好接口地址和常用模型，不在列表里就选「自定义」。">
-          <div className="flex flex-wrap gap-1.5">
-            {presets.map((pr) => {
-              const on = d.name === pr.name && d.baseUrl === pr.baseUrl;
-              return <button key={pr.name} className={`btn text-xs ${on ? 'border-accent bg-accent/10 text-accent' : ''}`} onClick={() => applyPreset(pr)}>{on && <CheckIcon className="size-3.5" />}{pr.name}</button>;
-            })}
-            <button className={`btn text-xs ${!presets.some((pr) => d.name === pr.name && d.baseUrl === pr.baseUrl) ? 'border-accent bg-accent/10 text-accent' : ''}`} onClick={() => { setProbe(null); set({ ...empty }); firstInput.current?.focus(); }}>自定义</button>
-          </div>
-        </Step>
-      )}
-
-      <Step n={step(1)} title="连接信息">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label><span className="label">名称</span><input ref={firstInput} className="input" placeholder="例如 我的 DeepSeek" value={d.name} onChange={(e) => set({ name: e.target.value })} /></label>
-          <label>
-            <span className="label">接口类型</span>
-            <select className="input" value={d.kind} onChange={(e) => { setProbe(null); set({ kind: e.target.value as ProviderKind }); }}>
-              {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </label>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label={d.id ? `编辑服务商 ${initial.name}` : '添加服务商'}
+      onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}
+    >
+      <div ref={root} className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-panel shadow-soft" onKeyDown={onKey}>
+        <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
+          <h2 className="text-base font-semibold">{d.id ? `编辑「${initial.name}」` : initial.name ? `接入 ${initial.name}` : '添加服务商'}</h2>
+          <button type="button" className="icon-btn" onClick={onCancel} aria-label="关闭"><XIcon className="size-4" /></button>
         </div>
-        <label className="block">
-          <span className="label">Base URL{!needsUrl && '（可不填，用官方地址）'}</span>
-          <input className={`input font-mono ${urlBad && d.baseUrl ? 'border-err' : ''}`} placeholder="https://api.example.com/v1" value={d.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} />
-          {urlBad && d.baseUrl && <span className="mt-1 block text-xs text-err">要以 http:// 或 https:// 开头</span>}
-          {isResponses && <span className="mt-1 block text-xs text-muted">可填写基础地址或完整的 /responses 地址。</span>}
-        </label>
-        <label className="block">
-          <span className="label">API Key{d.id && d.hasKey && '（留空表示不修改）'}</span>
-          <div className="relative">
-            <KeyIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
-            <input className="input pl-9 pr-16 font-mono" type={showKey ? 'text' : 'password'} autoComplete="off" placeholder={d.id && d.hasKey ? '已保存 · 输入新 Key 可替换' : d.baseUrl.includes('localhost') ? '本地模型一般不需要' : 'sk-…'} value={d.apiKey} onChange={(e) => set({ apiKey: e.target.value })} />
-            {d.apiKey && <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-2 py-0.5 text-xs text-muted hover:bg-hover" onClick={() => setShowKey(!showKey)}>{showKey ? '隐藏' : '显示'}</button>}
-          </div>
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn text-xs" disabled={probing || (needsUrl && urlBad)} onClick={runProbe}><RefreshIcon className={`size-3.5 ${probing ? 'animate-spin' : ''}`} />{probing ? '检测中…' : '检测连接并拉取模型'}</button>
-          {probe && (probe.ok
-            ? <span className="text-xs text-accent">✓ 连接正常（{probe.latencyMs}ms），拉到 {probe.models?.length ?? 0} 个对话模型{probe.imageModels?.length ? `、${probe.imageModels.length} 个图片模型` : ''}，已合并到下面</span>
-            : <span className="min-w-0 break-words text-xs text-err">✕ {probe.error}</span>)}
+
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {showPresets && (
+            <Step n={1} title="选择常用服务商" hint="自动填好接口地址和常用模型，不在列表里可直接选「自定义」。">
+              <div className="flex flex-wrap gap-1.5">
+                {presets.map((pr) => {
+                  const on = d.name === pr.name && d.baseUrl === pr.baseUrl;
+                  return <button key={pr.name} type="button" className={`btn h-8 px-2.5 text-xs ${on ? 'border-accent bg-accent/10 text-accent' : ''}`} onClick={() => applyPreset(pr)}>{on && <CheckIcon className="size-3.5" />}{pr.name}</button>;
+                })}
+                <button type="button" className={`btn h-8 px-2.5 text-xs ${!presets.some((pr) => d.name === pr.name && d.baseUrl === pr.baseUrl) ? 'border-accent bg-accent/10 text-accent' : ''}`} onClick={() => { setProbe(null); set({ ...empty }); firstInput.current?.focus(); }}>自定义</button>
+              </div>
+            </Step>
+          )}
+
+          <Step n={step(1)} title="连接与鉴权">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label><span className="label">名称</span><input ref={firstInput} className="input" placeholder="例如 DeepSeek" value={d.name} onChange={(e) => set({ name: e.target.value })} /></label>
+              <label>
+                <span className="label">接口协议</span>
+                <select className="input" value={d.kind} onChange={(e) => { setProbe(null); set({ kind: e.target.value as ProviderKind }); }}>
+                  {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </label>
+            </div>
+            <label className="block">
+              <span className="label">Base URL{!needsUrl && '（留空使用官方默认）'}</span>
+              <input className={`input font-mono text-xs ${urlBad && d.baseUrl ? 'border-err' : ''}`} placeholder="https://api.example.com/v1" value={d.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} />
+              {urlBad && d.baseUrl && <span className="mt-1 block text-xs text-err">需以 http:// 或 https:// 开头</span>}
+              {isResponses && <span className="mt-1 block text-xs text-muted">可填写基础地址或完整的 /responses 地址。</span>}
+            </label>
+            <label className="block">
+              <span className="label">API Key{d.id && d.hasKey && '（留空不修改）'}</span>
+              <div className="relative">
+                <KeyIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+                <input className="input pl-9 pr-16 font-mono text-xs" type={showKey ? 'text' : 'password'} autoComplete="off" placeholder={d.id && d.hasKey ? '已保存 · 输入新 Key 可替换' : d.baseUrl.includes('localhost') ? '本地模型一般无需填写' : 'sk-…'} value={d.apiKey} onChange={(e) => set({ apiKey: e.target.value })} />
+                {d.apiKey && <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-2 py-0.5 text-xs text-muted hover:bg-hover" onClick={() => setShowKey(!showKey)}>{showKey ? '隐藏' : '显示'}</button>}
+              </div>
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn h-8 px-3 text-xs" disabled={probing || (needsUrl && urlBad)} onClick={runProbe}><RefreshIcon className={`size-3.5 ${probing ? 'animate-spin' : ''}`} />{probing ? '检测中…' : '检测连接并拉取模型'}</button>
+              {probe && (probe.ok
+                ? <span className="text-xs text-accent">✓ 连接正常（{probe.latencyMs}ms），已拉取 {probe.models?.length ?? 0} 个对话模型{probe.imageModels?.length ? `、${probe.imageModels.length} 个图片模型` : ''}</span>
+                : <span className="min-w-0 break-words text-xs text-err">✕ {probe.error}</span>)}
+            </div>
+          </Step>
+
+          <Step n={step(2)} title="可用对话模型" hint={isResponses ? '若服务商未提供 /models，可手动填入模型 ID，保存后测试连接。' : '回车或逗号添加，支持一次粘贴多行。'}>
+            <ChipInput values={d.models} onChange={(models) => set({ models })} placeholder="输入模型 ID，例如 deepseek-chat" />
+          </Step>
+
+          {d.kind !== 'anthropic' && (
+            <details open={!!focusImage || d.imageModels.length > 0 || d.imagePrice !== ''} className="rounded-xl border border-line/80 px-3.5 py-2.5">
+              <summary className="cursor-pointer text-xs font-medium text-muted hover:text-fg">
+                图片生成模型（可选{d.imageModels.length ? ` · 已配 ${d.imageModels.length} 个` : ''}）
+              </summary>
+              <div className="mt-3 space-y-2.5">
+                <p className="text-xs text-muted">需服务商提供 /images/generations 接口，登记后 Bot 可在设置中选用。</p>
+                <ChipInput inputRef={imageInput} values={d.imageModels} onChange={(imageModels) => set({ imageModels })} placeholder="例如 gpt-image-1" />
+                <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                  单张估价
+                  <span className="relative">
+                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2">$</span>
+                    <input className={`input w-28 py-1 pl-6 text-sm ${priceBad ? 'border-err' : ''}`} type="number" min="0" step="0.001" placeholder="0.04" value={d.imagePrice} onChange={(e) => set({ imagePrice: e.target.value })} />
+                  </span>
+                  仅用于「用量」页估算，可留空
+                </label>
+              </div>
+            </details>
+          )}
+
+          {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
         </div>
-      </Step>
 
-      <Step n={step(2)} title="对话模型" hint={isResponses ? '如果服务商未提供 /models，可手动填入模型 ID，保存后测试连接。' : 'Bot 聊天、干活用的模型。回车添加，可以一次粘贴多行；点 × 移除。'}>
-        <ChipInput values={d.models} onChange={(models) => set({ models })} placeholder="输入模型名，例如 deepseek-chat" />
-      </Step>
-
-      {d.kind !== 'anthropic' && (
-        <Step n={step(3)} title="图片模型（可选）" hint="能画图的模型登记在这里（需要服务商提供 /images/generations 接口），Bot 在自己的设置里选用。">
-          <ChipInput inputRef={imageInput} values={d.imageModels} onChange={(imageModels) => set({ imageModels })} placeholder="例如 gpt-image-1" />
-          <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
-            单张估价
-            <span className="relative">
-              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2">$</span>
-              <input className={`input w-28 py-1 pl-6 text-sm ${priceBad ? 'border-err' : ''}`} type="number" min="0" step="0.001" placeholder="0.04" value={d.imagePrice} onChange={(e) => set({ imagePrice: e.target.value })} />
-            </span>
-            只用来在「用量」页估算花费，可不填
-          </label>
-        </Step>
-      )}
-
-      {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
-      <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
-        <button className="btn-primary" onClick={save} disabled={!canSave}>{saving ? '保存中…' : '保存'}</button>
-        <button className="btn" onClick={onCancel}>取消</button>
-        <span className="ml-auto hidden text-xs text-muted sm:inline">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+        <div className="flex items-center justify-between gap-2 border-t border-line px-5 py-3.5">
+          <span className="hidden text-xs text-muted sm:inline">⌘/Ctrl + Enter 保存 · Esc 关闭</span>
+          <div className="ml-auto flex gap-2">
+            <button type="button" className="btn h-8 px-3.5 text-xs" onClick={onCancel}>取消</button>
+            <button type="button" className="btn-primary h-8 px-4 text-xs" onClick={save} disabled={!canSave}>{saving ? '保存中…' : '保存'}</button>
+          </div>
+        </div>
       </div>
     </div>
   );

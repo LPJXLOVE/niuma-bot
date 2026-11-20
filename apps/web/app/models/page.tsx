@@ -47,32 +47,41 @@ export default function ModelsPage() {
   }
 
   const saved = () => { setEditing(null); load(); };
-  const editor = (d: Draft, focusImage?: boolean) => (
-    <Editor key={d.id ?? 'new'} initial={d} presets={presets} focusImage={focusImage} onCancel={() => setEditing(null)} onSaved={saved} />
-  );
+  const activeDraft: Draft | null = (() => {
+    if (!editing) return null;
+    if (editing.key === 'new') return { ...empty };
+    if (editing.key.startsWith('preset:')) {
+      const pr = presets.find((x) => `preset:${x.name}` === editing.key);
+      return pr ? { ...empty, name: pr.name, kind: pr.kind, baseUrl: pr.baseUrl, models: [...pr.models], imageModels: [...(pr.imageModels ?? [])] } : null;
+    }
+    const found = (list ?? []).find((p) => p.id === editing.key);
+    return found ? toDraft(found) : null;
+  })();
   const imageCount = (list ?? []).filter((p) => p.kind !== 'anthropic').reduce((n, p) => n + (p.imageModels ?? []).length, 0);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="模型与服务" />
+      <PageHeader
+        title="模型与服务"
+        right={
+          tab === 'chat' ? (
+            <button className="btn-primary h-8 px-3 text-xs" onClick={() => setEditing({ key: 'new' })}>
+              <PlusIcon className="size-3.5" /> 添加服务商
+            </button>
+          ) : undefined
+        }
+      />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-xl font-semibold">模型与服务</h1>
-              <p className="text-muted">管理团队共用的模型与联网服务。API Key 加密保存，不会返回给浏览器。</p>
+        <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex w-fit gap-0.5 rounded-full bg-hover p-0.5 text-sm" role="tablist">
+              {([['chat', '对话模型', list?.length], ['image', '图片模型', imageCount], ['search', '联网搜索', 0]] as const).map(([k, label, n]) => (
+                <button key={k} role="tab" aria-selected={tab === k} className={`rounded-full px-4 py-1.5 transition ${tab === k ? 'bg-panel font-medium shadow-sm' : 'text-muted hover:text-fg'}`} onClick={() => setTab(k)}>
+                  {label}{!!n && <span className="ml-1.5 text-xs text-muted">{n}</span>}
+                </button>
+              ))}
             </div>
-            {tab === 'chat' && editing?.key !== 'new' && (
-              <button className="btn-primary shrink-0" onClick={() => setEditing({ key: 'new' })}><PlusIcon className="size-4" />添加服务商</button>
-            )}
-          </div>
-
-          <div className="flex w-fit gap-0.5 rounded-full bg-hover p-0.5 text-sm" role="tablist">
-            {([['chat', '对话模型', list?.length], ['image', '图片模型', imageCount], ['search', '联网搜索', 0]] as const).map(([k, label, n]) => (
-              <button key={k} role="tab" aria-selected={tab === k} className={`rounded-full px-4 py-1.5 transition ${tab === k ? 'bg-panel font-medium shadow-sm' : 'text-muted hover:text-fg'}`} onClick={() => setTab(k)}>
-                {label}{!!n && <span className="ml-1.5 text-xs text-muted">{n}</span>}
-              </button>
-            ))}
+            <p className="text-xs text-muted">全团队共享 · API Key 服务端加密存储</p>
           </div>
 
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
@@ -85,28 +94,36 @@ export default function ModelsPage() {
 
           {list && tab === 'chat' && (
             <>
-              {editing?.key === 'new' && editor({ ...empty }, editing.focusImage)}
-              {list.length === 0 && !editing && (
-                <div className="card space-y-3 p-6 text-center">
-                  <div className="font-medium">还没有接入任何模型</div>
-                  <p className="text-sm text-muted">选一家服务商，填上 API Key 就能用。也可以接本地的 Ollama。</p>
-                  <div className="flex flex-wrap justify-center gap-1.5">
-                    {presets.map((pr) => <button key={pr.name} className="btn text-xs" onClick={() => setEditing({ key: `preset:${pr.name}` })}>{pr.name}</button>)}
+              {list.length === 0 && (
+                <div className="card space-y-3 p-8 text-center">
+                  <div className="text-sm font-medium">还没有接入任何模型服务商</div>
+                  <p className="mx-auto max-w-sm text-xs text-muted">选一家常用服务商填入 API Key 即可使用，也支持接入本机 Ollama 或任意 OpenAI 兼容接口。</p>
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                    {presets.map((pr) => <button key={pr.name} className="btn h-8 px-3 text-xs" onClick={() => setEditing({ key: `preset:${pr.name}` })}>{pr.name}</button>)}
+                    <button className="btn-primary h-8 px-3.5 text-xs" onClick={() => setEditing({ key: 'new' })}>＋ 自定义接入</button>
                   </div>
                 </div>
               )}
-              {editing?.key.startsWith('preset:') && (() => {
-                const pr = presets.find((x) => `preset:${x.name}` === editing.key);
-                return pr && editor({ ...empty, name: pr.name, kind: pr.kind, baseUrl: pr.baseUrl, models: [...pr.models], imageModels: [...(pr.imageModels ?? [])] });
-              })()}
-              {list.map((p) => (editing?.key === p.id
-                ? editor(toDraft(p), editing.focusImage)
-                : <ProviderCard key={p.id} p={p} users={usersOf(p, bots)} onEdit={() => setEditing({ key: p.id })} onImages={() => setTab('image')} onChanged={load} onRemove={() => remove(p)} />
-              ))}
+              <div className="space-y-3">
+                {list.map((p) => (
+                  <ProviderCard key={p.id} p={p} users={usersOf(p, bots)} onEdit={() => setEditing({ key: p.id })} onImages={() => setTab('image')} onChanged={load} onRemove={() => remove(p)} />
+                ))}
+              </div>
             </>
           )}
         </div>
       </div>
+
+      {activeDraft && (
+        <Editor
+          key={editing?.key ?? 'new'}
+          initial={activeDraft}
+          presets={presets}
+          focusImage={editing?.focusImage}
+          onCancel={() => setEditing(null)}
+          onSaved={saved}
+        />
+      )}
     </div>
   );
 }
