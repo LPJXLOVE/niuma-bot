@@ -2,6 +2,7 @@ import { generateText, type LanguageModel, type ModelMessage } from 'ai';
 import { eq } from 'drizzle-orm';
 import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
+import { usageRecorder } from '../lib/usage.js';
 
 type Row = typeof schema.messages.$inferSelect;
 
@@ -146,6 +147,7 @@ export async function fitContext(model: LanguageModel, conv: typeof schema.conve
       const r = await generateText({
         model,
         maxOutputTokens: 1500,
+        onLanguageModelCallEnd: usageRecorder({ botId: conv.botId, conversationId: conv.id, kind: 'context-summary' }),
         prompt: `请把下面这段对话压缩成一份简洁的中文工作摘要，供你之后继续工作时参考。保留：用户的目标和要求、已做出的决定、已完成的步骤和关键结果（文件路径、数据、链接）、还没完成的事项。不要编造。\n\n${summary ? `【更早的摘要】\n${summary}\n\n` : ''}【对话】\n${transcript(old).slice(0, budget * 2)}`,
       });
       summary = r.text.trim();

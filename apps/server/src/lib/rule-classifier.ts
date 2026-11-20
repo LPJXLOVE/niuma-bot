@@ -1,3 +1,4 @@
+import { usageRecorder } from './usage.js';
 /**
  * 自然语言审批规则的分类器。
  *
@@ -133,7 +134,7 @@ export async function classifyAction(opts: { bot: Bot; runId: string; conversati
   ].join('\n\n');
   let result: Classification | null;
   try {
-    const r = await generateText({ model: m.model, system: CLASSIFIER_PROMPT, prompt, temperature: 0, maxRetries: 1, abortSignal: AbortSignal.timeout(20_000) });
+    const r = await generateText({ onLanguageModelCallEnd: usageRecorder({ botId: opts.bot.id, conversationId: opts.conversationId, parentRunId: opts.runId, kind: 'rule-classifier' }), model: m.model, system: CLASSIFIER_PROMPT, prompt, temperature: 0, maxRetries: 1, abortSignal: AbortSignal.timeout(20_000) });
     result = parseClassification(r.text, allow);
   } catch {
     return null; // 分类器不可用：保持规则层的判断

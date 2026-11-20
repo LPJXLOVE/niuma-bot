@@ -17,7 +17,7 @@ import { buildModel } from '../models/registry.js';
 import { audit } from './audit.js';
 import { newId } from './id.js';
 import { createRedis, redis } from './redis.js';
-import { normalizeUsage } from './usage.js';
+import { usageRecorder } from './usage.js';
 import { cleanMemory, isKind, looksSensitive, redactSecrets, trustFor } from './memory.js';
 import { taintedBy } from './auto-review.js';
 import { fingerprint, trashMemory } from './memory-trash.js';
@@ -186,7 +186,7 @@ export async function reflectConversation(conversationId: string) {
 
     // 交给模型之前先抹掉保险箱里的密码、令牌，以及看起来像密钥的文字
     const safePrompt = redactSecrets(scrub(prompt, await sensitiveStrings(bot.teamId)));
-    const r = await generateText({ model: picked.model, system: REFLECT_PROMPT, prompt: safePrompt, temperature: 0, maxOutputTokens: 1500 });
+    const r = await generateText({ onLanguageModelCallEnd: usageRecorder({ botId: bot.id, conversationId, kind: 'reflection' }), model: picked.model, system: REFLECT_PROMPT, prompt: safePrompt, temperature: 0, maxOutputTokens: 1500 });
     const plan = parsePlan(r.text);
     // 重复检查每个 Bot 每天最多一次
     if (needSuggestion && requests.length >= 3) await redis.set(SUGGEST_CHECKED(bot.id), '1', 'EX', 86_400);
@@ -195,21 +195,6 @@ export async function reflectConversation(conversationId: string) {
     const taintedSource = taintResults.find(Boolean) ?? null;
     const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => m.id), taintedSource);
 
-    // 记账：复盘的 token 也算在团队用量里（不算一次“任务”）
-    const u = normalizeUsage(r.usage);
-    await db.insert(schema.runs).values({
-      id: newId('run'),
-      conversationId,
-      botId: bot.id,
-      trigger: 'reflect',
-      status: 'succeeded',
-      inputTokens: u.inputTokens,
-      cachedInputTokens: u.cachedInputTokens,
-      outputTokens: u.outputTokens,
-      costUsd: u.costUsd,
-      usage: { reflection: applied } as any,
-      finishedAt: new Date(),
-    } as any);
     await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
     return applied;
   } finally {

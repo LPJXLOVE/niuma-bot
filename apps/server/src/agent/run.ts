@@ -18,7 +18,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { audit } from '../lib/audit.js';
-import { normalizeUsage } from '../lib/usage.js';
+import { maybeNotifyQuota, normalizeUsage, usageRecorder } from '../lib/usage.js';
 import { toolTitle } from './tool-names.js';
 import { initialGroups, toolsUsedIn, wantsImage, withToolLoading } from './toolsets.js';
 import { connectMcpServers } from './tools/mcp.js';
@@ -30,6 +30,7 @@ import { runExternalAgent } from './external.js';
 import { guardTools } from './guard.js';
 import { userFormTools } from '../lib/user-forms.js';
 import { webSearchTools } from './tools/web-search.js';
+import { localNodeTools } from './tools/local-node.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
 import { markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
@@ -332,6 +333,7 @@ export async function executeRun(runId: string) {
     const cloud = await modelCloudTools(ctx);
     let tools: ToolSet = {
       ...cloud.tools,
+      ...await localNodeTools(ctx),
       ...await webSearchTools(ctx),
       ...userFormTools(ctx),
       ...pageTools(ctx),
@@ -396,6 +398,7 @@ export async function executeRun(runId: string) {
 
     const result = streamText({
       experimental_steering: steering,
+      onLanguageModelCallEnd: usageRecorder({ runId }),
       model,
       // 固定的提示词在前、每次不同的背景作为第二条系统消息：让工具定义能命中服务商的提示词缓存（见 prompt.ts）
       system: STABLE_PROMPT,
@@ -590,6 +593,7 @@ export async function executeRun(runId: string) {
         title: status === 'succeeded' ? `${label}完成` : `${label}失败`,
         body: status === 'succeeded' ? summarizeReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : (error ?? ''),
       }).catch((e) => console.error('[notify]', e));
+      await maybeNotifyQuota(bot.teamId, bot.id, conversationId).catch((e) => console.error('[quota-notify]', e));
     }
     // 对话告一段落后复盘（用户还在继续聊，下一次运行结束时会重新计时）
     if (bot && (run.trigger === 'user' || run.trigger === 'group') && status !== 'cancelled') {

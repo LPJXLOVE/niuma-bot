@@ -1,3 +1,4 @@
+import { usageRecorder } from './usage.js';
 /**
  * 自动审核：只有用户本人说的话才算指令。
  *
@@ -82,7 +83,7 @@ export async function autoReview(opts: { bot: Bot; runId: string; conversationId
     .join('\n\n');
   let result: ReviewResult;
   try {
-    const r = await generateText({ model: m.model, system: REVIEW_PROMPT, prompt, temperature: 0, maxRetries: 1, abortSignal: AbortSignal.timeout(30_000) });
+    const r = await generateText({ onLanguageModelCallEnd: usageRecorder({ botId: opts.bot.id, conversationId: opts.conversationId, parentRunId: opts.runId, kind: 'auto-review' }), model: m.model, system: REVIEW_PROMPT, prompt, temperature: 0, maxRetries: 1, abortSignal: AbortSignal.timeout(30_000) });
     const parsed = parseReview(r.text);
     // 取不出结论：保守地询问，并说明原因（不是模型出错了的话不会走到这里）
     result = parsed ? { action: parsed.action, reason: parsed.reason || (parsed.action === 'allow' ? '' : '和你的要求对不上') } : { action: 'ask', reason: '自动审核没有给出明确的结论' };

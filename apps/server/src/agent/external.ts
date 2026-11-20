@@ -1,3 +1,4 @@
+import { normalizeUsage } from '../lib/usage.js';
 /**
  * 直接驱动本机的 Agent CLI（Codex / Claude Code / Antigravity）完成任务。
  * 把它们的 JSON 事件流翻译成 OpenBot 的实时事件，并存成 ModelMessage 格式，前端无需区分来源。
@@ -259,6 +260,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   let failure: string | null = null;
   let ignoreNonZeroExit = false;
   let usage: unknown = null;
+  const saveUsage = async () => { if (usage) await db.update(schema.runs).set({ usage: usage as any, ...normalizeUsage(usage) }).where(eq(schema.runs.id, runId)); };
   let streamedText = false;
   const toolNames = new Map<string, string>();
   // 工具调用最初记录的参数（JSON），结束时有变化就更新
@@ -308,7 +310,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       args: sessionId ? ['exec', 'resume', ...common, ...sandboxArgs, ...mcpArgs, sessionId, prompt] : ['exec', ...common, ...sandboxArgs, ...mcpArgs, prompt],
       onEvent: async (e) => {
         if (e.type === 'thread.started') sessionId = e.thread_id;
-        else if (e.type === 'turn.completed') usage = e.usage ?? null;
+        else if (e.type === 'turn.completed') { usage = e.usage ?? null; await saveUsage(); }
         else if (e.type === 'turn.failed') failure = e.error?.message ?? 'Codex 执行失败';
         else if (e.type === 'error') failure = e.message ?? 'Codex 出错';
         else if (e.type === 'item.started' || e.type === 'item.completed') {
@@ -457,6 +459,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
             turnUsage.thinking_tokens += Number(su.usage.thinking_tokens ?? 0);
             turnUsage.cache_read_tokens += Number(su.usage.cache_read_tokens ?? 0);
             turnUsage.total_tokens += Number(su.usage.total_tokens ?? 0);
+            usage = { ...turnUsage };
+            await saveUsage();
           }
           if (su.step_type === 'agent_response') {
             const idx = Number(su.step_index ?? 0);
@@ -507,6 +511,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
           const res = e.result ?? {};
           if (res.conversation_id) sessionId = res.conversation_id;
           usage = hasStepUsage ? turnUsage : (res.usage ?? null);
+          await saveUsage();
           if (res.status && res.status !== 'SUCCESS') {
             if (resumed && res.status === 'ERROR' && lastStepWasFinalResponse) {
               ignoreNonZeroExit = true;
@@ -606,6 +611,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
           }
         } else if (e.type === 'result') {
           usage = { ...(e.usage ?? {}), costUsd: e.total_cost_usd, durationMs: e.duration_ms, turns: e.num_turns };
+          await saveUsage();
           if (e.is_error || (e.subtype && e.subtype !== 'success')) failure = (typeof e.result === 'string' && e.result) || `Claude Code 执行失败（${e.subtype}）`;
         }
       },

@@ -129,7 +129,7 @@ export async function startRun(opts: {
   /** 发消息的账号（群聊里区分是谁说的） */
   authorUserId?: string | null;
 }): Promise<{ conversationId: string; runId: string }> {
-  const [owner] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, opts.botId));
+  const [owner] = await db.select({ teamId: schema.bots.teamId, engine: schema.bots.engine, providerId: schema.bots.providerId, modelId: schema.bots.modelId }).from(schema.bots).where(eq(schema.bots.id, opts.botId));
   if (!owner) throw Object.assign(new Error('Bot 不存在'), { statusCode: 404 });
   await assertWithinLimit(owner.teamId);
   const atts = opts.attachments ?? [];
@@ -169,7 +169,10 @@ export async function startRun(opts: {
       });
     }
     await tx.insert(schema.runs).values({
-      id: runId, conversationId, botId: opts.botId, trigger: opts.trigger, routineId: opts.routineId,
+      id: runId, teamId: owner.teamId, conversationId, botId: opts.botId,
+      providerId: owner.engine === 'model' ? owner.providerId : null,
+      modelId: owner.engine === 'model' ? owner.modelId : owner.engine,
+      trigger: opts.trigger, routineId: opts.routineId,
       parentRunId: opts.parent?.runId, parentConversationId: opts.parent?.conversationId, parentBotId: opts.parent?.botId,
       delegationDepth: opts.parent ? opts.parent.depth + 1 : 0, fanoutId: opts.fanoutId ?? null, resources: opts.resources ?? [], transfer: !!opts.transfer, createdAt,
     });

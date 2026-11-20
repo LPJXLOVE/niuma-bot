@@ -10,7 +10,7 @@ import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { redis } from '../lib/redis.js';
-import { normalizeUsage } from '../lib/usage.js';
+import { normalizeUsage, usageRecorder } from '../lib/usage.js';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { buildModel, supportsImagesInToolResults } from '../models/registry.js';
 import { cancelKey } from '../queue/index.js';
@@ -95,8 +95,11 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
   let text = '';
   let usage: unknown = null;
   let error: string | null = null;
+  const usageRunId = newId('run');
   try {
+    await db.insert(schema.runs).values({ id: usageRunId, teamId: ctx.bot.teamId, conversationId: ctx.conversationId, botId: ctx.bot.id, providerId: d.provider.id, modelId: d.modelId, trigger: 'cloud', status: 'running', createdAt: startedAt });
     const result = streamText({
+      onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
       model,
       system: CLOUD_TASK_PROMPT,
       prompt: task,
@@ -136,25 +139,10 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
     clearTimeout(timer);
   }
   // 记账：算在团队用量里（不算一次“任务”）
-  const u = normalizeUsage(usage);
-  await db
-    .insert(schema.runs)
-    .values({
-      id: newId('run'),
-      conversationId: ctx.conversationId,
-      botId: ctx.bot.id,
-      trigger: 'cloud',
-      status,
-      error,
-      inputTokens: u.inputTokens,
-      cachedInputTokens: u.cachedInputTokens,
-      outputTokens: u.outputTokens,
-      costUsd: u.costUsd,
-      usage: { cloudTask: { parentRunId: ctx.runId, model: label, steps: used.length } } as any,
-      createdAt: startedAt,
-      finishedAt: new Date(),
-    } as any)
-    .catch((e) => console.error('[cloud_task] usage', e?.message ?? e));
+  await db.update(schema.runs).set({
+    status, error, finishedAt: new Date(),
+    ...(usage ? { ...normalizeUsage(usage), usage: { ...(usage as object), cloudTask: { parentRunId: ctx.runId, model: label, steps: used.length } } } : {}),
+  }).where(eq(schema.runs.id, usageRunId));
   const seconds = Math.round((Date.now() - startedAt.getTime()) / 1000);
   const result = { model: label, seconds, steps: used.length, toolsUsed: [...new Set(used)], ...(files.size ? { files: [...files.values()] } : {}) };
   if (error) return { ...result, error, partial: text || undefined };

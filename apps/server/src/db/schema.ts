@@ -168,38 +168,49 @@ export const messages = pgTable(
   (t) => [index('msg_conv_idx').on(t.conversationId, t.seq)],
 );
 
-export const runs = pgTable('runs', {
-  id: id(),
-  conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
-  botId: text('bot_id').notNull(),
-  /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
-  trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange', 'factory'] }).notNull(),
-  /** 属于哪次并行分派 */
-  fanoutId: text('fanout_id'),
-  /** 委派链：这个任务是谁委派的、委派深度 */
-  parentRunId: text('parent_run_id'),
-  parentConversationId: text('parent_conversation_id'),
-  parentBotId: text('parent_bot_id'),
-  delegationDepth: integer('delegation_depth').notNull().default(0),
-  /** 这个任务要独占的资源（'browser'、'workspace:/路径'）：声明了冲突资源的任务排队，一个做完再做下一个 */
-  resources: jsonb('resources').$type<string[]>().notNull().default([]),
-  /** 转交：对方做完的结果直接作为回复放进原对话，不再唤醒原来的 Bot 重新整理 */
-  transfer: boolean('transfer').notNull().default(false),
-  routineId: text('routine_id'),
-  status: text('status', { enum: ['queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled'] })
-    .notNull()
-    .default('queued'),
-  error: text('error'),
-  usage: jsonb('usage'),
-  /** 归一化后的用量（不同引擎的原始格式不同） */
-  inputTokens: integer('input_tokens').notNull().default(0),
-  /** 输入里命中缓存的部分（多数服务商按很低的价格计费） */
-  cachedInputTokens: integer('cached_input_tokens').notNull().default(0),
-  outputTokens: integer('output_tokens').notNull().default(0),
-  costUsd: real('cost_usd'),
-  createdAt: createdAt(),
-  finishedAt: timestamp('finished_at', { withTimezone: true }),
-});
+export const runs = pgTable(
+  'runs',
+  {
+    id: id(),
+    teamId: text('team_id'),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    botId: text('bot_id').notNull(),
+    /** 本次运行实际使用的服务商和模型（Bot 换模型后历史账单依然准确） */
+    providerId: text('provider_id'),
+    modelId: text('model_id'),
+    /** user: 用户消息；routine: 定时/邮件触发；delegate: 被其他 Bot 委派；callback: 委派结果回流；group: 群聊里轮到它发言 */
+    trigger: text('trigger', { enum: ['user', 'routine', 'delegate', 'callback', 'group', 'reflect', 'cloud', 'email', 'exchange', 'factory'] }).notNull(),
+    /** 属于哪次并行分派 */
+    fanoutId: text('fanout_id'),
+    /** 委派链：这个任务是谁委派的、委派深度 */
+    parentRunId: text('parent_run_id'),
+    parentConversationId: text('parent_conversation_id'),
+    parentBotId: text('parent_bot_id'),
+    delegationDepth: integer('delegation_depth').notNull().default(0),
+    /** 这个任务要独占的资源（'browser'、'workspace:/路径'）：声明了冲突资源的任务排队，一个做完再做下一个 */
+    resources: jsonb('resources').$type<string[]>().notNull().default([]),
+    /** 转交：对方做完的结果直接作为回复放进原对话，不再唤醒原来的 Bot 重新整理 */
+    transfer: boolean('transfer').notNull().default(false),
+    routineId: text('routine_id'),
+    status: text('status', { enum: ['queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled'] })
+      .notNull()
+      .default('queued'),
+    error: text('error'),
+    usage: jsonb('usage'),
+    /** 归一化后的用量（不同引擎的原始格式不同） */
+    inputTokens: integer('input_tokens').notNull().default(0),
+    /** 输入里命中缓存的部分（多数服务商按很低的价格计费） */
+    cachedInputTokens: integer('cached_input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    costUsd: real('cost_usd'),
+    createdAt: createdAt(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('runs_bot_created_idx').on(t.botId, t.createdAt),
+    index('runs_team_created_idx').on(t.teamId, t.createdAt),
+  ],
+);
 
 export const approvals = pgTable('approvals', {
   id: id(),
