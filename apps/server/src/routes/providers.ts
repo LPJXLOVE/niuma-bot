@@ -9,8 +9,9 @@ import { auditReq } from '../lib/audit.js';
 import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
 import { antigravityModels, claudeModels, codexModels } from '../lib/agent-models.js';
+import { cancelLoginSession, detectAgentAuth, getLoginSession, logoutAgent, startAgentLogin } from '../lib/local-agent-auth.js';
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
-import { providerOf, tenant } from '../lib/tenant.js';
+import { providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
 
 const providerBody = z.object({
@@ -55,12 +56,53 @@ async function detect(command: string) {
 export async function providerRoutes(app: FastifyInstance) {
   app.get('/api/local-agents', async () => {
     const [codex, claude, agy] = await Promise.all([detect('codex'), detect('claude'), detect('agy')]);
-    const agyModels = agy.installed ? await antigravityModels() : { models: [], defaultModel: null };
+    const [codexAuth, claudeAuth, agyAuth, agyModels] = await Promise.all([
+      detectAgentAuth('codex', codex.installed),
+      detectAgentAuth('claude-code', claude.installed),
+      detectAgentAuth('antigravity', agy.installed),
+      agy.installed ? antigravityModels() : Promise.resolve({ models: [], defaultModel: null }),
+    ]);
     return [
-      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels() },
-      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels() },
-      { id: 'antigravity', name: 'Antigravity', vendor: 'Google', ...agy, ...agyModels },
+      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels(), auth: codexAuth },
+      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels(), auth: claudeAuth },
+      { id: 'antigravity', name: 'Antigravity', vendor: 'Google', ...agy, ...agyModels, auth: agyAuth },
     ];
+  });
+
+  app.post<{ Params: { id: string } }>('/api/local-agents/:id/login', async (req, reply) => {
+    requireTeamAdmin(req);
+    const id = req.params.id;
+    if (id !== 'codex' && id !== 'claude-code') {
+      return reply.code(400).send({ error: '该引擎暂不支持网页拉起登录' });
+    }
+    const session = startAgentLogin(id);
+    await auditReq(req, { action: 'local_agent.login', target: { type: 'local_agent', id }, summary: `发起本机引擎「${id}」官方登录` });
+    return session;
+  });
+
+  app.get<{ Params: { sessionId: string } }>('/api/local-agents/login/:sessionId', async (req, reply) => {
+    requireTeamAdmin(req);
+    const session = getLoginSession(req.params.sessionId);
+    if (!session) return reply.code(404).send({ error: '登录会话已结束或不存在' });
+    return session;
+  });
+
+  app.post<{ Params: { sessionId: string } }>('/api/local-agents/login/:sessionId/cancel', async (req, reply) => {
+    requireTeamAdmin(req);
+    const session = cancelLoginSession(req.params.sessionId);
+    if (!session) return reply.code(404).send({ error: '登录会话不存在' });
+    return session;
+  });
+
+  app.post<{ Params: { id: string } }>('/api/local-agents/:id/logout', async (req, reply) => {
+    requireTeamAdmin(req);
+    const id = req.params.id;
+    if (id !== 'codex' && id !== 'claude-code') {
+      return reply.code(400).send({ error: '该引擎暂不支持退出登录' });
+    }
+    const auth = await logoutAgent(id);
+    await auditReq(req, { action: 'local_agent.logout', target: { type: 'local_agent', id }, summary: `退出本机引擎「${id}」登录` });
+    return { auth };
   });
 
   app.get('/api/provider-presets', async () => providerPresets);

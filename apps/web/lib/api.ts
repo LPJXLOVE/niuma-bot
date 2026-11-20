@@ -47,7 +47,8 @@ export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?:
 export type ToolPolicy = 'allow' | 'ask' | 'block';
 export interface McpToolInfo { name: string; description: string; key: string }
 export interface AgentModel { id: string; name: string; description: string }
-export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null; models: AgentModel[]; defaultModel: string | null }
+export interface LocalAgentAuth { loggedIn: boolean | null; account: string | null; supportsLogin: boolean }
+export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null; models: AgentModel[]; defaultModel: string | null; auth?: LocalAgentAuth }
 export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity' };
 
 export interface ApprovalRule { effect: 'allow' | 'ask'; tool: string; pattern?: string }

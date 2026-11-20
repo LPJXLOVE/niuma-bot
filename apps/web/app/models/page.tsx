@@ -6,9 +6,10 @@ import { EditIcon, PlusIcon, RefreshIcon, TrashIcon } from '@/components/icons';
 import { api, type AuthState, type Bot, type Provider } from '@/lib/api';
 import { Editor, KIND_LABEL, Notice, empty, toDraft, usersOf, type Draft, type Note, type Preset } from './editor';
 import { ImageModelsTab } from './image-models';
+import { LocalAgentsTab } from './local-agents';
 import { WebSearchTab } from './web-search';
 
-type Tab = 'chat' | 'image' | 'search';
+type Tab = 'chat' | 'image' | 'search' | 'local';
 
 export default function ModelsPage() {
   const confirmDelete = useDeleteConfirmation();
@@ -16,6 +17,7 @@ export default function ModelsPage() {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [localCount, setLocalCount] = useState(0);
   const [tab, setTabState] = useState<Tab>('chat');
   /** 正在编辑：'new' = 新建；'preset:名字' = 从预设新建；否则是服务商 id */
   const [editing, setEditing] = useState<{ key: string; focusImage?: boolean } | null>(null);
@@ -28,7 +30,7 @@ export default function ModelsPage() {
     api<Bot[]>('/api/bots').then(setBots).catch(() => {});
     api<AuthState>('/api/auth/state').then((a) => setIsAdmin(a.team?.role === 'owner' || a.team?.role === 'admin')).catch(() => {});
     const initial = new URLSearchParams(location.search).get('tab');
-    if (initial === 'image' || initial === 'search') setTabState(initial);
+    if (initial === 'image' || initial === 'search' || initial === 'local') setTabState(initial);
   }, []);
 
   function setTab(t: Tab) {
@@ -75,18 +77,19 @@ export default function ModelsPage() {
         <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex w-fit gap-0.5 rounded-full bg-hover p-0.5 text-sm" role="tablist">
-              {([['chat', '对话模型', list?.length], ['image', '图片模型', imageCount], ['search', '联网搜索', 0]] as const).map(([k, label, n]) => (
+              {([['chat', '对话模型', list?.length], ['image', '图片模型', imageCount], ['search', '联网搜索', 0], ['local', '本机引擎', localCount]] as const).map(([k, label, n]) => (
                 <button key={k} role="tab" aria-selected={tab === k} className={`rounded-full px-4 py-1.5 transition ${tab === k ? 'bg-panel font-medium shadow-sm' : 'text-muted hover:text-fg'}`} onClick={() => setTab(k)}>
                   {label}{!!n && <span className="ml-1.5 text-xs text-muted">{n}</span>}
                 </button>
               ))}
             </div>
-            <p className="text-xs text-muted">全团队共享 · API Key 服务端加密存储</p>
+            <p className="text-xs text-muted">{tab === 'local' ? '复用本机官方 CLI 登录态' : '全团队共享 · API Key 服务端加密存储'}</p>
           </div>
 
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
           {tab === 'search' && <WebSearchTab isAdmin={isAdmin} />}
-          {tab !== 'search' && list === null && <div className="card p-6 text-center text-muted">加载中…</div>}
+          {tab === 'local' && <LocalAgentsTab isAdmin={isAdmin} onCount={setLocalCount} />}
+          {tab !== 'search' && tab !== 'local' && list === null && <div className="card p-6 text-center text-muted">加载中…</div>}
 
           {list && tab === 'image' && (
             <ImageModelsTab providers={list} bots={bots} presets={presets} isAdmin={isAdmin} onReload={load} onBotsChanged={setBots} />

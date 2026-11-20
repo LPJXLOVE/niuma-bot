@@ -471,6 +471,17 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
           </>
         ) : (
           <>
+            {(() => {
+              const cur = agents.find((a) => a.id === f.engine);
+              if (cur?.installed && cur.auth?.loggedIn === false) {
+                return (
+                  <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
+                    {cur.name} 尚未登录，请前往 <Link className="underline" href="/models?tab=local">模型 · 本机引擎</Link> 完成登录。
+                  </p>
+                );
+              }
+              return null;
+            })()}
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <span className="label">模型</span>
