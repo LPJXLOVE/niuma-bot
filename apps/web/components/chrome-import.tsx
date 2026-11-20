@@ -53,10 +53,10 @@ export function ChromeImport() {
     <div className="card p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-medium">从本机浏览器导入登录状态</div>
-          <div className="text-xs text-muted">把你在 {browsers.map((b) => b.name).join(' / ')} 里已经登录的网站带到云电脑，不用再登录一遍</div>
+          <div className="text-sm font-medium">同步本机浏览器登录态</div>
+          <div className="mt-0.5 text-xs text-muted">将 {browsers.map((b) => b.name).join(' / ')} 中已登录的网站直接同步到云电脑，免重复登录</div>
         </div>
-        {!open && <button className="btn shrink-0" onClick={() => setOpen(true)}>选择网站</button>}
+        {!open && <button className="btn h-8 shrink-0 px-3 text-xs" onClick={() => setOpen(true)}>选择网站</button>}
       </div>
       {open && (
         <div className="mt-3 space-y-3">

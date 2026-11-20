@@ -23,10 +23,10 @@ interface Secret {
 }
 interface Draft { id?: string; name: string; kind: Kind; description: string; domain: string; username: string; existingUsername?: string | null; password: string; value: string }
 
-const KIND: Record<Kind, { label: string; hint: string }> = {
-  login: { label: '网站登录', hint: 'Bot 用 browser_fill_secret 把账号密码填进登录页' },
-  token: { label: 'API 密钥 / 令牌', hint: 'Bot 执行命令时以环境变量 $名称 注入' },
-  note: { label: '其他机密', hint: '例如收货地址、证件号；以环境变量或填表方式使用' },
+const KIND: Record<Kind, { label: string; hint: string; placeholder: string }> = {
+  login: { label: '网站登录', hint: 'Bot 自动填表登录指定网站；填写适用网站后仅允许在该域名使用', placeholder: 'XHS_LOGIN' },
+  token: { label: 'API 密钥', hint: '执行命令时自动注入环境变量，也可通过 {{secret:名称}} 在连接器里引用', placeholder: 'GITHUB_TOKEN' },
+  note: { label: '机密备注', hint: '存放收货地址、证件号等私密信息，供 Bot 安全读取使用', placeholder: 'SHIPPING_ADDRESS' },
 };
 const empty: Draft = { name: '', kind: 'login', description: '', domain: '', username: '', password: '', value: '' };
 
@@ -82,112 +82,157 @@ export default function VaultPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="凭据保险箱" right={<button className="btn-primary" onClick={() => setDraft({ ...empty })}>＋ 添加</button>} />
+      <PageHeader title="凭据保险箱" right={<button className="btn-primary h-8 px-3 text-xs" onClick={() => setDraft({ ...empty })}>＋ 添加凭据</button>} />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-2xl space-y-4 px-4 py-6">
-          <div className="rounded-2xl bg-accent-soft px-4 py-3 text-sm">
-            <div className="font-medium text-accent">🔒 明文永远不会出现在对话里</div>
-            <p className="mt-1 text-muted">
-              内容用服务器密钥加密保存，网页和模型都拿不到明文。填写「适用网站」的登录凭据会在服务端强制校验浏览器当前域名，防止跨站误填；工具输出中若出现密钥会被自动替换为 ***。
-            </p>
-          </div>
-          <ChromeImport />
-          {error && <div className="text-err">{error}</div>}
+        <div className="mx-auto max-w-2xl space-y-5 px-4 py-6">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs text-muted">
+            <span>🔒 服务端加密存储，模型不可见明文</span>
+            <span aria-hidden="true">·</span>
+            <span>登录凭据按域名强校验</span>
+            <span aria-hidden="true">·</span>
+            <span>输出自动脱敏</span>
+          </p>
+
+          {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
 
           {draft && (
-            <div className="card space-y-3 p-4">
-              <div className="flex flex-wrap gap-1.5">
-                {(Object.keys(KIND) as Kind[]).map((k) => (
-                  <button key={k} disabled={!!draft.id} className={`rounded-full border px-3 py-1 text-sm ${draft.kind === k ? 'border-accent bg-accent-soft text-accent' : 'border-line'} disabled:opacity-60`} onClick={() => setDraft({ ...draft, kind: k })}>{KIND[k].label}</button>
-                ))}
+            <div className="card space-y-3.5 p-4">
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-medium">{draft.id ? `编辑凭据 · ${draft.name}` : '添加凭据'}</div>
+                <div className="flex gap-1 rounded-full bg-hover p-0.5 text-xs">
+                  {(Object.keys(KIND) as Kind[]).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      disabled={!!draft.id}
+                      className={`rounded-full px-2.5 py-1 transition ${draft.kind === k ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'} disabled:opacity-60`}
+                      onClick={() => setDraft({ ...draft, kind: k })}
+                    >
+                      {KIND[k].label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <p className="text-xs text-muted">{KIND[draft.kind].hint}</p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>
-                  <span className="label">名称（Bot 用它来引用）</span>
-                  <input className="input font-mono uppercase" placeholder={draft.kind === 'login' ? 'XHS_LOGIN' : 'GITHUB_TOKEN'} value={draft.name} disabled={!!draft.id} onChange={(e) => setDraft({ ...draft, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })} />
+                  <span className="label">引用名称</span>
+                  <input className="input font-mono uppercase" placeholder={KIND[draft.kind].placeholder} value={draft.name} disabled={!!draft.id} onChange={(e) => setDraft({ ...draft, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })} />
                 </label>
                 {draft.kind === 'login' && (
-                  <label><span className="label">适用网站</span><input className="input" placeholder="xiaohongshu.com" value={draft.domain} onChange={(e) => setDraft({ ...draft, domain: e.target.value })} /></label>
+                  <label>
+                    <span className="label">适用网站（推荐填写）</span>
+                    <input className="input" placeholder="xiaohongshu.com" value={draft.domain} onChange={(e) => setDraft({ ...draft, domain: e.target.value })} />
+                  </label>
                 )}
               </div>
-              <label className="block"><span className="label">说明（告诉 Bot 这是什么、什么时候用）</span><input className="input" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label>
+              <label className="block">
+                <span className="label">用途说明</span>
+                <input className="input" placeholder="简短说明用途，方便 Bot 在合适场景调用" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+              </label>
               {draft.kind === 'login' ? (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label><span className="label">账号{draft.id && '（不填表示不修改）'}</span><input className="input" autoComplete="off" placeholder={draft.existingUsername ? `当前：${draft.existingUsername}` : ''} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} /></label>
-                  <label><span className="label">密码{draft.id && '（不填表示不修改）'}</span><input className="input" type="password" autoComplete="new-password" placeholder={draft.id ? '••••••' : ''} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} /></label>
+                  <label><span className="label">账号{draft.id && '（留空不修改）'}</span><input className="input" autoComplete="off" placeholder={draft.existingUsername ? `当前：${draft.existingUsername}` : '手机号 / 邮箱 / 用户名'} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} /></label>
+                  <label><span className="label">密码{draft.id && '（留空不修改）'}</span><input className="input" type="password" autoComplete="new-password" placeholder={draft.id ? '••••••' : '输入密码'} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} /></label>
                 </div>
               ) : (
                 <label className="block">
-                  <span className="label">内容{draft.id && '（不填表示不修改）'}</span>
-                  <textarea className="input font-mono" rows={3} autoComplete="off" spellCheck={false} value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} />
+                  <span className="label">密钥或内容{draft.id && '（留空不修改）'}</span>
+                  <textarea className="input font-mono text-xs" rows={3} autoComplete="off" spellCheck={false} placeholder={draft.id ? '••••••' : '粘贴密钥、令牌或机密内容'} value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} />
                 </label>
               )}
-              <div className="flex gap-2">
-                <button className="btn-primary" onClick={save} disabled={!draft.name}>保存</button>
-                <button className="btn" onClick={() => setDraft(null)}>取消</button>
+              <div className="flex items-center gap-2 pt-1">
+                <button className="btn-primary h-8 px-4 text-xs" onClick={save} disabled={!draft.name}>保存</button>
+                <button className="btn h-8 px-3 text-xs" onClick={() => setDraft(null)}>取消</button>
               </div>
             </div>
           )}
 
-          {list.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                className="input min-w-[180px] flex-1 py-1.5 text-sm"
-                placeholder="搜索凭据名、说明、网站或引用 Bot…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <div className="flex gap-1 rounded-full bg-hover p-1 text-xs">
-                {(['all', 'login', 'token', 'note'] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setKindFilter(k)}
-                    className={`rounded-full px-2.5 py-1 transition ${kindFilter === k ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}
-                  >
-                    {k === 'all' ? '全部' : KIND[k].label}
-                  </button>
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-medium text-muted">已保存凭据{list.length > 0 ? ` · ${list.length}` : ''}</h2>
+              {list.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    className="input h-8 w-44 py-1 text-xs sm:w-52"
+                    placeholder="搜索名称、网站或 Bot…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  <div className="flex gap-0.5 rounded-full bg-hover p-0.5 text-xs">
+                    {(['all', 'login', 'token', 'note'] as const).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setKindFilter(k)}
+                        className={`rounded-full px-2.5 py-1 transition ${kindFilter === k ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}
+                      >
+                        {k === 'all' ? '全部' : KIND[k].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {list.length === 0 && !draft && (
+              <div className="card space-y-3 p-8 text-center">
+                <div className="text-sm text-muted">还没有保存任何凭据</div>
+                <p className="mx-auto max-w-sm text-xs text-muted/80">添加网站账号或 API 密钥后，Bot 即可在看不到明文的前提下安全登录或调用接口。</p>
+                <button className="btn-primary h-8 px-4 text-xs" onClick={() => setDraft({ ...empty })}>＋ 添加第一条凭据</button>
+              </div>
+            )}
+            {list.length > 0 && visible.length === 0 && (
+              <div className="card p-6 text-center text-sm text-muted">没有找到匹配的凭据</div>
+            )}
+            {visible.length > 0 && (
+              <div className="card divide-y divide-line">
+                {visible.map((s) => (
+                  <div key={s.id} className="flex items-start gap-3 px-4 py-3.5 transition hover:bg-hover/40">
+                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"><KeyIcon className="size-4" /></span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-sm font-medium">{s.name}</span>
+                        <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted">{KIND[s.kind].label}</span>
+                        {s.domain && <span className="rounded-full bg-accent-soft/70 px-2 py-0.5 text-[11px] text-accent" title="仅允许在该域名自动填入">{s.domain}</span>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                        <span>{s.kind === 'login' ? `账号 ${s.username ?? '未填'}` : '已加密'}</span>
+                        {s.description && <span className="truncate">· {s.description}</span>}
+                        <span className="text-muted/75">
+                          · {s.lastUsedAt ? `${relTime(s.lastUsedAt)}用过（30 天 ${s.useCount30d ?? 0} 次）` : '近 30 天未使用'}
+                        </span>
+                        {(s.usedBy?.length ?? 0) > 0 && (
+                          <span className="truncate text-muted/75">· 引用：{s.usedBy!.join('、')}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3 pt-0.5 text-xs">
+                      <button
+                        className={`transition ${copiedId === s.id ? 'text-ok' : 'text-muted hover:text-fg'}`}
+                        title={`复制引用语法 {{secret:${s.name}}}`}
+                        onClick={() => copyRef(s)}
+                      >
+                        {copiedId === s.id ? '已复制' : '复制引用'}
+                      </button>
+                      <button
+                        className="text-muted transition hover:text-fg"
+                        onClick={() => setDraft({ id: s.id, name: s.name, kind: s.kind, description: s.description, domain: s.domain ?? '', username: '', existingUsername: s.username, password: '', value: '' })}
+                      >
+                        编辑
+                      </button>
+                      <button className="text-muted transition hover:text-err" onClick={() => remove(s)}>删除</button>
+                    </div>
+                  </div>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </section>
 
-          {list.length === 0 && !draft && <div className="card p-8 text-center text-muted">保险箱是空的。添加网站账号或 API 密钥后，Bot 就能在不看到明文的情况下使用它们。</div>}
-          {list.length > 0 && visible.length === 0 && <div className="card p-6 text-center text-sm text-muted">没有匹配的凭据</div>}
-          {visible.map((s) => (
-            <div key={s.id} className="card flex items-start gap-3 p-3">
-              <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"><KeyIcon /></span>
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono font-medium">{s.name}</span>
-                  <span className="rounded-full bg-hover px-1.5 py-0.5 text-[10px] text-muted">{KIND[s.kind].label}</span>
-                  {s.domain && <span className="rounded-full bg-accent-soft/70 px-1.5 py-0.5 text-[10px] text-accent" title="服务端强制域名校验">🔒 {s.domain}</span>}
-                </div>
-                <div className="truncate text-xs text-muted">
-                  {s.kind === 'login' ? `账号 ${s.username ?? '（无）'} · 密码 ••••••` : '内容 ••••••'}
-                  {s.description && ` · ${s.description}`}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted/80">
-                  <span>
-                    {s.lastUsedAt
-                      ? `最近使用 ${relTime(s.lastUsedAt)}（近 30 天 ${s.useCount30d ?? 0} 次）`
-                      : '近 30 天未使用'}
-                  </span>
-                  {(s.usedBy?.length ?? 0) > 0 && (
-                    <span className="truncate">· 被引用：{s.usedBy!.join('、')}</span>
-                  )}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button className="btn text-xs" title={`复制引用语法 {{secret:${s.name}}}`} onClick={() => copyRef(s)}>
-                  {copiedId === s.id ? '已复制' : '复制引用'}
-                </button>
-                <button className="btn text-xs" onClick={() => setDraft({ id: s.id, name: s.name, kind: s.kind, description: s.description, domain: s.domain ?? '', username: '', existingUsername: s.username, password: '', value: '' })}>修改</button>
-                <button className="btn-danger text-xs" onClick={() => remove(s)}>删除</button>
-              </div>
-            </div>
-          ))}
+          <section className="space-y-2 pt-1">
+            <h2 className="text-xs font-medium text-muted">快捷导入</h2>
+            <ChromeImport />
+          </section>
         </div>
       </div>
     </div>
