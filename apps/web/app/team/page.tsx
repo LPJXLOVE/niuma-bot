@@ -4,6 +4,7 @@ import { Dialog } from '@/components/dialog';
 import { PlusIcon } from '@/components/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { TeamAvatar } from '@/components/avatar';
+import { BrandIcon } from '@/components/brand-icons';
 import { MailboxSettings } from '@/components/mailbox-settings';
 import { TelegramSettings } from '@/components/telegram-settings';
 import { FeishuSettings } from '@/components/feishu-settings';
@@ -285,7 +286,7 @@ function Channels({ isAdmin }: { isAdmin: boolean }) {
         return (
           <div key={c.id}>
             <button className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-hover/50" onClick={() => { setOpen(isOpen ? null : c.id); if (isOpen) refresh(); }} aria-expanded={isOpen}>
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl text-sm font-semibold text-white" style={{ background: c.color }}>{c.name[0]}</span>
+              <BrandIcon id={c.id} name={c.name} color={c.color} size={36} />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium">{c.name}</span>
                 <span className="block truncate text-xs text-muted">{c.desc}</span>

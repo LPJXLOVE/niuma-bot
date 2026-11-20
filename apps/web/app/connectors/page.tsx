@@ -2,6 +2,7 @@
 import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Dialog } from '@/components/dialog';
+import { BrandIcon } from '@/components/brand-icons';
 import { PageHeader } from '@/components/shell';
 import { PlugIcon, SearchIcon } from '@/components/icons';
 import { api } from '@/lib/api';
@@ -16,15 +17,6 @@ const STATUS: Record<Connector['status'], { label: string; dot: string }> = {
 };
 const AUTH: Record<CatalogItem['auth'], string> = { oauth: 'OAuth 授权', token: '需要令牌', none: '免登录' };
 const CATEGORY_ORDER = ['文档与知识', '项目管理', '开发', '业务', '设计与自动化'];
-
-/** 应用图标：名字首字母 + 品牌色（不用对方的商标图片） */
-function Tile({ name, color, size = 36 }: { name: string; color: string; size?: number }) {
-  return (
-    <span className="flex shrink-0 items-center justify-center rounded-xl font-semibold text-white" style={{ background: color, width: size, height: size, fontSize: size * 0.42 }}>
-      {name === '+' ? '+' : (name.replace(/[^A-Za-z0-9一-龥]/g, '')[0]?.toUpperCase() ?? '?')}
-    </span>
-  );
-}
 
 /** 在新窗口打开授权页；授权完成后那个窗口会通知这里 */
 function openAuth(url: string, done: () => void) {
@@ -97,7 +89,7 @@ export default function ConnectorsPage() {
     <Dialog
       title={form.catalog ? `连接 ${form.catalog.name}` : '自定义 MCP 服务'}
       description={form.catalog ? undefined : '接入远程 MCP 服务后，可在对话中用 @名称 调用。'}
-      icon={form.catalog ? <Tile name={form.catalog.name} color={form.catalog.color} /> : (
+      icon={form.catalog ? <BrandIcon id={form.catalog.id} name={form.catalog.name} color={form.catalog.color} /> : (
         <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent" aria-hidden="true"><PlugIcon className="size-5" /></span>
       )}
       busy={busy === 'form'}
@@ -175,7 +167,7 @@ export default function ConnectorsPage() {
               <div className="card divide-y divide-line">
                 {list.map((c) => (
                   <div key={c.id} className="flex items-center gap-3 px-4 py-3">
-                    <Tile name={c.name} color={colorOf(c)} />
+                    <BrandIcon id={c.catalogId} name={c.name} color={colorOf(c)} />
                     <div className="min-w-0 flex-1">
                       <div className="font-medium">{c.name}</div>
                       <div className={`truncate text-xs ${c.status === 'error' ? 'text-err' : 'text-muted'}`}>{c.error ?? c.url}</div>
@@ -208,7 +200,7 @@ export default function ConnectorsPage() {
               <div className="grid gap-2 sm:grid-cols-2">
                 {items.map((x) => (
                   <div key={x.id} className="card flex items-center gap-3 p-3">
-                    <Tile name={x.name} color={x.color} />
+                    <BrandIcon id={x.id} name={x.name} color={x.color} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium">{x.name}</span>
@@ -225,7 +217,7 @@ export default function ConnectorsPage() {
           {!groups.length && q && <p className="text-center text-sm text-muted">没有找到「{q}」，可以用下面的自定义连接</p>}
 
           <button className="card flex w-full items-center gap-3 border-dashed p-3 text-left transition hover:bg-hover" aria-haspopup="dialog" onClick={() => openForm()}>
-            <Tile name="+" color="#9ca3af" />
+            <BrandIcon name="+" color="#9ca3af" />
             <span className="min-w-0 flex-1">
               <span className="block font-medium">自定义 MCP 服务</span>
               <span className="block text-xs text-muted">任何支持远程 MCP 的服务都能接入</span>

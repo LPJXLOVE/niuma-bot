@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { api, type AuthState, type Bot, type McpServer, type McpToolInfo, type ToolPolicy } from '@/lib/api';
 import { PlusIcon } from './icons';
+import { BrandIcon } from './brand-icons';
 import { Dialog } from './dialog';
 import { WebSearchSetting } from './web-search-setting';
 import { Section, Switch } from './settings-ui';
@@ -15,7 +16,7 @@ type Pair = { k: string; v: string };
 interface Form { index: number | null; name: string; type: 'http' | 'stdio'; url: string; command: string; args: string; pairs: Pair[]; disabled: boolean }
 interface Probe { ok: boolean; tools: McpToolInfo[]; error?: string; ms: number }
 type Policy = Record<string, ToolPolicy>;
-interface Connector { id: string; name: string; status: string }
+interface Connector { id: string; name: string; status: string; catalogId?: string | null }
 interface SecretItem { id: string; name: string; kind: 'login' | 'token' | 'note' }
 const REF = /\{\{secret:[^}]+\}\}/;
 
@@ -127,9 +128,10 @@ function ConnectorsSection({ bot, patch, policy, codex, setTool, onCount }: { bo
             const sum = policySummary(policy, (k) => (loaded ? loaded.has(k) : k.startsWith(toolPrefix(c.name))));
             return (
               <div key={c.id} className="space-y-2 rounded-xl border border-line p-3">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <BrandIcon id={c.catalogId} name={c.name} size={28} />
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium">{c.name}</div>
+                    <div className="text-sm font-medium">{c.name}</div>
                     {sum && <div className="text-xs text-muted">{sum}</div>}
                   </div>
                   <button className="btn py-1 text-xs" disabled={t === 'loading'} onClick={() => loadTools(c)}>{t === 'loading' ? '读取中…' : open === c.id ? '收起' : '工具'}</button>
