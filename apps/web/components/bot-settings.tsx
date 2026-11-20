@@ -323,33 +323,47 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
 
   return (
     <div className="space-y-4">
-      <Section title="身份与角色">
-        <div className="flex items-end gap-3">
+      <Section title="基础信息">
+        <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setAvatarOpen((v) => !v)}
-            className="group flex shrink-0 flex-col items-center gap-1 rounded-xl border border-line bg-panel px-2.5 py-1.5 transition hover:border-accent/50"
-            title="点击更换头像"
+            aria-label={avatarOpen ? '收起头像选择' : '更换头像'}
+            aria-expanded={avatarOpen}
+            className={`group/av relative shrink-0 rounded-2xl p-0.5 transition ring-2 ${avatarOpen ? 'ring-accent' : 'ring-transparent hover:ring-line-strong'}`}
           >
-            <Avatar id={bot.id} emoji={f.avatar} size={34} />
-            <span className="text-[10px] text-muted group-hover:text-fg">{avatarOpen ? '收起' : '换头像'}</span>
+            <Avatar id={bot.id} emoji={f.avatar} size={44} />
+            <span className="pointer-events-none absolute inset-0.5 grid place-items-center rounded-[14px] bg-black/45 text-[10px] font-medium text-white opacity-0 transition group-hover/av:opacity-100">
+              {avatarOpen ? '收起' : '更换'}
+            </span>
           </button>
           <div className="min-w-0 flex-1">
-            <Field label="名称">
-              <input className="input" value={f.name} maxLength={60} onChange={(e) => setF({ ...f, name: e.target.value })} />
-            </Field>
+            <label className="block">
+              <span className="label">名称</span>
+              <input className="input" value={f.name} maxLength={60} placeholder="给 Bot 起个名字" onChange={(e) => setF({ ...f, name: e.target.value })} />
+            </label>
           </div>
         </div>
         {avatarOpen && (
-          <div className="rounded-xl border border-line/80 bg-hover/30 p-3">
+          <div className="rounded-xl bg-hover/40 p-3">
             <AvatarPicker value={f.avatar} onChange={(avatar) => setF({ ...f, avatar })} />
           </div>
         )}
-        <Field label="角色说明" hint={<span className="block text-right tabular-nums">{f.role.length} 字</span>}>
-          <textarea className="input min-h-24 resize-y text-sm" rows={4} value={f.role} placeholder="例如：负责信息调研，多源交叉核对，结论放最前面并附出处链接。" onChange={(e) => setF({ ...f, role: e.target.value })} />
-        </Field>
-        <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
-          <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+        <label className="block">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="label mb-0">角色说明</span>
+            <span className="text-[11px] tabular-nums text-muted">{f.role.length} 字</span>
+          </div>
+          <textarea
+            className="input min-h-20 resize-y text-sm leading-relaxed"
+            rows={3}
+            value={f.role}
+            placeholder="描述职责与输出习惯，例如：负责行业调研，结论放最前面并附来源链接。"
+            onChange={(e) => setF({ ...f, role: e.target.value })}
+          />
+        </label>
+        <details className="group border-t border-line pt-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
             <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>主 Bot、通知与邮箱</span>
             <span className="text-[11px] text-muted/80">{[f.isPrimary ? '主 Bot' : null, ac.notifyOnUpdates === false ? '已静音' : null, email ? '已开邮箱' : null].filter(Boolean).join(' · ') || '默认'}</span>
           </summary>
@@ -417,8 +431,8 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 暂无可用服务商，请先到 <Link className="underline" href="/models">模型</Link> 页添加，或改用本机引擎。
               </p>
             )}
-            <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+            <details className="group border-t border-line pt-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
                 <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>图片模型、温度与步数</span>
                 <span className="text-[11px] text-muted/80">{[ac.imageModel?.modelId ? '已配生图' : null, f.temperature != null ? `T=${f.temperature}` : null, f.maxSteps > 0 ? `≤${f.maxSteps}步` : null].filter(Boolean).join(' · ') || '默认'}</span>
               </summary>
@@ -485,8 +499,8 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
         {(f.engine !== 'codex' || cloud) && (
           <>
             <Choice value={f.approvalMode} onChange={(approvalMode) => setF({ ...f, approvalMode })} options={approvalOptions} />
-            <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+            <details className="group border-t border-line pt-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
                 <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>自定义规则与白名单</span>
                 <span className="text-[11px] tabular-nums text-muted/80">{ruleCount > 0 ? `${ruleCount} 条` : '未配置'}</span>
               </summary>
@@ -532,8 +546,8 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
           </Field>
         )}
         {cloud && (
-          <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+          <details className="group border-t border-line pt-3">
+            <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
               <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>云电脑专用模型</span>
               <span className="text-[11px] text-muted/80">{ac.cloudDelegate?.modelId ?? '跟随主模型'}</span>
             </summary>
