@@ -188,35 +188,34 @@ export function RunProgress({ steps, info, onInspect }: { steps: Doing[]; info?:
   if (phases.length < 2) return null;
   const lastActiveIdx = lastPhaseIdx >= 0 ? lastPhaseIdx : phases.length - 1;
   return (
-    <div className="mt-1 ml-7 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted" aria-label="阶段进度">
+    <div className="mt-1 ml-9 flex flex-wrap items-center gap-y-1 text-[11px]" aria-label="阶段进度">
       {phases.map((p, i) => {
         const isCurrent = i === lastActiveIdx;
         const tone = isCurrent
           ? paused
-            ? 'bg-warn-soft font-medium text-warn'
+            ? 'rounded-full bg-warn-soft px-2 py-0.5 font-medium text-warn'
             : p.failed > 0
-              ? 'bg-err/10 font-medium text-err'
-              : 'bg-accent-soft font-medium text-accent'
+              ? 'rounded-full bg-err/10 px-2 py-0.5 font-medium text-err'
+              : 'rounded-full bg-accent-soft px-2 py-0.5 font-medium text-accent'
           : p.failed > 0
-            ? 'bg-err/10 text-err/90'
-            : 'bg-hover/70 text-muted';
+            ? 'rounded-full px-1.5 py-0.5 text-err/85 hover:bg-hover'
+            : 'rounded-full px-1.5 py-0.5 text-muted/80 hover:bg-hover hover:text-fg';
         return (
-          <span key={p.label} className="inline-flex items-center gap-1">
-            {i > 0 && <span className="opacity-40">›</span>}
+          <span key={p.label} className="inline-flex items-center">
+            {i > 0 && <span className="mx-1 h-px w-2.5 bg-line" aria-hidden="true" />}
             <button
               type="button"
               onClick={onInspect}
-              title="点击展开查看步骤详情"
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 transition hover:brightness-95 ${tone}`}
+              title={`${p.label}（${p.count} 步）· 点击展开详情`}
+              className={`inline-flex cursor-pointer items-center gap-1 transition ${tone}`}
             >
               {isCurrent ? (
                 <span className={`size-1.5 rounded-full ${paused ? 'bg-warn' : p.failed > 0 ? 'bg-err' : 'animate-pulse bg-accent'}`} />
               ) : (
-                <span>{p.failed > 0 ? '!' : '✓'}</span>
+                <span className="text-[10px] opacity-70">{p.failed > 0 ? '!' : '✓'}</span>
               )}
               <span>{p.label}</span>
-              <span className="tabular-nums opacity-70">{p.count}</span>
-              {p.failed > 0 && <span className="tabular-nums">· {p.failed} 失败</span>}
+              {p.failed > 0 && <span className="tabular-nums opacity-85">· {p.failed} 失败</span>}
             </button>
           </span>
         );
