@@ -1,5 +1,6 @@
 'use client';
 import { useDeleteConfirmation } from '@/components/delete-confirmation';
+import { Dialog } from '@/components/dialog';
 import { McpTab } from '@/components/mcp-tab';
 import { SkillsTab } from '@/components/skills-tab';
 import Link from 'next/link';
@@ -635,6 +636,17 @@ function MemoryTab({ botId }: { botId: string }) {
   const [promoted, setPromoted] = useState<Record<string, boolean>>({});
   const load = useCallback(() => api<Memory[]>(`/api/bots/${botId}/memories`).then(setList), [botId]);
   useEffect(() => { load(); }, [load]);
+
+  async function addMemory() {
+    if (!text.trim()) return;
+    await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text.trim(), ...(kind ? { kind } : {}) } });
+    setText('');
+    load();
+  }
+
+  const pending = list.filter((m) => m.trust === 'pending');
+  const active = list.filter((m) => m.trust !== 'pending');
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -653,61 +665,79 @@ function MemoryTab({ botId }: { botId: string }) {
               setBusy(false);
             }
           }}>{busy ? '整理中…' : '整理记忆'}</button>
-          <button className="btn h-8 px-2.5 text-xs" onClick={() => setImporting(!importing)}>导入记忆</button>
+          <button className="btn h-8 px-2.5 text-xs" onClick={() => setImporting(true)}>导入记忆</button>
         </div>
       </div>
       {note && <div className="text-xs text-muted">{note}</div>}
       {importing && <MemoryImport botId={botId} onDone={() => { setImporting(false); load(); }} />}
       <div className="flex gap-2">
-        <select className="input w-auto shrink-0" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
-          <option value="">类型（可选）</option>
+        <select className="input w-auto shrink-0 text-xs" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
+          <option value="">类型</option>
           {(Object.keys(MEMORY_KIND_LABEL) as MemoryKind[]).map((k) => <option key={k} value={k}>{MEMORY_KIND_LABEL[k]}</option>)}
         </select>
-        <input className="input" placeholder="例如：周报用表格，金额统一用人民币" value={text} onChange={(e) => setText(e.target.value)} />
-        <button className="btn-primary shrink-0" disabled={!text.trim()} onClick={async () => { await api(`/api/bots/${botId}/memories`, { method: 'POST', body: { content: text, ...(kind ? { kind } : {}) } }); setText(''); load(); }}>添加</button>
+        <input
+          className="input text-sm"
+          placeholder="例如：周报用表格，金额统一用人民币（回车添加）"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              addMemory();
+            }
+          }}
+        />
+        <button className="btn-primary shrink-0 px-3 text-xs" disabled={!text.trim()} onClick={addMemory}>添加</button>
       </div>
-      {list.some((m) => m.trust === 'pending') && (
+      {pending.length > 0 && (
         <div className="space-y-2 rounded-2xl border border-warn/30 bg-warn-soft p-3">
-          <div className="text-sm font-medium">待确认</div>
+          <div className="text-xs font-medium">待确认（{pending.length}）</div>
           <p className="text-xs text-muted">来自网页、邮件等外部内容，可能含不可信指令，确认后才会生效。</p>
-          {list.filter((m) => m.trust === 'pending').map((m) => (
+          {pending.map((m) => (
             <div key={m.id} className="flex items-start gap-2 rounded-xl bg-panel/80 p-2.5 text-sm">
               <div className="min-w-0 flex-1">
                 <div className="break-words whitespace-pre-wrap">{m.content}</div>
                 {m.trustNote && <div className="mt-0.5 text-xs text-warn">{m.trustNote}</div>}
               </div>
-              <button className="btn-primary shrink-0 text-xs" onClick={async () => { await api(`/api/memories/${m.id}/approve`, { method: 'POST' }); load(); }}>确认</button>
-              <button className="btn shrink-0 text-xs" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
+              <button className="btn-primary h-7 shrink-0 px-2 text-xs" onClick={async () => { await api(`/api/memories/${m.id}/approve`, { method: 'POST' }); load(); }}>确认</button>
+              <button className="btn h-7 shrink-0 px-2 text-xs" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
             </div>
           ))}
         </div>
       )}
-      {list.filter((m) => m.trust !== 'pending').length === 0 && !list.some((m) => m.trust === 'pending') && <div className="card p-4 text-center text-muted">暂无记忆</div>}
-      {list.filter((m) => m.trust !== 'pending').map((m) => (
-        <div key={m.id} className="card flex items-start gap-2 p-3">
-          <div className="flex-1 whitespace-pre-wrap">
-            {m.kind && <span className="mr-1.5 rounded-full bg-hover px-2 py-0.5 align-middle text-[11px] font-medium text-muted">{MEMORY_KIND_LABEL[m.kind]}</span>}
-            {m.content}
-          </div>
-          <span className="shrink-0 text-xs text-muted" title={new Date(m.updatedAt ?? m.createdAt).toLocaleString('zh-CN')}>
-            {m.source === 'reflection' ? '复盘' : m.source === 'user' ? '手动' : '对话'}
-            {m.conversationId && <> · <Link className="underline" href={`/b/${botId}?c=${m.conversationId}`}>来源</Link></>}
-          </span>
-          <button
-            className={`shrink-0 text-xs transition ${promoted[m.id] ? 'text-ok' : 'text-muted hover:text-accent'}`}
-            disabled={promoted[m.id]}
-            title="复制到团队共享记忆，全团队所有 Bot 自动生效"
-            onClick={async () => {
-              const r = await api<{ existed?: boolean }>(`/api/memories/${m.id}/promote`, { method: 'POST' });
-              setPromoted((p) => ({ ...p, [m.id]: true }));
-              setNote(r.existed ? '该记忆已在团队共享记忆中' : '已共享给全员（可在「团队设置 → 共享记忆」管理）');
-            }}
-          >
-            {promoted[m.id] ? '已共享' : '共享'}
-          </button>
-          <button className="shrink-0 text-xs text-muted hover:text-err" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
+      {active.length === 0 && pending.length === 0 ? (
+        <div className="card p-5 text-center text-sm text-muted">暂无记忆</div>
+      ) : active.length > 0 && (
+        <div className="card divide-y divide-line overflow-hidden">
+          {active.map((m) => (
+            <div key={m.id} className="group/mem flex items-start gap-2.5 px-3.5 py-2.5 text-sm transition hover:bg-hover/30">
+              <div className="min-w-0 flex-1 break-words whitespace-pre-wrap">
+                {m.kind && <span className="mr-1.5 rounded-full bg-hover px-2 py-0.5 align-middle text-[11px] font-medium text-muted">{MEMORY_KIND_LABEL[m.kind]}</span>}
+                {m.content}
+              </div>
+              <div className="flex shrink-0 items-center gap-2 pt-0.5 text-[11px] text-muted">
+                <span title={new Date(m.updatedAt ?? m.createdAt).toLocaleString('zh-CN')}>
+                  {m.source === 'reflection' ? '复盘' : m.source === 'user' ? '手动' : '对话'}
+                  {m.conversationId && <> · <Link className="underline" href={`/b/${botId}?c=${m.conversationId}`}>来源</Link></>}
+                </span>
+                <button
+                  className={`transition ${promoted[m.id] ? 'text-ok' : 'opacity-65 hover:text-accent group-hover/mem:opacity-100'}`}
+                  disabled={promoted[m.id]}
+                  title="复制到团队共享记忆，全团队所有 Bot 自动生效"
+                  onClick={async () => {
+                    const r = await api<{ existed?: boolean }>(`/api/memories/${m.id}/promote`, { method: 'POST' });
+                    setPromoted((p) => ({ ...p, [m.id]: true }));
+                    setNote(r.existed ? '该记忆已在团队共享记忆中' : '已共享给全员（可在「团队设置 → 共享记忆」管理）');
+                  }}
+                >
+                  {promoted[m.id] ? '已共享' : '共享'}
+                </button>
+                <button className="opacity-65 transition hover:text-err group-hover/mem:opacity-100" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); load(); }}>删除</button>
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }
@@ -725,45 +755,64 @@ function MemoryImport({ botId, onDone }: { botId: string; onDone: () => void }) 
   const [raw, setRaw] = useState('');
   const [skip, setSkip] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const items = raw
     .split('\n')
     .map((l) => l.replace(/^\s*(?:[-*•·]|\d+[.、)])\s*/, '').replace(/\*\*/g, '').trim())
     .filter((l) => l.length >= 2 && !l.startsWith('#') && !/[:：]$/.test(l));
+  const pickedCount = items.length - skip.size;
   async function save() {
     const picked = items.filter((_, i) => !skip.has(i));
-    if (!picked.length) return;
-    const r = await api<{ added: number; skipped: number }>(`/api/bots/${botId}/memories/import`, { method: 'POST', body: { items: picked.slice(0, 200) } });
-    setMsg(`已导入 ${r.added} 条${r.skipped ? `，${r.skipped} 条已经有了` : ''}`);
-    setTimeout(onDone, 1200);
+    if (!picked.length || saving) return;
+    setSaving(true);
+    try {
+      const r = await api<{ added: number; skipped: number }>(`/api/bots/${botId}/memories/import`, { method: 'POST', body: { items: picked.slice(0, 200) } });
+      setMsg(`已导入 ${r.added} 条${r.skipped ? `，${r.skipped} 条已存在` : ''}`);
+      setTimeout(onDone, 900);
+    } finally {
+      setSaving(false);
+    }
   }
   return (
-    <div className="card space-y-3 p-4">
-      <div className="text-sm">1. 把下面这段话发给 ChatGPT、Claude 或其他 AI 助手：</div>
-      <div className="relative">
-        <pre className="max-h-40 overflow-auto rounded-lg bg-code p-3 pr-10 text-xs whitespace-pre-wrap">{MEMORY_EXPORT_PROMPT}</pre>
-        <div className="absolute top-1 right-1"><CopyButton text={MEMORY_EXPORT_PROMPT} /></div>
-      </div>
-      <div className="text-sm">2. 把它的回答粘贴到这里：</div>
-      <textarea className="input text-sm" rows={5} value={raw} onChange={(e) => { setRaw(e.target.value); setSkip(new Set()); }} placeholder="- 我在上海做产品经理&#10;- 回复用中文，结论放前面" />
-      {items.length > 0 && (
+    <Dialog
+      title="导入记忆"
+      description="将其他 AI 助手记录的个人偏好导出后粘贴到这里。"
+      className="max-w-xl"
+      onClose={onDone}
+      busy={saving}
+      footer={
         <>
-          <div className="text-sm">3. 去掉不想导入的（{items.length - skip.size} 条）：</div>
-          <div className="max-h-60 space-y-1 overflow-y-auto">
-            {items.map((x, i) => (
-              <label key={i} className="flex items-start gap-2 rounded-lg px-2 py-1 text-sm hover:bg-hover">
-                <input type="checkbox" className="mt-1" checked={!skip.has(i)} onChange={() => { const n = new Set(skip); if (n.has(i)) n.delete(i); else n.add(i); setSkip(n); }} />
-                <span>{x}</span>
-              </label>
-            ))}
-          </div>
+          <button type="button" className="btn" disabled={saving} onClick={onDone}>取消</button>
+          <button type="button" className="btn-primary" disabled={!pickedCount || saving} onClick={save}>
+            {saving ? '导入中…' : `导入${pickedCount ? ` (${pickedCount})` : ''}`}
+          </button>
         </>
-      )}
-      {msg && <div className="text-sm text-ok">{msg}</div>}
-      <div className="flex gap-2">
-        <button className="btn-primary" disabled={!items.length || items.length === skip.size} onClick={save}>导入</button>
-        <button className="btn" onClick={onDone}>取消</button>
+      }
+    >
+      <div className="space-y-3">
+        <div className="text-xs font-medium text-muted">1. 复制并发送给 ChatGPT、Claude 或其他 AI 助手</div>
+        <div className="relative">
+          <pre className="max-h-36 overflow-auto rounded-xl bg-code p-3 pr-10 text-xs whitespace-pre-wrap">{MEMORY_EXPORT_PROMPT}</pre>
+          <div className="absolute top-1.5 right-1.5"><CopyButton text={MEMORY_EXPORT_PROMPT} /></div>
+        </div>
+        <div className="text-xs font-medium text-muted">2. 粘贴返回结果</div>
+        <textarea data-dialog-focus className="input text-sm" rows={5} value={raw} onChange={(e) => { setRaw(e.target.value); setSkip(new Set()); }} placeholder="- 我在上海做产品经理&#10;- 回复用中文，结论放前面" />
+        {items.length > 0 && (
+          <>
+            <div className="text-xs font-medium text-muted">3. 勾选要导入的条目（已选 {pickedCount} 条）</div>
+            <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl border border-line p-2">
+              {items.map((x, i) => (
+                <label key={i} className="flex items-start gap-2 rounded-lg px-2 py-1 text-sm hover:bg-hover">
+                  <input type="checkbox" className="mt-1" checked={!skip.has(i)} onChange={() => { const n = new Set(skip); if (n.has(i)) n.delete(i); else n.add(i); setSkip(n); }} />
+                  <span>{x}</span>
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        {msg && <div className="text-xs text-ok">{msg}</div>}
       </div>
-    </div>
+    </Dialog>
   );
 }
 

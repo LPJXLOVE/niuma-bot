@@ -35,23 +35,26 @@ const POLICY_OPTS: { value: ToolPolicy | 'default'; label: string }[] = [
 /** 一个工具一行：名字 + 四选一（默认 = 跟随 Bot 的审批方式） */
 function ToolRows({ tools, policy, codex, onSet }: { tools: McpToolInfo[]; policy: Policy; codex: boolean; onSet: (key: string, v: ToolPolicy | null) => void }) {
   return (
-    <div className="max-h-64 space-y-1 overflow-y-auto">
+    <div className="max-h-64 divide-y divide-line/60 overflow-y-auto">
       {tools.map((t) => {
         const cur = policy[t.key] ?? 'default';
         return (
-          <div key={t.key || t.name} className="flex items-center gap-2">
-            <div className="min-w-0 flex-1 truncate text-xs" title={t.description}><span className="font-mono text-fg">{t.name}</span> <span className="text-muted">{t.description}</span></div>
-            <div className="flex shrink-0 rounded-full bg-hover p-0.5 text-[11px]" role="group" aria-label={`${t.name} 的权限`}>
-              {POLICY_OPTS.map((o) => {
-                const off = codex && o.value === 'ask';
-                return (
-                  <button key={o.value} type="button" disabled={off || !t.key} aria-pressed={cur === o.value}
-                    title={off ? 'Codex 在后台运行，没法停下来问你' : undefined}
-                    className={`rounded-full px-2 py-0.5 transition ${cur === o.value ? (o.value === 'block' ? 'bg-err/10 text-err shadow-soft' : 'bg-panel font-medium shadow-soft') : 'text-muted hover:text-fg'} ${off ? 'cursor-not-allowed opacity-40' : ''}`}
-                    onClick={() => onSet(t.key, o.value === 'default' ? null : o.value)}>{o.label}</button>
-                );
-              })}
+          <div key={t.key || t.name} className="py-1.5 first:pt-0 last:pb-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate font-mono text-xs text-fg">{t.name}</span>
+              <div className="flex shrink-0 rounded-full bg-hover p-0.5 text-[11px]" role="group" aria-label={`${t.name} 的权限`}>
+                {POLICY_OPTS.map((o) => {
+                  const off = codex && o.value === 'ask';
+                  return (
+                    <button key={o.value} type="button" disabled={off || !t.key} aria-pressed={cur === o.value}
+                      title={off ? 'Codex 后台运行模式不支持交互式询问' : undefined}
+                      className={`rounded-full px-2 py-0.5 transition ${cur === o.value ? (o.value === 'block' ? 'bg-err/10 text-err shadow-soft' : 'bg-panel font-medium shadow-soft') : 'text-muted hover:text-fg'} ${off ? 'cursor-not-allowed opacity-40' : ''}`}
+                      onClick={() => onSet(t.key, o.value === 'default' ? null : o.value)}>{o.label}</button>
+                  );
+                })}
+              </div>
             </div>
+            {t.description && <div className="mt-0.5 line-clamp-2 text-[11px] text-muted">{t.description}</div>}
           </div>
         );
       })}
@@ -61,11 +64,11 @@ function ToolRows({ tools, policy, codex, onSet }: { tools: McpToolInfo[]; polic
 
 /** 测试结果：工具清单或连不上的原因 */
 function ProbeResult({ r, policy, codex, onSet }: { r: Probe; policy: Policy; codex: boolean; onSet: (key: string, v: ToolPolicy | null) => void }) {
-  if (!r.ok) return <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">连不上：{r.error}</div>;
+  if (!r.ok) return <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">连接失败：{r.error}</div>;
   return (
     <div className="rounded-lg bg-accent-soft px-3 py-2 text-xs">
-      <div className="mb-1 font-medium text-accent">连接正常 · {r.tools.length} 个工具 · {r.ms} 毫秒</div>
-      <p className="mb-1.5 text-muted">默认跟随 Bot 的审批方式；也可以给某个工具单独设置。</p>
+      <div className="mb-1 font-medium text-accent">连接正常 · {r.tools.length} 个工具 · {r.ms} ms</div>
+      <p className="mb-1.5 text-muted">默认跟随 Bot 的操作审批设置，也可按工具单独调整。</p>
       <ToolRows tools={r.tools} policy={policy} codex={codex} onSet={onSet} />
     </div>
   );
@@ -97,7 +100,7 @@ function ConnectorsSection({ bot, patch, policy, codex, setTool, onCount }: { bo
     const next = on ? [...new Set([...cur, c.id])] : cur.filter((x) => x !== c.id);
     const all = list.every((x) => next.includes(x.id));
     setErr(null);
-    await patch({ agentConfig: { ...bot.agentConfig, connectors: all ? null : next } }).then((ok) => { if (!ok) setErr('没保存成功'); }).catch((e) => setErr(e.message));
+    await patch({ agentConfig: { ...bot.agentConfig, connectors: all ? null : next } }).then((ok) => { if (!ok) setErr('保存失败'); }).catch((e) => setErr(e.message));
   }
   async function loadTools(c: Connector) {
     if (open === c.id) return setOpen(null);
@@ -274,7 +277,7 @@ export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: 
   async function saveForm() {
     if (!form || saving) return;
     const s = toServer(form);
-    if (list.some((x, i) => x.name === s.name && i !== form.index)) return setError('名字和已有的重复了');
+    if (list.some((x, i) => x.name === s.name && i !== form.index)) return setError('服务名称已存在');
     const next = form.index === null ? [...list, s] : list.map((x, i) => (i === form.index ? s : x));
     setSaving(true);
     try {
@@ -285,23 +288,98 @@ export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: 
   }
 
   const engineNote = bot.engine === 'codex' && bot.approvalMode !== 'auto'
-    ? 'Codex 在后台运行时没人能点确认：外部工具里需要确认的调用会失败。要让它直接用，把审批方式设为「自动批准」。'
+    ? 'Codex 后台运行模式不支持交互式确认，需确认的外部工具调用将失败。如需直接调用，请将操作审批设为「自动执行」。'
     : null;
 
   return (
     <div className="space-y-3">
       <WebSearchSetting bot={bot} patch={patch} />
       <ConnectorsSection bot={bot} patch={patch} policy={policy} codex={codex} setTool={setTool} onCount={onConnectorCount ?? (() => {})} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted"><span className="font-medium text-fg">自定义 MCP 服务</span> · 自己接入 MCP 服务给 Bot 加工具。Notion、Linear 这类常用应用，建议到 <Link className="underline" href="/connectors">连接器</Link> 一键授权。</p>
-        {json === null && (
-          <button className="btn-primary shrink-0" aria-haspopup="dialog" onClick={() => { setError(null); setForm({ index: null, name: '', type: 'http', url: '', command: '', args: '', pairs: [{ k: '', v: '' }], disabled: false }); }}>
-            <PlusIcon className="size-4" /> 添加
-          </button>
-        )}
-      </div>
-      {engineNote && <div className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{engineNote}</div>}
-      {!form && error && <div className="rounded-lg bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
+      <section className="card p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="font-semibold">自定义 MCP 服务</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              接入自定义 MCP 服务扩展工具；Notion、Linear 等常用应用建议前往 <Link className="underline" href="/connectors">连接器</Link> 一键授权。
+            </p>
+          </div>
+          {json === null && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                className="btn h-8 px-2.5 text-xs"
+                onClick={() => { setForm(null); setJson(JSON.stringify(list, null, 2)); }}
+              >
+                JSON
+              </button>
+              <button
+                type="button"
+                className="btn-primary h-8 px-2.5 text-xs"
+                aria-haspopup="dialog"
+                onClick={() => { setError(null); setForm({ index: null, name: '', type: 'http', url: '', command: '', args: '', pairs: [{ k: '', v: '' }], disabled: false }); }}
+              >
+                <PlusIcon className="size-3.5" /> 添加
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 space-y-3">
+          {engineNote && <div className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{engineNote}</div>}
+          {!form && error && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
+
+          {json !== null ? (
+            <div className="space-y-2">
+              <textarea className="input font-mono text-xs" rows={14} value={json} onChange={(e) => setJson(e.target.value)} />
+              <div className="flex gap-2">
+                <button className="btn-primary h-8 px-3 text-xs" onClick={async () => {
+                  let parsed;
+                  try { parsed = JSON.parse(json); } catch (e: any) { return setError(`JSON 格式错误：${e.message}`); }
+                  if (await saveList(parsed)) setJson(null);
+                }}>保存</button>
+                <button className="btn h-8 px-3 text-xs" onClick={() => { setJson(null); setError(null); }}>取消</button>
+              </div>
+            </div>
+          ) : list.length === 0 ? (
+            <div className="rounded-xl bg-hover/40 px-3 py-4 text-center text-xs text-muted">暂无自定义 MCP 服务</div>
+          ) : (
+            <div className="space-y-2">
+              {list.map((s, i) => {
+                const key = `s${i}`;
+                const r = probe[key];
+                return (
+                  <div key={`${s.name}-${i}`} className="space-y-2 rounded-xl border border-line p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-medium">{s.name}</span>
+                          <span className="rounded-full bg-hover px-1.5 text-[10px] text-muted">{s.type === 'http' ? '远程 HTTP' : '本地命令'}</span>
+                          {s.disabled && <span className="rounded-full bg-warn-soft px-1.5 text-[10px] text-warn">已停用</span>}
+                        </div>
+                        <div className="truncate font-mono text-xs text-muted">{s.type === 'http' ? s.url : [s.command, ...(s.args ?? [])].join(' ')}</div>
+                        {(() => { const sum = policySummary(policy, (k) => k.startsWith(toolPrefix(s.name))); return sum ? <div className="text-[11px] text-muted">{sum}</div> : null; })()}
+                      </div>
+                      {s.disabled && s.type === 'stdio' && (
+                        isAdmin
+                          ? <button className="btn h-7 px-2 text-xs" onClick={() => { if (confirm(`启用后将在本机执行：\n\n${[s.command, ...(s.args ?? [])].join(' ')}\n\n确认该命令可信？`)) saveList(list.map((x, j) => (j === i ? { ...x, disabled: false } : x))); }}>确认并启用</button>
+                          : <span className="text-xs text-muted">需管理员启用</span>
+                      )}
+                      {(s.type === 'http' || isAdmin) && (
+                        <button className="btn h-7 px-2 text-xs" disabled={r === 'loading'} onClick={() => test(key, s)}>{r === 'loading' ? '测试中…' : '测试'}</button>
+                      )}
+                      {(s.type === 'http' || isAdmin) && (
+                        <button className="btn h-7 px-2 text-xs" aria-haspopup="dialog" onClick={() => { setError(null); setForm({ index: i, name: s.name, type: s.type, url: s.url ?? '', command: s.command ?? '', args: (s.args ?? []).join('\n'), pairs: toPairs(s.type === 'http' ? s.headers : s.env), disabled: !!s.disabled }); }}>编辑</button>
+                      )}
+                      <button className="px-1.5 text-xs text-muted hover:text-err" onClick={async () => { if (await confirmDelete({ title: `删除 MCP 服务「${s.name}」？` })) saveList(list.filter((_, j) => j !== i)); }}>删除</button>
+                    </div>
+                    {r && r !== 'loading' && <ProbeResult r={r} policy={policy} codex={codex} onSet={setTool} />}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
 
       {form && (
         <Dialog
@@ -334,79 +412,28 @@ export function McpTab({ bot, patch, onConnectorCount }: { bot: Bot; patch: (b: 
                 <input className="input font-mono" placeholder="https://…/mcp" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
               </label>
             ) : !isAdmin ? (
-              <div className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">本地命令会在这台机器上执行，只有团队管理员可以添加。请联系管理员，或改用远程 HTTP。</div>
+              <div className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">本地命令将在本机执行，仅团队管理员可添加。请联系管理员，或改用远程 HTTP。</div>
             ) : (
               <>
-                <input className="input font-mono" placeholder="命令，比如 npx 或 uvx" value={form.command} onChange={(e) => setForm({ ...form, command: e.target.value })} />
+                <input className="input font-mono" placeholder="命令，例如 npx 或 uvx" value={form.command} onChange={(e) => setForm({ ...form, command: e.target.value })} />
                 <textarea className="input font-mono text-xs" rows={3} placeholder={'参数，每行一个\n-y\n@modelcontextprotocol/server-fetch'} value={form.args} onChange={(e) => setForm({ ...form, args: e.target.value })} />
-                <p className="text-xs text-muted">只会拿到 PATH、HOME 等基础环境变量和下面填的这些，拿不到服务器自己的密钥。</p>
+                <p className="text-xs text-muted">仅传入 PATH、HOME 等基础变量与下方配置，不包含服务端密钥。</p>
               </>
             )}
             {(form.type === 'http' || isAdmin) && (
               <div className="space-y-1.5">
-                <div className="text-xs text-muted">{form.type === 'http' ? '请求头（比如 Authorization: Bearer …）' : '环境变量'}</div>
+                <div className="text-xs text-muted">{form.type === 'http' ? '请求头（例如 Authorization: Bearer …）' : '环境变量'}</div>
                 {form.pairs.map((p, i) => (
                   <PairRow key={i} p={p} http={form.type === 'http'} onChange={(np) => setForm({ ...form, pairs: form.pairs.map((x, j) => (j === i ? np : x)) })} onRemove={() => setForm({ ...form, pairs: form.pairs.length > 1 ? form.pairs.filter((_, j) => j !== i) : [{ k: '', v: '' }] })} />
                 ))}
-                <button type="button" className="text-xs text-accent hover:underline" onClick={() => setForm({ ...form, pairs: [...form.pairs, { k: '', v: '' }] })}>＋ 再加一行</button>
-                <p className="text-xs text-muted">值写成 {'{{secret:名字}}'}，使用时会从保险箱取，不会明文存在 Bot 配置里。</p>
+                <button type="button" className="text-xs text-accent hover:underline" onClick={() => setForm({ ...form, pairs: [...form.pairs, { k: '', v: '' }] })}>＋ 添加一行</button>
+                <p className="text-xs text-muted">值填写 {'{{secret:名称}}'} 可在运行时从凭据读取，避免明文存储。</p>
               </div>
             )}
             {probe.form && probe.form !== 'loading' && <ProbeResult r={probe.form} policy={policy} codex={codex} onSet={setTool} />}
-            {error && <div role="alert" className="rounded-lg bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
+            {error && <div role="alert" className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
           </fieldset>
         </Dialog>
-      )}
-
-      {json !== null ? (
-        <div className="space-y-2">
-          <textarea className="input font-mono text-xs" rows={14} value={json} onChange={(e) => setJson(e.target.value)} />
-          <div className="flex gap-2">
-            <button className="btn-primary" onClick={async () => {
-              let parsed;
-              try { parsed = JSON.parse(json); } catch (e: any) { return setError(`JSON 格式错误：${e.message}`); }
-              if (await saveList(parsed)) setJson(null);
-            }}>保存</button>
-            <button className="btn" onClick={() => { setJson(null); setError(null); }}>取消</button>
-          </div>
-        </div>
-      ) : (
-        <>
-          {list.map((s, i) => {
-            const key = `s${i}`;
-            const r = probe[key];
-            return (
-              <div key={`${s.name}-${i}`} className="card space-y-2 p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-medium">{s.name}</span>
-                      <span className="rounded-full bg-hover px-1.5 text-[10px] text-muted">{s.type === 'http' ? '远程 HTTP' : '本地命令'}</span>
-                      {s.disabled && <span className="rounded-full bg-warn-soft px-1.5 text-[10px] text-warn">已停用</span>}
-                    </div>
-                    <div className="truncate font-mono text-xs text-muted">{s.type === 'http' ? s.url : [s.command, ...(s.args ?? [])].join(' ')}</div>
-                    {(() => { const sum = policySummary(policy, (k) => k.startsWith(toolPrefix(s.name))); return sum ? <div className="text-xs text-muted">{sum}</div> : null; })()}
-                  </div>
-                  {s.disabled && s.type === 'stdio' && (
-                    isAdmin
-                      ? <button className="btn py-1 text-xs" onClick={() => { if (confirm(`启用后会在这台机器上执行：\n\n${[s.command, ...(s.args ?? [])].join(' ')}\n\n确认这个命令可信吗？`)) saveList(list.map((x, j) => (j === i ? { ...x, disabled: false } : x))); }}>看过命令，启用</button>
-                      : <span className="text-xs text-muted">需要管理员确认后启用</span>
-                  )}
-                  {(s.type === 'http' || isAdmin) && (
-                    <button className="btn py-1 text-xs" disabled={r === 'loading'} onClick={() => test(key, s)}>{r === 'loading' ? '连接中…' : '测试连接'}</button>
-                  )}
-                  {(s.type === 'http' || isAdmin) && (
-                    <button className="btn py-1 text-xs" aria-haspopup="dialog" onClick={() => { setError(null); setForm({ index: i, name: s.name, type: s.type, url: s.url ?? '', command: s.command ?? '', args: (s.args ?? []).join('\n'), pairs: toPairs(s.type === 'http' ? s.headers : s.env), disabled: !!s.disabled }); }}>编辑</button>
-                  )}
-                  <button className="rounded-full px-2 text-xs text-muted hover:text-err" onClick={async () => { if (await confirmDelete({ title: `删除 MCP 服务「${s.name}」？` })) saveList(list.filter((_, j) => j !== i)); }}>删除</button>
-                </div>
-                {r && r !== 'loading' && <ProbeResult r={r} policy={policy} codex={codex} onSet={setTool} />}
-              </div>
-            );
-          })}
-          {list.length === 0 && !form && <div className="card p-4 text-center text-sm text-muted">还没有接入 MCP 服务</div>}
-          <button className="text-xs text-muted hover:text-fg" onClick={() => { setForm(null); setJson(JSON.stringify(list, null, 2)); }}>以 JSON 编辑（高级）</button>
-        </>
       )}
     </div>
   );
