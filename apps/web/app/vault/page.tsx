@@ -103,9 +103,9 @@ export default function VaultPage() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-5 px-4 py-6">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs text-muted">
-            <span>🔒 服务端加密存储，模型不可见明文</span>
+            <span>服务端加密存储，模型不可见明文</span>
             <span aria-hidden="true">·</span>
-            <span>登录凭据按域名强校验</span>
+            <span>登录凭据按域名校验</span>
             <span aria-hidden="true">·</span>
             <span>输出自动脱敏</span>
           </p>

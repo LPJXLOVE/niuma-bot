@@ -167,7 +167,7 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
                   className="mx-3 mt-2 rounded-xl bg-accent-soft px-3 py-2 text-left text-sm text-accent"
                   onClick={async () => setPerm(await Notification.requestPermission())}
                 >
-                  🔔 开启桌面通知：页面在后台时，任务完成或需要你批准也能收到提醒
+                  开启桌面通知，页面在后台时也能收到完成与审批提醒
                 </button>
               )}
               <div className="min-h-0 flex-1 overflow-y-auto p-1.5">

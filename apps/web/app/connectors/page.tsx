@@ -14,7 +14,7 @@ const STATUS: Record<Connector['status'], { label: string; dot: string }> = {
   pending: { label: '等待授权', dot: 'bg-warn' },
   error: { label: '需要处理', dot: 'bg-err' },
 };
-const AUTH: Record<CatalogItem['auth'], string> = { oauth: '一键授权', token: '需要令牌', none: '免登录' };
+const AUTH: Record<CatalogItem['auth'], string> = { oauth: 'OAuth 授权', token: '需要令牌', none: '免登录' };
 const CATEGORY_ORDER = ['文档与知识', '项目管理', '开发', '业务', '设计与自动化'];
 
 /** 应用图标：名字首字母 + 品牌色（不用对方的商标图片） */

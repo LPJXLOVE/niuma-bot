@@ -301,7 +301,7 @@ function TeamMemoriesPanel() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">
-        全团队所有 Bot 自动共享且只读（如你的身份偏好、品牌调性、通用输出规范、公共资料路径）。新创建的 Bot 第一秒就能记住这些共识，Bot 无法自行改写。
+        团队内所有 Bot 共享且只读，适合存放通用规范、个人偏好与公共资料路径，Bot 无法自行修改。
       </p>
       <div className="flex flex-wrap gap-2">
         <select className="input w-auto shrink-0" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
@@ -321,7 +321,7 @@ function TeamMemoriesPanel() {
       </div>
       {error && <div className="text-sm text-err">{error}</div>}
       {list.length === 0 ? (
-        <div className="card p-6 text-center text-sm text-muted">暂无团队共享记忆。也可以在任意 Bot 的「设置 → 记忆」里点击「共享给全员」一键提升。</div>
+        <div className="card p-6 text-center text-sm text-muted">暂无共享记忆。也可以在任意 Bot 的「设置 → 记忆」中点「共享给全员」添加。</div>
       ) : (
         <div className="space-y-2">
           {list.map((m) => (

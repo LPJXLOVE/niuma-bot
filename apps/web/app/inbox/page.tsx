@@ -328,7 +328,7 @@ export default function InboxPage() {
                 </span>
               )}
             </h1>
-            <p className="mt-0.5 text-xs text-muted">汇总所有 Bot 需要你拍板的审批、审阅与最新交付成果</p>
+            <p className="mt-0.5 text-xs text-muted">待审批、待审阅、异常任务与近期交付</p>
           </div>
           <button type="button" className="icon-btn" title="刷新" aria-label="刷新" onClick={() => void load()}>
             <RefreshIcon className="size-4" />
@@ -346,7 +346,7 @@ export default function InboxPage() {
                 <span className="flex size-6 items-center justify-center rounded-full bg-ok/15 text-ok">
                   <CheckIcon className="size-3.5" />
                 </span>
-                <span>全部处理完毕，目前没有等待你审批或审阅的事项。</span>
+                <span>没有待处理事项</span>
               </div>
             )}
 

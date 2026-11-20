@@ -601,12 +601,12 @@ function BotChatPage({ botId }: { botId: string }) {
 }
 
 function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) => void; onSettings: () => void }) {
-  const ideas = ['打开 news.ycombinator.com，总结今天排名前 5 的帖子', '在云电脑里查看系统信息和磁盘空间', '记住：我偏好简洁的中文回答，结论放在最前面'];
+  const ideas = ['总结一篇网页文章的核心要点', '整理当前工作目录的文件清单', '记住：回复用简洁中文，结论在前'];
   return (
     <div className="flex flex-col items-center pt-[8vh] pb-6 text-center">
       <Avatar id={bot.id} emoji={bot.avatar} size={72} />
       <div className="mt-3 text-xl font-semibold">{bot.name}</div>
-      <p className="mt-1 max-w-md text-muted">{bot.role ? bot.role.slice(0, 80) + (bot.role.length > 80 ? '…' : '') : '能用云电脑上的终端和浏览器帮你把事情做完。'}</p>
+      <p className="mt-1 max-w-md text-sm text-muted">{bot.role ? bot.role.slice(0, 80) + (bot.role.length > 80 ? '…' : '') : '发送消息开始对话。'}</p>
       {!botReady(bot) && (
         <button type="button" onClick={onSettings} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</button>
       )}

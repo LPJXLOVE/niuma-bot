@@ -186,7 +186,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
             >
               <span className="flex items-center gap-1.5">
                 <span className="size-1.5 rounded-full bg-warn" />
-                <span>{inboxCount} 项等你拍板</span>
+                <span>{inboxCount} 项待处理</span>
               </span>
               <span>处理 →</span>
             </Link>

@@ -458,7 +458,7 @@ test('待我处理收件箱：聚合待审批、待审阅、待确认记忆与�
 
   await page.locator('section[aria-label="异常定时任务"]').getByRole('button', { name: '立即重跑', exact: true }).click();
   await expect(page.locator('section[aria-label="异常定时任务"]')).toHaveCount(0);
-  await expect(page.getByText('全部处理完毕')).toBeVisible();
+  await expect(page.getByText('没有待处理事项')).toBeVisible();
 });
 
 test('中断任务断点续跑：展示「从断点继续 →」并附带已完成与待完成阶段续发', async ({ page }) => {
