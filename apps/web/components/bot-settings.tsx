@@ -96,8 +96,24 @@ export function BotSettings({ id, initialTab, onClose }: { id: string; initialTa
     onClose();
   };
   const header = (
-    <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4">
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Bot 设置</h2>
+    <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line px-4">
+      {bot ? (
+        <>
+          <Avatar id={bot.id} emoji={bot.avatar} size={30} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <h2 className="truncate text-sm font-semibold">{bot.name}</h2>
+              {bot.isPrimary && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">主 Bot</span>}
+            </div>
+            <div className="truncate text-[11px] text-muted">
+              {ENGINE_LABEL[bot.engine]}
+              {botSubtitle(bot) !== ENGINE_LABEL[bot.engine] && <> · <span className="font-mono">{botSubtitle(bot)}</span></>}
+            </div>
+          </div>
+        </>
+      ) : (
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Bot 设置</h2>
+      )}
       <button type="button" className="icon-btn" onClick={close} aria-label="关闭设置" title="关闭"><XIcon /></button>
     </div>
   );
@@ -108,7 +124,7 @@ export function BotSettings({ id, initialTab, onClose }: { id: string; initialTa
     <div className="flex h-full min-h-0 flex-col bg-bg">
       {header}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="space-y-5 px-4 pt-5 pb-6">
+        <div className="space-y-4 px-4 pt-3.5 pb-6">
           {importNotes.length > 0 && (
             <div role="status" className="space-y-2 rounded-2xl border border-line p-4">
               <div className="flex items-center justify-between gap-3">
@@ -123,28 +139,17 @@ export function BotSettings({ id, initialTab, onClose }: { id: string; initialTa
               </ul>
             </div>
           )}
-          <div className="flex items-center gap-3">
-            <Avatar id={bot.id} emoji={bot.avatar} size={52} />
-            <div className="min-w-0">
-              <h1 className="truncate text-lg font-semibold">{bot.name}</h1>
-              <div className="truncate text-xs text-muted">
-                {ENGINE_LABEL[bot.engine]}
-                {botSubtitle(bot) !== ENGINE_LABEL[bot.engine] && <> · <span className="font-mono">{botSubtitle(bot)}</span></>}
-                {bot.isPrimary && <span className="ml-1.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">主 Bot</span>}
-              </div>
-            </div>
-          </div>
           <div className="-mx-4 overflow-x-auto px-4">
             <div className="flex w-fit gap-1 rounded-full bg-hover p-1">
               {TABS.map((t) => (
                 <button
                   key={t}
                   onClick={() => setTab(t)}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition ${tab === t ? 'bg-panel font-medium shadow-soft' : 'text-muted hover:text-fg'}`}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs transition ${tab === t ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}
                 >
                   {t}
                   {t === '基本设置' && dirty && <span className="size-1.5 rounded-full bg-warn" title="有未保存的修改" />}
-                  {!!count(t) && <span className="rounded-full bg-fg/8 px-1.5 text-[11px] tabular-nums text-muted">{count(t)}</span>}
+                  {!!count(t) && <span className="rounded-full bg-fg/8 px-1.5 text-[10px] tabular-nums text-muted">{count(t)}</span>}
                 </button>
               ))}
             </div>
@@ -308,41 +313,65 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
     router.push(`/b/${r.botId}?settings=基本设置`);
   }
 
+  const [avatarOpen, setAvatarOpen] = useState(false);
   const approvalOptions = [
     { value: 'smart' as const, title: '智能（推荐）', desc: '删除、推送、外发数据、付款、填凭据时问我' },
     { value: 'ask' as const, title: '每次都问', desc: '只读操作以外都问我' },
     { value: 'auto' as const, title: '全部自动', desc: f.engine === 'claude-code' || f.engine === 'antigravity' ? '跳过所有确认，谨慎' : '适合无人值守；规则里的「询问」仍生效' },
   ];
+  const ruleCount = (bot.approvalRules?.length ?? 0) + (bot.allowInstructions?.length ?? 0) + (bot.blockInstructions?.length ?? 0) + bot.alwaysAllow.length;
 
   return (
     <div className="space-y-4">
-      <Section title="身份">
-        <Field label="名称">
-          <input className="input" value={f.name} maxLength={60} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        </Field>
-        <div>
-          <span className="label">头像</span>
-          <AvatarPicker value={f.avatar} onChange={(avatar) => setF({ ...f, avatar })} />
+      <Section title="身份与角色">
+        <div className="flex items-end gap-3">
+          <button
+            type="button"
+            onClick={() => setAvatarOpen((v) => !v)}
+            className="group flex shrink-0 flex-col items-center gap-1 rounded-xl border border-line bg-panel px-2.5 py-1.5 transition hover:border-accent/50"
+            title="点击更换头像"
+          >
+            <Avatar id={bot.id} emoji={f.avatar} size={34} />
+            <span className="text-[10px] text-muted group-hover:text-fg">{avatarOpen ? '收起' : '换头像'}</span>
+          </button>
+          <div className="min-w-0 flex-1">
+            <Field label="名称">
+              <input className="input" value={f.name} maxLength={60} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            </Field>
+          </div>
         </div>
+        {avatarOpen && (
+          <div className="rounded-xl border border-line/80 bg-hover/30 p-3">
+            <AvatarPicker value={f.avatar} onChange={(avatar) => setF({ ...f, avatar })} />
+          </div>
+        )}
         <Field label="角色说明" hint={<span className="block text-right tabular-nums">{f.role.length} 字</span>}>
-          <textarea className="input min-h-28 resize-y" rows={5} value={f.role} placeholder="例如：你负责信息调研。用浏览器查多个来源，交叉核对，结论放最前面并附上链接。" onChange={(e) => setF({ ...f, role: e.target.value })} />
+          <textarea className="input min-h-24 resize-y text-sm" rows={4} value={f.role} placeholder="例如：负责信息调研，多源交叉核对，结论放最前面并附出处链接。" onChange={(e) => setF({ ...f, role: e.target.value })} />
         </Field>
-        <div>
-          <span className="label">专属邮箱</span>
-          {email ? (
-            <div className="flex items-center gap-1.5">
-              <code className="min-w-0 truncate rounded-lg bg-code px-2 py-1 text-sm">{email}</code>
-              <CopyButton text={email} />
+        <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+            <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>更多：主 Bot、通知与专属邮箱</span>
+            <span className="text-[11px] text-muted/80">{[f.isPrimary ? '主 Bot' : null, ac.notifyOnUpdates === false ? '已静音' : null, email ? '已开邮箱' : null].filter(Boolean).join(' · ') || '默认'}</span>
+          </summary>
+          <div className="space-y-3">
+            <Toggle checked={f.isPrimary} onChange={(isPrimary) => setF({ ...f, isPrimary })} title="设为主 Bot" desc="处理日常请求，可以把任务分派给其他 Bot" />
+            <Toggle checked={ac.notifyOnUpdates !== false} onChange={(v) => setAc({ notifyOnUpdates: v })} title="接收更新通知" desc="关闭后完成与建议通知静音；审批、接管与失败仍会提醒" />
+            <div>
+              <span className="label">专属邮箱</span>
+              {email ? (
+                <div className="flex items-center gap-1.5">
+                  <code className="min-w-0 truncate rounded-lg bg-code px-2 py-1 text-xs">{email}</code>
+                  <CopyButton text={email} />
+                </div>
+              ) : (
+                <p className="text-xs text-muted">未开通 · <Link className="underline" href="/team?tab=邮箱">在团队设置里连接邮箱</Link></p>
+              )}
             </div>
-          ) : (
-            <p className="text-xs text-muted">未开通 · <Link className="underline" href="/team?tab=邮箱">在团队设置里连接邮箱</Link></p>
-          )}
-        </div>
-        <Toggle checked={f.isPrimary} onChange={(isPrimary) => setF({ ...f, isPrimary })} title="设为主 Bot" desc="处理日常请求，可以把任务分派给其他 Bot" />
-        <Toggle checked={ac.notifyOnUpdates !== false} onChange={(v) => setAc({ notifyOnUpdates: v })} title="接收更新通知" desc="关掉就是静音：任务完成、建议这类通知不再弹出和推送；需要你审批、接管或失败时照常通知" />
+          </div>
+        </details>
       </Section>
 
-      <Section title="引擎">
+      <Section title="引擎与模型">
         <Choice
           compact
           value={f.engine}
@@ -378,26 +407,6 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 <ModelPicker key={f.providerId ?? ''} models={provider?.models ?? []} value={f.modelId ?? ''} onChange={(v) => setF({ ...f, modelId: v || null })} />
               </Field>
             </div>
-            <Field label="图片模型（可选）" hint={providers.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length) ? <>选了之后，这个 Bot 就有「生成图片」的能力；每张图按服务商的价格计费。登记、试生成和每日上限在 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link>。</> : <>还没有登记图片模型：先到 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link> 添加（例如 gpt-image-1）。</>}>
-              <select
-                className="input"
-                value={ac.imageModel ? `${ac.imageModel.providerId}::${ac.imageModel.modelId}` : ''}
-                onChange={(e) => {
-                  const [providerId, ...rest] = e.target.value.split('::');
-                  setAc({ imageModel: e.target.value ? { providerId, modelId: rest.join('::') } : null });
-                }}
-              >
-                <option value="">不启用（这个 Bot 不能生成图片）</option>
-                {providers.filter((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length).map((p) => (
-                  <optgroup key={p.id} label={p.name}>
-                    {p.imageModels.map((m) => <option key={m} value={`${p.id}::${m}`}>{p.name} · {m}</option>)}
-                  </optgroup>
-                ))}
-                {ac.imageModel && !providers.some((p) => p.id === ac.imageModel!.providerId && p.imageModels?.includes(ac.imageModel!.modelId)) && (
-                  <option value={`${ac.imageModel.providerId}::${ac.imageModel.modelId}`}>（这个图片模型已被删除，Bot 现在不能画图）</option>
-                )}
-              </select>
-            </Field>
             {providerMissing && (
               <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
                 {f.providerId ? '原来的服务商已经被删除' : '还没有选择服务商'}，这个 Bot 现在无法运行。请选择服务商和模型。
@@ -409,24 +418,44 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
               </p>
             )}
             <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
-              <summary className="cursor-pointer list-none text-sm text-muted select-none group-open:mb-3">
-                <span className="mr-1 inline-block transition group-open:rotate-90">›</span>高级：温度、最多步数
+              <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+                <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>进阶：图片模型、温度与步数</span>
+                <span className="text-[11px] text-muted/80">{[ac.imageModel?.modelId ? '已配生图' : null, f.temperature != null ? `T=${f.temperature}` : null, f.maxSteps > 0 ? `≤${f.maxSteps}步` : null].filter(Boolean).join(' · ') || '默认'}</span>
               </summary>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="温度">
-                  <input className="input" type="number" step="0.1" min="0" max="2" placeholder="默认" value={f.temperature ?? ''} onChange={(e) => setF({ ...f, temperature: e.target.value === '' ? null : Number(e.target.value) })} />
+              <div className="space-y-3">
+                <Field label="图片模型（可选）" hint={providers.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length) ? <>启用后支持生成图片；管理与限额在 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link>。</> : <>暂未登记图片模型，可到 <Link className="underline" href="/models?tab=image">模型 · 图片模型</Link> 添加。</>}>
+                  <select
+                    className="input"
+                    value={ac.imageModel ? `${ac.imageModel.providerId}::${ac.imageModel.modelId}` : ''}
+                    onChange={(e) => {
+                      const [providerId, ...rest] = e.target.value.split('::');
+                      setAc({ imageModel: e.target.value ? { providerId, modelId: rest.join('::') } : null });
+                    }}
+                  >
+                    <option value="">不启用</option>
+                    {providers.filter((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length).map((p) => (
+                      <optgroup key={p.id} label={p.name}>
+                        {p.imageModels.map((m) => <option key={m} value={`${p.id}::${m}`}>{p.name} · {m}</option>)}
+                      </optgroup>
+                    ))}
+                    {ac.imageModel && !providers.some((p) => p.id === ac.imageModel!.providerId && p.imageModels?.includes(ac.imageModel!.modelId)) && (
+                      <option value={`${ac.imageModel.providerId}::${ac.imageModel.modelId}`}>（图片模型已删除）</option>
+                    )}
+                  </select>
                 </Field>
-                <Field label="单次任务最多步数" hint="0 = 不限制（默认）：做完为止，随时可以点停止">
-                  <input className="input" type="number" min="0" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
-                </Field>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="温度">
+                    <input className="input" type="number" step="0.1" min="0" max="2" placeholder="默认" value={f.temperature ?? ''} onChange={(e) => setF({ ...f, temperature: e.target.value === '' ? null : Number(e.target.value) })} />
+                  </Field>
+                  <Field label="单次最多步数" hint="0 = 不限制">
+                    <input className="input" type="number" min="0" value={f.maxSteps} onChange={(e) => setF({ ...f, maxSteps: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+                  </Field>
+                </div>
               </div>
             </details>
           </>
         ) : (
           <>
-            <Field label="工作目录" hint="绝对路径；留空用独立目录">
-              <input className="input font-mono" placeholder={`data/agents/${bot.id}`} value={ac.cwd ?? ''} onChange={(e) => setAc({ cwd: e.target.value })} />
-            </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <span className="label">模型</span>
@@ -437,35 +466,77 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                   <select className="input" value={ac.sandbox ?? 'workspace-write'} onChange={(e) => setAc({ sandbox: e.target.value as AgentConfig['sandbox'] })}>
                     <option value="read-only">只读（只能查看）</option>
                     <option value="workspace-write">可写工作目录（推荐）</option>
-                    <option value="danger-full-access">完全访问（无沙箱，谨慎）</option>
+                    <option value="danger-full-access">完全访问（谨慎）</option>
                   </select>
                 </Field>
               )}
             </div>
+            <Field label="工作目录" hint="绝对路径；留空使用独立目录">
+              <input className="input font-mono text-xs" placeholder={`data/agents/${bot.id}`} value={ac.cwd ?? ''} onChange={(e) => setAc({ cwd: e.target.value })} />
+            </Field>
           </>
         )}
       </Section>
 
-      <Section title="云电脑">
-          {local && <Toggle
-            checked={ac.cloudComputer !== false}
-            onChange={(v) => setAc({ cloudComputer: v })}
-            title="可以使用云电脑"
-            desc="浏览器、终端和保险箱；不需要上网可以关掉"
-          />}
-          {local && cloud && (
-            <Field label="产物交付位置" hint="默认自动同步交付物到云电脑（单文件上限 50 MB，失败时自动保留本机版本）。">
-              <select className="input" value={ac.deliveryLocation ?? 'cloud'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'local' ? 'local' : 'cloud' })}>
-                <option value="cloud">云电脑（自动同步，推荐）</option>
-                <option value="local">仅本机</option>
-              </select>
-            </Field>
-          )}
-          {cloud && (
-            <Field
-              label="云电脑上的操作交给"
-              hint="可单独选择负责浏览器、终端和文件操作的模型。审批和结果会显示在原对话。"
-            >
+      <Section
+        title="审批"
+        desc={f.engine === 'codex' ? (cloud ? '仅管云电脑操作；本机由沙箱级别控制' : '本机操作由沙箱级别控制') : undefined}
+      >
+        {(f.engine !== 'codex' || cloud) && (
+          <>
+            <Choice value={f.approvalMode} onChange={(approvalMode) => setF({ ...f, approvalMode })} options={approvalOptions} />
+            <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+                <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>精细规则与始终允许（改动立即生效）</span>
+                <span className="text-[11px] tabular-nums text-muted/80">{ruleCount > 0 ? `${ruleCount} 条` : '未配置'}</span>
+              </summary>
+              <div className="space-y-3">
+                <ApprovalRules botId={bot.id} rules={bot.approvalRules ?? []} onChange={(approvalRules) => patch({ approvalRules })} />
+                {f.approvalMode === 'smart' && (
+                  <NaturalRules
+                    allow={bot.allowInstructions ?? []}
+                    block={bot.blockInstructions ?? []}
+                    onChange={(next) => patch(next)}
+                  />
+                )}
+                {bot.alwaysAllow.length > 0 && (
+                  <div>
+                    <div className="label">始终允许（点击移除）</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bot.alwaysAllow.map((t) => (
+                        <button key={t} className="btn py-1 text-xs" onClick={() => patch({ alwaysAllow: bot.alwaysAllow.filter((x) => x !== t) })}>{toolLabel(t)} ×</button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </details>
+          </>
+        )}
+      </Section>
+
+      <Section title="云电脑与交付">
+        {local && <Toggle
+          checked={ac.cloudComputer !== false}
+          onChange={(v) => setAc({ cloudComputer: v })}
+          title="启用云电脑"
+          desc="浏览器、终端与凭据保险箱；不需要上网可关闭"
+        />}
+        {local && cloud && (
+          <Field label="产物交付位置" hint="默认自动同步到云电脑（单文件上限 50 MB，失败自动保留本机）。">
+            <select className="input" value={ac.deliveryLocation ?? 'cloud'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'local' ? 'local' : 'cloud' })}>
+              <option value="cloud">云电脑（自动同步，推荐）</option>
+              <option value="local">仅本机</option>
+            </select>
+          </Field>
+        )}
+        {cloud && (
+          <details className="group rounded-xl border border-line px-3 py-2 [&[open]]:pb-3">
+            <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none group-open:mb-3">
+              <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>高级：单独指定云电脑操作模型</span>
+              <span className="text-[11px] text-muted/80">{ac.cloudDelegate?.modelId ?? '跟随主模型'}</span>
+            </summary>
+            <Field label="云电脑操作交给" hint="可单独指定负责浏览器、终端与文件操作的模型。">
               <select
                 className="input"
                 value={ac.cloudDelegate ? `${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}` : ''}
@@ -485,67 +556,40 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
                 )}
               </select>
             </Field>
-          )}
-      </Section>
-
-      <Section
-        title="审批"
-        desc={f.engine === 'codex' ? (cloud ? '只管云电脑上的操作；本机由沙箱级别控制' : '本机上的操作由沙箱级别控制') : undefined}
-      >
-        {(f.engine !== 'codex' || cloud) && (
-          <>
-            <Choice value={f.approvalMode} onChange={(approvalMode) => setF({ ...f, approvalMode })} options={approvalOptions} />
-            <div className="border-t border-line pt-4">
-              <ApprovalRules botId={bot.id} rules={bot.approvalRules ?? []} onChange={(approvalRules) => patch({ approvalRules })} />
-              {f.approvalMode === 'smart' && (
-                <NaturalRules
-                  allow={bot.allowInstructions ?? []}
-                  block={bot.blockInstructions ?? []}
-                  onChange={(next) => patch(next)}
-                />
-              )}
-            </div>
-          </>
-        )}
-        {bot.alwaysAllow.length > 0 && (
-          <div>
-            <div className="label">始终允许（点击移除）</div>
-            <div className="flex flex-wrap gap-1.5">
-              {bot.alwaysAllow.map((t) => (
-                <button key={t} className="btn py-1 text-xs" onClick={() => patch({ alwaysAllow: bot.alwaysAllow.filter((x) => x !== t) })}>{toolLabel(t)} ×</button>
-              ))}
-            </div>
-          </div>
+          </details>
         )}
       </Section>
 
-      <Section title="导出与复制">
-        <ShareLink botId={bot.id} />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 text-sm">
-            <div className="font-medium">导出模板</div>
-            <div className="text-xs text-muted">角色、技能、定时任务，不含密钥</div>
+      <details className="group rounded-2xl border border-line bg-panel px-4 py-3 [&[open]]:pb-4">
+        <summary className="cursor-pointer list-none text-sm font-medium text-muted select-none hover:text-fg group-open:mb-3">
+          <span className="mr-1.5 inline-block transition group-open:rotate-90">›</span>分享、导出与复制
+        </summary>
+        <div className="space-y-3">
+          <ShareLink botId={bot.id} />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <div className="min-w-0 text-sm">
+              <div className="font-medium">导出模板</div>
+              <div className="text-xs text-muted">包含角色、技能与定时任务，不含密钥</div>
+            </div>
+            <button className="btn h-8 px-3 text-xs" onClick={exportTemplate}>导出</button>
           </div>
-          <button className="btn" onClick={exportTemplate}>导出</button>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-          <div className="min-w-0 text-sm">
-            <div className="font-medium">复制 Bot</div>
-            <div className="text-xs text-muted">不含对话和记忆</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <div className="min-w-0 text-sm">
+              <div className="font-medium">复制 Bot</div>
+              <div className="text-xs text-muted">不含历史对话与记忆</div>
+            </div>
+            <button className="btn h-8 px-3 text-xs" onClick={duplicate}>复制</button>
           </div>
-          <button className="btn" onClick={duplicate}>复制</button>
         </div>
-      </Section>
+      </details>
 
-      <Section title="危险操作" tone="danger">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 text-sm">
-            <div className="font-medium">删除 Bot</div>
-            <div className="text-xs text-muted">对话、记忆、技能和定时任务一并删除</div>
-          </div>
-          <button className="btn-danger" onClick={onRemove}>删除</button>
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-err/25 bg-panel px-4 py-3">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-err">删除 Bot</div>
+          <div className="text-xs text-muted">对话、记忆、技能与定时任务将一并删除</div>
         </div>
-      </Section>
+        <button className="btn-danger h-8 shrink-0 px-3 text-xs" onClick={onRemove}>删除</button>
+      </div>
 
       {/* 有改动时出现在底部，不用滚到最后找保存按钮 */}
       {(dirty || saved) && (
