@@ -225,7 +225,7 @@ describe('出站授权（服务端）', () => {
     assert.equal(normalizeDomain('https://API.GitHub.com:443/repos?x=1'), 'api.github.com');
     assert.equal(normalizeDomain('*.example.com'), '*.example.com');
     assert.equal(normalizeDomain('github.com.'), 'github.com');
-    for (const bad of ['*', '*.com', '10.0.0.5', 'postgres', 'localhost', 'co.uk', '*.github.io', 'a..b', '-x.com', ''])
+    for (const bad of ['*', '*.com', '10.0.0.5', 'postgres', 'localhost', 'host.docker.internal', 'nas.local', 'api.localhost', 'co.uk', '*.github.io', 'a..b', '-x.com', ''])
       assert.equal(normalizeDomain(bad), null, bad);
     assert.deepEqual(normalizeDomains(['github.com', 'GitHub.com', '*']), { ok: ['github.com'], bad: ['*'] });
   });

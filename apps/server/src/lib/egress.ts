@@ -34,6 +34,8 @@ export function normalizeDomain(input: string): string | null {
   const body = wildcard ? d.slice(2) : d;
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(body) || body.split('.').some((l) => !l || l.startsWith('-') || l.endsWith('-'))) return null;
   if (/^\d+(\.\d+){3}$/.test(body)) return null;
+  // 内网专用的主机名（host.docker.internal、xxx.local…）：代理反正会按解析出的内网地址拦下，别让它出现在卡片上、存成永远用不上的规则
+  if (/\.(internal|local|localhost|lan|home\.arpa|intranet|corp)$/.test(body)) return null;
   // 公共后缀（co.uk、com.cn、github.io…）本身或它的通配等于放开一大片不相干的网站
   if (PUBLIC_SUFFIXES.has(body)) return null;
   return wildcard ? `*.${body}` : body;

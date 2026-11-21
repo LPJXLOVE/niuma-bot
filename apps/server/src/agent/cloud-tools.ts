@@ -29,6 +29,7 @@ function rawTools(ctx: RunContext): ToolSet {
   let tools: ToolSet = { ...sandboxTools(ctx), ...vaultTools(ctx), ...pageTools(ctx), ...deliveryTools(ctx) };
   if (ctx.bot.enabledTools) {
     const allow = new Set(ctx.bot.enabledTools);
+    if (allow.has('bash')) allow.add('request_network_access');
     tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n)));
   }
   return tools;
