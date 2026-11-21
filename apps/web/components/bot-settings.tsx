@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar, AvatarPicker } from '@/components/avatar';
-import { ApprovalRules, NaturalRules } from '@/components/approval-rules';
+import { ApprovalRules, ApprovalStats, NaturalRules } from '@/components/approval-rules';
 import { XIcon } from '@/components/icons';
 import { AgentModelPicker } from '@/components/agent-model-picker';
 import { ModelPicker } from '@/components/model-picker';
@@ -608,6 +608,7 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
         {(f.engine !== 'codex' || cloud) && (
           <>
             <Choice value={f.approvalMode} onChange={(approvalMode) => setF({ ...f, approvalMode })} options={approvalOptions} />
+            <ApprovalStats botId={bot.id} />
             <details className="group border-t border-line pt-3">
               <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
                 <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>自定义规则与白名单</span>

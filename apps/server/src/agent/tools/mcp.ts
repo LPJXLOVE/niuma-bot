@@ -67,7 +67,7 @@ export async function connectMcpServers(teamId: string, servers: McpServerConfig
         const { tools: list } = await client.listTools();
         for (const t of list) {
           const name = mcpToolKey(cfg.name, t.name);
-          toolAccess.set(name, mcpToolAccess(t, cfg.catalogId));
+          toolAccess.set(name, mcpToolAccess(t, cfg.catalogId, cfg.name));
           tools[name] = dynamicTool({
             description: `[MCP:${cfg.name}] ${t.description ?? t.name}`,
             inputSchema: jsonSchema(t.inputSchema as any),

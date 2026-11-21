@@ -41,7 +41,8 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
       if (!rules.some((r) => r.effect === 'allow' && r.tool === rule.tool && r.pattern === rule.pattern) && rules.filter((r) => r.effect === 'allow').length < MAX_RULES_PER_EFFECT) {
         await db.update(schema.bots).set({ approvalRules: [...rules, rule] }).where(eq(schema.bots.id, bot.id));
       }
-    } else if (bot) {
+    } else if (bot && a.toolName !== 'bash' && a.toolName !== 'Bash') {
+      // 命令生成不了安全的规则（内联代码、eval、sudo…）时只算这一次允许，绝不能把整个 bash 设成始终允许
       const entry = JSON.stringify([a.toolName]);
       await db.update(schema.bots)
         .set({ alwaysAllow: sql`${schema.bots.alwaysAllow} || ${entry}::jsonb` })

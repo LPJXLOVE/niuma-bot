@@ -45,28 +45,42 @@ export function globMatch(pattern: string, text: string) {
   return re.test(text.trim());
 }
 
-const ruleHits = (r: ApprovalRule, tool: string, arg: string) => (r.tool === '*' || r.tool === tool) && (!r.pattern || globMatch(r.pattern, arg));
+/** 「git status *」也匹配不带参数的「git status」（否则末尾的空格让它永远对不上） */
+const patternHits = (pattern: string, text: string) => globMatch(pattern, text) || (pattern.endsWith(' *') && globMatch(pattern.slice(0, -2), text));
+const ruleHits = (r: ApprovalRule, tool: string, arg: string) => (r.tool === '*' || r.tool === tool) && (!r.pattern || patternHits(r.pattern, arg));
+
+interface Segment { text: string; argv: string[]; via?: string; writes: string[] }
+const NAV_CMDS = new Set(['cd', 'pushd', 'popd']);
+const cmdName = (word: string | undefined) => (word ?? '').replace(/^.*\//, '');
+/** 提权包装：解析时 sudo 会被剥掉，规则只看得见里面的命令；所以这类子命令永远不能靠允许规则放行 */
+const ELEVATED_VIA = /^(sudo|doas)\b/;
 
 /**
  * bash 命令按子命令拆开再匹配规则（cd x && rm -rf y、a; b、$(…)、bash -c '…' 里的命令都要逐条过）。
  * 只比对整条命令的开头会让「cd *」「python3 *」这类允许规则放行后面串联的任意命令。
  * 解析失败返回 null：允许规则不生效，交给风险判断去问。
  */
-function bashSegments(tool: string, arg: string): string[] | null {
+function bashSegments(tool: string, arg: string): Segment[] | null {
   if (tool !== 'bash' && tool !== 'Bash') return null;
   const parsed = parseShell(arg);
-  return parsed.failed || !parsed.commands.length ? null : parsed.commands.map(render);
+  return parsed.failed || !parsed.commands.length ? null : parsed.commands.map((c) => ({ text: render(c), argv: c.argv, via: c.via, writes: c.writes }));
 }
 
 /** 询问规则：整条或任一子命令命中即问 */
-const askRuleHits = (r: ApprovalRule, tool: string, arg: string, segs: string[] | null) => ruleHits(r, tool, arg) || !!segs?.some((x) => ruleHits(r, tool, x));
+const askRuleHits = (r: ApprovalRule, tool: string, arg: string, segs: Segment[] | null) => ruleHits(r, tool, arg) || !!segs?.some((x) => ruleHits(r, tool, x.text));
 
-/** 允许规则：bash 要每条子命令都被某条允许规则覆盖；其他工具照旧整体匹配 */
-function allowRuleFor(rules: ApprovalRule[], tool: string, arg: string, segs: string[] | null): ApprovalRule | undefined {
+/**
+ * 允许规则：bash 要每条子命令都被某条允许规则覆盖（纯 cd / pushd 不用覆盖）；
+ * sudo / doas 包着的子命令不能被覆盖。其他工具照旧整体匹配。
+ */
+function allowRuleFor(rules: ApprovalRule[], tool: string, arg: string, segs: Segment[] | null): ApprovalRule | undefined {
   const allows = rules.filter((r) => r.effect === 'allow');
   if (tool !== 'bash' && tool !== 'Bash') return allows.find((r) => ruleHits(r, tool, arg));
   if (!segs) return undefined;
-  const hits = segs.map((x) => allows.find((r) => ruleHits(r, tool, x)));
+  if (segs.some((x) => x.via && ELEVATED_VIA.test(x.via))) return undefined;
+  const real = segs.filter((x) => !(NAV_CMDS.has(cmdName(x.argv[0])) && !x.writes.length));
+  if (!real.length) return undefined;
+  const hits = real.map((x) => allows.find((r) => ruleHits(r, tool, x.text)));
   return hits.every(Boolean) ? hits[0] : undefined;
 }
 
@@ -78,18 +92,37 @@ const READONLY_CMDS = new Set([
   'dirname', 'realpath', 'readlink', 'true', 'false', 'test', 'sleep', 'seq', 'nl', 'column', 'awk', 'sed', 'xxd', 'od', 'strings', 'free', 'uptime', 'ps',
 ]);
 const SAFE_GIT = new Set(['status', 'log', 'diff', 'show', 'branch', 'remote', 'blame', 'ls-files', 'rev-parse', 'describe', 'tag']);
-/** 第三项 net：只跟「数据往哪去」有关。云电脑的网络出口已经强制按域名授权时（见 lib/egress.ts）不再按命令文本猜 */
-const DANGER: [RegExp, string, 'net'?][] = [
-  [/\brm\b|\bshred\b|\bunlink\b|\brmdir\b|\bfind\b[^|;&]*\s-(delete|exec\s+rm)\b/, '删除文件'],
-  [/\bsudo\b|\bsu\b/, '提升权限'],
-  [/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|python)/, '下载并执行脚本', 'net'],
-  [/\bgit\s+(push|reset\s+--hard|clean|rebase|commit\s+--amend)/, '改写或推送代码'],
-  [/\b(npm|pnpm|yarn)\s+publish\b|\bdocker\s+push\b|\btwine\s+upload\b/, '发布包'],
-  [/\b(ssh|scp|rsync|sftp)\b/, '连接远程主机', 'net'],
-  [/\b(kill|pkill|killall|shutdown|reboot)\b/, '结束进程或关机'],
-  [/\bchmod\b|\bchown\b|\bmkfs\b|\bdd\b/, '修改权限或磁盘'],
-  [/\bcurl\b[^\n]*\s-(X|-request)\s*(POST|PUT|DELETE|PATCH)|\bcurl\b[^\n]*\s(-d|--data)/i, '向外部发送数据', 'net'],
+/**
+ * 危险命令：按解析出来真正执行的程序（argv）判断，不在原始文本里找关键词——
+ * 否则 ls report-rm.txt、echo "please su" 这种也会被当成删除、提权。
+ * net：只跟「数据往哪去」有关。云电脑的网络出口已经强制按域名授权时（见 lib/egress.ts）不再按命令猜。
+ */
+interface Danger { why: string; net?: boolean; hit: (argv: string[]) => boolean }
+const DELETE_CMDS = ['rm', 'shred', 'unlink', 'rmdir', 'srm'];
+/** git 的子命令：跳过 -C <目录>、-c <配置> 这类全局选项（git -C x push 也是 push） */
+function gitSub(argv: string[]): string[] {
+  let i = 1;
+  while (i < argv.length && argv[i].startsWith('-')) i += ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'].includes(argv[i]) ? 2 : 1;
+  return argv.slice(i);
+}
+const DANGER: Danger[] = [
+  { why: '删除文件', hit: (a) => DELETE_CMDS.includes(cmdName(a[0])) || (cmdName(a[0]) === 'find' && (a.includes('-delete') || a.some((w, i) => /^-(exec|execdir|ok|okdir)$/.test(w) && DELETE_CMDS.includes(cmdName(a[i + 1]))))) },
+  { why: '提升权限', hit: (a) => ['sudo', 'su', 'doas', 'pkexec'].includes(cmdName(a[0])) },
+  { why: '改写或推送代码', hit: (a) => {
+    if (cmdName(a[0]) !== 'git') return false;
+    const [sub, ...rest] = gitSub(a);
+    return ['push', 'clean', 'rebase'].includes(sub) || (sub === 'reset' && rest.includes('--hard')) || (sub === 'commit' && rest.includes('--amend'));
+  } },
+  { why: '发布包', hit: (a) => (['npm', 'pnpm', 'yarn'].includes(cmdName(a[0])) && a[1] === 'publish') || (cmdName(a[0]) === 'docker' && a[1] === 'push') || (cmdName(a[0]) === 'twine' && a[1] === 'upload') },
+  { why: '连接远程主机', net: true, hit: (a) => ['ssh', 'scp', 'rsync', 'sftp'].includes(cmdName(a[0])) },
+  { why: '结束进程或关机', hit: (a) => ['kill', 'pkill', 'killall', 'shutdown', 'reboot', 'halt', 'poweroff'].includes(cmdName(a[0])) },
+  { why: '修改权限或磁盘', hit: (a) => ['chmod', 'chown', 'chgrp', 'dd'].includes(cmdName(a[0])) || cmdName(a[0]).startsWith('mkfs') },
+  { why: '向外部发送数据', net: true, hit: (a) =>
+    (cmdName(a[0]) === 'curl' && a.some((w, i) => /^(-d|--data(-\w+)?|-F|--form(-string)?|-T|--upload-file|--json)$/.test(w) || /^-d./.test(w) || /^-[A-Za-z]*[dFT][A-Za-z]*$/.test(w) || /^-X(POST|PUT|DELETE|PATCH)$/i.test(w) || (/^(-X|--request)$/.test(w) && /^(POST|PUT|DELETE|PATCH)$/i.test(a[i + 1] ?? '')))) ||
+    (cmdName(a[0]) === 'wget' && a.some((w) => /^--(post-data|post-file|method|body-data|body-file)/.test(w))) },
 ];
+/** 管道把下载的内容直接交给解释器：要看管道结构，解析结果里没有，在去掉引号内容的文本上看 */
+const PIPE_TO_SHELL = /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b/;
 
 /** 去掉 heredoc 的正文（里面是脚本代码，不是 shell 语法），避免把代码里的 > $( 当成重定向 */
 const stripHeredocs = (cmd: string) => cmd.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s|$)/g, '<<HEREDOC');
@@ -107,18 +140,18 @@ const insideSandboxDirs = (p: string) => !p.startsWith('/') || p.startsWith('/wo
  * - 本机（Claude Code 的 Bash）：只读命令放行，其余都问。
  */
 function assessCommand(cmd: string, sandboxed: boolean, egressEnforced = false): Decision {
-  const rules = sandboxed && egressEnforced ? DANGER.filter((d) => d[2] !== 'net') : DANGER;
-  for (const [re, why] of rules) if (re.test(cmd)) return { action: 'ask', reason: `命令可能${why}` };
+  const rules = sandboxed && egressEnforced ? DANGER.filter((d) => !d.net) : DANGER;
   // 先解析成命令列表：看不懂的命令不猜，直接问；bash -c / sudo / xargs 包着的命令也逐条检查
   const parsed = parseShell(cmd);
   if (parsed.failed) return { action: 'ask', reason: `命令无法解析（${parsed.reason}），无法判断是否安全` };
-  for (const c of parsed.commands) {
-    const text = render(c);
-    for (const [re, why] of rules) if (re.test(text)) return { action: 'ask', reason: `命令可能${why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
-    if (c.via && /^(sudo|doas)$/.test(c.via)) return { action: 'ask', reason: '命令可能提升权限' };
-    if (c.argv[0] === 'eval') return { action: 'ask', reason: 'eval 会执行拼出来的命令，无法判断' };
-  }
   const shell = stripSingleQuoted(stripHeredocs(cmd));
+  if (!(sandboxed && egressEnforced) && PIPE_TO_SHELL.test(shell)) return { action: 'ask', reason: '命令可能下载并执行脚本' };
+  for (const c of parsed.commands) {
+    const d = rules.find((x) => x.hit(c.argv));
+    if (d) return { action: 'ask', reason: `命令可能${d.why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
+    if (c.via && ELEVATED_VIA.test(c.via)) return { action: 'ask', reason: '命令可能提升权限' };
+    if (cmdName(c.argv[0]) === 'eval') return { action: 'ask', reason: 'eval 会执行拼出来的命令，无法判断' };
+  }
   if (sandboxed) {
     const outside = redirectTargets(shell).find((t) => !insideSandboxDirs(t));
     if (outside) return { action: 'ask', reason: `会写入工作目录以外的 ${outside}` };
@@ -261,7 +294,9 @@ export function decide(
   if (bot.approvalMode === 'auto') return { action: 'allow', reason: '全部自动执行', basis: 'mode' };
   if (bot.approvalMode === 'ask') return { action: 'ask', reason: '每次都需要确认', basis: 'mode' };
   if (tool.startsWith('mcp__')) {
-    switch (mcpAccess ?? inferMcpToolAccess(tool.split('__').slice(2).join('__'))) {
+    // mcp__<服务>__<工具>：把服务名交给推断，去掉工具名上的服务前缀（notion-fetch → fetch）
+    const [, server, ...rest] = tool.split('__');
+    switch (mcpAccess ?? inferMcpToolAccess(rest.join('__'), undefined, server)) {
       case 'declared-read': return { action: 'allow', reason: '连接器已声明为只读操作', basis: 'safe' };
       case 'inferred-read': return { action: 'allow', reason: '识别为外部工具的读取操作', basis: 'smart' };
       case 'may-write': return { action: 'ask', reason: '外部工具可能修改数据', basis: 'smart' };
@@ -271,13 +306,47 @@ export function decide(
   return { ...assessSmart(tool, input, arg, opts?.egressEnforced), basis: 'smart' };
 }
 
-/** 「以后这类都允许」：命令按第一个词（git 带子命令）生成规则，其他按工具 */
+/** 解释器：「python3 *」等于放行任意代码，只能按具体脚本或模块放行 */
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'bash', 'sh', 'zsh', 'dash', 'ruby', 'perl', 'php', 'deno', 'bun', 'lua', 'Rscript', 'osascript', 'pwsh']);
+/** 按包名运行任意程序的启动器：按包放行 */
+const RUNNERS = new Set(['npx', 'bunx', 'pnpx', 'uvx']);
+/** 带子命令的工具：按子命令放行（git status *，不是 git *） */
+const SUBCOMMAND_TOOLS = new Set(['git', 'npm', 'pnpm', 'yarn', 'docker', 'kubectl', 'gh', 'cargo', 'go', 'uv', 'pip', 'pip3', 'brew', 'poetry', 'make']);
+/** 不能概括成规则的：拼出来再执行的命令 */
+const NO_RULE = new Set(['eval', 'source', '.', 'exec']);
+/** 规则里不能有通配符、空白、变量和命令替换（$X、`…` 拼出来的命令不知道是什么） */
+const globSafe = (w: string) => !/[*?\s$`]/.test(w);
+
+/**
+ * 「以后这类都允许」：从命令里真正干活的那一条（跳过开头的 cd）生成一条范围尽量小的规则。
+ * 生成不了安全的规则（内联代码 -c/-e、eval、sudo 包着的、解析不了）返回 null：只算这一次允许。
+ */
 export function ruleFromExample(tool: string, input: any): ApprovalRule | null {
-  if (tool === 'bash' || tool === 'Bash') {
-    const words = String(input?.command ?? '').trim().split(/\s+/);
-    if (!words[0]) return null;
-    const head = ['git', 'npm', 'pnpm', 'yarn', 'docker', 'kubectl', 'gh'].includes(words[0]) && words[1] ? `${words[0]} ${words[1]}` : words[0];
-    return { effect: 'allow', tool, pattern: `${head} *` };
+  if (tool !== 'bash' && tool !== 'Bash') return null;
+  const parsed = parseShell(String(input?.command ?? ''));
+  if (parsed.failed) return null;
+  const c = parsed.commands.find((x) => !NAV_CMDS.has(cmdName(x.argv[0])));
+  if (!c || (c.via && ELEVATED_VIA.test(c.via))) return null;
+  const [p0, p1, p2] = c.argv;
+  const name = cmdName(p0);
+  if (!p0 || NO_RULE.has(name) || !globSafe(p0)) return null;
+  let head = p0;
+  if (INTERPRETERS.has(name) || /^python3?\.\d+$/.test(name)) {
+    if (p1 === '-m' && p2 && globSafe(p2) && !p2.startsWith('-')) head = `${p0} -m ${p2}`;
+    else if (p1 && !p1.startsWith('-') && globSafe(p1)) head = `${p0} ${p1}`;
+    else return null;
+  } else if (RUNNERS.has(name)) {
+    if (!p1 || p1.startsWith('-') || !globSafe(p1)) return null;
+    head = `${p0} ${p1}`;
+  } else if (SUBCOMMAND_TOOLS.has(name)) {
+    // git -C x push 这种：第二个词是选项，就认不出子命令，宁可不生成（否则成了 git *）
+    if (!p1 || p1.startsWith('-') || !globSafe(p1)) return null;
+    head = `${p0} ${p1}`;
+    // npm run / pnpm exec…：跑的是项目里的任意脚本，按具体脚本放行
+    if (['run', 'exec', 'x', 'dlx', 'run-script'].includes(p1)) {
+      if (!p2 || p2.startsWith('-') || !globSafe(p2)) return null;
+      head = `${p0} ${p1} ${p2}`;
+    }
   }
-  return null;
+  return { effect: 'allow', tool, pattern: `${head} *` };
 }

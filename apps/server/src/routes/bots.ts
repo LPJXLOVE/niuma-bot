@@ -334,6 +334,18 @@ export async function botRoutes(app: FastifyInstance) {
     return decide(bot, b.tool, b.input, b.labels ? new Map(Object.entries(b.labels)) : undefined);
   });
 
+  /** 审批的效果：最近 N 天弹了多少卡片、批了多少，按原因分类；总是被批准的那几类单独列出来 */
+  app.get<{ Params: { id: string }; Querystring: { days?: string } }>('/api/bots/:id/approval-stats', async (req) => {
+    await botOf(req, req.params.id);
+    const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);
+    const rows = await db
+      .select({ toolName: schema.approvals.toolName, status: schema.approvals.status, reason: schema.approvals.reason })
+      .from(schema.approvals)
+      .where(and(eq(schema.approvals.botId, req.params.id), sql`${schema.approvals.createdAt} > now() - make_interval(days => ${days})`));
+    const { summarizeApprovals } = await import('../lib/approval-stats.js');
+    return { days, ...summarizeApprovals(rows) };
+  });
+
   // ---------- 记忆 ----------
   app.get<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) => {
     await botOf(req, req.params.id);
