@@ -302,7 +302,8 @@ export async function botRoutes(app: FastifyInstance) {
     const current = await botOf(req, req.params.id);
     const b = botBody.partial().parse(req.body);
     guardStdio(req, current.mcpServers, b.mcpServers as McpServerConfig[] | undefined);
-    if (b.providerId) await providerOf(req, b.providerId);
+    const nextEngine = b.engine ?? current.engine;
+    if (b.providerId && (nextEngine === 'model' || b.providerId !== current.providerId)) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate && (b.agentConfig.cloudDelegate.providerId !== current.agentConfig.cloudDelegate?.providerId || b.agentConfig.cloudDelegate.modelId !== current.agentConfig.cloudDelegate?.modelId)) {
       await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     }

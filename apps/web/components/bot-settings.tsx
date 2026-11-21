@@ -71,15 +71,16 @@ export function BotSettings({ id, initialTab, onClose }: { id: string; initialTa
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  async function patch(body: Partial<Bot>) {
+  async function patch(body: Partial<Bot>): Promise<Bot | null> {
     setError(null);
     try {
-      setBot(await api<Bot>(`/api/bots/${id}`, { method: 'PATCH', body }));
+      const updated = await api<Bot>(`/api/bots/${id}`, { method: 'PATCH', body });
+      setBot(updated);
       refreshSidebar();
-      return true;
+      return updated;
     } catch (e: any) {
       setError(e.message);
-      return false;
+      return null;
     }
   }
 
@@ -158,12 +159,12 @@ export function BotSettings({ id, initialTab, onClose }: { id: string; initialTa
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
           {/* 基本设置一直挂着：切到别的页签再回来，没保存的修改还在 */}
           <div hidden={tab !== '基本设置'}>
-            <BasicTab bot={bot} patch={patch} onRemove={remove} onDirtyChange={setDirty} active={tab === '基本设置'} />
+            <BasicTab bot={bot} patch={patch} saveError={error} onRemove={remove} onDirtyChange={setDirty} active={tab === '基本设置'} />
           </div>
           {tab === '记忆' && <MemoryTab botId={bot.id} />}
           {tab === '技能' && <SkillsTab botId={bot.id} />}
           {tab === '定时任务' && <RoutinesTab botId={bot.id} />}
-          {tab === '连接与工具' && <McpTab bot={bot} patch={patch} onConnectorCount={setConnectorCount} />}
+          {tab === '连接与工具' && <McpTab bot={bot} patch={async (b) => !!(await patch(b))} onConnectorCount={setConnectorCount} />}
         </div>
       </div>
     </div>
@@ -259,9 +260,19 @@ function ReasoningEffortField({ value, onChange }: { value: ReasoningEffort | nu
   );
 }
 
-const sameForm = (a: Bot, b: Bot) => JSON.stringify(formPayload(a)) === JSON.stringify(formPayload(b));
+/** 忽略对象键顺序与 undefined 键的稳定序列化（避免 Postgres jsonb 键重排导致误判未保存） */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(',')}}`;
+}
 
-function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<boolean>; onRemove: () => void; onDirtyChange: (d: boolean) => void; active: boolean }) {
+const sameForm = (a: Bot, b: Bot) => stableJson(formPayload(a)) === stableJson(formPayload(b));
+
+function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { bot: Bot; patch: (b: Partial<Bot>) => Promise<Bot | null>; saveError: string | null; onRemove: () => void; onDirtyChange: (d: boolean) => void; active: boolean }) {
   const router = useRouter();
   const [f, setF] = useState(bot);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -275,7 +286,7 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
     api<LocalAgent[]>('/api/local-agents').then(setAgents).catch(() => {});
   }, []);
   const ac = f.agentConfig ?? {};
-  const setAc = (patch: Partial<AgentConfig>) => setF({ ...f, agentConfig: { ...ac, ...patch } });
+  const setAc = (patchAc: Partial<AgentConfig>) => setF((cur) => ({ ...cur, agentConfig: { ...(cur.agentConfig ?? {}), ...patchAc } }));
   // 服务端返回新数据（保存、或者审批规则这类立即生效的修改）时：只同步没改过的表单
   const [base, setBase] = useState(bot);
   useEffect(() => {
@@ -301,9 +312,12 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
     const body = formPayload(f);
     const cur = bot.agentConfig ?? {};
     body.agentConfig = { ...body.agentConfig, connectors: cur.connectors, mcpToolPolicy: cur.mcpToolPolicy, oneAtATime: cur.oneAtATime };
-    const ok = await patch(body);
+    const updated = await patch(body);
     setSaving(false);
-    if (ok) {
+    if (updated) {
+      // 直接用服务端返回值同步表单与基线，确保保存后立即清除 dirty 并显示「已保存」
+      setF(updated);
+      setBase(updated);
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     }
@@ -703,17 +717,22 @@ function BasicTab({ bot, patch, onRemove, onDirtyChange, active }: { bot: Bot; p
 
       {/* 有改动时出现在底部，不用滚到最后找保存按钮 */}
       {(dirty || saved) && (
-        <div className="sticky bottom-3 z-10 flex items-center gap-2 rounded-2xl border border-line bg-panel/95 px-4 py-2.5 shadow-soft backdrop-blur">
-          {dirty ? (
-            <>
-              <span className="size-2 shrink-0 rounded-full bg-warn" />
-              <span className="min-w-0 flex-1 truncate text-sm">有未保存的更改</span>
-              <button className="btn" onClick={() => setF(base)} disabled={saving}>放弃</button>
-              <button className="btn-primary" onClick={save} disabled={saving} title="⌘S">{saving ? '保存中…' : '保存'}</button>
-            </>
-          ) : (
-            <span className="flex-1 text-sm text-ok">✓ 已保存</span>
+        <div className="sticky bottom-3 z-10 space-y-1.5 rounded-2xl border border-line bg-panel/95 px-4 py-2.5 shadow-soft backdrop-blur">
+          {saveError && dirty && (
+            <div className="rounded-lg bg-err/10 px-2.5 py-1.5 text-xs text-err">保存失败：{saveError}</div>
           )}
+          <div className="flex items-center gap-2">
+            {dirty ? (
+              <>
+                <span className="size-2 shrink-0 rounded-full bg-warn" />
+                <span className="min-w-0 flex-1 truncate text-sm">有未保存的更改</span>
+                <button type="button" className="btn" onClick={() => setF(base)} disabled={saving}>放弃</button>
+                <button type="button" className="btn-primary" onClick={save} disabled={saving} title="⌘S">{saving ? '保存中…' : '保存'}</button>
+              </>
+            ) : (
+              <span className="flex-1 text-sm text-ok">✓ 已保存</span>
+            )}
+          </div>
         </div>
       )}
     </div>
