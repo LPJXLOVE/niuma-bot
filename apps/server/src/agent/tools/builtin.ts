@@ -486,7 +486,11 @@ export function deliveryTools(ctx: RunContext): ToolSet {
       },
     }),
     update_plan: tool({
-      description: '更新当前长任务的阶段计划进度（仅用于向用户展示进度条，无需审批）。包含 3 个以上阶段的任务可在开局列出 3–6 个里程碑，并在阶段切换时更新状态。',
+      description:
+        '更新当前长任务的阶段计划进度（仅用于向用户展示进度，无需审批）。包含 3 个以上阶段的任务在开局列出 3–6 个里程碑；' +
+        '之后每完成一个阶段就再调用一次，把它标成 completed、下一个标成 in_progress（每次传完整的列表）；' +
+        '结束汇报之前最后调用一次，让计划反映最终状态：做完的标 completed，没做成的标 failed，没做的保持 pending 并在回复里说明。' +
+        '只在开头调用一次、之后不更新，用户看到的进度就会一直停在 0。',
       inputSchema: z.object({
         items: z
           .array(
@@ -498,7 +502,12 @@ export function deliveryTools(ctx: RunContext): ToolSet {
           .min(1)
           .max(12),
       }),
-      execute: async ({ items }) => ({ ok: true, completed: items.filter((i) => i.status === 'completed').length, total: items.length }),
+      execute: async ({ items }) => {
+        const completed = items.filter((i) => i.status === 'completed').length;
+        const open = items.filter((i) => i.status === 'pending' || i.status === 'in_progress').length;
+        // 结果里带上提醒：Agent 每次调用后都会读到结果，比只写在开头的说明更不容易忘
+        return { ok: true, completed, total: items.length, ...(open ? { reminder: '完成一个阶段后再调用 update_plan 标成 completed；结束汇报前最后更新一次，让计划反映最终状态' } : {}) };
+      },
     }),
   };
 }

@@ -184,6 +184,9 @@ function formatRunStat(stat: RunStat | null | undefined): { compact: string; det
   return compact ? { compact, detail } : null;
 }
 
+/** 汇报计划进度的工具（和 extractPlan 认得的一致） */
+const PLAN_TOOLS = new Set(['update_plan', 'TodoWrite', 'todo_list']);
+
 export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, secretRequests, delegationResults = [] }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; secretRequests?: SecretRequest[]; delegationResults?: ReturnedDelegation[] }) {
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
@@ -243,6 +246,10 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
                       const plan = extractPlan(process);
                       if (!plan?.length) return null;
                       const done = plan.filter((p) => p.status === 'done').length;
+                      // 这一轮已经结束：计划只在开头报过一次、没有任何一项标成完成或失败，说明 Agent 没更新进度——
+                      // 显示「0/4」会被当成真实进度，不如直说
+                      const updates = process.filter((x) => x.kind === 'tool' && PLAN_TOOLS.has(x.name)).length;
+                      if (updates <= 1 && !plan.some((p) => p.status === 'done' || p.status === 'failed')) return <span className="shrink-0 text-muted/80">· 计划未更新进度</span>;
                       return <span className="shrink-0 tabular-nums">· 计划 {done}/{plan.length}</span>;
                     })()}
                     {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
