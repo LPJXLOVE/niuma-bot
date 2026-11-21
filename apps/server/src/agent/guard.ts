@@ -38,7 +38,15 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
       if (Array.isArray(entries)) for (const [k, v] of entries) labels.set(String(k), String(v));
     } catch {}
   };
+  // 浏览器当前在哪个页面（最近一次快照的网址）：任务授权按网站判断；同样按 runId 存到 Redis 共享
+  let pageUrl: string | undefined;
+  const pageKey = `run:page:${ctx.runId}`;
+  const currentPage = async () => pageUrl ?? ((await redis.get(pageKey).catch(() => null)) || undefined);
   const learn = (r: any) => {
+    if (typeof r?.url === 'string' && typeof r?.interactiveElements === 'string') {
+      pageUrl = r.url;
+      redis.set(pageKey, r.url, 'EX', 3600).catch(() => {});
+    }
     const list = r?.interactiveElements;
     if (typeof list !== 'string') return;
     labels.clear();
@@ -92,10 +100,36 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           const { ok } = normalizeDomains((input as any)?.domains);
           if (ok.length && !(await domainsStillNeeded(bot, ctx.conversationId, ok)).length) decision = { action: 'allow', reason: '这些网站已经授权过', basis: 'rule' };
         }
+        // 任务级授权：用户批准过这次任务的范围（request_task_permissions），按风险猜出来要问的这一步落在范围里就不再问。
+        // 用户写的禁止规则优先：有禁止规则时，让分类器只对照禁止规则再看一眼。
+        if (decision.action === 'ask' && decision.basis === 'smart') {
+          const { conversationGrants, grantFor, describeGrant } = await import('../lib/task-grants.js');
+          // 命令里除了推送之外的子命令：按平常的规则单独看，每条都能直接放行（且不需要删除前备份）才算在范围里
+          const otherOk = (segment: string) => {
+            const d = decide(bot, name, { ...(input as object), command: segment }, labels, undefined, caps);
+            return d.action === 'allow' && !d.undo;
+          };
+          const g = grantFor(await conversationGrants(ctx.conversationId), name, input, await currentPage(), otherOk);
+          if (g) {
+            decision = { action: 'allow', reason: `在你批准的任务范围内（${describeGrant(g)}）`, basis: 'grant' };
+            if (cleanInstructions(bot.blockInstructions).length) {
+              const ref = (input as any)?.ref;
+              const cls = await classifyAction({ bot: bot as any, runId: ctx.runId, conversationId: ctx.conversationId, tool: name, input, label: ref ? labels.get(String(ref)) : undefined, baseline: 'allow', baselineReason: decision.reason, blockOnly: true }).catch(() => null);
+              if (cls?.decision === 'block') decision = { action: 'ask', reason: `命中你的禁止规则：${cls.reason}`, basis: 'rule' };
+            }
+          }
+        }
+        // 已经批准过同样范围的授权：不用再弹卡片
+        if (name === 'request_task_permissions' && decision.action === 'ask' && decision.basis !== 'rule') {
+          const { conversationGrants, normalizeGrants } = await import('../lib/task-grants.js');
+          const have = await conversationGrants(ctx.conversationId);
+          const { ok } = normalizeGrants((input as any)?.permissions);
+          if (ok.length && ok.every((g) => have.some((h) => h.kind === g.kind && h.where === g.where))) decision = { action: 'allow', reason: '这些范围已经批准过', basis: 'rule' };
+        }
         // 用户用自然语言写的规则：分类器对照这一步判断；要问的时候顺便起草一条「允许规则」供一键保存
         let proposal: { rule: string; replaces?: string } | undefined;
         // 网络授权不走自然语言规则：「始终允许」存的是精确的域名规则（见 approvals.ts）
-        if (bot.approvalMode === 'smart' && decision.basis === 'smart' && decision.action !== 'deny' && name !== 'request_network_access') {
+        if (bot.approvalMode === 'smart' && decision.basis === 'smart' && decision.action !== 'deny' && name !== 'request_network_access' && name !== 'request_task_permissions') {
           const hasRules = cleanInstructions(bot.allowInstructions).length + cleanInstructions(bot.blockInstructions).length > 0;
           if (hasRules || decision.action === 'ask') {
             const ref = (input as any)?.ref;

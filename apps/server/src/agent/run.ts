@@ -403,6 +403,8 @@ export async function executeRun(runId: string) {
       const allow = new Set(bot.enabledTools);
       // 能用 bash 就能申请网络授权：命令的网络出口默认是关着的，没有这个工具就只能被拦
       if (allow.has('bash')) allow.add('request_network_access');
+      // 申请任务级授权本身什么也不做，只是请用户批准范围：总是可用
+      allow.add('request_task_permissions');
       tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__') || (n === 'cloud_task' && cloud.delegated)));
     }
     // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到

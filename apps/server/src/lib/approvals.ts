@@ -18,6 +18,8 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
   if (a.status !== 'pending') throw Object.assign(new Error(`该审批已经是 ${a.status} 状态`), { statusCode: 409 });
   // “接管”只能允许或取消，不能“始终允许”
   if (decision === 'always' && a.toolName === 'request_human_takeover') decision = 'approve';
+  // 任务级授权本身就是一次性的范围（24 小时）：「始终允许」也只算这一次，绝不能把申请授权的工具设成始终允许
+  if (decision === 'always' && a.toolName === 'request_task_permissions') decision = 'approve';
   const status = decision === 'deny' ? 'denied' : 'approved';
   if (decision === 'always') {
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, a.botId));

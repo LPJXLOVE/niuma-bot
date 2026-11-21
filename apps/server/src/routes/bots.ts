@@ -334,7 +334,8 @@ export async function botRoutes(app: FastifyInstance) {
     return decide(bot, b.tool, b.input, b.labels ? new Map(Object.entries(b.labels)) : undefined);
   });
 
-  /** 审批的效果：最近 N 天弹了多少卡片、批了多少，按原因分类；总是被批准的那几类单独列出来 */
+  /** 审批的效果：最近 N 天弹了多少卡片、批了多少，按原因分类；总是被批准的那几类单独列出来。
+   *  给调审批策略用（界面上不显示：卡片总被批准是策略的问题，不该让用户去补规则） */
   app.get<{ Params: { id: string }; Querystring: { days?: string } }>('/api/bots/:id/approval-stats', async (req) => {
     await botOf(req, req.params.id);
     const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);

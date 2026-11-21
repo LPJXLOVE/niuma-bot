@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api, toolLabel, type ApprovalRule } from '@/lib/api';
 
 // network：命令能访问的域名（pattern 写 github.com，含子域名）
@@ -83,54 +83,6 @@ export function NaturalRules({ allow, block, onChange }: { allow: string[]; bloc
       <div className="text-xs text-muted">用大白话写规则，智能模式会让模型对照每一步操作判断。读过网页等外部内容之后，允许规则不会放行不可逆或高风险的操作。</div>
       {section('allow', allow)}
       {section('block', block)}
-    </div>
-  );
-}
-
-interface ReasonStat { reason: string; total: number; approved: number; denied: number; expired: number; tools: string[] }
-interface ApprovalStatsData { days: number; total: number; approved: number; denied: number; expired: number; pending: number; byReason: ReasonStat[]; alwaysApproved: ReasonStat[] }
-
-/** 审批的效果：最近 30 天弹了多少卡片、批了多少；总是被批准的那几类单独提示（它们只是在打扰你） */
-export function ApprovalStats({ botId }: { botId: string }) {
-  const [s, setS] = useState<ApprovalStatsData | null>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    api<ApprovalStatsData>(`/api/bots/${botId}/approval-stats?days=30`).then(setS).catch(() => setS(null));
-  }, [botId]);
-  if (!s) return null;
-  if (s.total === 0) return <p className="text-[11px] text-muted">近 {s.days} 天没有弹过审批卡片。</p>;
-  const rate = Math.round((s.approved / s.total) * 100);
-  return (
-    <div className="space-y-1.5 rounded-lg bg-hover px-3 py-2 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <span>
-          近 {s.days} 天弹了 <b className="tabular-nums">{s.total}</b> 张卡片，批准 <b className="tabular-nums">{rate}%</b>
-          <span className="text-muted">（拒绝 {s.denied}{s.expired ? `，超时 ${s.expired}` : ''}）</span>
-        </span>
-        <button className="shrink-0 text-muted hover:text-fg" onClick={() => setOpen(!open)}>{open ? '收起' : '按原因看'}</button>
-      </div>
-      {s.alwaysApproved.length > 0 && (
-        <div className="text-warn">
-          这几类每次都被批准，卡片只是在打扰你，可以在下面加一条允许规则：
-          <ul className="mt-0.5 list-disc pl-4">
-            {s.alwaysApproved.slice(0, 5).map((r) => (
-              <li key={r.reason}>{r.reason}<span className="text-muted">（{r.total} 次，{r.tools.slice(0, 3).map(toolLabel).join('、')}）</span></li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {open && (
-        <table className="w-full text-[11px]">
-          <tbody>
-            {s.byReason.map((r) => (
-              <tr key={r.reason} className="border-t border-line/60">
-                <td className="py-1 pr-2">{r.reason}</td>
-                <td className="py-1 text-right tabular-nums text-muted whitespace-nowrap">{r.approved}/{r.total} 批准{r.denied ? ` · 拒绝 ${r.denied}` : ''}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </div>
   );
 }

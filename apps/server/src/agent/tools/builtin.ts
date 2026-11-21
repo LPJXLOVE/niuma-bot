@@ -87,6 +87,32 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         return r;
       },
     }),
+    request_task_permissions: tool({
+      description:
+        '开始一件要对外产生效果的任务之前，一次性请用户批准这次任务的范围，批准后范围内的步骤不再一步一问（这个对话里 24 小时有效）。' +
+        '可申请的种类：site_actions（在某个网站上传文件、填写提交、点发布/发送；where 写域名，如 creator.douyin.com）、' +
+        'connector_write（通过某个连接器新建/修改内容；where 写连接器名，如 Notion）、git_push（推送代码；where 写远程名，如 origin）、' +
+        'use_credential（把保险箱里的某个凭据填进网页；where 写凭据名）。' +
+        '删除、归档、付款、强推这类撤不回的操作不在任何授权范围里，到时候照样会问。只申请这次任务真正要用的，不要写 *。',
+      inputSchema: z.object({
+        purpose: z.string().min(1).max(300).describe('这次任务要做成什么，例如「把 EP07 视频发布到抖音」'),
+        permissions: z
+          .array(z.object({
+            kind: z.enum(['site_actions', 'connector_write', 'git_push', 'use_credential']),
+            where: z.string().min(1).max(120),
+            detail: z.string().max(200).optional().describe('具体要做什么，例如「上传 ep07.mp4 和封面并点发布」'),
+          }))
+          .min(1)
+          .max(10),
+      }),
+      execute: async ({ permissions }) => {
+        const { addGrants, normalizeGrants, describeGrant } = await import('../../lib/task-grants.js');
+        const { ok, bad } = normalizeGrants(permissions);
+        if (!ok.length) return { error: `没有可用的授权：${bad.join('、')}（网站写域名，连接器、远程、凭据写名字，不接受 *）` };
+        await addGrants(ctx.conversationId, ok);
+        return { granted: ok.map(describeGrant), ...(bad.length ? { rejected: bad } : {}), message: '已获批准：这个对话里 24 小时内，范围内的步骤不再逐一询问。删除、付款这类撤不回的操作照样会问。' };
+      },
+    }),
     request_network_access: tool({
       description:
         '请用户允许云电脑里的命令访问某些网站（域名级）。一次列出这个任务需要的全部域名，并说明要拿来做什么；用户批准后整个对话里都能访问。' +

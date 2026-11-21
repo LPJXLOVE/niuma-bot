@@ -94,6 +94,23 @@ export function approvalBody(name: string, input: any): ReactNode {
           {i.secrets?.length > 0 && <Row k="凭据">会以环境变量注入：{i.secrets.join('、')}</Row>}
         </div>
       );
+    case 'request_task_permissions': {
+      const kinds: Record<string, string> = { site_actions: '在网站上上传、提交、发布', connector_write: '通过连接器新建、修改', git_push: '推送代码到', use_credential: '把凭据填进网页' };
+      return (
+        <div className="space-y-1.5">
+          {i.purpose && <div className="text-sm font-medium">{i.purpose}</div>}
+          <ul className="space-y-1 text-sm">
+            {(Array.isArray(i.permissions) ? i.permissions : []).map((p: any, n: number) => (
+              <li key={n} className="rounded-lg bg-panel/70 px-2.5 py-1.5">
+                <span className="text-muted">{kinds[p?.kind] ?? p?.kind}</span> <code className="text-xs">{p?.where}</code>
+                {p?.detail && <div className="text-xs text-muted">{p.detail}</div>}
+              </li>
+            ))}
+          </ul>
+          <div className="text-xs text-muted">批准后这个对话里 24 小时内，范围内的步骤不再逐一询问；删除、付款、强推这类撤不回的照样会问。</div>
+        </div>
+      );
+    }
     case 'browser_navigate':
     case 'WebFetch':
       return <Url url={i.url} />;
@@ -210,7 +227,7 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
       {raw && <pre className="mt-1 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button className="btn-primary" onClick={() => onDecide('approve')}>允许</button>
-        <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? '以后都允许' : '始终允许'}</button>
+        {a.toolName !== 'request_task_permissions' && <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? '以后都允许' : '始终允许'}</button>}
         <button className="btn-danger" onClick={() => onDecide('deny')}>拒绝</button>
       </div>
     </div>

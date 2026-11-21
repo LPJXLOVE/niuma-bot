@@ -16,7 +16,8 @@ export type Effect = 'allow' | 'ask';
 export interface ApprovalRule { effect: Effect; tool: string; pattern?: string }
 /** basis：这个结论从哪来（自动审核只复查按风险猜出来的放行，用户自己定的规则照常生效） */
 export interface Decision {
-  action: Effect | 'deny'; reason: string; rule?: ApprovalRule; basis?: 'human' | 'safe' | 'rule' | 'always' | 'mode' | 'smart';
+  /** basis = grant：落在用户批准的任务范围里（见 lib/task-grants.ts），读过外部内容后照样复查 */
+  action: Effect | 'deny'; reason: string; rule?: ApprovalRule; basis?: 'human' | 'safe' | 'rule' | 'always' | 'mode' | 'smart' | 'grant';
   /** 放行前先备份这些路径（删除命令改成「可撤销」，不再问；见 guard.ts 和 sandbox/fs-ops.mjs 的回收站） */
   undo?: { paths: string[]; cwd: string };
 }
@@ -300,6 +301,11 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
       return { action: 'ask', reason: '删除流水线不能恢复' };
     case 'delete_routine':
       return { action: 'ask', reason: '删除定时任务不能恢复' };
+    case 'request_task_permissions': {
+      const kinds: Record<string, string> = { site_actions: '在网站上上传/提交/发布', connector_write: '通过连接器新建/修改', git_push: '推送代码', use_credential: '使用凭据' };
+      const items = (Array.isArray(input?.permissions) ? input.permissions : []).slice(0, 10).map((p: any) => `${kinds[p?.kind] ?? p?.kind}：${String(p?.where ?? '').slice(0, 60)}`);
+      return { action: 'ask', reason: `${input?.purpose ? `为了「${String(input.purpose).slice(0, 80)}」，` : ''}请批准这次任务的范围：${items.join('；') || '（未填写）'}（批准后这个对话里 24 小时内，范围内的步骤不再逐一询问；删除、付款照样问）` };
+    }
     case 'request_network_access': {
       const domains = (Array.isArray(input?.domains) ? input.domains : []).map(String).slice(0, 10);
       return { action: 'ask', reason: `命令要访问这些网站：${domains.join('、') || '（未填写）'}${input?.reason ? `。用途：${String(input.reason).slice(0, 120)}` : ''}（批准后这个对话里都可以访问）` };

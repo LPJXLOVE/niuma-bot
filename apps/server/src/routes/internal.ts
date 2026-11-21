@@ -146,6 +146,23 @@ export async function internalRoutes(app: FastifyInstance) {
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (!bot) return { status: 'denied' };
     let decision = decide(bot, b.toolName, b.input);
+    // 任务级授权（连接器写入、git push）：用户批准过的范围里不再问；有禁止规则时只对照禁止规则再看一眼
+    if (decision.action === 'ask' && decision.basis === 'smart') {
+      const { conversationGrants, grantFor, describeGrant } = await import('../lib/task-grants.js');
+      const otherOk = (segment: string) => {
+        const d = decide(bot, b.toolName, { ...(b.input as object), command: segment });
+        return d.action === 'allow' && !d.undo;
+      };
+      const g = grantFor(await conversationGrants(run.conversationId), b.toolName, b.input, undefined, otherOk);
+      if (g) {
+        decision = { action: 'allow', reason: `在你批准的任务范围内（${describeGrant(g)}）`, basis: 'grant' };
+        const { classifyAction, cleanInstructions } = await import('../lib/rule-classifier.js');
+        if (cleanInstructions(bot.blockInstructions).length) {
+          const cls = await classifyAction({ bot, runId: run.id, conversationId: run.conversationId, tool: b.toolName, input: b.input, baseline: 'allow', baselineReason: decision.reason, blockOnly: true }).catch(() => null);
+          if (cls?.decision === 'block') decision = { action: 'ask', reason: `命中你的禁止规则：${cls.reason}`, basis: 'rule' };
+        }
+      }
+    }
     // 读过外部内容之后，按风险猜出来的放行要复查
     if (needsReview(b.toolName, b.input, decision)) {
       const source = await taintedBy(run.id);

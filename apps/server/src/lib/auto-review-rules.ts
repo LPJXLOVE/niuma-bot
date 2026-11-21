@@ -68,6 +68,8 @@ export function needsReview(tool: string, input: any, d: Decision, opts?: { egre
   // 仅在页面输入框打字（不提交）是可逆操作，无需每次都跑一次自动审核模型
   if (tool === 'browser_type' && !input?.submit) return false;
   if (d.basis === 'safe' && ['browser_navigate', 'web_fetch', 'WebFetch'].includes(tool)) return exfilUrl(String(input?.url ?? ''));
+  // 任务授权放行的：范围是用户批的，但具体这一步是不是被网页带歪了，照样复查
+  if (d.basis === 'grant') return true;
   if (d.basis !== 'smart') return false;
   if (tool === 'bash' && opts?.egressEnforced) return false;
   if (tool === 'write_file') return false;

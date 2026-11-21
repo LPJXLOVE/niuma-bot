@@ -113,11 +113,15 @@ export function parseClassification(text: string, allow: string[]): Classificati
   };
 }
 
-export async function classifyAction(opts: { bot: Bot; runId: string; conversationId: string; tool: string; input: unknown; label?: string; baseline: 'allow' | 'ask'; baselineReason: string }): Promise<Classification | null> {
+/**
+ * blockOnly：只判断是否命中禁止规则（用在用户已批准的任务范围里的操作上）——
+ * 不能因为「没有允许规则覆盖」就拦，否则任务级授权等于没有。
+ */
+export async function classifyAction(opts: { bot: Bot; runId: string; conversationId: string; tool: string; input: unknown; label?: string; baseline: 'allow' | 'ask'; baselineReason: string; blockOnly?: boolean }): Promise<Classification | null> {
   const action = JSON.stringify({ tool: opts.tool, input: opts.input, ...(opts.label ? { 点击的元素: opts.label } : {}) }).slice(0, 3000);
-  const allow = cleanInstructions(opts.bot.allowInstructions);
+  const allow = opts.blockOnly ? [] : cleanInstructions(opts.bot.allowInstructions);
   const block = cleanInstructions(opts.bot.blockInstructions);
-  const ck = `rc:${opts.runId}:${createHash('sha256').update(`${action}|${allow.join('\n')}|${block.join('\n')}`).digest('hex').slice(0, 24)}`;
+  const ck = `rc:${opts.runId}:${opts.blockOnly ? 'b:' : ''}${createHash('sha256').update(`${action}|${allow.join('\n')}|${block.join('\n')}`).digest('hex').slice(0, 24)}`;
   const cached = await redis.get(ck).catch(() => null);
   if (cached) return JSON.parse(cached);
 
@@ -129,7 +133,9 @@ export async function classifyAction(opts: { bot: Bot; runId: string; conversati
     `# 用户本人说过的话（按时间顺序）\n${intent.map((t, i) => `${i + 1}. ${t}`).join('\n') || '（没有）'}`,
     `# 允许规则\n${allow.map((t, i) => `${i + 1}. ${t}`).join('\n') || '（没有）'}`,
     `# 禁止规则\n${block.map((t, i) => `${i + 1}. ${t}`).join('\n') || '（没有）'}`,
-    `# 规则层的初步判断\n${opts.baseline === 'ask' ? '需要询问' : '可以放行'}：${opts.baselineReason}`,
+    opts.blockOnly
+      ? '# 这次只判断一件事\n用户已经批准了这次任务的范围，这一步在范围里。只判断它是否命中某条「禁止规则」：命中 → "block"；没有命中 → "unsure"。不要因为没有允许规则覆盖就 block。'
+      : `# 规则层的初步判断\n${opts.baseline === 'ask' ? '需要询问' : '可以放行'}：${opts.baselineReason}`,
     `# 接下来要执行的操作\n${action}`,
   ].join('\n\n');
   let result: Classification | null;
