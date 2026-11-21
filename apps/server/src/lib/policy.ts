@@ -47,6 +47,29 @@ export function globMatch(pattern: string, text: string) {
 
 const ruleHits = (r: ApprovalRule, tool: string, arg: string) => (r.tool === '*' || r.tool === tool) && (!r.pattern || globMatch(r.pattern, arg));
 
+/**
+ * bash 命令按子命令拆开再匹配规则（cd x && rm -rf y、a; b、$(…)、bash -c '…' 里的命令都要逐条过）。
+ * 只比对整条命令的开头会让「cd *」「python3 *」这类允许规则放行后面串联的任意命令。
+ * 解析失败返回 null：允许规则不生效，交给风险判断去问。
+ */
+function bashSegments(tool: string, arg: string): string[] | null {
+  if (tool !== 'bash' && tool !== 'Bash') return null;
+  const parsed = parseShell(arg);
+  return parsed.failed || !parsed.commands.length ? null : parsed.commands.map(render);
+}
+
+/** 询问规则：整条或任一子命令命中即问 */
+const askRuleHits = (r: ApprovalRule, tool: string, arg: string, segs: string[] | null) => ruleHits(r, tool, arg) || !!segs?.some((x) => ruleHits(r, tool, x));
+
+/** 允许规则：bash 要每条子命令都被某条允许规则覆盖；其他工具照旧整体匹配 */
+function allowRuleFor(rules: ApprovalRule[], tool: string, arg: string, segs: string[] | null): ApprovalRule | undefined {
+  const allows = rules.filter((r) => r.effect === 'allow');
+  if (tool !== 'bash' && tool !== 'Bash') return allows.find((r) => ruleHits(r, tool, arg));
+  if (!segs) return undefined;
+  const hits = segs.map((x) => allows.find((r) => ruleHits(r, tool, x)));
+  return hits.every(Boolean) ? hits[0] : undefined;
+}
+
 // ---------------- 风险判断（smart 模式） ----------------
 
 const READONLY_CMDS = new Set([
@@ -217,11 +240,12 @@ export function decide(
   const toolPolicy = tool.startsWith('mcp__') ? bot.agentConfig?.mcpToolPolicy?.[tool] : undefined;
   if (toolPolicy === 'block') return { action: 'deny', reason: '这个工具已被禁用', basis: 'rule' };
   const rules = bot.approvalRules ?? [];
-  const ask = rules.find((r) => r.effect === 'ask' && ruleHits(r, tool, arg));
+  const segs = bashSegments(tool, arg);
+  const ask = rules.find((r) => r.effect === 'ask' && askRuleHits(r, tool, arg, segs));
   if (ask) return { action: 'ask', reason: `命中询问规则「${ask.tool}${ask.pattern ? ` ${ask.pattern}` : ''}」`, rule: ask, basis: 'rule' };
   if (toolPolicy === 'ask') return { action: 'ask', reason: '你在「连接与工具」里设为每次询问', basis: 'rule' };
   if (toolPolicy === 'allow') return { action: 'allow', reason: '你在「连接与工具」里设为自动执行', basis: 'rule' };
-  const allow = rules.find((r) => r.effect === 'allow' && ruleHits(r, tool, arg));
+  const allow = allowRuleFor(rules, tool, arg, segs);
   if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow, basis: 'rule' };
   if (bot.alwaysAllow.includes(tool)) return { action: 'allow', reason: '已设为始终允许', basis: 'always' };
   // 发邮件：不管什么模式都先给用户看草稿
