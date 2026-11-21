@@ -6,7 +6,9 @@ import { audit } from '../lib/audit.js';
 import { redis } from '../lib/redis.js';
 import { scrub } from '../lib/vault.js';
 import { cancelKey } from '../queue/index.js';
-import { getSandbox, sandboxCall, sandboxEgressEnforced } from '../sandbox/index.js';
+import { getSandbox, sandboxCall, sandboxCaps, sandboxEgressEnforced } from '../sandbox/index.js';
+import { newId } from '../lib/id.js';
+import { UNDO_TTL_SECONDS, undoKey } from '../lib/undo.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { toolTitle } from './tool-names.js';
 import { autoReview, bringsExternalContent, markTainted, needsReview, taintedBy } from '../lib/auto-review.js';
@@ -52,14 +54,14 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
       out[name] = t;
       continue;
     }
-    const record = (status: 'ok' | 'error' | 'denied', input: unknown, extra?: unknown, decision?: { action: string; reason: string }) =>
+    const record = (status: 'ok' | 'error' | 'denied', input: unknown, extra?: unknown, decision?: { action: string; reason: string }, undo?: { id: string }) =>
       audit({
         teamId: ctx.bot.teamId,
         actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
         action: 'tool.call',
         target: { type: 'conversation', id: ctx.conversationId },
         summary: `${toolTitle(name)}${status === 'denied' ? '（未获批准）' : status === 'error' ? '（失败）' : ''}`,
-        detail: { tool: name, runId: ctx.runId, input: memoryToolInput(name, scrub(input, needles)), ...(extra ? { error: extra } : {}), ...(decision ? { approval: decision.action === 'allow' ? `自动放行：${decision.reason}` : `经用户批准（${decision.reason}）` } : {}) },
+        detail: { tool: name, runId: ctx.runId, input: memoryToolInput(name, scrub(input, needles)), ...(extra ? { error: extra } : {}), ...(decision ? { approval: decision.action === 'allow' ? `自动放行：${decision.reason}` : `经用户批准（${decision.reason}）` } : {}), ...(undo ? { undoId: undo.id } : {}) },
         status,
       });
     out[name] = {
@@ -74,13 +76,16 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         }).from(schema.bots).where(eq(schema.bots.id, ctx.bot.id));
         const bot = latest ? { ...ctx.bot, ...latest } : ctx.bot;
         if ((input as any)?.ref !== undefined) await loadLabels();
-        // 云电脑的 bash：先确认网络出口是不是强制执行（云电脑还没起来就先拉起来，命令本来也要在上面跑）
-        let egressEnforced = false;
+        // 云电脑的 bash：先拿到云电脑的能力——出口是否强制执行、Bot 之间是否隔离、能否删除前备份
+        //（云电脑还没起来就先拉起来，命令本来也要在上面跑）
+        let caps = { egressEnforced: false, isolated: false, undoable: false };
         if (name === 'bash') {
-          egressEnforced = sandboxEgressEnforced(ctx.userId);
-          if (!egressEnforced) egressEnforced = await getSandbox(ctx.userId).then(() => sandboxEgressEnforced(ctx.userId), () => false);
+          if (!sandboxEgressEnforced(ctx.userId)) await getSandbox(ctx.userId).catch(() => {});
+          const c = sandboxCaps(ctx.userId);
+          caps = { egressEnforced: c.egress === 'enforced', isolated: c.isolation, undoable: c.trash };
         }
-        let decision = decide(bot, name, input, labels, toolAccess?.get(name), { egressEnforced });
+        const egressEnforced = caps.egressEnforced;
+        let decision = decide(bot, name, input, labels, toolAccess?.get(name), caps);
         // 要的域名都已经能访问了（默认包仓库、之前批准过、域名规则）：不用再弹卡片
         if (name === 'request_network_access' && decision.action === 'ask' && decision.basis !== 'rule') {
           const { domainsStillNeeded, normalizeDomains } = await import('../lib/egress.js');
@@ -122,6 +127,20 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
                 : { ...decision, reason: `${decision.reason}；自动审核通过` };
           }
         }
+        // 删除改成「可撤销」：先把要删的路径备份进这个 Bot 的回收站，备份不了就照旧问用户
+        let undo: { id: string; items: { path: string; type: string }[] } | undefined;
+        if (decision.action === 'allow' && decision.undo) {
+          try {
+            const id = newId('undo');
+            const r = await sandboxCall<{ id: string; items: { path: string; type: string }[] }>(ctx.userId, '/fs/trash', { as: ctx.bot.id, id, paths: decision.undo.paths, cwd: decision.undo.cwd }, 120_000);
+            if (r.items.length) {
+              undo = { id, items: r.items };
+              await redis.set(undoKey(id), JSON.stringify({ teamId: ctx.bot.teamId, botId: ctx.bot.id, userId: ctx.userId, conversationId: ctx.conversationId, runId: ctx.runId, items: r.items }), 'EX', UNDO_TTL_SECONDS);
+            }
+          } catch (e: any) {
+            decision = { action: 'ask', reason: `命令可能删除文件（删除前没能备份：${String(e?.message ?? e).slice(0, 120)}）`, basis: 'smart' };
+          }
+        }
         if (decision.action === 'deny') {
           await record('denied', input);
           return { denied: true, message: decision.reason };
@@ -145,7 +164,9 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           const result = scrub(await orig(input, opts), needles);
           learn(result);
           if (bringsExternalContent(name, input)) await markTainted(ctx.runId, toolTitle(name), ctx.bot.id).catch(() => {});
-          await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input, undefined, decision);
+          await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input, undefined, decision, undo);
+          // 放在结果最前面：界面上显示「撤销」按钮（工具结果过长被截断时也不丢）
+          if (undo && result && typeof result === 'object') return { undo: { ...undo, message: '删除前已备份，用户可以在界面上撤销（保留 7 天）' }, ...(result as object) };
           // 产出的文件登记到「成果」
           const r = result as any;
           if (r && !r.error && !r.denied) {

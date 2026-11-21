@@ -86,6 +86,23 @@ function sudoRun(args, input) {
   });
 }
 
+/**
+ * 删除前备份 / 撤销：以 Bot 的身份做（它删得了的它才备份得了），回收站在它的私有目录里。
+ * 本机驱动（不隔离）：回收站放在工作区的 .trash 下。
+ */
+async function trashDirFor(as) {
+  if (ISOLATE && as) return path.join((await identityFor(as)).dir, 'trash');
+  return path.join(ROOT, '.trash', as ? botDirName(as) : '_');
+}
+async function fsTrashRoute({ as, ...args }) {
+  const trashDir = await trashDirFor(as);
+  return ISOLATE && as ? fsAs(as, 'trash', { ...args, trashDir }) : OPS.trash({ ...args, trashDir });
+}
+async function fsUntrashRoute({ as, ...args }) {
+  const trashDir = await trashDirFor(as);
+  return ISOLATE && as ? fsAs(as, 'untrash', { ...args, trashDir }) : OPS.untrash({ ...args, trashDir });
+}
+
 /** 以 Bot 的身份做文件操作：在那个 uid 下跑 fs-helper，权限由系统判断 */
 async function fsAs(as, op, args) {
   const { uid } = await identityFor(as);
@@ -796,12 +813,14 @@ async function addCookies({ cookies }) {
 }
 
 const routes = {
-  '/health': async () => ({ ok: true, root: ROOT, isolation: ISOLATE, egress: egress ? (EGRESS_ENFORCED ? 'enforced' : 'advisory') : 'off' }),
+  '/health': async () => ({ ok: true, root: ROOT, isolation: ISOLATE, egress: egress ? (EGRESS_ENFORCED ? 'enforced' : 'advisory') : 'off', trash: true }),
   '/cookies': addCookies,
   '/exec': exec,
   '/exec/kill': execKill,
   '/fs/read': fsRead,
   '/fs/write': fsWrite,
+  '/fs/trash': fsTrashRoute,
+  '/fs/untrash': fsUntrashRoute,
   '/fs/list': fsList,
   '/fs/export-dir': fsExportDir,
   '/fs/read-dir': fsReadDir,

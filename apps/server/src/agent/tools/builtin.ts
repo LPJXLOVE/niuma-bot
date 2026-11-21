@@ -49,7 +49,8 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     bash: tool({
       description:
         '在你的云电脑（Linux，工作目录 /workspace）里执行 bash 命令。可用 git、curl、python3、node、jq、rg 等。长时间运行的命令请加超时；需要持久保存的文件放在 /workspace 下。' +
-        '网络：命令只能访问用户授权过的网站（pip / npm 的包仓库默认可用）。要访问别的网站，先调用 request_network_access 一次性列出要访问的域名并说明用途，用户批准后整个对话都可用。',
+        '网络：命令只能访问用户授权过的网站（pip / npm 的包仓库默认可用）。要访问别的网站，先调用 request_network_access 一次性列出要访问的域名并说明用途，用户批准后整个对话都可用。' +
+        '删除文件：用 rm 加绝对路径（/workspace/…），不要先 cd 再用相对路径——这样删除前会自动备份、用户可以撤销，不用等用户确认。',
       inputSchema: z.object({
         command: z.string().describe('要执行的命令'),
         cwd: z.string().optional().describe('工作目录，默认 /workspace'),

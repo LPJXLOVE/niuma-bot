@@ -14,7 +14,7 @@ import { config } from '../config.js';
 export interface Sandbox {
   /** as：以这个 Bot 的身份读（由系统权限决定能不能读）；不带 as 是服务端自己读（用户操作、服务端管理的文件） */
   raw(filePath: string, range?: string, as?: string): Promise<Response>;
-  call<T = any>(route: '/exec' | '/exec/kill' | '/cookies' | '/fs/read' | '/fs/write' | '/fs/list' | '/fs/export-dir' | '/fs/read-dir' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
+  call<T = any>(route: '/exec' | '/exec/kill' | '/cookies' | '/fs/read' | '/fs/write' | '/fs/list' | '/fs/export-dir' | '/fs/read-dir' | '/fs/trash' | '/fs/untrash' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
 }
 
 class HttpSandbox implements Sandbox {
@@ -38,17 +38,20 @@ class HttpSandbox implements Sandbox {
   }
 }
 
-/** 每台云电脑的网络出口状态（enforced：Bot 的命令只能经代理按授权的域名出去，见 sandbox/entry.sh） */
-const egressModes = new Map<string, string>();
+/** 每台云电脑报告的能力（/health）：网络出口、Bot 之间的隔离、删除前备份 */
+interface SandboxCaps { egress: string; isolation: boolean; trash: boolean }
+const egressModes = new Map<string, SandboxCaps>();
 /** 只有确认强制执行了才算；还没启动、本机驱动、没有 NET_ADMIN 都是 false（审批照旧按命令判断） */
-export const sandboxEgressEnforced = (userId: string) => egressModes.get(userId) === 'enforced';
+export const sandboxEgressEnforced = (userId: string) => egressModes.get(userId)?.egress === 'enforced';
+/** 审批要用的能力；还不知道（云电脑没起来）时全是 false：保守地按命令判断 */
+export const sandboxCaps = (userId: string): SandboxCaps => egressModes.get(userId) ?? { egress: 'unknown', isolation: false, trash: false };
 
 async function waitHealthy(sb: Sandbox, userId?: string) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try {
-      const h = await sb.call<{ egress?: string }>('/health', {}, 2000);
-      if (userId) egressModes.set(userId, h?.egress ?? 'off');
+      const h = await sb.call<{ egress?: string; isolation?: boolean; trash?: boolean }>('/health', {}, 2000);
+      if (userId) egressModes.set(userId, { egress: h?.egress ?? 'off', isolation: h?.isolation === true, trash: h?.trash === true });
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 300));
@@ -61,7 +64,7 @@ async function waitHealthy(sb: Sandbox, userId?: string) {
 const docker = new Docker();
 
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
-const SANDBOX_VERSION = '17';
+const SANDBOX_VERSION = '18';
 
 /** 远程画面（VNC over WebSocket）的连接信息 */
 export interface VncTarget { host: string; port: number; password: string }

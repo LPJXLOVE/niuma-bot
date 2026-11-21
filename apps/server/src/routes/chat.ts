@@ -13,6 +13,7 @@ import { approvalChannel, conversationStream, publish, streamEvent } from '../li
 import { createRedis, redis } from '../lib/redis.js';
 import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
 import { newId } from '../lib/id.js';
+import { undoKey } from '../lib/undo.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.js';
 import { forDisplay } from '../lib/display.js';
@@ -375,6 +376,25 @@ export async function chatRoutes(app: FastifyInstance) {
     const a = await approvalOf(req, req.params.id);
     const status = await decideApproval(a, decision, actorOf(req), tenant(req).teamId);
     return { ok: true, status };
+  });
+
+  /** 撤销一次删除：把删除前备份进回收站的文件搬回原处（原处已有同名的就放在旁边，不覆盖） */
+  app.post<{ Params: { id: string } }>('/api/undo/:id', async (req, reply) => {
+    const raw = await redis.get(undoKey(req.params.id));
+    const u = raw ? (JSON.parse(raw) as { teamId: string; botId: string; userId: string; conversationId: string; items: { path: string }[] }) : null;
+    if (!u || u.teamId !== tenant(req).teamId) return reply.code(404).send({ error: '这次删除已经撤销过，或者备份已经过期（保留 7 天）' });
+    const r = await sandboxCall<{ restored: { path: string; renamed: boolean; original: string }[] }>(u.userId, '/fs/untrash', { as: u.botId, id: req.params.id }, 120_000);
+    await redis.del(undoKey(req.params.id));
+    const { audit } = await import('../lib/audit.js');
+    await audit({
+      teamId: u.teamId,
+      actor: actorOf(req),
+      action: 'undo.restore',
+      target: { type: 'conversation', id: u.conversationId },
+      summary: `撤销删除：恢复了 ${r.restored.length} 项`,
+      detail: { undoId: req.params.id, restored: r.restored },
+    });
+    return { ok: true, restored: r.restored };
   });
 
   /** 对话中途切换引擎/模型（启用便携式上下文交接，不影响 Bot 默认设置） */

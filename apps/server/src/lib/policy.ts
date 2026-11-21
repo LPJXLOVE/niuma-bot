@@ -8,13 +8,20 @@
  *   4. 模式：auto 全部放行；ask 全部询问；smart 按风险判断
  */
 
+import { posix } from 'node:path';
 import { inferMcpToolAccess, type McpToolAccess } from './mcp-approval.js';
 import { parseShell, render } from './shell-parse.js';
 
 export type Effect = 'allow' | 'ask';
 export interface ApprovalRule { effect: Effect; tool: string; pattern?: string }
 /** basis：这个结论从哪来（自动审核只复查按风险猜出来的放行，用户自己定的规则照常生效） */
-export interface Decision { action: Effect | 'deny'; reason: string; rule?: ApprovalRule; basis?: 'human' | 'safe' | 'rule' | 'always' | 'mode' | 'smart' }
+export interface Decision {
+  action: Effect | 'deny'; reason: string; rule?: ApprovalRule; basis?: 'human' | 'safe' | 'rule' | 'always' | 'mode' | 'smart';
+  /** 放行前先备份这些路径（删除命令改成「可撤销」，不再问；见 guard.ts 和 sandbox/fs-ops.mjs 的回收站） */
+  undo?: { paths: string[]; cwd: string };
+}
+/** 云电脑报告的能力（sandboxCaps）：决定哪些操作可以改成「直接做、可撤销」 */
+export interface SandboxOpts { egressEnforced?: boolean; isolated?: boolean; undoable?: boolean }
 
 export const MAX_RULES_PER_EFFECT = 20;
 
@@ -139,22 +146,96 @@ const insideSandboxDirs = (p: string) => !p.startsWith('/') || p.startsWith('/wo
  *   只有删除、提权、推送/发布、向外发数据、连远程主机、写工作目录以外的位置才问。
  * - 本机（Claude Code 的 Bash）：只读命令放行，其余都问。
  */
-function assessCommand(cmd: string, sandboxed: boolean, egressEnforced = false): Decision {
+const SANDBOX_ROOT = '/workspace';
+/** rm / rmdir / unlink 认得的选项；不认得的（比如 shred 式的覆盖）就不当成可撤销 */
+const RM_OPT = /^(-[rRfidv]+|--(recursive|force|dir|verbose|one-file-system|preserve-root|interactive=never))$/;
+/** 包装命令里这些不改变参数的含义（xargs、bash -c、sudo 会，见 deleteTargets） */
+const PLAIN_VIA = /^(env|time|nohup|timeout|nice|ionice|command|builtin|stdbuf|setsid)\b/;
+
+/**
+ * 删除命令要删哪些路径（绝对路径，可以带通配符，备份时在云电脑里展开）。
+ * 认不准就返回 null（按原来的办法问）：变量、~、命令替换、xargs/bash -c 传进来的参数、不认得的选项、
+ * 前面有 cd 又用相对路径、要删工作区本身或受保护的目录。/tmp 下的不用备份（容器重建就没了）。
+ */
+export function deleteTargets(commands: { argv: string[]; via?: string }[], cwd: string): { backup: string[]; scratch: string[] } | null {
+  const backup = new Set<string>();
+  const scratch = new Set<string>();
+  let sawCd = false;
+  for (const c of commands) {
+    const name = cmdName(c.argv[0]);
+    if (NAV_CMDS.has(name)) {
+      sawCd = true;
+      continue;
+    }
+    if (!DANGER[0].hit(c.argv)) continue;
+    if (!['rm', 'rmdir', 'unlink'].includes(name)) return null;
+    if (c.via && !PLAIN_VIA.test(c.via)) return null;
+    let endOpts = false;
+    const args: string[] = [];
+    for (const w of c.argv.slice(1)) {
+      if (!endOpts && w === '--') endOpts = true;
+      else if (!endOpts && w.startsWith('-')) {
+        if (!RM_OPT.test(w)) return null;
+      } else args.push(w);
+    }
+    if (!args.length) return null;
+    for (const w of args) {
+      if (!w || /[$`~\\\n]/.test(w)) return null;
+      if (!w.startsWith('/') && sawCd) return null;
+      const abs = posix.resolve(cwd, w);
+      if (abs.startsWith('/tmp/')) scratch.add(abs);
+      else if (
+        abs.startsWith(`${SANDBOX_ROOT}/`) &&
+        !abs.startsWith(`${SANDBOX_ROOT}/.browser-profile`) &&
+        abs !== `${SANDBOX_ROOT}/.bots` &&
+        !/^\/workspace\/[*?[]/.test(abs) // /workspace/* 这种等于清空工作区
+      ) backup.add(abs);
+      else return null;
+    }
+  }
+  return backup.size || scratch.size ? { backup: [...backup], scratch: [...scratch] } : null;
+}
+
+function assessCommand(cmd: string, sandboxed: boolean, opts: SandboxOpts & { cwd?: string } = {}): Decision {
+  const { egressEnforced = false } = opts;
   const rules = sandboxed && egressEnforced ? DANGER.filter((d) => !d.net) : DANGER;
   // 先解析成命令列表：看不懂的命令不猜，直接问；bash -c / sudo / xargs 包着的命令也逐条检查
   const parsed = parseShell(cmd);
   if (parsed.failed) return { action: 'ask', reason: `命令无法解析（${parsed.reason}），无法判断是否安全` };
   const shell = stripSingleQuoted(stripHeredocs(cmd));
   if (!(sandboxed && egressEnforced) && PIPE_TO_SHELL.test(shell)) return { action: 'ask', reason: '命令可能下载并执行脚本' };
+  let deletes = false;
+  let ownKills = false;
   for (const c of parsed.commands) {
-    const d = rules.find((x) => x.hit(c.argv));
-    if (d) return { action: 'ask', reason: `命令可能${d.why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
     if (c.via && ELEVATED_VIA.test(c.via)) return { action: 'ask', reason: '命令可能提升权限' };
+    const d = rules.find((x) => x.hit(c.argv));
+    if (d) {
+      // 云电脑里能撤销的删除：先备份再做（下面算出要备份的路径，认不准再问）
+      if (d === DANGER[0] && sandboxed && opts.undoable) {
+        deletes = true;
+        continue;
+      }
+      // 隔离的云电脑里，Bot 只能结束自己启动的进程（浏览器、其他 Bot 的进程它没权限动）
+      if (d.why === '结束进程或关机' && sandboxed && opts.isolated && ['kill', 'pkill', 'killall'].includes(cmdName(c.argv[0]))) {
+        ownKills = true;
+        continue;
+      }
+      return { action: 'ask', reason: `命令可能${d.why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
+    }
     if (cmdName(c.argv[0]) === 'eval') return { action: 'ask', reason: 'eval 会执行拼出来的命令，无法判断' };
   }
+  let undo: Decision['undo'];
+  if (deletes) {
+    const cwd = opts.cwd ?? SANDBOX_ROOT;
+    const t = deleteTargets(parsed.commands, cwd);
+    if (!t) return { action: 'ask', reason: '命令可能删除文件（认不准要删哪些路径，没法先备份）' };
+    if (t.backup.length) undo = { paths: t.backup, cwd };
+  }
+  const extra = [undo ? '删除前会先备份，可以撤销' : deletes ? '只删 /tmp 里的临时文件' : '', ownKills ? '只能结束自己启动的进程' : ''].filter(Boolean).join('；');
   if (sandboxed) {
     const outside = redirectTargets(shell).find((t) => !insideSandboxDirs(t));
     if (outside) return { action: 'ask', reason: `会写入工作目录以外的 ${outside}` };
+    if (extra) return { action: 'allow', reason: `在云电脑里执行（${extra}${egressEnforced ? '；网络只能访问授权的网站' : ''}）`, ...(undo ? { undo } : {}) };
     return { action: 'allow', reason: egressEnforced ? '在云电脑里执行（不涉及删除、推送；网络只能访问授权的网站）' : '在云电脑里执行（不涉及删除、推送或向外发送数据）' };
   }
   // 本机：只要有重定向写文件或命令替换，就不算只读
@@ -174,10 +255,10 @@ function assessCommand(cmd: string, sandboxed: boolean, egressEnforced = false):
 
 export const RISKY_LABEL = /(支付|付款|购买|下单|结算|提交订单|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|pay|buy|purchase|checkout|order|delete|remove|send|publish|submit|confirm|authorize|transfer|subscribe)/i;
 
-function assessSmart(tool: string, input: any, arg: string, egressEnforced = false): Decision {
+function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = {}): Decision {
   switch (tool) {
     case 'bash':
-      return assessCommand(String(input?.command ?? ''), true, egressEnforced);
+      return assessCommand(String(input?.command ?? ''), true, { ...opts, cwd: posix.resolve(SANDBOX_ROOT, String(input?.cwd ?? '.')) });
     case 'Bash':
       return assessCommand(String(input?.command ?? ''), false);
     case 'write_file':
@@ -266,8 +347,8 @@ export function decide(
   input: unknown,
   labels?: Map<string, string>,
   mcpAccess?: McpToolAccess,
-  /** 云电脑的网络出口已强制按域名授权（sandboxEgressEnforced）：bash 不再按命令文本判断「往外发数据」 */
-  opts?: { egressEnforced?: boolean },
+  /** 云电脑的能力（sandboxCaps）：出口已强制按域名授权、Bot 之间已隔离、支持删除前备份 */
+  opts?: SandboxOpts,
 ): Decision {
   if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
   if (tool === 'request_user_form') return { action: 'allow', reason: '仅向用户询问普通任务参数', basis: 'safe' };
@@ -303,7 +384,7 @@ export function decide(
       case 'unknown': return { action: 'ask', reason: '无法确认此工具是否只读', basis: 'smart' };
     }
   }
-  return { ...assessSmart(tool, input, arg, opts?.egressEnforced), basis: 'smart' };
+  return { ...assessSmart(tool, input, arg, opts), basis: 'smart' };
 }
 
 /** 解释器：「python3 *」等于放行任意代码，只能按具体脚本或模块放行 */

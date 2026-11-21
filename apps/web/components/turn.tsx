@@ -8,7 +8,7 @@ import { UserFormCard } from './user-form';
 import { SecretRequestCard } from './secret-request-card';
 import { ChevronIcon } from './icons';
 import { BotBubble, Reasoning } from './messages';
-import { DelegationResultBody, failureOf, readDeliveryResult, TeammateAnswers, ToolCard, type FullSource } from './tool-card';
+import { hasUndo, DelegationResultBody, failureOf, readDeliveryResult, TeammateAnswers, ToolCard, type FullSource } from './tool-card';
 import { Elapsed, extractPlan, liveDoing, RunAvatar, RunLine, RunProgress, type RunInfo } from './run-status';
 import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } from './cloud-artifacts';
 
@@ -194,7 +194,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
   const meaningful = delegationResults.length > 0 || process.some((s) => s.kind !== 'text' || s.text.trim());
   const s = summary(process);
   // 进行中也要让这些工具卡片一直挂着：Canvas 靠「执行中 → 完成」的瞬间在侧边自动打开；执行中的卡片本身不显示内容
-  const kept = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && KEEP_VISIBLE.has(x.name) && (live || !x.pending));
+  const kept = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && (KEEP_VISIBLE.has(x.name) || hasUndo(x.output)) && (live || !x.pending));
   const teammateReplies = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && x.name === 'ask_bot' && !x.pending);
   const tail = live && !showAll ? process.slice(-LIVE_TAIL) : process;
   const hidden = process.length - tail.length;

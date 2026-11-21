@@ -172,6 +172,43 @@ export function readDelegationTarget(name: string, output: unknown): DelegationT
 }
 
 /** 工具调用：一行轻量的“活动”记录，点击展开输入输出。extrasOnly：只显示产出（网页报告、审阅卡片等） */
+/** 工具结果里的「删除前备份」记录（本机 Agent 的结果是 JSON 文字，先解析） */
+function undoOf(output: unknown): { id?: string; items?: { path: string; type: string }[] } | undefined {
+  let o = output as any;
+  if (typeof o === 'string' && o.trimStart().startsWith('{')) {
+    try { o = JSON.parse(o); } catch { o = null; }
+  }
+  return o?.undo;
+}
+/** 删除过、可以撤销：折叠起来的步骤里也要让「撤销删除」露在外面 */
+export const hasUndo = (output: unknown) => !!undoOf(output)?.id;
+
+/** 删除前备份过的命令：显示备份了什么，可以一键撤销（把文件搬回原处） */
+function UndoChip({ output }: { output: unknown }) {
+  const u = undoOf(output);
+  const [state, setState] = useState<{ busy?: boolean; done?: string; error?: string }>({});
+  if (!u?.id || !Array.isArray(u.items) || !u.items.length) return null;
+  const names = u.items.map((i) => i.path.replace(/^\/workspace\//, '')).slice(0, 3).join('、') + (u.items.length > 3 ? ` 等 ${u.items.length} 项` : '');
+  async function restore() {
+    setState({ busy: true });
+    try {
+      const r = await api<{ restored: { path: string; renamed: boolean }[] }>(`/api/undo/${u!.id}`, { method: 'POST' });
+      const renamed = r.restored.filter((x) => x.renamed).length;
+      setState({ done: `已恢复 ${r.restored.length} 项${renamed ? `（${renamed} 项原处已有同名文件，恢复到旁边的 .restored-… ）` : ''}` });
+    } catch (e: any) {
+      setState({ error: e?.message ?? '撤销失败' });
+    }
+  }
+  return (
+    <div className="mt-0.5 mb-1 ml-7 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+      <span className="min-w-0 truncate" title={u.items.map((i) => i.path).join('\n')}>删除前已备份：{names}</span>
+      {state.done ? <span className="text-ok">{state.done}</span> : state.error ? <span className="text-err">{state.error}</span> : (
+        <button className="rounded-md px-1.5 py-0.5 text-accent hover:bg-hover disabled:opacity-50" disabled={state.busy} onClick={restore}>{state.busy ? '恢复中…' : '撤销删除'}</button>
+      )}
+    </div>
+  );
+}
+
 export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pending, full, extrasOnly, deliveryShown, delegationResult }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; extrasOnly?: boolean; deliveryShown?: boolean; delegationResult?: ReturnedDelegation }) {
   // 这次工具调用是不是在眼前发生的（刚从「执行中」变成「完成」）：是的话 Canvas 自动在侧边打开
   const wasPending = useRef(false);
@@ -219,6 +256,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
         <ChevronIcon className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} />
       </button>}
       {failure && !extrasOnly && !open && <div className="-mt-0.5 mb-0.5 ml-7 truncate text-xs text-err/90" title={failure}>{shortenPaths(failure)}</div>}
+      {!pending && <UndoChip output={output} />}
       {name === 'publish_page' && (output as any)?.pageId && (
         <div className="mt-1 mb-1 ml-6">
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
