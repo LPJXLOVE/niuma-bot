@@ -21,8 +21,17 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
   const status = decision === 'deny' ? 'denied' : 'approved';
   if (decision === 'always') {
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, a.botId));
-    // 分类器起草了一条允许规则：存成 Bot 的自然语言允许规则（替换旧规则或追加）
-    if (bot && a.proposedRule) {
+    if (bot && a.toolName === 'request_network_access') {
+      // 网络授权：「始终允许」只存这几个域名（不能把整个工具设成始终允许，那样 Bot 以后能自己给自己开任何网站）
+      const { normalizeDomains, NETWORK_RULE_TOOL } = await import('./egress.js');
+      const rules = bot.approvalRules ?? [];
+      const add = normalizeDomains((a.input as any)?.domains).ok
+        .filter((d) => !rules.some((r) => r.effect === 'allow' && r.tool === NETWORK_RULE_TOOL && r.pattern === d))
+        .map((d) => ({ effect: 'allow' as const, tool: NETWORK_RULE_TOOL, pattern: d }));
+      const room = MAX_RULES_PER_EFFECT - rules.filter((r) => r.effect === 'allow').length;
+      if (add.length && room > 0) await db.update(schema.bots).set({ approvalRules: [...rules, ...add.slice(0, room)] }).where(eq(schema.bots.id, bot.id));
+    } else if (bot && a.proposedRule) {
+      // 分类器起草了一条允许规则：存成 Bot 的自然语言允许规则（替换旧规则或追加）
       const next = applyProposal(bot.allowInstructions ?? [], a.proposedRule, a.proposedReplaces);
       if (next) await db.update(schema.bots).set({ allowInstructions: next }).where(eq(schema.bots.id, bot.id));
     } else if (bot && ruleFromExample(a.toolName, a.input)) {

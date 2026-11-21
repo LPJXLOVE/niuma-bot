@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import { api, toolLabel, type ApprovalRule } from '@/lib/api';
 
-const TOOLS = ['bash', 'write_file', 'browser_click', 'browser_type', 'browser_select', 'browser_upload', 'browser_fill_secret', 'Bash', 'Write', 'Edit', '*'];
+// network：命令能访问的域名（pattern 写 github.com，含子域名）
+const TOOLS = ['bash', 'network', 'write_file', 'browser_click', 'browser_type', 'browser_select', 'browser_upload', 'browser_fill_secret', 'Bash', 'Write', 'Edit', '*'];
 
 /** 审批规则编辑器 + 试一试 */
 export function ApprovalRules({ botId, rules, onChange }: { botId: string; rules: ApprovalRule[]; onChange: (r: ApprovalRule[]) => void }) {

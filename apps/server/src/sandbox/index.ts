@@ -38,11 +38,17 @@ class HttpSandbox implements Sandbox {
   }
 }
 
-async function waitHealthy(sb: Sandbox) {
+/** 每台云电脑的网络出口状态（enforced：Bot 的命令只能经代理按授权的域名出去，见 sandbox/entry.sh） */
+const egressModes = new Map<string, string>();
+/** 只有确认强制执行了才算；还没启动、本机驱动、没有 NET_ADMIN 都是 false（审批照旧按命令判断） */
+export const sandboxEgressEnforced = (userId: string) => egressModes.get(userId) === 'enforced';
+
+async function waitHealthy(sb: Sandbox, userId?: string) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try {
-      await sb.call('/health', {}, 2000);
+      const h = await sb.call<{ egress?: string }>('/health', {}, 2000);
+      if (userId) egressModes.set(userId, h?.egress ?? 'off');
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 300));
@@ -55,7 +61,7 @@ async function waitHealthy(sb: Sandbox) {
 const docker = new Docker();
 
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
-const SANDBOX_VERSION = '16';
+const SANDBOX_VERSION = '17';
 
 /** 远程画面（VNC over WebSocket）的连接信息 */
 export interface VncTarget { host: string; port: number; password: string }
@@ -97,6 +103,8 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
         // 1 号进程用 Docker 自带的 init：回收后台命令留下的僵尸进程（否则会占满 PidsLimit，pgrep 也会看到一堆 <defunct>）
         Init: true,
         ShmSize: 512 * 1024 ** 2,
+        // 只给入口脚本用：以 root 给 Bot 的 uid 装网络出口规则，随即降权并丢掉这个能力（见 sandbox/entry.sh）
+        CapAdd: ['NET_ADMIN'],
       },
     });
     info = await container.inspect();
@@ -120,7 +128,7 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
   if (!port) throw new Error('无法获取执行环境端口');
   if (vncPort) vncTargets.set(userId, { host, port: Number(vncPort), password: token.slice(0, 8) });
   const sb = new HttpSandbox(`http://${host}:${port}`, token);
-  await waitHealthy(sb);
+  await waitHealthy(sb, userId);
   return sb;
 }
 
@@ -152,7 +160,7 @@ async function ensureLocalSandbox(userId: string): Promise<Sandbox> {
     cache.delete(userId);
   });
   const sb = new HttpSandbox(`http://127.0.0.1:${port}`, token);
-  await waitHealthy(sb);
+  await waitHealthy(sb, userId);
   return sb;
 }
 
@@ -179,6 +187,7 @@ export async function sandboxCall<T = any>(userId: string, route: Parameters<San
   } catch (e: any) {
     if (e?.name === 'TimeoutError' || !/fetch failed|ECONNREFUSED|socket/i.test(String(e?.message) + String(e?.cause))) throw e;
     cache.delete(userId);
+    egressModes.delete(userId);
     return (await getSandbox(userId)).call<T>(route, body, timeoutMs);
   }
 }
@@ -197,6 +206,7 @@ export async function sandboxRaw(userId: string, filePath: string, range?: strin
 /** 删除团队时：移除它的云电脑容器和数据卷（文件、浏览器登录状态） */
 export async function destroySandbox(teamId: string) {
   cache.delete(teamId);
+  egressModes.delete(teamId);
   vncTargets.delete(teamId);
   if (config.sandboxDriver !== 'docker') return;
   const name = `${config.sandboxPrefix}-${teamId}`;

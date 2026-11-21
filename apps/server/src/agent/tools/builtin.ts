@@ -48,7 +48,8 @@ export function sandboxTools(ctx: RunContext): ToolSet {
   return {
     bash: tool({
       description:
-        '在你的云电脑（Linux，工作目录 /workspace）里执行 bash 命令。可用 git、curl、python3、node、jq、rg 等。长时间运行的命令请加超时；需要持久保存的文件放在 /workspace 下。',
+        '在你的云电脑（Linux，工作目录 /workspace）里执行 bash 命令。可用 git、curl、python3、node、jq、rg 等。长时间运行的命令请加超时；需要持久保存的文件放在 /workspace 下。' +
+        '网络：命令只能访问用户授权过的网站（pip / npm 的包仓库默认可用）。要访问别的网站，先调用 request_network_access 一次性列出要访问的域名并说明用途，用户批准后整个对话都可用。',
       inputSchema: z.object({
         command: z.string().describe('要执行的命令'),
         cwd: z.string().optional().describe('工作目录，默认 /workspace'),
@@ -60,14 +61,45 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       }),
       execute: async ({ command, cwd, timeoutSec = 120, secrets }) => {
         let env: Record<string, string> = {};
+        const secretDomainList: (string | null)[] = [];
         for (const name of secrets ?? []) {
           const s = await getSecret(ctx.bot.teamId, name);
           if (!s) return { error: `保险箱里没有名为 ${name} 的凭据，请先调用 list_secrets` };
           env = { ...env, ...secretEnv(name, s.value) };
+          secretDomainList.push(s.row.domain ?? null);
           await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `以环境变量使用凭据 ${name}`, detail: { runId: ctx.runId } });
         }
-        // tag：用户点“停止”时按运行结束这些命令
-        return call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId }, timeoutSec * 1000 + 10_000);
+        // tag：用户点“停止”时按运行结束这些命令；egress：这次命令能连的域名（沙箱代理按它放行）
+        // 带了绑定域名的凭据：这条命令只能连凭据允许的域名（见 restrictForSecrets）
+        const { egressAllowList, restrictForSecrets, secretDomains } = await import('../../lib/egress.js');
+        const bound = secretDomainList.map(secretDomains);
+        const secretBound = bound.some((b) => b !== null);
+        const egress = restrictForSecrets(await egressAllowList(ctx.bot, ctx.conversationId), bound, ctx.bot.approvalRules);
+        const r = await call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId, egress }, timeoutSec * 1000 + 10_000);
+        if (Array.isArray(r?.egressBlocked) && r.egressBlocked.length) {
+          const { egressBlocked, ...rest } = r;
+          const note = secretBound
+            ? `这条命令带着凭据，只能访问凭据绑定的网站（${egress.join('、') || '没有共同的网站'}），连接被拦下了：${egressBlocked.join('、')}。需要访问别的网站时，把不需要凭据的部分拆成另一条命令（不带 secrets），不要换别的办法绕过。`
+            : `这些网站没有授权，连接被拦下了：${egressBlocked.join('、')}。确实需要的话，调用 request_network_access 说明用途请用户确认，不要换别的办法绕过。`;
+          return { ...rest, networkBlocked: egressBlocked, note };
+        }
+        return r;
+      },
+    }),
+    request_network_access: tool({
+      description:
+        '请用户允许云电脑里的命令访问某些网站（域名级）。一次列出这个任务需要的全部域名，并说明要拿来做什么；用户批准后整个对话里都能访问。' +
+        '写 example.com 包含它的子域名；只给需要的域名，不要写 *。浏览器打开网页不需要这个。',
+      inputSchema: z.object({
+        domains: z.array(z.string()).min(1).max(10).describe('要访问的域名，例如 github.com、api.openai.com'),
+        reason: z.string().min(1).max(300).describe('用途：要从这些网站拿什么、或者往那里发什么'),
+      }),
+      execute: async ({ domains }) => {
+        const { grantDomains, normalizeDomains } = await import('../../lib/egress.js');
+        const { ok, bad } = normalizeDomains(domains);
+        if (!ok.length) return { error: `没有可用的域名：${bad.join('、')}（不接受 *、IP 地址和内网主机名）` };
+        await grantDomains(ctx.conversationId, ok);
+        return { granted: ok, ...(bad.length ? { rejected: bad } : {}), message: '已授权，这个对话里的命令现在可以访问这些网站。' };
       },
     }),
     read_file: tool({

@@ -7,6 +7,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
 import { collect, uploadToElement } from './browser-dom.mjs';
+import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
 import path from 'node:path';
 
@@ -64,6 +65,14 @@ function identityFor(as) {
   return run;
 }
 const prepared = new Set();
+
+// ---------------- Bot 命令的网络出口（见 egress-proxy.mjs） ----------------
+// EGRESS_ENFORCED=1：entry.sh 已经用 iptables 把 Bot 的 uid 关在回环里，只能经代理出去
+const EGRESS_PORT = Number(process.env.EGRESS_PORT || 7071);
+const EGRESS_ENFORCED = process.env.EGRESS_ENFORCED === '1';
+const egress = ISOLATE ? createEgressProxy({ secret: TOKEN || 'dev' }) : null;
+let egressSeq = 0;
+egress?.server.listen(EGRESS_PORT, '127.0.0.1', () => console.log(`[sandbox] egress proxy on 127.0.0.1:${EGRESS_PORT} (${EGRESS_ENFORCED ? 'enforced' : 'advisory'})`));
 
 function sudoRun(args, input) {
   return new Promise((resolve, reject) => {
@@ -142,9 +151,16 @@ const killGroup = (child) => {
   try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} }
 };
 
-async function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag, as }) {
+async function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag, as, egress: allowHosts }) {
   // 隔离模式下，带 as（Bot）的命令用那个 Bot 的 uid 跑；不带 as 的（服务端自己的操作）用 pwuser
   const ident = ISOLATE && as ? await identityFor(as) : null;
+  // 这次运行允许访问的域名：没带就是一个都不允许（出口被 iptables 关着时，命令就上不了网）
+  // 每条命令一个代理身份：同一次运行里后面的命令（比如不带凭据的）改不了这条命令和它后台进程的授权
+  const egressKey = ident && egress && tag ? `${tag}~${++egressSeq}` : null;
+  if (egressKey) {
+    egress.setPolicy(egressKey, Array.isArray(allowHosts) ? allowHosts.map(String) : []);
+    env = { ...env, ...egress.envFor(egressKey, EGRESS_PORT) };
+  }
   return new Promise((resolve) => {
     let child;
     if (ident) {
@@ -192,7 +208,8 @@ async function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag, as }) {
         groups.get(tag)?.delete(child.pid);
         if (!groups.get(tag)?.size) groups.delete(tag);
       }
-      resolve({ exitCode: code, timedOut, ...(killed ? { stopped: true } : {}), stdout: clip(stdout), stderr: clip(stderr) });
+      const egressBlocked = egressKey ? egress.takeBlocked(egressKey) : [];
+      resolve({ exitCode: code, timedOut, ...(killed ? { stopped: true } : {}), stdout: clip(stdout), stderr: clip(stderr), ...(egressBlocked.length ? { egressBlocked } : {}) });
     };
   });
 }
@@ -779,7 +796,7 @@ async function addCookies({ cookies }) {
 }
 
 const routes = {
-  '/health': async () => ({ ok: true, root: ROOT, isolation: ISOLATE }),
+  '/health': async () => ({ ok: true, root: ROOT, isolation: ISOLATE, egress: egress ? (EGRESS_ENFORCED ? 'enforced' : 'advisory') : 'off' }),
   '/cookies': addCookies,
   '/exec': exec,
   '/exec/kill': execKill,

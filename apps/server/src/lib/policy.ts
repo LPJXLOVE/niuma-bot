@@ -78,16 +78,17 @@ const READONLY_CMDS = new Set([
   'dirname', 'realpath', 'readlink', 'true', 'false', 'test', 'sleep', 'seq', 'nl', 'column', 'awk', 'sed', 'xxd', 'od', 'strings', 'free', 'uptime', 'ps',
 ]);
 const SAFE_GIT = new Set(['status', 'log', 'diff', 'show', 'branch', 'remote', 'blame', 'ls-files', 'rev-parse', 'describe', 'tag']);
-const DANGER: [RegExp, string][] = [
+/** 第三项 net：只跟「数据往哪去」有关。云电脑的网络出口已经强制按域名授权时（见 lib/egress.ts）不再按命令文本猜 */
+const DANGER: [RegExp, string, 'net'?][] = [
   [/\brm\b|\bshred\b|\bunlink\b|\brmdir\b|\bfind\b[^|;&]*\s-(delete|exec\s+rm)\b/, '删除文件'],
   [/\bsudo\b|\bsu\b/, '提升权限'],
-  [/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|python)/, '下载并执行脚本'],
+  [/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|python)/, '下载并执行脚本', 'net'],
   [/\bgit\s+(push|reset\s+--hard|clean|rebase|commit\s+--amend)/, '改写或推送代码'],
   [/\b(npm|pnpm|yarn)\s+publish\b|\bdocker\s+push\b|\btwine\s+upload\b/, '发布包'],
-  [/\b(ssh|scp|rsync|sftp)\b/, '连接远程主机'],
+  [/\b(ssh|scp|rsync|sftp)\b/, '连接远程主机', 'net'],
   [/\b(kill|pkill|killall|shutdown|reboot)\b/, '结束进程或关机'],
   [/\bchmod\b|\bchown\b|\bmkfs\b|\bdd\b/, '修改权限或磁盘'],
-  [/\bcurl\b[^\n]*\s-(X|-request)\s*(POST|PUT|DELETE|PATCH)|\bcurl\b[^\n]*\s(-d|--data)/i, '向外部发送数据'],
+  [/\bcurl\b[^\n]*\s-(X|-request)\s*(POST|PUT|DELETE|PATCH)|\bcurl\b[^\n]*\s(-d|--data)/i, '向外部发送数据', 'net'],
 ];
 
 /** 去掉 heredoc 的正文（里面是脚本代码，不是 shell 语法），避免把代码里的 > $( 当成重定向 */
@@ -105,14 +106,15 @@ const insideSandboxDirs = (p: string) => !p.startsWith('/') || p.startsWith('/wo
  *   只有删除、提权、推送/发布、向外发数据、连远程主机、写工作目录以外的位置才问。
  * - 本机（Claude Code 的 Bash）：只读命令放行，其余都问。
  */
-function assessCommand(cmd: string, sandboxed: boolean): Decision {
-  for (const [re, why] of DANGER) if (re.test(cmd)) return { action: 'ask', reason: `命令可能${why}` };
+function assessCommand(cmd: string, sandboxed: boolean, egressEnforced = false): Decision {
+  const rules = sandboxed && egressEnforced ? DANGER.filter((d) => d[2] !== 'net') : DANGER;
+  for (const [re, why] of rules) if (re.test(cmd)) return { action: 'ask', reason: `命令可能${why}` };
   // 先解析成命令列表：看不懂的命令不猜，直接问；bash -c / sudo / xargs 包着的命令也逐条检查
   const parsed = parseShell(cmd);
   if (parsed.failed) return { action: 'ask', reason: `命令无法解析（${parsed.reason}），无法判断是否安全` };
   for (const c of parsed.commands) {
     const text = render(c);
-    for (const [re, why] of DANGER) if (re.test(text)) return { action: 'ask', reason: `命令可能${why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
+    for (const [re, why] of rules) if (re.test(text)) return { action: 'ask', reason: `命令可能${why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
     if (c.via && /^(sudo|doas)$/.test(c.via)) return { action: 'ask', reason: '命令可能提升权限' };
     if (c.argv[0] === 'eval') return { action: 'ask', reason: 'eval 会执行拼出来的命令，无法判断' };
   }
@@ -120,7 +122,7 @@ function assessCommand(cmd: string, sandboxed: boolean): Decision {
   if (sandboxed) {
     const outside = redirectTargets(shell).find((t) => !insideSandboxDirs(t));
     if (outside) return { action: 'ask', reason: `会写入工作目录以外的 ${outside}` };
-    return { action: 'allow', reason: '在云电脑里执行（不涉及删除、推送或向外发送数据）' };
+    return { action: 'allow', reason: egressEnforced ? '在云电脑里执行（不涉及删除、推送；网络只能访问授权的网站）' : '在云电脑里执行（不涉及删除、推送或向外发送数据）' };
   }
   // 本机：只要有重定向写文件或命令替换，就不算只读
   if (/[^2&]>|>>|`|\$\(/.test(shell.replace(/2>&1|2>\/dev\/null|>\s*\/dev\/null/g, ''))) return { action: 'ask', reason: '命令会写文件或执行子命令' };
@@ -139,10 +141,10 @@ function assessCommand(cmd: string, sandboxed: boolean): Decision {
 
 export const RISKY_LABEL = /(支付|付款|购买|下单|结算|提交订单|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|pay|buy|purchase|checkout|order|delete|remove|send|publish|submit|confirm|authorize|transfer|subscribe)/i;
 
-function assessSmart(tool: string, input: any, arg: string): Decision {
+function assessSmart(tool: string, input: any, arg: string, egressEnforced = false): Decision {
   switch (tool) {
     case 'bash':
-      return assessCommand(String(input?.command ?? ''), true);
+      return assessCommand(String(input?.command ?? ''), true, egressEnforced);
     case 'Bash':
       return assessCommand(String(input?.command ?? ''), false);
     case 'write_file':
@@ -184,6 +186,10 @@ function assessSmart(tool: string, input: any, arg: string): Decision {
       return { action: 'ask', reason: '删除流水线不能恢复' };
     case 'delete_routine':
       return { action: 'ask', reason: '删除定时任务不能恢复' };
+    case 'request_network_access': {
+      const domains = (Array.isArray(input?.domains) ? input.domains : []).map(String).slice(0, 10);
+      return { action: 'ask', reason: `命令要访问这些网站：${domains.join('、') || '（未填写）'}${input?.reason ? `。用途：${String(input.reason).slice(0, 120)}` : ''}（批准后这个对话里都可以访问）` };
+    }
     case 'browser_fill_secret':
       return { action: 'ask', reason: `要把凭据 ${input?.name ?? ''} 填进网页` };
     case 'Read':
@@ -227,6 +233,8 @@ export function decide(
   input: unknown,
   labels?: Map<string, string>,
   mcpAccess?: McpToolAccess,
+  /** 云电脑的网络出口已强制按域名授权（sandboxEgressEnforced）：bash 不再按命令文本判断「往外发数据」 */
+  opts?: { egressEnforced?: boolean },
 ): Decision {
   if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
   if (tool === 'request_user_form') return { action: 'allow', reason: '仅向用户询问普通任务参数', basis: 'safe' };
@@ -260,7 +268,7 @@ export function decide(
       case 'unknown': return { action: 'ask', reason: '无法确认此工具是否只读', basis: 'smart' };
     }
   }
-  return { ...assessSmart(tool, input, arg), basis: 'smart' };
+  return { ...assessSmart(tool, input, arg, opts?.egressEnforced), basis: 'smart' };
 }
 
 /** 「以后这类都允许」：命令按第一个词（git 带子命令）生成规则，其他按工具 */

@@ -6,7 +6,7 @@ import { audit } from '../lib/audit.js';
 import { redis } from '../lib/redis.js';
 import { scrub } from '../lib/vault.js';
 import { cancelKey } from '../queue/index.js';
-import { sandboxCall } from '../sandbox/index.js';
+import { getSandbox, sandboxCall, sandboxEgressEnforced } from '../sandbox/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { toolTitle } from './tool-names.js';
 import { autoReview, bringsExternalContent, markTainted, needsReview, taintedBy } from '../lib/auto-review.js';
@@ -74,10 +74,23 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         }).from(schema.bots).where(eq(schema.bots.id, ctx.bot.id));
         const bot = latest ? { ...ctx.bot, ...latest } : ctx.bot;
         if ((input as any)?.ref !== undefined) await loadLabels();
-        let decision = decide(bot, name, input, labels, toolAccess?.get(name));
+        // 云电脑的 bash：先确认网络出口是不是强制执行（云电脑还没起来就先拉起来，命令本来也要在上面跑）
+        let egressEnforced = false;
+        if (name === 'bash') {
+          egressEnforced = sandboxEgressEnforced(ctx.userId);
+          if (!egressEnforced) egressEnforced = await getSandbox(ctx.userId).then(() => sandboxEgressEnforced(ctx.userId), () => false);
+        }
+        let decision = decide(bot, name, input, labels, toolAccess?.get(name), { egressEnforced });
+        // 要的域名都已经能访问了（默认包仓库、之前批准过、域名规则）：不用再弹卡片
+        if (name === 'request_network_access' && decision.action === 'ask' && decision.basis !== 'rule') {
+          const { domainsStillNeeded, normalizeDomains } = await import('../lib/egress.js');
+          const { ok } = normalizeDomains((input as any)?.domains);
+          if (ok.length && !(await domainsStillNeeded(bot, ctx.conversationId, ok)).length) decision = { action: 'allow', reason: '这些网站已经授权过', basis: 'rule' };
+        }
         // 用户用自然语言写的规则：分类器对照这一步判断；要问的时候顺便起草一条「允许规则」供一键保存
         let proposal: { rule: string; replaces?: string } | undefined;
-        if (bot.approvalMode === 'smart' && decision.basis === 'smart' && decision.action !== 'deny') {
+        // 网络授权不走自然语言规则：「始终允许」存的是精确的域名规则（见 approvals.ts）
+        if (bot.approvalMode === 'smart' && decision.basis === 'smart' && decision.action !== 'deny' && name !== 'request_network_access') {
           const hasRules = cleanInstructions(bot.allowInstructions).length + cleanInstructions(bot.blockInstructions).length > 0;
           if (hasRules || decision.action === 'ask') {
             const ref = (input as any)?.ref;
