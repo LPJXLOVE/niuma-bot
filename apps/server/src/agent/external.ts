@@ -29,6 +29,7 @@ import { resolveSecretRefs } from '../lib/secret-refs.js';
 import type { RunContext } from './approval.js';
 import { copyToDir, type UploadRefPart } from './attachments.js';
 import { runAcpAgent } from './adapters/acp.js';
+import { isStaleSessionFailure } from '../lib/stale-session.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export { defaultAgentCwd } from '../lib/paths.js';
@@ -248,7 +249,7 @@ function patchJsonFile(filePath: string, transform: (cur: Record<string, any>) =
   };
 }
 
-export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey?: string; memories: MemoryRow[]; teamMemories?: MemoryRow[]; skills: { id: string; name: string; description: string; content: string }[] }) {
+export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey: string; memories: MemoryRow[]; teamMemories?: MemoryRow[]; skills: { id: string; name: string; description: string; content: string }[] }) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
   const cwd = cfg.cwd || defaultAgentCwd(bot.id);
@@ -333,14 +334,10 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       mcpServers,
       onSessionId: async (newSid) => {
         sessionId = newSid;
-        if (opts.sessionKey) {
-          await db
-            .update(schema.conversations)
-            .set({ agentSessions: sql`${schema.conversations.agentSessions} || ${JSON.stringify({ [opts.sessionKey]: newSid })}::jsonb` })
-            .where(eq(schema.conversations.id, conversationId));
-        } else {
-          await db.update(schema.conversations).set({ agentSessionId: newSid }).where(eq(schema.conversations.id, conversationId));
-        }
+        await db
+          .update(schema.conversations)
+          .set({ agentSessions: sql`${schema.conversations.agentSessions} || ${JSON.stringify({ [opts.sessionKey]: newSid })}::jsonb` })
+          .where(eq(schema.conversations.id, conversationId));
       },
     });
     if (acpRes.usage) {
@@ -755,15 +752,11 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
 
   // ---------- 保存 ----------
   if (sessionId && sessionId !== opts.sessionId) {
-    if (opts.sessionKey) {
-      // 群聊：每个 Agent 成员一个会话
-      await db
-        .update(schema.conversations)
-        .set({ agentSessions: sql`${schema.conversations.agentSessions} || ${JSON.stringify({ [opts.sessionKey]: sessionId })}::jsonb` })
-        .where(eq(schema.conversations.id, conversationId));
-    } else {
-      await db.update(schema.conversations).set({ agentSessionId: sessionId }).where(eq(schema.conversations.id, conversationId));
-    }
+    // 会话按引擎（群聊再按成员）隔离存放，切换引擎时不会把旧引擎的 ID 传给新 CLI
+    await db
+      .update(schema.conversations)
+      .set({ agentSessions: sql`${schema.conversations.agentSessions} || ${JSON.stringify({ [opts.sessionKey]: sessionId })}::jsonb` })
+      .where(eq(schema.conversations.id, conversationId));
   }
   const remembered = [...t.finalText().matchAll(/<remember>([\s\S]*?)<\/remember>/g)].map((m) => m[1].trim()).filter(Boolean);
   if (remembered.length) {
@@ -785,7 +778,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
 
   if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
   if (!failure && code !== 0 && !ignoreNonZeroExit) failure = `${spec.command} 退出码 ${code}${stderr.trim() ? `：${stderr.trim().split('\n').slice(-3).join(' ')}` : ''}`;
-  return { messages: t.messages, usage, failure };
+  const staleSession = !!failure && isStaleSessionFailure({ resumed: !!opts.sessionId, stderr, failure, engine: bot.engine, turns: (usage as any)?.turns });
+  return { messages: t.messages, usage, failure, staleSession };
 }
 
 // ---------- Codex 事件 → 工具调用 ----------

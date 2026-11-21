@@ -1,5 +1,5 @@
 import { stepCountIs, streamText, type ModelMessage, type ToolSet, experimental_createSteering as createSteering } from 'ai';
-import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
@@ -284,9 +284,8 @@ export async function executeRun(runId: string) {
       // 群聊：把它上次发言之后群里的内容作为任务；每个成员按引擎隔离会话，避免切换引擎时把旧引擎的 sessionId 传给新 CLI
       const sessions = conv?.agentSessions ?? {};
       const engineKey = group ? `${activeBot!.id}:${activeBot!.engine}` : `engine:${activeBot!.engine}`;
-      const hasAnyEngineKey = Object.keys(sessions).some((k) => (group ? k.startsWith(`${activeBot!.id}:`) : k.startsWith('engine:')));
-      const legacySession = group ? (sessions[activeBot!.id] ?? null) : (conv?.agentSessionId ?? null);
-      const sessionId = sessions[engineKey] ?? (!hasAnyEngineKey ? legacySession : null);
+      // 旧的 agentSessionId / 无引擎后缀的键已由迁移 0026 归入对应引擎，这里不再回退，避免跨引擎误用
+      const sessionId = sessions[engineKey] ?? null;
 
       // 如果没有可续接的本机 CLI 会话（例如中途切换了引擎），或刚从其他引擎切回来，生成结构化的便携式上下文交接摘要
       let priorRecap = '';
@@ -313,15 +312,27 @@ export async function executeRun(runId: string) {
         : typeof c === 'string'
           ? c
           : (c ?? []).map((p: any) => p.text ?? '').join('');
-      const r = await runExternalAgent(ctx, {
-        prompt: `${team}${priorRecap}\n\n## 当前请求\n${prompt}`,
-        attachments: attachmentsOf(c),
-        sessionId,
-        sessionKey: engineKey,
-        memories,
-        teamMemories,
-        skills,
-      });
+      const callAgent = (sid: string | null, recap: string) =>
+        runExternalAgent(ctx, {
+          prompt: `${team}${recap}\n\n## 当前请求\n${prompt}`,
+          attachments: attachmentsOf(c),
+          sessionId: sid,
+          sessionKey: engineKey,
+          memories,
+          teamMemories,
+          skills,
+        });
+      let r = await callAgent(sessionId, priorRecap);
+      if (r.staleSession) {
+        // 续接的会话在 CLI 里已不存在（文件被删、ID 来自别的引擎……）：丢弃它，用上下文交接摘要重开一个新会话
+        console.warn(`[agent] ${activeBot!.name}：会话 ${sessionId} 无法续接，改开新会话`);
+        await db
+          .update(schema.conversations)
+          .set({ agentSessions: sql`${schema.conversations.agentSessions} - ${engineKey}::text` })
+          .where(eq(schema.conversations.id, conversationId));
+        const recap = !group && lastUser ? buildPortableHandoff(history, { botName: activeBot!.name, fromLabel: override?.handoffFromLabel, beforeSeq: lastUser.seq }) : '';
+        r = await callAgent(null, recap);
+      }
       let seq = await nextSeq(conversationId);
       if (r.messages.length) {
         await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot!.id, content: m as any, seq: seq++ })));
