@@ -55,12 +55,22 @@ export function parseReview(text: string): { action: 'allow' | 'ask'; reason: st
   return { action: verdict, reason: reason.slice(0, 300) };
 }
 
-export function needsReview(tool: string, input: any, d: Decision): boolean {
+/**
+ * 自动审核防的是：读过外部内容之后，被内容里的指令带着去做用户没要的事。
+ * 只复查「有外部效果、又没有别的机制兜住」的操作：
+ * - 云电脑里的 bash（出口已强制按域名授权时）：网络只能去用户授权的网站，删除/推送/提权照样问——不复查
+ * - 云电脑工作目录里写文件：效果留在容器里——不复查
+ * - 浏览器点击/提交、本机（Claude Code）的命令和改文件、按名字猜成只读的连接器工具：照样复查
+ * - 带一长串参数的网址（browser_navigate、web_fetch）：可能在把数据带出去——复查
+ */
+export function needsReview(tool: string, input: any, d: Decision, opts?: { egressEnforced?: boolean }): boolean {
   if (d.action !== 'allow') return false;
   // 仅在页面输入框打字（不提交）是可逆操作，无需每次都跑一次自动审核模型
   if (tool === 'browser_type' && !input?.submit) return false;
-  if (d.basis === 'smart') return true;
-  if (d.basis === 'safe' && tool === 'browser_navigate') return exfilUrl(String(input?.url ?? ''));
-  return false;
+  if (d.basis === 'safe' && ['browser_navigate', 'web_fetch', 'WebFetch'].includes(tool)) return exfilUrl(String(input?.url ?? ''));
+  if (d.basis !== 'smart') return false;
+  if (tool === 'bash' && opts?.egressEnforced) return false;
+  if (tool === 'write_file') return false;
+  return true;
 }
 

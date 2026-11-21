@@ -111,7 +111,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           }
         }
         // 读过外部内容之后，按风险猜出来的放行要复查：这一步是不是用户本人要的
-        if (needsReview(name, input, decision)) {
+        if (needsReview(name, input, decision, { egressEnforced })) {
           const source = await taintedBy(ctx.runId);
           if (source) {
             const ref = (input as any)?.ref;
