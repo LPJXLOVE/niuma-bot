@@ -1,182 +1,178 @@
-/* OpenBot Official Website — Interactive Behaviors (Real App Screens) */
+/* OpenBot 官网交互 */
+
+// 仓库公开后在这里填上地址（例如 https://github.com/xxx/openbot），全站的 GitHub 按钮、
+// README 链接和部署命令里的 git clone 都会随之生效。留空时按钮显示「即将开源」。
+const REPO_URL = '';
+
 (() => {
   const root = document.documentElement;
+  const en = root.lang.startsWith('en');
+  const theme = () => (root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
 
-  const screens = {
-    group: {
-      route: 'localhost:3000/g/grp_release',
-      liveHref: 'http://localhost:3000/g/grp_release',
-      tag: '真实页面 · 群聊协作',
-      caption: '多个不同模型与引擎的 Bot 在同一群聊中并行分工（ask_members），右侧「群聊看板」实时同步目标、任务状态与共享产出文件。',
-    },
-    chat: {
-      route: 'localhost:3000/b/bot_dev?c=conv_dev_1',
-      liveHref: 'http://localhost:3000/b/bot_dev',
-      tag: '真实页面 · 本机 Agent + 审批',
-      caption: '直驱本机 Claude Code 引擎定位修复代码、运行单测并产出文件；对外执行 git push 时自动弹出「智能审批卡片」，支持允许、始终允许或拒绝。',
-    },
-    models: {
-      route: 'localhost:3000/models',
-      liveHref: 'http://localhost:3000/models',
-      tag: '真实页面 · 模型与服务',
-      caption: '集中管理对话模型、图片模型、联网搜索与本机 Agent 引擎（DeepSeek / Claude / OpenAI / Ollama），一键测试连接，API Key 服务端加密存储。',
-    },
-    connectors: {
-      route: 'localhost:3000/connectors',
-      liveHref: 'http://localhost:3000/connectors',
-      tag: '真实页面 · 官方 MCP 连接器',
-      caption: '一键 OAuth / 令牌接入 Notion、Linear、Sentry、GitHub、Jira、Stripe 等远程 MCP 服务，对话中输入 @名字 即可点名调用。',
-    },
-  };
-
-  let currentScreen = 'group';
-
-  const imgEl = document.getElementById('real-screen-img');
-  const lightboxEl = document.getElementById('screen-lightbox');
-  const lightboxImg = document.getElementById('lightbox-img');
-  const urlEl = document.getElementById('mock-url');
-  const tagEl = document.getElementById('caption-tag');
-  const textEl = document.getElementById('caption-text');
-  const liveLinkEl = document.getElementById('open-live-app');
-  const tabs = document.querySelectorAll('.showcase-tab');
-
-  const currentTheme = () => (root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
-
-  const updateScreenImage = () => {
-    const theme = currentTheme();
-    const src = `./assets/screens/${currentScreen}-${theme}.png`;
-    if (imgEl) {
-      imgEl.src = src;
-      imgEl.alt = `OpenBot ${screens[currentScreen].tag}`;
+  // ---- 仓库链接 ----
+  document.querySelectorAll('[data-repo]').forEach((a) => {
+    if (REPO_URL) {
+      a.href = REPO_URL;
+      a.rel = 'noopener';
+    } else {
+      a.removeAttribute('href');
+      a.setAttribute('aria-disabled', 'true');
+      if (a.dataset.soon) a.textContent = a.dataset.soon;
     }
-    if (lightboxImg) {
-      lightboxImg.src = src;
-    }
-  };
-
-  const activateScreen = (key) => {
-    if (!screens[key]) return;
-    currentScreen = key;
-    tabs.forEach((t) => {
-      const on = t.dataset.stage === key;
-      t.classList.toggle('active', on);
-      t.setAttribute('aria-selected', String(on));
+  });
+  if (REPO_URL) {
+    document.querySelectorAll('[data-repo-note]').forEach((p) => {
+      p.textContent = '';
+      const link = document.createElement('a');
+      link.href = `${REPO_URL}#readme`;
+      link.textContent = p.dataset.repoNote;
+      p.append(link);
     });
-    const meta = screens[key];
-    if (urlEl) urlEl.textContent = meta.route;
-    if (tagEl) tagEl.textContent = meta.tag;
-    if (textEl) textEl.textContent = meta.caption;
-    if (liveLinkEl) liveLinkEl.href = meta.liveHref;
-    updateScreenImage();
-  };
+  }
 
-  // ===== 1. Theme Toggle =====
-  const storedTheme = localStorage.getItem('openbot-site-theme');
-  const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const applyTheme = (theme) => {
-    root.setAttribute('data-theme', theme);
-    const btn = document.getElementById('theme-toggle');
-    if (btn) {
-      btn.setAttribute('aria-label', theme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
-      btn.textContent = theme === 'dark' ? '☀️' : '🌙';
-    }
-    updateScreenImage();
+  // ---- 主题 ----
+  const syncTheme = () => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = theme() === 'dark' ? '#0f1a17' : '#f4f6f5';
   };
-  applyTheme(storedTheme || (systemDark ? 'dark' : 'light'));
-
+  syncTheme();
   document.getElementById('theme-toggle')?.addEventListener('click', () => {
-    const next = currentTheme() === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('openbot-site-theme', next);
-    applyTheme(next);
+    const next = theme() === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('openbot-site-theme', next); } catch {}
+    syncTheme();
   });
 
-  // ===== 2. Showcase Tab & Hotspot Switching =====
-  tabs.forEach((t) => t.addEventListener('click', () => activateScreen(t.dataset.stage)));
-  document.querySelectorAll('.screen-hotspot').forEach((hs) => {
-    hs.addEventListener('click', (e) => {
-      e.stopPropagation();
-      activateScreen(hs.dataset.target);
+  // ---- 审批演示 ----
+  const demo = document.querySelector('.demo');
+  if (demo) {
+    demo.classList.add('intro');
+    const result = demo.querySelector('.demo-result');
+    const text = demo.querySelector('.result-text');
+    demo.querySelectorAll('[data-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const choice = btn.dataset.choice;
+        demo.classList.remove('intro');
+        text.textContent = result.dataset[choice];
+        demo.dataset.state = choice;
+        demo.querySelector('.replay').focus({ preventScroll: true });
+      });
     });
-  });
+    demo.querySelector('.replay').addEventListener('click', () => {
+      demo.dataset.state = 'ask';
+      demo.querySelector('[data-choice="allow"]').focus({ preventScroll: true });
+    });
+  }
 
-  // Lightbox zoom
-  const openLightbox = () => lightboxEl?.classList.add('open');
-  const closeLightbox = () => lightboxEl?.classList.remove('open');
-  imgEl?.addEventListener('click', openLightbox);
-  document.getElementById('zoom-screen-btn')?.addEventListener('click', openLightbox);
-  lightboxEl?.addEventListener('click', closeLightbox);
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeLightbox();
-  });
+  // ---- 部署命令 ----
+  const clone = REPO_URL
+    ? `git clone ${REPO_URL} openbot && cd openbot\n\n`
+    : en
+      ? '# Clone the repository first (it will be public soon), then:\n'
+      : '# 先克隆仓库（即将公开），然后：\n';
 
-  activateScreen('group');
-
-  // ===== 3. Quickstart Command Tabs & Copy =====
-  const snippets = {
-    dev: `# 1. 克隆并准备环境变量（生成随机 SECRET_KEY）
+  const snippets = en
+    ? {
+        dev: `${clone}# Set SECRET_KEY to the output of: openssl rand -hex 32
 cp .env.example .env
-# 把 SECRET_KEY 改为 openssl rand -hex 32 的输出
 
-# 2. 安装依赖并启动 Postgres(5433) + Redis(6380)
+# Install, start Postgres (5433) and Redis (6380), create tables
 npm install
 docker compose up -d
 npm run db:push
 
-# 3. 构建 Docker 云电脑镜像并同时启动 API / Worker / Web
+# Build the cloud computer image, then start API, worker and web
 npm run sandbox:build
 npm run dev
-# 打开 http://localhost:3000 创建管理员账号`,
 
-    deploy: `# 服务器一键部署（含 Caddy 自动 HTTPS、登录鉴权与云电脑）
+# Open http://localhost:3000 and create the admin account`,
+        deploy: `${clone}# Caddy gets the HTTPS certificate; the API listens only internally
 cd deploy
 cp .env.example .env
-# 填写域名 DOMAIN 与 SECRET_KEY
+# Fill in DOMAIN and SECRET_KEY
 
-docker compose up -d --build
-# 自动签发 TLS 证书，API 仅内网监听，对外通过 HTTPS 访问`,
-
-    mock: `# 无需 API Key，零成本体验完整工具调用、记忆与审批流程
+docker compose up -d --build`,
+        mock: `# No API key needed: start a local mock model (OpenAI-compatible)
 npm run mock-llm -w @openbot/server
-# 启动本地假模型服务：http://127.0.0.1:11999/v1 (OpenAI 兼容)
+# Serves http://127.0.0.1:11999/v1
 
-# 在「模型」页添加后，对话发送：
-# - 带「命令」触发 bash 工具
-# - 带「写文件」触发 write_file 工具
-# - 带「记住」触发长期记忆 remember`,
-
-    desktop: `# 运行 OpenBot Desktop (Electron 桌面端)
+# Add that URL on the Models page, then try messages containing:
+#   命令    runs the bash tool
+#   写文件  runs write_file
+#   记住    saves a long-term memory`,
+        desktop: `# Run the desktop app in development
 npm run dev:desktop
 
-# 打包各平台安装包（产物输出至 apps/desktop/release/）
-npm run dist:mac -w @openbot/desktop    # macOS (.dmg + .zip)
-npm run dist:win -w @openbot/desktop    # Windows (NSIS .exe)
-npm run dist:linux -w @openbot/desktop  # Linux (.AppImage)`,
-  };
+# Build installers into apps/desktop/release/
+npm run dist:mac   -w @openbot/desktop   # .dmg + .zip
+npm run dist:win   -w @openbot/desktop   # NSIS .exe
+npm run dist:linux -w @openbot/desktop   # .AppImage`,
+      }
+    : {
+        dev: `${clone}# 准备环境变量，把 SECRET_KEY 换成 openssl rand -hex 32 的输出
+cp .env.example .env
 
-  let currentSnippet = 'dev';
+# 安装依赖，启动 Postgres(5433) 和 Redis(6380)，建表
+npm install
+docker compose up -d
+npm run db:push
+
+# 构建云电脑镜像，同时启动 API / Worker / Web
+npm run sandbox:build
+npm run dev
+
+# 打开 http://localhost:3000 创建管理员账号`,
+        deploy: `${clone}# 服务器部署：Caddy 自动签发 HTTPS 证书，API 只在内网监听
+cd deploy
+cp .env.example .env
+# 填写 DOMAIN 和 SECRET_KEY
+
+docker compose up -d --build`,
+        mock: `# 不需要 API Key：启动本地模拟模型（OpenAI 兼容）
+npm run mock-llm -w @openbot/server
+# 地址是 http://127.0.0.1:11999/v1
+
+# 在「模型」页添加这个地址，然后在对话里试试：
+#   消息带「命令」   触发 bash 工具
+#   消息带「写文件」 触发 write_file
+#   消息带「记住」   写入长期记忆`,
+        desktop: `# 开发模式运行桌面端
+npm run dev:desktop
+
+# 打包安装包，输出到 apps/desktop/release/
+npm run dist:mac   -w @openbot/desktop   # .dmg + .zip
+npm run dist:win   -w @openbot/desktop   # NSIS .exe
+npm run dist:linux -w @openbot/desktop   # .AppImage`,
+      };
+
   const codeEl = document.getElementById('qs-code');
-  const qsTabs = document.querySelectorAll('.qs-tab');
+  const tabs = document.querySelectorAll('.seg-btn');
   const copyBtn = document.getElementById('qs-copy');
+  let current = 'dev';
 
-  const renderSnippet = (key) => {
-    currentSnippet = key;
-    qsTabs.forEach((t) => t.classList.toggle('active', t.dataset.qs === key));
-    if (codeEl) codeEl.textContent = snippets[key];
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const render = (key) => {
+    current = key;
+    tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.qs === key)));
+    codeEl.innerHTML = snippets[key]
+      .split('\n')
+      .map((line) => {
+        const i = line.indexOf('#');
+        return i === -1 ? esc(line) : esc(line.slice(0, i)) + `<span class="c">${esc(line.slice(i))}</span>`;
+      })
+      .join('\n');
   };
+  tabs.forEach((t) => t.addEventListener('click', () => render(t.dataset.qs)));
+  if (codeEl) render('dev');
 
-  qsTabs.forEach((t) => t.addEventListener('click', () => renderSnippet(t.dataset.qs)));
-  renderSnippet('dev');
-
+  const copyLabel = copyBtn?.textContent;
   copyBtn?.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(snippets[currentSnippet]);
-      const prev = copyBtn.textContent;
-      copyBtn.textContent = '✓ 已复制';
-      setTimeout(() => {
-        copyBtn.textContent = prev;
-      }, 1800);
+      await navigator.clipboard.writeText(snippets[current]);
+      copyBtn.textContent = copyBtn.dataset.done;
     } catch {
-      copyBtn.textContent = '请手动复制';
+      copyBtn.textContent = copyBtn.dataset.fail;
     }
+    setTimeout(() => { copyBtn.textContent = copyLabel; }, 1800);
   });
 })();

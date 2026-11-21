@@ -3,439 +3,349 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OpenBot — 开源、模型自由的 AI 同事平台</title>
-  <meta name="description" content="OpenBot 是开源自托管的 AI 同事平台：自由配置任意大模型或直驱本机 Codex / Claude Code / Antigravity，自带 Docker 云电脑、群聊协作、实时 Canvas、多渠道入口与智能审批。" />
+  <title>OpenBot：放手让 AI 干活，拍板的事留给你</title>
+  <meta name="description" content="OpenBot 是开源、自托管的 AI 同事平台：Bot 在独立云电脑里写代码、操作浏览器，按时间或事件自动开工；推送、付款、填密码之前先问你。" />
+  <link rel="alternate" hreflang="zh-CN" href="./" />
+  <link rel="alternate" hreflang="en" href="./en/" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:title" content="OpenBot：放手让 AI 干活，拍板的事留给你" />
+  <meta property="og:description" content="开源自托管的 AI 同事：一直在线、团队共用、随处派活、边界可控。" />
+  <meta property="og:image" content="./assets/screens/chat-light.png" />
+  <meta name="theme-color" content="#f4f6f5" />
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" />
   <link rel="stylesheet" href="./styles.css" />
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('openbot-site-theme'); } catch (e) {}
+      if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
 </head>
 <body>
-  <!-- ===== Navbar ===== -->
-  <header class="navbar">
-    <div class="container nav-inner">
-      <a href="#" class="brand" aria-label="OpenBot 首页">
-        <img src="./assets/logo.png" alt="OpenBot Logo" />
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a href="#top" class="brand" aria-label="OpenBot 首页">
+        <img src="./assets/logo.png" alt="" width="26" height="26" />
         <span>OpenBot</span>
       </a>
-
       <nav class="nav-links" aria-label="主导航">
-        <a href="#models">模型与引擎</a>
-        <a href="#features">核心能力</a>
-        <a href="#security">安全与可控</a>
-        <a href="#desktop">桌面端与架构</a>
-        <a href="#quickstart">快速开始</a>
+        <a href="#why">为什么用它</a>
+        <a href="#boundary">安全边界</a>
+        <a href="#how">怎么搭</a>
+        <a href="#deploy">部署</a>
       </nav>
-
       <div class="nav-actions">
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换深浅主题">🌙</button>
-        <a href="#quickstart" class="btn btn-primary btn-sm">立即部署</a>
+        <a class="lang" href="./en/" hreflang="en" lang="en">EN</a>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换深浅色">
+          <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+        </button>
+        <a class="btn btn-ink btn-sm nav-gh" data-repo data-soon="即将开源">GitHub</a>
       </div>
     </div>
   </header>
 
-  <main>
-    <!-- ===== Hero ===== -->
-    <div class="hero-backdrop">
-      <section class="hero">
-        <div class="container">
-          <div class="eyebrow">
-            <span class="eyebrow-dot"></span>
-            <span>开源 · 自托管 · 模型自由 · 本机 Agent + 云电脑</span>
-          </div>
-
-          <h1>
-            给你的团队配上<br />
-            <span class="accent-text">24 小时在线的开源 AI 同事</span>
-          </h1>
-
-          <p class="hero-sub">
-            参照 Grok Bot 形态打造，但模型、凭据与数据完全归你所有。自由接入 DeepSeek、Claude、OpenAI 或直驱本机
-            Codex / Claude Code / Antigravity；自带独立云电脑、多 Bot 群聊协作、实时 Canvas 与全渠道入口。
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <h1>放手让 AI 干活，<br />拍板的事留给你。</h1>
+          <p class="lede">
+            OpenBot 是开源、自托管的 AI 同事平台。Bot 在独立的云电脑里写代码、操作浏览器，按时间或事件自动开工。推送代码、付款、填密码之前，它会停下来问你。
           </p>
-
-          <div class="hero-cta">
-            <a href="#quickstart" class="btn btn-primary btn-lg">5 分钟本地启动</a>
-            <a href="#showcase" class="btn btn-lg">查看真实界面演示</a>
-            <a href="#desktop" class="btn btn-lg">下载桌面端</a>
-          </div>
-
-          <div class="hero-meta">
-            <span>✓ 任意 OpenAI 兼容 / Anthropic / Ollama</span>
-            <span>✓ Docker 隔离云电脑 + noVNC 接管</span>
-            <span>✓ 飞书 / Telegram / Slack / iMessage</span>
-            <span>✓ AES-256-GCM 凭据保险箱</span>
-          </div>
-
-          <!-- Real Application Pages Interactive Showcase -->
-          <div id="showcase" class="showcase-wrap">
-            <div class="showcase-tabs" role="tablist" aria-label="真实应用页面演示">
-              <button class="showcase-tab active" role="tab" aria-selected="true" data-stage="group" type="button">
-                👥 多 Bot 群聊 &amp; 群聊看板
-              </button>
-              <button class="showcase-tab" role="tab" aria-selected="false" data-stage="chat" type="button">
-                🦾 本机 Agent &amp; 智能审批
-              </button>
-              <button class="showcase-tab" role="tab" aria-selected="false" data-stage="models" type="button">
-                🧠 模型与本机引擎
-              </button>
-              <button class="showcase-tab" role="tab" aria-selected="false" data-stage="connectors" type="button">
-                🔌 官方连接器 MCP
-              </button>
-            </div>
-
-            <div class="app-window">
-              <div class="window-chrome">
-                <div class="window-dots" aria-hidden="true">
-                  <span></span><span></span><span></span>
-                </div>
-                <div class="window-url">
-                  <span class="pulse-dot"></span>
-                  <span id="mock-url">localhost:3000/g/grp_release</span>
-                </div>
-                <div class="window-actions">
-                  <button id="zoom-screen-btn" class="btn btn-sm" type="button">🔍 放大高清原图</button>
-                  <a id="open-live-app" href="http://localhost:3000/g/grp_release" target="_blank" rel="noopener" class="btn btn-primary btn-sm">↗ 打开本机应用</a>
-                </div>
-              </div>
-
-              <div class="real-screen-stage">
-                <img
-                  id="real-screen-img"
-                  class="real-screen-img"
-                  src="./assets/screens/group-light.png"
-                  alt="OpenBot 真实页面 · 群聊协作"
-                />
-                <!-- Clickable hotspots on the real sidebar so users can also click the sidebar directly -->
-                <button
-                  class="screen-hotspot hs-group"
-                  data-target="group"
-                  type="button"
-                  title="点击切换到：v2.4 发版协作群（真实页面）"
-                  aria-label="切换到 v2.4 发版协作群"
-                ></button>
-                <button
-                  class="screen-hotspot hs-chat"
-                  data-target="chat"
-                  type="button"
-                  title="点击切换到：代码工程 Bot 对话与审批（真实页面）"
-                  aria-label="切换到 代码工程 Bot"
-                ></button>
-              </div>
-
-              <div class="screen-caption-bar">
-                <div class="caption-text">
-                  <span id="caption-tag" class="caption-tag">真实页面 · 群聊协作</span>
-                  <span id="caption-text">多个不同模型与引擎的 Bot 在同一群聊中并行分工（ask_members），右侧「群聊看板」实时同步目标、任务状态与共享产出文件。</span>
-                </div>
-                <span style="font-size:12px;color:var(--muted);">提示：右上角切换 🌙/☀️ 会同步切换浅色/深色真实界面截图</span>
-              </div>
-            </div>
+          <div class="cta">
+            <a class="btn btn-ink" data-repo data-soon="GitHub（即将开源）">在 GitHub 查看</a>
+            <a href="#deploy" class="btn">在本机跑起来</a>
           </div>
         </div>
-      </section>
-    </div>
 
-    <!-- Lightbox for full Retina resolution view -->
-    <div id="screen-lightbox" class="lightbox" role="dialog" aria-label="高清界面预览">
-      <img id="lightbox-img" src="./assets/screens/group-light.png" alt="OpenBot 高清真实界面" />
-    </div>
-
-    <!-- ===== Model & Local Engine Freedom ===== -->
-    <section id="models" class="band subtle">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-kicker">Model &amp; Engine Freedom</span>
-          <h2>不被单一厂商绑定：云端大模型与本机 Agent 自由组合</h2>
-          <p>每个 Bot 都可以独立选择对话模型、图片生成模型，或直接驱动你电脑上已登录的顶级编程 Agent。</p>
-        </div>
-
-        <div class="dual-grid">
-          <div class="panel-card">
-            <h3>🧠 任意模型服务商（对话 + 生图）</h3>
-            <p>
-              内置常见服务商预设，保存前即可「检测连接并拉取模型」。支持为不同 Bot 分配不同模型与温度，API Key 使用
-              <strong>AES-256-GCM</strong> 加密存储，永不返回前端；图片模型统一管理并支持 24 小时团队限额与估价统计。
-            </p>
-            <div class="chip-cloud">
-              <span class="chip accent">DeepSeek</span>
-              <span class="chip accent">Anthropic Claude</span>
-              <span class="chip accent">OpenAI / gpt-image-1</span>
-              <span class="chip">通义千问</span>
-              <span class="chip">Kimi</span>
-              <span class="chip">智谱 / CogView</span>
-              <span class="chip">OpenRouter</span>
-              <span class="chip">xAI</span>
-              <span class="chip">Ollama 本地</span>
-              <span class="chip">vLLM 自建</span>
+        <!-- 可交互的审批演示 -->
+        <div class="demo" data-state="ask" aria-label="审批演示：替 Bot 做一次决定">
+          <div class="demo-head">
+            <span class="avatar" aria-hidden="true"></span>
+            <b>代码工程 Bot</b>
+            <span class="engine">Claude Code</span>
+          </div>
+          <p class="demo-ask">排查 Sentry 报的支付回调空指针，修好跑单测，没问题就推到 <code>fix/webhook-null-guard</code>。</p>
+          <ol class="demo-steps">
+            <li>读取 Sentry 告警和调用栈</li>
+            <li>定位根因：没叠加优惠券时 <code>payload.coupon</code> 为 null</li>
+            <li>修改 <code>src/webhook.ts</code>，补 3 条边界单测</li>
+            <li>运行测试：42 项全部通过</li>
+          </ol>
+          <div class="approval" role="group" aria-labelledby="ap-title">
+            <p id="ap-title" class="ap-title">代码工程 Bot 想执行命令</p>
+            <p class="ap-why">向远程仓库推送代码会改动别人能看到的东西，所以先问你。</p>
+            <pre class="ap-cmd"><code>git push origin fix/webhook-null-guard</code></pre>
+            <div class="ap-actions">
+              <button type="button" class="btn btn-act btn-sm" data-choice="allow">允许</button>
+              <button type="button" class="btn btn-sm" data-choice="always">始终允许</button>
+              <button type="button" class="btn btn-sm btn-deny" data-choice="deny">拒绝</button>
             </div>
           </div>
+          <div class="demo-result" aria-live="polite"
+               data-allow="已推送到 fix/webhook-null-guard。Bot 回到对话里汇报结果。"
+               data-always="已推送，并记住这条规则：以后推送到这个分支不再询问。"
+               data-deny="已拒绝。Bot 停在这一步，等你的下一句话。">
+            <p class="result-text"></p>
+            <button type="button" class="replay">再试一次</button>
+          </div>
+          <p class="demo-hint">替它做决定：点上面任意一个按钮。</p>
+        </div>
+      </div>
+    </section>
 
-          <div class="panel-card">
-            <h3>🦾 直驱本机 Agent 引擎，免配 API Key</h3>
-            <p>
-              直接复用你本机已登录的 CLI 账号与配置，会话自动续接、权限请求转为 OpenBot 审批卡片，并通过 MCP 操作云电脑；
-              还能把耗 Token 的浏览器步骤交由更便宜的模型代理执行（<code>cloud_task</code>）。
-            </p>
-            <div class="engine-list">
-              <div class="engine-box">
-                <strong>Codex CLI</strong>
-                <span>支持只读 / 工作区可写 / 完全访问三级沙箱与 MCP 注入</span>
-              </div>
-              <div class="engine-box">
-                <strong>Claude Code</strong>
-                <span>流式输出、会话续接，权限请求无缝转为审批卡片</span>
-              </div>
-              <div class="engine-box">
-                <strong>Antigravity CLI</strong>
-                <span>PreToolUse 钩子拦截审批，自动挂载与还原 MCP 配置</span>
-              </div>
-            </div>
+    <section id="why" class="band">
+      <div class="wrap split">
+        <div class="split-head">
+          <h2>已经在用 Codex 或 Claude Code？继续用。</h2>
+          <p>OpenBot 可以直接驱动你本机登录好的它们。它补上的是单次会话之外的部分：让 Agent 成为团队里一直在线的同事。</p>
+        </div>
+        <div class="why">
+          <div>
+            <h3>一直在线</h3>
+            <p>按 cron 定时、Webhook、收到邮件、GitHub 的 PR / Issue / CI 失败时开工。也能盯着 Sentry、Linear 的数据，只在出现新内容时叫醒 Bot，平时不调用模型。</p>
+          </div>
+          <div>
+            <h3>团队共用</h3>
+            <p>几个 Bot 在同一个群里并行分工，做完汇总给你。凭据、连接器和云电脑由团队共用，团队之间完全隔离。</p>
+          </div>
+          <div>
+            <h3>随处派活</h3>
+            <p>在飞书、Slack、Telegram、iMessage、邮件或桌面端里派活、看结果、点审批，不用守在网页前。</p>
+          </div>
+          <div>
+            <h3>数据归你</h3>
+            <p>部署在你自己的服务器上。模型随你选：任意 OpenAI 兼容接口、Anthropic、Ollama；API Key 加密保存，不回传前端。</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ===== Core Capabilities Bento Grid ===== -->
-    <section id="features" class="band">
-      <div class="container">
-        <div class="section-head center">
-          <span class="section-kicker">Core Capabilities</span>
-          <h2>从对话助手，进化为真正能干活的 AI 同事团队</h2>
-          <p>覆盖团队协同、云电脑执行、实时可视化产出、自我进化记忆与全渠道触达。</p>
-        </div>
-
-        <div class="bento-grid">
-          <article class="bento-card span-6">
-            <div class="bento-icon">👥</div>
-            <h3>多 Bot 群聊协作与委派回流</h3>
-            <p>2～6 个不同角色与模型的 Bot 和你在同一个群里协同工作，像真实团队一样分工交付。</p>
-            <ul class="feature-bullets">
-              <li><code>@点名</code> 指定回答，协调者用 <code>ask_members</code> 并行派发子任务并汇总</li>
-              <li>内置<strong>群聊看板</strong>记录目标、分工与产出，Bot 发言时随时插话排队或打断</li>
-              <li>支持 <code>request_review</code> 提交审阅卡片，一键通过或写意见退回修改</li>
-            </ul>
-          </article>
-
-          <article class="bento-card span-6">
-            <div class="bento-icon">💻</div>
-            <h3>独立 Docker 云电脑 + 录制生成技能</h3>
-            <p>每个团队独享一台 Ubuntu + Chromium 容器，文件持久化、多 Bot 独立标签页互不干扰。</p>
-            <ul class="feature-bullets">
-              <li>文字快照 + 视觉编号快照，多模态模型可直接“看着屏幕”点击、拖拽与填表</li>
-              <li>随时打开 <strong>noVNC 实时画面</strong>围观或人工接管登录与验证码</li>
-              <li>在画面里点「录制」操作一遍，系统自动整理成可复用 Markdown 技能草稿</li>
-            </ul>
-          </article>
-
-          <article class="bento-card span-7">
-            <div class="bento-icon">📊</div>
-            <h3>Canvas 实时画布 &amp; 成果归档</h3>
-            <p>
-              不止输出长篇文字。Bot 可用 React 与内置 <code>@openbot/canvas</code> 组件库（指标卡、排序表、柱/折线/饼图等）
-              在聊天旁实时渲染可交互看板，沙箱 iframe 隔离运行、自动适配深浅色。
-            </p>
-            <ul class="feature-bullets">
-              <li>点击「选择元素」框选页面局部，一句话让 Bot 精准微调，自动保留历史版本</li>
-              <li>运行报错一键「让 Bot 修复」，支持 <code>publish_page</code> 生成带版本的公开分享链接</li>
-            </ul>
-          </article>
-
-          <article class="bento-card span-5">
-            <div class="bento-icon">🧷</div>
-            <h3>记忆、复盘与主动进化</h3>
-            <p>越用越懂你的工作方式，且每条记忆完全透明可控。</p>
-            <ul class="feature-bullets">
-              <li>对话结束自动复盘纠偏，👍/👎 差评即时学成规则</li>
-              <li>同一类事重复 3 次以上，主动建议转为技能或定时任务</li>
-              <li>支持从 ChatGPT / Claude 一键导入个人偏好记忆</li>
-            </ul>
-          </article>
-
-          <article class="bento-card span-6">
-            <div class="bento-icon">💬</div>
-            <h3>全渠道入口，随时随地派活</h3>
-            <p>不用守在网页前，在日常沟通软件里就能指派任务、点按钮审批并接收每日简报。</p>
-            <div class="chip-cloud" style="margin-top:4px;">
-              <span class="chip accent">飞书 / Lark（长连接免公网）</span>
-              <span class="chip accent">Telegram</span>
-              <span class="chip accent">Slack（Socket Mode）</span>
-              <span class="chip">macOS iMessage</span>
-              <span class="chip">Bot 专属邮箱</span>
-              <span class="chip">PWA 系统推送</span>
-              <span class="chip">⌘K 快捷对话 &amp; 快捷指令</span>
+    <section id="boundary" class="band band-tint">
+      <div class="wrap">
+        <div class="split split-top">
+          <div class="split-head">
+            <h2>敢让它动手，<br />是因为边界清楚</h2>
+            <p>默认的「智能」审批模式按风险处理每一步。规则可以细到某条命令、某个网址；也可以切到每次都问，或者全自动。</p>
+          </div>
+          <div class="ladder">
+            <div class="rung">
+              <span class="tag tag-go">直接做</span>
+              <p>只读命令、写工作区文件、普通点击和浏览。</p>
             </div>
-          </article>
-
-          <article class="bento-card span-6">
-            <div class="bento-icon">🔌</div>
-            <h3>官方连接器（MCP）与自动化触发</h3>
-            <p>一键 OAuth/PKCE 接入 Notion、Linear、Jira、Confluence、Asana、Sentry、Stripe 等远程 MCP 服务。</p>
-            <ul class="feature-bullets">
-              <li><strong>条件触发</strong>：定时只读轮询，仅在出现新内容或变化时唤醒 Bot，平时零 Token 消耗</li>
-              <li>支持 Cron 定时、Webhook、IMAP 邮件到达、GitHub 事件（PR/Issue/CI 失败）与一次性提醒</li>
-            </ul>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===== Security & Trust ===== -->
-    <section id="security" class="band subtle">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-kicker">Security by Design</span>
-          <h2>企业级可控边界：敢让 AI 真正动手，而不只是聊天</h2>
-          <p>每一层从提示词防注入、凭据隔离、容器限额到审计日志都为生产自托管而设计。</p>
-        </div>
-
-        <div class="sec-grid">
-          <div class="sec-card">
-            <div class="sec-num">01 / APPROVAL</div>
-            <h3>智能审批 + 自动复查</h3>
-            <p>只读与工作区写入自动放行；删除、推送、付款/提交与填凭据必须弹窗确认。读过外部网页或邮件后自动触发二次模型复查，防范间接提示词注入。</p>
-          </div>
-          <div class="sec-card">
-            <div class="sec-num">02 / VAULT</div>
-            <h3>凭据保险箱与自动脱敏</h3>
-            <p>网站密码与 API 密钥加密保存，Bot 只见名称不见明文，由服务端代填或注入环境变量；工具输出中的敏感文本自动替换为 <code>***</code>。支持导入本机 Chrome 登录态。</p>
-          </div>
-          <div class="sec-card">
-            <div class="sec-num">03 / SANDBOX</div>
-            <h3>容器沙箱硬隔离</h3>
-            <p>云电脑以非 root 用户运行，硬限制 2 CPU / 2GB 内存 / 512 进程，仅监听 <code>127.0.0.1</code> 并使用每次运行的随机 Token 鉴权。</p>
-          </div>
-          <div class="sec-card">
-            <div class="sec-num">04 / GOVERNANCE</div>
-            <h3>多团队隔离与全链路审计</h3>
-            <p>单账号多团队随时切换，数据、凭据、容器完全隔离。完整记录每次工具调用、审批与凭据使用，支持按天/按 Bot 统计用量与月度额度控制。</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===== Desktop App & Architecture ===== -->
-    <section id="desktop" class="band">
-      <div class="container">
-        <div class="dual-grid" style="margin-bottom:56px;">
-          <div class="panel-card">
-            <span class="section-kicker" style="margin-bottom:0;">OpenBot Desktop · Electron</span>
-            <h3>原生桌面端：全局唤起 + 一键托管本机服务</h3>
-            <p>
-              支持 macOS、Windows 与 Linux，既可连接远程自建团队服务器，也能内置托管本机 <code>API / Worker / Web</code> 进程与实时日志。
-            </p>
-            <ul class="feature-bullets">
-              <li>任意应用中按 <code>Cmd/Ctrl + Shift + K</code> 瞬时唤出快捷对话</li>
-              <li>系统托盘常驻、多服务器延迟检测与一键切换</li>
-              <li>原生系统通知与 Dock / 托盘未读角标，点击直达审批卡片</li>
-            </ul>
-            <div style="margin-top:8px;display:flex;gap:10px;flex-wrap:wrap;">
-              <a href="#quickstart" class="btn btn-primary btn-sm">查看桌面端构建命令</a>
-              <span class="chip">macOS .dmg</span>
-              <span class="chip">Windows .exe</span>
-              <span class="chip">Linux .AppImage</span>
+            <div class="rung">
+              <span class="tag tag-go-line">做了能撤销</span>
+              <p>在云电脑里删除文件：先备份再执行，聊天里一键撤销，备份保留 7 天。</p>
+            </div>
+            <div class="rung">
+              <span class="tag tag-ask">先问你</span>
+              <div>
+                <p>推送代码、付款与提交类按钮、上传、填写凭据、发邮件。卡片上写明为什么需要确认。</p>
+                <p class="sub">任务需要反复推送或提交时，Bot 可以一次申请这项任务的范围：你批一次，24 小时内同一对话不再重复问。强制推送、删除、付款永远不在范围内。</p>
+              </div>
+            </div>
+            <div class="rung">
+              <span class="tag tag-ask-line">读过外部内容后复查</span>
+              <p>只有你本人说的话算指令。Bot 读过网页、邮件、搜索结果或连接器数据之后，原本会放行的操作也要先交给模型复查，防止间接提示词注入。</p>
             </div>
           </div>
-
-          <div class="panel-card">
-            <span class="section-kicker" style="margin-bottom:0;">Templates &amp; Daily Briefing</span>
-            <h3>模板复用、一键复制与每日简报</h3>
-            <p>
-              把打磨好的 AI 同事沉淀为团队资产，让经验在成员间零成本流转。
-            </p>
-            <ul class="feature-bullets">
-              <li><strong>模板分享链接</strong>：导出角色、技能、定时任务与审批规则（不含密钥），粘贴链接即可导入</li>
-              <li><strong>每日简报</strong>：主 Bot 每天定时汇总全队完成事项、失败告警与待审批清单并主动推送</li>
-              <li><strong>Bot 静音模式</strong>：关闭常规进度打扰，仅在需要你审批、接管或异常时通知</li>
-            </ul>
-          </div>
         </div>
 
-        <div class="section-head center" style="margin-bottom:28px;">
-          <span class="section-kicker">Architecture</span>
-          <h2>清晰、可扩展的现代全栈架构</h2>
-        </div>
-
-        <div class="arch-flow">
-          <div class="arch-node">
-            <span class="arch-layer">01 · Clients</span>
-            <h4>多端交互入口</h4>
-            <p>Next.js Web / PWA、Electron 桌面端、飞书 / Telegram / Slack / iMessage / 邮件。</p>
-          </div>
-          <div class="arch-node">
-            <span class="arch-layer">02 · API &amp; Queue</span>
-            <h4>Fastify + SSE + BullMQ</h4>
-            <p>REST + 实时流式推送；Postgres 持久化，Redis 承载任务队列、定时调度、事件与审批。</p>
-          </div>
-          <div class="arch-node">
-            <span class="arch-layer">03 · Workers</span>
-            <h4>智能体运行时（可横向扩展）</h4>
-            <p>Vercel AI SDK 多步工具循环、多模型路由、MCP 客户端与本机 Agent 桥接。</p>
-          </div>
-          <div class="arch-node">
-            <span class="arch-layer">04 · Sandbox</span>
-            <h4>Docker 团队云电脑</h4>
-            <p>每团队独立 Ubuntu + Chromium 容器与 <code>sandbox/daemon.mjs</code>，持久化 <code>/workspace</code>。</p>
-          </div>
+        <div class="guards">
+          <div><h3>凭据保险箱</h3><p>密码和 API 密钥加密保存。Bot 只知道名称，由服务端代填；工具输出里的明文会被替换成 <code>***</code>。</p></div>
+          <div><h3>云电脑隔离</h3><p>非 root 运行，限制 2 CPU、2 GB 内存、512 个进程；只监听 <code>127.0.0.1</code>，用随机令牌鉴权。</p></div>
+          <div><h3>团队隔离</h3><p>每个团队的 Bot、对话、凭据、附件和云电脑彼此隔离；成员分所有者、管理员、成员。</p></div>
+          <div><h3>审计与用量</h3><p>记录每次工具调用、审批和凭据使用。用量按天、按 Bot 统计，可设每月 token 额度。</p></div>
         </div>
       </div>
     </section>
 
-    <!-- ===== Quickstart ===== -->
-    <section id="quickstart" class="band subtle">
-      <div class="container">
-        <div class="section-head center">
-          <span class="section-kicker">Quickstart</span>
-          <h2>5 分钟启动你的第一个 AI 同事团队</h2>
-          <p>依赖 Node.js ≥ 22 与 Docker。支持本机开发、服务器一键自动 HTTPS，或零 API 费用的 Mock 模式快速体验。</p>
-        </div>
+    <section id="how" class="band">
+      <div class="wrap">
+        <h2 class="band-title">三步搭起一支 AI 团队</h2>
 
-        <div class="quickstart-box">
-          <div class="qs-tabs">
-            <div class="qs-tab-group" role="tablist">
-              <button class="qs-tab active" data-qs="dev" type="button">本机开发</button>
-              <button class="qs-tab" data-qs="deploy" type="button">服务器部署（HTTPS）</button>
-              <button class="qs-tab" data-qs="mock" type="button">不花钱体验（Mock LLM）</button>
-              <button class="qs-tab" data-qs="desktop" type="button">桌面端打包</button>
+        <article class="step">
+          <div class="step-text">
+            <span class="step-no">1</span>
+            <h3>给每个 Bot 选模型，或选本机引擎</h3>
+            <p>任意 OpenAI 兼容接口、Anthropic、Ollama，保存前先检测连接、拉取模型列表。也可以直接驱动本机的 Codex、Claude Code、Antigravity，它们的权限请求会变成审批卡片。</p>
+          </div>
+          <div class="mock" role="img" aria-label="模型与服务页面示意">
+          <div class="mock-bar"><b>模型与服务</b><span class="mock-cta">+ 添加服务商</span></div>
+          <div class="mock-body">
+            <div class="m-head"><div class="m-tabs"><span class="m-tab on">对话模型 <i>3</i></span><span class="m-tab">图片模型 <i>1</i></span><span class="m-tab">联网搜索</span><span class="m-tab">本机引擎</span></div><span class="muted m-shared">全团队共享，API Key 加密存储</span></div>
+            <div class="prov">
+              <div class="prov-top"><b>DeepSeek</b><span class="pill">OpenAI 兼容</span><span class="pill pill-act">1 个 Bot 在用</span></div>
+              <p class="prov-meta">https://api.deepseek.com/v1 · sk-••••••9a4f</p>
+              <div class="prov-row"><span class="sel">deepseek-chat</span><span class="mbtn">测试连接</span><span class="muted">共 2 个对话模型</span></div>
             </div>
-            <button id="qs-copy" class="copy-btn" type="button">📋 复制命令</button>
+            <div class="prov">
+              <div class="prov-top"><b>Anthropic Claude</b><span class="pill">Anthropic 原生</span><span class="pill pill-act">1 个 Bot 在用</span></div>
+              <p class="prov-meta">官方默认地址 · sk-ant-••••••3c1e</p>
+              <div class="prov-row"><span class="sel">claude-sonnet-4-5</span><span class="mbtn">测试连接</span><span class="muted">共 3 个对话模型</span></div>
+            </div>
+            <div class="prov">
+              <div class="prov-top"><b>Ollama</b><span class="pill">OpenAI 兼容</span><span class="pill pill-err">未填 Key</span></div>
+              <p class="prov-meta">http://127.0.0.1:11434/v1 · 无 Key</p>
+              <div class="prov-row"><span class="sel">qwen3:32b</span><span class="mbtn">测试连接</span><span class="muted">共 2 个对话模型</span></div>
+            </div>
           </div>
-          <pre class="qs-pre"><code id="qs-code"></code></pre>
+        </div>
+        </article>
+
+        <article class="step">
+          <div class="step-text">
+            <span class="step-no">2</span>
+            <h3>接上团队在用的工具</h3>
+            <p>Notion、Linear、Jira、Sentry、Stripe 等官方远程 MCP 一键授权，不用自己注册应用。对话里输入 <code>@名字</code> 点名使用。</p>
+          </div>
+          <div class="mock" role="img" aria-label="连接器页面示意">
+          <div class="mock-bar"><b>连接器</b></div>
+          <div class="mock-body">
+            <p class="muted c-hint">让 Bot 直接读写你的工作应用；消息里输入 <code>@名字</code> 点名使用</p>
+            <p class="m-label">已添加 4</p>
+            <div class="conn-list">
+              <div class="conn">
+              <span class="logo" style="--logo:#1f1f1f">N</span>
+              <div class="conn-main"><b>Notion</b><span class="conn-url">mcp.notion.com/mcp</span></div>
+              <span class="status">已连接</span><span class="mbtn">测试</span>
+            </div>
+              <div class="conn">
+              <span class="logo" style="--logo:#5e6ad2">L</span>
+              <div class="conn-main"><b>Linear</b><span class="conn-url">mcp.linear.app/sse</span></div>
+              <span class="status">已连接</span><span class="mbtn">测试</span>
+            </div>
+              <div class="conn">
+              <span class="logo" style="--logo:#362d59">S</span>
+              <div class="conn-main"><b>Sentry</b><span class="conn-url">mcp.sentry.dev/mcp</span></div>
+              <span class="status">已连接</span><span class="mbtn">测试</span>
+            </div>
+              <div class="conn">
+              <span class="logo" style="--logo:#24292f">G</span>
+              <div class="conn-main"><b>GitHub</b><span class="conn-url">api.githubcopilot.com/mcp</span></div>
+              <span class="status">已连接</span><span class="mbtn">测试</span>
+            </div>
+            </div>
+            <div class="conn conn-new">
+              <span class="logo" style="--logo:#0c66e4">J</span>
+              <div class="conn-main"><b>Jira / Confluence <span class="pill">OAuth 授权</span></b><span class="muted">检索需求工单、Sprint 看板与研发知识库</span></div>
+              <span class="mbtn">连接</span>
+            </div>
+          </div>
+        </div>
+        </article>
+
+        <article class="step">
+          <div class="step-text">
+            <span class="step-no">3</span>
+            <h3>让几个 Bot 在一个群里分工</h3>
+            <p>协调者把任务拆开并行派给成员，做完汇总回群。群聊看板记录目标、分工和产出；你随时可以插话、打断，或审阅后退回。</p>
+          </div>
+          <div class="mock" role="img" aria-label="群聊页面示意">
+          <div class="mock-bar"><span class="g-avs"><span class="avatar av-sm" style="--av:#1f8a74" aria-hidden="true"></span><span class="avatar av-sm" style="--av:#c8632f" aria-hidden="true"></span><span class="avatar av-sm" style="--av:#2f6fca" aria-hidden="true"></span></span><b>v2.4 发版协作群</b><span class="muted">3</span></div>
+          <div class="g-wrap">
+            <div class="g-chat">
+              <p class="g-me">@产品协调者 准备一下 v2.4 发版检查：让 @代码工程 Bot 跑全量回归并整理变更日志，@数据分析师 拉一下本周任务完成率和 Token 成本。</p>
+              <div class="g-msg">
+                <p class="g-name"><span class="avatar av-sm" style="--av:#1f8a74" aria-hidden="true"></span>产品协调者</p>
+                <p class="g-step">派出 2 个任务</p>
+                <p class="g-bubble">已并行分派，两位成员在子线程里同时推进，完成后自动汇总。看板已更新。</p>
+              </div>
+              <div class="g-msg">
+                <p class="g-name"><span class="avatar av-sm" style="--av:#c8632f" aria-hidden="true"></span>代码工程 Bot</p>
+                <p class="g-step">运行测试</p>
+                <p class="g-bubble">全量 128 项测试通过，用时 54 秒。变更日志已整理好，没有阻塞问题。</p><div class="g-file"><span>MD</span><div><b>CHANGELOG-v2.4.md</b><small>预览 Markdown</small></div></div>
+              </div>
+            </div>
+            <aside class="g-board">
+              <p class="g-board-title">群聊看板</p>
+              <p class="m-label">目标</p>
+              <p class="g-goal">完成 v2.4 发布前回归测试、周度成本复盘，并在飞书群发布通知</p>
+              <p class="m-label">任务 2/3</p>
+              <ul class="g-tasks">
+                <li><span class="pill pill-act">完成</span>全量回归测试</li>
+                <li><span class="pill pill-act">完成</span>本周通过率与 Token 成本</li>
+                <li><span class="pill pill-ask">进行中</span>汇总发布说明并推送到飞书</li>
+              </ul>
+              <p class="m-label">共享产出</p>
+              <ul class="g-files"><li>CHANGELOG-v2.4.md</li><li>weekly-metrics.csv</li></ul>
+            </aside>
+          </div>
+        </div>
+        </article>
+
+        <div class="more">
+          <h3>还有这些</h3>
+          <ul>
+            <li>Canvas 实时看板</li><li>成果归档与分享链接</li><li>图片生成</li><li>云电脑实时画面与人工接管</li>
+            <li>录制操作生成技能</li><li>导入浏览器登录状态</li><li>记忆与复盘</li><li>主动建议</li>
+            <li>一次性提醒</li><li>每日简报</li><li>Bot 模板与分享</li><li>⌘K 快捷对话</li>
+            <li>PWA 推送</li><li>桌面端：macOS、Windows、Linux</li>
+          </ul>
+          <p class="more-note" data-repo-note="完整功能说明见仓库 README。">完整功能说明会放在仓库 README 里，仓库即将公开。</p>
         </div>
       </div>
     </section>
 
-    <!-- ===== Bottom CTA ===== -->
-    <section class="band">
-      <div class="container">
-        <div class="cta-banner">
-          <div style="display:flex;justify-content:center;margin-bottom:16px;">
-            <img src="./assets/logo.png" alt="OpenBot" width="52" height="52" style="border-radius:14px;" />
+    <section id="deploy" class="band band-tint">
+      <div class="wrap">
+        <div class="split split-top">
+          <div class="split-head">
+            <h2>在你自己的机器上跑起来</h2>
+            <p>需要 Node.js 22+ 和 Docker。没有 API Key 也能先用内置的模拟模型走一遍完整流程。</p>
+            <p class="early"><b>早期版本。</b>OpenBot 还在快速迭代，适合愿意尝鲜、能自己排查问题的团队。</p>
           </div>
-          <h2>把重复工作交给 OpenBot，把决定权留给自己</h2>
-          <p>开源自托管、模型自由切换、工具与云电脑开箱即用。现在就在本地或你的服务器上拉起整套平台。</p>
-          <div class="hero-cta" style="margin-top:24px;">
-            <a href="#quickstart" class="btn btn-primary btn-lg">开始部署 OpenBot</a>
-            <a href="#showcase" class="btn btn-lg">查看真实界面</a>
+          <div class="term">
+            <div class="term-bar">
+              <div class="seg" role="tablist" aria-label="部署方式">
+                <button class="seg-btn" role="tab" aria-selected="true" data-qs="dev" type="button">本机开发</button>
+                <button class="seg-btn" role="tab" aria-selected="false" data-qs="deploy" type="button">服务器 HTTPS</button>
+                <button class="seg-btn" role="tab" aria-selected="false" data-qs="mock" type="button">不用 Key 体验</button>
+                <button class="seg-btn" role="tab" aria-selected="false" data-qs="desktop" type="button">桌面端</button>
+              </div>
+              <button id="qs-copy" class="copy-btn" type="button" data-done="已复制" data-fail="请手动复制">复制</button>
+            </div>
+            <pre class="term-body" role="tabpanel"><code id="qs-code"></code></pre>
           </div>
+        </div>
+
+        <div class="arch" aria-label="系统架构，从入口到云电脑">
+          <div><b>入口</b><span>Web / PWA、桌面端、飞书、Telegram、Slack、iMessage、邮件</span></div>
+          <div><b>API</b><span>Fastify，REST + SSE，Postgres</span></div>
+          <div><b>队列</b><span>Redis + BullMQ，定时与事件</span></div>
+          <div><b>Worker</b><span>工具循环、MCP、本机 Agent 桥接，可横向扩展</span></div>
+          <div><b>云电脑</b><span>每个团队一个 Docker 容器</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing">
+      <div class="wrap">
+        <h2>重复的活交给它，要拍板的事留给你。</h2>
+        <div class="cta">
+          <a class="btn btn-ink" data-repo data-soon="GitHub（即将开源）">在 GitHub 查看</a>
+          <a href="#deploy" class="btn">在本机跑起来</a>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- ===== Footer ===== -->
-  <footer>
-    <div class="container footer-inner">
-      <div class="brand" style="font-size:15px;">
-        <img src="./assets/logo.png" alt="OpenBot" style="width:24px;height:24px;" />
-        <span>OpenBot</span>
-        <span style="font-weight:400;color:var(--muted);margin-left:6px;">开源 AI 同事平台</span>
-      </div>
-      <div class="footer-links">
-        <a href="#models">模型与引擎</a>
-        <a href="#features">核心能力</a>
-        <a href="#security">安全设计</a>
-        <a href="#desktop">桌面端</a>
-        <a href="#quickstart">快速开始</a>
-      </div>
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span class="brand brand-sm"><img src="./assets/logo.png" alt="" width="20" height="20" />OpenBot</span>
+      <nav aria-label="页脚导航">
+        <a href="#why">为什么用它</a>
+        <a href="#boundary">安全边界</a>
+        <a href="#how">怎么搭</a>
+        <a href="#deploy">部署</a>
+        <a href="./en/" hreflang="en" lang="en">English</a>
+      </nav>
     </div>
   </footer>
 

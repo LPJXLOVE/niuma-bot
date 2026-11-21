@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenBot: let AI do the work, keep the final say</title>
+  <meta name="description" content="OpenBot is an open-source, self-hosted platform for AI teammates. Bots write code and drive a browser in their own cloud computer, start on schedules or events, and ask before they push, pay or enter a password." />
+  <link rel="alternate" hreflang="zh-CN" href="../" />
+  <link rel="alternate" hreflang="en" href="./" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="OpenBot: let AI do the work, keep the final say" />
+  <meta property="og:description" content="Self-hosted AI teammates that stay on, are shared by the team, take work from anywhere, and ask before risky steps." />
+  <meta property="og:image" content="../assets/screens/chat-light.png" />
+  <meta name="theme-color" content="#f4f6f5" />
+  <link rel="icon" type="image/png" href="../assets/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="../styles.css" />
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('openbot-site-theme'); } catch (e) {}
+      if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a href="#top" class="brand" aria-label="OpenBot home">
+        <img src="../assets/logo.png" alt="" width="26" height="26" />
+        <span>OpenBot</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="#why">Why</a>
+        <a href="#boundary">Boundaries</a>
+        <a href="#how">Set up</a>
+        <a href="#deploy">Deploy</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="lang" href="../" hreflang="zh-CN" lang="zh-CN">中文</a>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle dark mode">
+          <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+        </button>
+        <a class="btn btn-ink btn-sm nav-gh" data-repo data-soon="Coming soon">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <h1>Let AI do the work.<br />Keep the final say.</h1>
+          <p class="lede">
+            OpenBot is an open-source, self-hosted platform for AI teammates. Bots write code and drive a browser in
+            their own cloud computer, and start on schedules or events. Before they push code, pay or enter a
+            password, they stop and ask you.
+          </p>
+          <div class="cta">
+            <a class="btn btn-ink" data-repo data-soon="GitHub (coming soon)">View on GitHub</a>
+            <a href="#deploy" class="btn">Run it locally</a>
+          </div>
+        </div>
+
+        <div class="demo" data-state="ask" aria-label="Approval demo: make the call for the bot">
+          <div class="demo-head">
+            <span class="avatar" aria-hidden="true"></span>
+            <b>Coding bot</b>
+            <span class="engine">Claude Code</span>
+          </div>
+          <p class="demo-ask">Look into the null pointer Sentry reported in the payment webhook. Fix it, run the tests, and if they pass, push to <code>fix/webhook-null-guard</code>.</p>
+          <ol class="demo-steps">
+            <li>Read the Sentry alert and stack trace</li>
+            <li>Found it: <code>payload.coupon</code> is null when no coupon is applied</li>
+            <li>Edited <code>src/webhook.ts</code> and added 3 edge-case tests</li>
+            <li>Ran the tests: all 42 pass</li>
+          </ol>
+          <div class="approval" role="group" aria-labelledby="ap-title">
+            <p id="ap-title" class="ap-title">Coding bot wants to run a command</p>
+            <p class="ap-why">Pushing to a remote changes something other people can see, so it asks first.</p>
+            <pre class="ap-cmd"><code>git push origin fix/webhook-null-guard</code></pre>
+            <div class="ap-actions">
+              <button type="button" class="btn btn-act btn-sm" data-choice="allow">Allow</button>
+              <button type="button" class="btn btn-sm" data-choice="always">Always allow</button>
+              <button type="button" class="btn btn-sm btn-deny" data-choice="deny">Deny</button>
+            </div>
+          </div>
+          <div class="demo-result" aria-live="polite"
+               data-allow="Pushed to fix/webhook-null-guard. The bot reports back in the conversation."
+               data-always="Pushed, and the rule is saved: pushes to this branch won’t ask again."
+               data-deny="Denied. The bot stops at this step and waits for your next message.">
+            <p class="result-text"></p>
+            <button type="button" class="replay">Try again</button>
+          </div>
+          <p class="demo-hint">Make the call: press any button above.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="why" class="band">
+      <div class="wrap split">
+        <div class="split-head">
+          <h2>Already using Codex or Claude Code? Keep them.</h2>
+          <p>OpenBot can drive the copies already signed in on your machine. What it adds is everything outside a single session: it turns an agent into a teammate that stays on.</p>
+        </div>
+        <div class="why">
+          <div>
+            <h3>Always on</h3>
+            <p>Starts on a cron schedule, a webhook, an incoming email, or a GitHub PR, issue or CI failure. It can also watch Sentry or Linear and wake a bot only when something new shows up, with no model calls in between.</p>
+          </div>
+          <div>
+            <h3>Shared by the team</h3>
+            <p>Several bots split work in parallel in one group chat and report back. Credentials, connectors and the cloud computer are shared within a team and kept apart between teams.</p>
+          </div>
+          <div>
+            <h3>Reachable anywhere</h3>
+            <p>Assign work, read results and approve steps from Slack, Telegram, Feishu/Lark, iMessage, email or the desktop app.</p>
+          </div>
+          <div>
+            <h3>Your data</h3>
+            <p>Runs on your own server. Use any OpenAI-compatible API, Anthropic or Ollama; API keys are encrypted and never sent back to the browser.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="boundary" class="band band-tint">
+      <div class="wrap">
+        <div class="split split-top">
+          <div class="split-head">
+            <h2>You can let it act because the limits are clear</h2>
+            <p>The default smart approval mode handles each step by risk. Rules can target a single command or URL, or you can switch to “always ask” or fully automatic.</p>
+          </div>
+          <div class="ladder">
+            <div class="rung">
+              <span class="tag tag-go">Just does it</span>
+              <p>Read-only commands, writing workspace files, ordinary clicks and browsing.</p>
+            </div>
+            <div class="rung">
+              <span class="tag tag-go-line">Does it, can undo</span>
+              <p>Deleting files in the cloud computer: backed up first, one-click undo in chat, kept for 7 days.</p>
+            </div>
+            <div class="rung">
+              <span class="tag tag-ask">Asks first</span>
+              <div>
+                <p>Pushing code, pay and submit buttons, uploads, entering credentials, sending email. The card says why it’s asking.</p>
+                <p class="sub">When a task needs repeated pushes or submits, the bot can request that scope once. Approve it and the same conversation stops asking for 24 hours. Force pushes, deletes and payments are never covered.</p>
+              </div>
+            </div>
+            <div class="rung">
+              <span class="tag tag-ask-line">Re-checked after outside content</span>
+              <p>Only what you say counts as an instruction. After a bot reads a web page, email, search result or connector data, steps that would normally pass get a second look from a model first, to catch indirect prompt injection.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="guards">
+          <div><h3>Credential vault</h3><p>Passwords and API keys are encrypted. Bots only see names; the server fills them in, and plaintext in tool output is masked as <code>***</code>.</p></div>
+          <div><h3>Sandboxed computer</h3><p>Runs as non-root with 2 CPUs, 2 GB of memory and 512 processes; listens on <code>127.0.0.1</code> only, with a random token per run.</p></div>
+          <div><h3>Team isolation</h3><p>Each team’s bots, conversations, credentials, files and cloud computer are kept apart. Roles: owner, admin, member.</p></div>
+          <div><h3>Audit and usage</h3><p>Every tool call, approval and credential use is logged. Usage by day and by bot, with an optional monthly token cap.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" class="band">
+      <div class="wrap">
+        <h2 class="band-title">Set up an AI team in three steps</h2>
+
+        <article class="step">
+          <div class="step-text">
+            <span class="step-no">1</span>
+            <h3>Pick a model, or a local engine, for each bot</h3>
+            <p>Any OpenAI-compatible API, Anthropic or Ollama, with a connection test and model list before you save. Or drive Codex, Claude Code or Antigravity on your machine; their permission prompts become approval cards.</p>
+          </div>
+          <div class="mock" role="img" aria-label="Illustration of the Models page">
+          <div class="mock-bar"><b>Models</b><span class="mock-cta">+ Add provider</span></div>
+          <div class="mock-body">
+            <div class="m-head"><div class="m-tabs"><span class="m-tab on">Chat <i>3</i></span><span class="m-tab">Image <i>1</i></span><span class="m-tab">Web search</span><span class="m-tab">Local engines</span></div><span class="muted m-shared">Shared by the team; API keys stored encrypted</span></div>
+            <div class="prov">
+              <div class="prov-top"><b>DeepSeek</b><span class="pill">OpenAI-compatible</span><span class="pill pill-act">Used by 1 bot</span></div>
+              <p class="prov-meta">https://api.deepseek.com/v1 · sk-••••••9a4f</p>
+              <div class="prov-row"><span class="sel">deepseek-chat</span><span class="mbtn">Test</span><span class="muted">2 chat models</span></div>
+            </div>
+            <div class="prov">
+              <div class="prov-top"><b>Anthropic Claude</b><span class="pill">Anthropic native</span><span class="pill pill-act">Used by 1 bot</span></div>
+              <p class="prov-meta">Default endpoint · sk-ant-••••••3c1e</p>
+              <div class="prov-row"><span class="sel">claude-sonnet-4-5</span><span class="mbtn">Test</span><span class="muted">3 chat models</span></div>
+            </div>
+            <div class="prov">
+              <div class="prov-top"><b>Ollama</b><span class="pill">OpenAI-compatible</span><span class="pill pill-err">No key</span></div>
+              <p class="prov-meta">http://127.0.0.1:11434/v1 · no key</p>
+              <div class="prov-row"><span class="sel">qwen3:32b</span><span class="mbtn">Test</span><span class="muted">2 chat models</span></div>
+            </div>
+          </div>
+        </div>
+        </article>
+
+        <article class="step">
+          <div class="step-text">
+            <span class="step-no">2</span>
+            <h3>Connect the tools your team already uses</h3>
+            <p>One-click sign-in to the official remote MCP servers for Notion, Linear, Jira, Sentry, Stripe and more, with no app registration. Mention one with <code>@name</code> in chat.</p>
+          </div>
+          <div class="mock" role="img" aria-label="Illustration of the Connectors page">
+          <div class="mock-bar"><b>Connectors</b></div>
+          <div class="mock-body">
+            <p class="muted c-hint">Let bots read and write your work apps. Type <code>@name</code> in a message to use one.</p>
+            <p class="m-label">Added: 4</p>
+            <div class="conn-list">
+              <div class="conn">
+              <span class="logo" style="--logo:#1f1f1f">N</span>
+              <div class="conn-main"><b>Notion</b><span class="conn-url">mcp.notion.com/mcp</span></div>
+              <span class="status">Connected</span><span class="mbtn">Test</span>
+            </div>
+              <div class="conn">
+              <span class="logo" style="--logo:#5e6ad2">L</span>
+              <div class="conn-main"><b>Linear</b><span class="conn-url">mcp.linear.app/sse</span></div>
+              <span class="status">Connected</span><span class="mbtn">Test</span>
+            </div>
+              <div class="conn">
+              <span class="logo" style="--logo:#362d59">S</span>
+              <div class="conn-main"><b>Sentry</b><span class="conn-url">mcp.sentry.dev/mcp</span></div>
+              <span class="status">Connected</span><span class="mbtn">Test</span>
+            </div>
+              <div class="conn">
+              <span class="logo" style="--logo:#24292f">G</span>
+              <div class="conn-main"><b>GitHub</b><span class="conn-url">api.githubcopilot.com/mcp</span></div>
+              <span class="status">Connected</span><span class="mbtn">Test</span>
+            </div>
+            </div>
+            <div class="conn conn-new">
+              <span class="logo" style="--logo:#0c66e4">J</span>
+              <div class="conn-main"><b>Jira / Confluence <span class="pill">OAuth</span></b><span class="muted">Search issues, sprint boards and team docs</span></div>
+              <span class="mbtn">Connect</span>
+            </div>
+          </div>
+        </div>
+        </article>
+
+        <article class="step">
+          <div class="step-text">
+            <span class="step-no">3</span>
+            <h3>Let several bots split the work</h3>
+            <p>A coordinator hands parts of a task to members in parallel and posts the summary. A shared board tracks the goal, owners and outputs; you can jump in, interrupt, or send work back after review.</p>
+          </div>
+          <div class="mock" role="img" aria-label="Illustration of a group chat">
+          <div class="mock-bar"><span class="g-avs"><span class="avatar av-sm" style="--av:#1f8a74" aria-hidden="true"></span><span class="avatar av-sm" style="--av:#c8632f" aria-hidden="true"></span><span class="avatar av-sm" style="--av:#2f6fca" aria-hidden="true"></span></span><b>v2.4 release</b><span class="muted">3</span></div>
+          <div class="g-wrap">
+            <div class="g-chat">
+              <p class="g-me">@Coordinator get the v2.4 release check going: have @Coding bot run the full regression and write the changelog, and @Analyst pull this week’s pass rate and token cost.</p>
+              <div class="g-msg">
+                <p class="g-name"><span class="avatar av-sm" style="--av:#1f8a74" aria-hidden="true"></span>Coordinator</p>
+                <p class="g-step">Assigned 2 tasks</p>
+                <p class="g-bubble">Assigned in parallel. Both members are working in their own threads and I’ll post the summary when they finish. The board is updated.</p>
+              </div>
+              <div class="g-msg">
+                <p class="g-name"><span class="avatar av-sm" style="--av:#c8632f" aria-hidden="true"></span>Coding bot</p>
+                <p class="g-step">Ran tests</p>
+                <p class="g-bubble">All 128 tests pass in 54 seconds. The changelog is ready and nothing is blocking.</p><div class="g-file"><span>MD</span><div><b>CHANGELOG-v2.4.md</b><small>Markdown preview</small></div></div>
+              </div>
+            </div>
+            <aside class="g-board">
+              <p class="g-board-title">Board</p>
+              <p class="m-label">Goal</p>
+              <p class="g-goal">Finish pre-release regression for v2.4, review weekly cost, and announce in the team channel</p>
+              <p class="m-label">Tasks 2/3</p>
+              <ul class="g-tasks">
+                <li><span class="pill pill-act">Done</span>Full regression run</li>
+                <li><span class="pill pill-act">Done</span>Weekly pass rate and token cost</li>
+                <li><span class="pill pill-ask">In progress</span>Write release notes and post them</li>
+              </ul>
+              <p class="m-label">Shared files</p>
+              <ul class="g-files"><li>CHANGELOG-v2.4.md</li><li>weekly-metrics.csv</li></ul>
+            </aside>
+          </div>
+        </div>
+        </article>
+
+        <div class="more">
+          <h3>Also included</h3>
+          <ul>
+            <li>Live Canvas dashboards</li><li>Saved outputs and share links</li><li>Image generation</li><li>Live view and takeover of the cloud computer</li>
+            <li>Record a task to make a skill</li><li>Import browser sign-ins</li><li>Memory and self-review</li><li>Proactive suggestions</li>
+            <li>One-off reminders</li><li>Daily briefing</li><li>Bot templates and sharing</li><li>⌘K quick chat</li>
+            <li>PWA push</li><li>Desktop app for macOS, Windows and Linux</li>
+          </ul>
+          <p class="more-note" data-repo-note="The full feature list is in the README.">The full feature list will be in the README once the repository is public.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="deploy" class="band band-tint">
+      <div class="wrap">
+        <div class="split split-top">
+          <div class="split-head">
+            <h2>Run it on your own machine</h2>
+            <p>Needs Node.js 22+ and Docker. No API key? A built-in mock model lets you walk through the whole flow first.</p>
+            <p class="early"><b>Early release.</b> OpenBot is changing quickly and suits teams that like trying new tools and can debug on their own.</p>
+          </div>
+          <div class="term">
+            <div class="term-bar">
+              <div class="seg" role="tablist" aria-label="Setup options">
+                <button class="seg-btn" role="tab" aria-selected="true" data-qs="dev" type="button">Local</button>
+                <button class="seg-btn" role="tab" aria-selected="false" data-qs="deploy" type="button">Server + HTTPS</button>
+                <button class="seg-btn" role="tab" aria-selected="false" data-qs="mock" type="button">No API key</button>
+                <button class="seg-btn" role="tab" aria-selected="false" data-qs="desktop" type="button">Desktop</button>
+              </div>
+              <button id="qs-copy" class="copy-btn" type="button" data-done="Copied" data-fail="Copy manually">Copy</button>
+            </div>
+            <pre class="term-body" role="tabpanel"><code id="qs-code"></code></pre>
+          </div>
+        </div>
+
+        <div class="arch" aria-label="Architecture, from clients to the cloud computer">
+          <div><b>Clients</b><span>Web / PWA, desktop, Slack, Telegram, Feishu, iMessage, email</span></div>
+          <div><b>API</b><span>Fastify, REST + SSE, Postgres</span></div>
+          <div><b>Queue</b><span>Redis + BullMQ, schedules and events</span></div>
+          <div><b>Workers</b><span>Tool loop, MCP, local agent bridge; scales out</span></div>
+          <div><b>Cloud computer</b><span>One Docker container per team</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing">
+      <div class="wrap">
+        <h2>Hand off the repetitive work. Keep the decisions.</h2>
+        <div class="cta">
+          <a class="btn btn-ink" data-repo data-soon="GitHub (coming soon)">View on GitHub</a>
+          <a href="#deploy" class="btn">Run it locally</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span class="brand brand-sm"><img src="../assets/logo.png" alt="" width="20" height="20" />OpenBot</span>
+      <nav aria-label="Footer">
+        <a href="#why">Why</a>
+        <a href="#boundary">Boundaries</a>
+        <a href="#how">Set up</a>
+        <a href="#deploy">Deploy</a>
+        <a href="../" hreflang="zh-CN" lang="zh-CN">中文</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="../app.js"></script>
+</body>
+</html>
