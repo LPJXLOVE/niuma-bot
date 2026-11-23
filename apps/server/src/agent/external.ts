@@ -635,6 +635,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     if (sessionId) args.push('--resume', sessionId);
     if (cfg.model) args.push('--model', cfg.model);
     if (cfg.reasoningEffort) args.push('--effort', cfg.reasoningEffort);
+    const claudeCleanups: (() => void)[] = [];
     const policy = bot.agentConfig?.mcpToolPolicy ?? {};
     const mcpServers: Record<string, unknown> = {};
     for (const s of (bot.mcpServers ?? []).filter((x) => !x.disabled)) {
@@ -667,6 +668,14 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     } else {
       // 需要权限的操作交给 Niuma Bot 审批卡片
       args.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__openbot__approve');
+      // acceptEdits 下工作目录里的改文件 Claude Code 自己就放行了，到不了审批桥：用 PreToolUse 钩子把它们也交给服务端
+      // （这样「每次都问」对改文件也算数，读过外部内容之后的自动审核也管得到）。令牌放临时文件，不进 Claude Code 的环境变量
+      const authFile = path.join(os.tmpdir(), `openbot-claude-${runId}.json`);
+      writeFileSync(authFile, JSON.stringify({ api: `http://127.0.0.1:${config.apiPort}`, runId, token: approvalToken(runId) }), { mode: 0o600 });
+      claudeCleanups.push(() => { try { unlinkSync(authFile); } catch {} });
+      const hookScript = path.resolve(here, '../../agent-bridge/claude-approval-hook.mjs');
+      const hookCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)} ${JSON.stringify(authFile)}`;
+      args.push('--settings', JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd, timeout: 3600 }] }] } }));
     }
     const blockedKeys = Object.entries(policy).filter(([, v]) => v === 'block').map(([k]) => k);
     if (blockedKeys.length) args.push('--disallowedTools', blockedKeys.join(','));
@@ -675,6 +684,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     spec = {
       command: 'claude',
       args,
+      cleanup: () => { for (const fn of claudeCleanups.reverse()) fn(); },
       onEvent: async (e) => {
         if (e.session_id) sessionId = e.session_id;
         if (e.type === 'stream_event') {
