@@ -1,0 +1,1 @@
+ALTER TABLE "routines" ADD COLUMN "github_cursor" jsonb;

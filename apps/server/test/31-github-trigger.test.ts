@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { Redis } from 'ioredis';
 import { after, before, describe, it } from 'node:test';
 import { API } from './env.js';
 import { Client, mockBot, newTeam, sleep } from './helpers.js';
@@ -104,5 +105,73 @@ describe('GitHub 事件触发', () => {
     const latest = r.find((x) => x.conversationId !== undefined && x !== r.at(-1)) ?? r[0];
     const d = await c.ok<any>('GET', `/api/conversations/${latest.conversationId}`);
     assert.match(JSON.stringify(d.messages[0].content), /CI 失败：CI（feat\/login，bbbbbbb）/);
+  });
+
+  describe('看到哪了：触发失败不丢事件；Redis 里的丢了也不漏', () => {
+    const create = (name: string) =>
+      c.ok<any>('POST', `/api/bots/${bot}/routines`, { name, triggerType: 'github', githubFilter: { repo: 'acme/app', events: ['pull_request'], secret: 'GH_TOKEN' }, prompt: '处理' });
+    const runsOf = (id: string) => c.ok<any[]>('GET', `/api/routines/${id}/runs`);
+    async function waitRunsOf(id: string, count: number) {
+      for (let i = 0; i < 50; i++) {
+        const r = await runsOf(id);
+        if (r.length >= count) return r;
+        await sleep(200);
+      }
+      return runsOf(id);
+    }
+    const textOf = async (conversationId: string) => JSON.stringify((await c.ok<any>('GET', `/api/conversations/${conversationId}`)).messages[0].content);
+
+    it('触发失败（每小时次数已满）时位置不推进：事件不丢，次数恢复后补上，之后不重复', async () => {
+      const redis = new Redis('redis://localhost:6380/1');
+      try {
+        const r = await create('失败不丢');
+        await poll(); // 第一次：只记下位置
+        gh.events.push(pr('carol', 21, '限额时来的 PR'));
+        const hour = Math.floor(Date.now() / 3_600_000);
+        const keys = [hour, hour + 1].map((h) => `routine-rate:${r.id}:${h}`); // 跨整点也不受影响
+        for (const k of keys) await redis.set(k, '999', 'EX', 600);
+
+        await poll();
+        await sleep(500);
+        assert.equal((await runsOf(r.id)).length, 0, '次数已满，这一轮没有触发');
+
+        await redis.del(...keys); // 次数恢复
+        await poll();
+        const list = await waitRunsOf(r.id, 1);
+        assert.equal(list.length, 1, '之前被挡住的事件补上了，没有丢');
+        assert.match(await textOf(list[0].conversationId), /限额时来的 PR/);
+
+        await poll();
+        await sleep(500);
+        assert.equal((await runsOf(r.id)).length, 1, '位置已经推进，不会重复触发');
+      } finally {
+        await redis.quit();
+      }
+    });
+
+    it('Redis 里的位置丢了（被清空、重启）：靠数据库恢复，不当成第一次，这段时间的事件照样触发', async () => {
+      const redis = new Redis('redis://localhost:6380/1');
+      try {
+        const r = await create('位置丢失');
+        await poll(); // 第一次：只记下位置（同时存进数据库）
+        const wipe = () => redis.del(`ghw:${r.id}:last`, `ghw:${r.id}:etag`, `ghw:${r.id}:ci`);
+
+        await wipe();
+        gh.events.push(pr('dave', 31, '位置丢失期间的 PR'));
+        await poll();
+        const list = await waitRunsOf(r.id, 1);
+        assert.equal(list.length, 1, '不能重新建立基线，否则这条会被当成存量漏掉');
+        const text = await textOf(list[0].conversationId);
+        assert.match(text, /位置丢失期间的 PR/);
+        assert.doesNotMatch(text, /旧的 PR/, '更早的存量不重复触发');
+
+        await wipe(); // 再丢一次：没有新事件，不能重复触发
+        await poll();
+        await sleep(500);
+        assert.equal((await runsOf(r.id)).length, 1);
+      } finally {
+        await redis.quit();
+      }
+    });
   });
 });

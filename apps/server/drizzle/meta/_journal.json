@@ -211,6 +211,13 @@
       "when": 1795422667243,
       "tag": "0029_routine_event_seen",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795424437312,
+      "tag": "0030_routine_github_cursor",
+      "breakpoints": true
     }
   ]
 }
