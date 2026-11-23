@@ -198,8 +198,8 @@ const badRef = (ref) => { if (!REF.test(String(ref ?? ''))) throw new Error(`元
 
 // 下面这些函数会被序列化后注入页面，必须自包含，不能引用外面的变量
 const pClick = (ref) => {
-  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
-  if (!el) return { __error: '找不到这个元素，页面可能变了，请重新获取快照' };
+  const el = window.__obResolve?.(ref);
+  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
   const o = { bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
@@ -218,15 +218,15 @@ const pClickXY = (x, y, double) => {
   return { ok: true };
 };
 const pHover = (ref) => {
-  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
-  if (!el) return { __error: '找不到这个元素，请重新获取快照' };
+  const el = window.__obResolve?.(ref);
+  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
   const o = { bubbles: true, view: window };
   for (const t of ['pointerover', 'mouseover', 'mouseenter', 'mousemove']) el.dispatchEvent(new MouseEvent(t, o));
   return { ok: true };
 };
 const pType = (ref, text, submit) => {
-  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
-  if (!el) return { __error: '找不到这个输入框，页面可能变了，请重新获取快照' };
+  const el = window.__obResolve?.(ref);
+  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
   el.scrollIntoView({ block: 'center' });
   el.focus();
   if (el.isContentEditable) {
@@ -248,7 +248,7 @@ const pType = (ref, text, submit) => {
   return { ok: true };
 };
 const pSelect = (ref, values) => {
-  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
+  const el = window.__obResolve?.(ref);
   if (!el || el.tagName !== 'SELECT') return { __error: '这个元素不是下拉框' };
   const want = new Set(values);
   let hit = 0;
@@ -272,8 +272,8 @@ const pPress = (key) => {
 };
 const pHasText = (text) => document.body?.innerText?.includes(text) ?? false;
 const pExtract = (ref) => {
-  const root = ref ? document.querySelector(`[data-ob-ref="${ref}"]`) : document;
-  if (!root) return { __error: '找不到这个元素，请重新获取快照' };
+  const root = ref ? window.__obResolve?.(ref) : document;
+  if (!root) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
   const list = [...(root.matches?.('table') ? [root] : []), ...root.querySelectorAll('table')].slice(0, 10);
   const tables = list.map((t) => [...t.rows].slice(0, 200).map((r) => `| ${[...r.cells].map((c) => c.innerText.trim().replace(/\s+/g, ' ').replace(/\|/g, '/')).join(' | ')} |`).join('\n'));
   return { url: location.href, ...(ref ? { text: root.innerText.slice(0, 20000) } : {}), tables };
@@ -383,16 +383,16 @@ async function pressKey(tabId, spec) {
 
 // 取元素中心（视口坐标），顺便滚到可见处；注入页面执行，必须自包含
 const pCenter = (ref) => {
-  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
-  if (!el) return { __error: '找不到这个元素，页面可能变了，请重新获取快照' };
+  const el = window.__obResolve?.(ref);
+  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
   return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
 };
 // 聚焦并选中已有内容，接下来输入会替换它
 const pFocusSelect = (ref) => {
-  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
-  if (!el) return { __error: '找不到这个输入框，页面可能变了，请重新获取快照' };
+  const el = window.__obResolve?.(ref);
+  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
   el.scrollIntoView({ block: 'center' });
   el.focus();
   if (el.isContentEditable) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
@@ -429,16 +429,31 @@ async function showIndicator(tabId) {
 }
 
 // ---------------- 动作 ----------------
+// 每个页面文档分到一段互不重叠的编号（每段 10000 个）：页面跳转或刷新后，旧页面的编号在新页面里不存在，
+// 用它会明确报错，而不是恰好点到新页面上编号相同的另一个元素。串行执行，免得两个新文档同时拿到同一段。
+const BLOCK = 10_000;
+let refLock = Promise.resolve();
+function collectStable(tabId) {
+  const run = refLock.then(async () => {
+    const { docSeq = 0 } = await session.get('docSeq');
+    const r = await inPage(tabId, collect, [{ prefix: '', max: 300, stable: true, base: (docSeq + 1) * BLOCK }]);
+    if (r.fresh) await session.set({ docSeq: docSeq + 1 });
+    return r;
+  });
+  refLock = run.catch(() => {});
+  return run;
+}
+
 async function snapshot(tabId) {
   const tab = await chrome.tabs.get(tabId);
   const note = dialogNotes.get(tabId);
   dialogNotes.delete(tabId);
   const base = { url: tab.url ?? '', title: tab.title ?? '', ...(note ? { dialog: `页面弹窗：${note}` } : {}) };
   if (!originOf(tab.url ?? '')) return { ...base, interactiveElements: '', text: '' };
-  const d = await inPage(tabId, collect, [{ prefix: '', max: 300 }]);
+  const d = await collectStable(tabId);
   const o = await ownerState(await ownerOfTab(tabId), false);
   const tabs = o.tabs.length > 1 ? await Promise.all(o.tabs.map(async (id, i) => { const t = await chrome.tabs.get(id); return `${i === o.cur ? '▶' : ' '} [${i}] ${(t.title ?? '').slice(0, 40)} ${(t.url ?? '').slice(0, 80)}`; })) : undefined;
-  return { ...base, ...(tabs ? { tabs } : {}), interactiveElements: d.elements.join('\n'), text: d.text.slice(0, 15000) };
+  return { ...base, ...(tabs ? { tabs } : {}), interactiveElements: d.elements.join('\n'), text: d.text.slice(0, 15000), refEpoch: d.epoch };
 }
 async function ownerOfTab(tabId) {
   for (const [name, o] of Object.entries(await owners())) if (o.tabs.includes(tabId)) return name;

@@ -7,6 +7,7 @@ import { redis } from '../lib/redis.js';
 import { scrub } from '../lib/vault.js';
 import { cancelKey } from '../queue/index.js';
 import type { SandboxOpts } from '../lib/policy.js';
+import { learnLabels, type LabelStore } from './labels.js';
 import { getSandbox, sandboxCall, sandboxCaps, sandboxEgressEnforced } from '../sandbox/index.js';
 import { newId } from '../lib/id.js';
 import { UNDO_TTL_SECONDS, undoKey } from '../lib/undo.js';
@@ -30,12 +31,16 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
   // 本机 Agent 通过 MCP 调云电脑时每次调用会新建 guardTools，因此同时缓存到 Redis 按 runId 共享
   const labels = new Map<string, string>();
   const labelsKey = `run:labels:${ctx.runId}`;
+  const store: LabelStore = { labels };
   const loadLabels = async () => {
     if (labels.size > 0) return;
     try {
       const raw = await redis.get(labelsKey);
       if (!raw) return;
-      const entries = JSON.parse(raw);
+      const saved = JSON.parse(raw);
+      // 新格式 { epoch, entries }；旧格式是 [[ref, label], ...]
+      const entries = Array.isArray(saved) ? saved : saved?.entries;
+      store.epoch = Array.isArray(saved) ? undefined : saved?.epoch;
       if (Array.isArray(entries)) for (const [k, v] of entries) labels.set(String(k), String(v));
     } catch {}
   };
@@ -48,14 +53,10 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
       pageUrl = r.url;
       redis.set(pageKey, r.url, 'EX', 3600).catch(() => {});
     }
-    const list = r?.interactiveElements;
-    if (typeof list !== 'string') return;
-    labels.clear();
-    for (const line of list.split('\n')) {
-      const m = line.match(/^\[([\d.]+)\] \S+ "(.*?)"/);
-      if (m) labels.set(m[1], m[2]);
-    }
-    if (labels.size > 0) redis.set(labelsKey, JSON.stringify([...labels]), 'EX', 3600).catch(() => {});
+    // 同一个页面文档里编号稳定的（浏览器扩展）要合并，否则旧编号查不到文字，「删除」会被当成普通点击放行；见 labels.ts
+    if (!learnLabels(store, r)) return;
+    // 空快照也要写：页面刷新后没有可交互元素时，不能让别的进程读到上一个页面的旧标签
+    redis.set(labelsKey, JSON.stringify({ epoch: store.epoch, entries: [...labels] }), 'EX', 3600).catch(() => {});
   };
   for (const [name, t] of Object.entries(tools)) {
     const orig = (t as any).execute;

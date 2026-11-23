@@ -29,19 +29,46 @@ export async function uploadToElement(page, target, files) {
   }
 }
 
-export function collect({ prefix, max }) {
+/**
+ * 给页面上的可交互元素编号。
+ * 默认（云电脑）：每次重新编号，写在元素的 data-ob-ref 属性上，由 Playwright 按属性找回元素。
+ * stable（浏览器扩展）：编号稳定——同一个元素在页面存活期间始终是同一个编号，页面重新渲染、插入新元素都不会让旧编号指到别的元素；
+ * 不往页面 DOM 里写任何东西，元素存在 WeakRef 里，用 window.__obResolve(ref) 找回；页面刷新后编号作废，找不到会明确报错而不是点错。
+ * 返回的 epoch 标识「这一份编号属于哪个页面文档」，页面刷新后会变。
+ * base：这个页面文档的编号从 base+1 开始。调用方给每个新文档分配互不重叠的编号段，这样旧页面的编号在新页面里
+ * 不会恰好又指到另一个元素（计数器从 1 重新开始的话，跳转后旧编号会被静默点中新页面上的别的东西）。
+ */
+export function collect({ prefix, max, stable, base }) {
   const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable=true],[onclick]';
   const out = [];
   let n = 0;
-  document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
+  let reg = null;
+  let fresh = false;
+  if (stable) {
+    fresh = !window.__obRegistry;
+    reg = window.__obRegistry ??= { epoch: Math.random().toString(36).slice(2, 10), next: Number(base) || 0, byId: new Map(), byEl: new WeakMap() };
+    window.__obResolve ??= (ref) => {
+      const el = reg.byId.get(String(ref))?.deref();
+      return el && el.isConnected ? el : null;
+    };
+    for (const [id, wr] of reg.byId) if (!wr.deref()) reg.byId.delete(id);
+  } else document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
   for (const el of document.querySelectorAll(sel)) {
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     const fileInput = el.tagName === 'INPUT' && el.type === 'file';
     const hidden = r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.display === 'none';
     if (hidden && !fileInput) continue;
-    const ref = prefix + String(++n);
-    el.setAttribute('data-ob-ref', ref);
+    n++;
+    let ref;
+    if (stable) {
+      let id = reg.byEl.get(el);
+      if (!id) { id = String(++reg.next); reg.byEl.set(el, id); reg.byId.set(id, new WeakRef(el)); }
+      ref = prefix + id;
+    } else {
+      ref = prefix + String(n);
+      el.setAttribute('data-ob-ref', ref);
+    }
     // 密码框、一次性验证码、银行卡号这类敏感输入永远不读取内容（含用 CSS 把文字遮成圆点的伪密码框）
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     const masked = style.webkitTextSecurity && style.webkitTextSecurity !== 'none';
@@ -62,6 +89,6 @@ export function collect({ prefix, max }) {
     out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${extra}`);
     if (n >= max) break;
   }
-  return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '' };
+  return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '', ...(stable ? { epoch: reg.epoch, fresh } : {}) };
 }
 

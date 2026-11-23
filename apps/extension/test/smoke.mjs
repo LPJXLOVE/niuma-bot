@@ -30,6 +30,7 @@ const page = http.createServer((req, res) => {
   res.end(`<title>表单</title><h1>你好</h1><a href="/two" target="_blank">新页</a>
   <input id=q placeholder="搜索"><select id=s><option>甲</option><option>乙</option></select>
   <button id=b onclick="document.title='点了:'+document.getElementById('q').value+':'+document.getElementById('s').value">提交按钮</button>
+  <button id=ins onclick="document.body.prepend(Object.assign(document.createElement('button'),{textContent:'新按钮'}))">插入元素</button>
   <button id=t onclick="document.getElementById('tr').textContent='click-trusted='+event.isTrusted">信任检测</button><div id=tr></div>
   <button id=src onmousedown="window.dn=1">拖我</button><button id=dst onmouseup="if(window.dn){document.getElementById('tr').textContent+=' dropped'}">放这里</button>
   <button id=c onclick="document.getElementById('tr').textContent+=' confirm='+confirm('删除全部？')">确认框</button>
@@ -85,6 +86,27 @@ if (strict) {
   let s = ok(await call({ action: 'navigate', url }), 'navigate');
   check(s.title === '表单' && /提交按钮/.test(s.interactiveElements) && /你好/.test(s.text), '导航并拿到带编号的快照');
   const ref = (re) => s.interactiveElements.split('\n').find((l) => re.test(l)).match(/^\[(\d+)\]/)[1];
+  // ---- 稳定的元素编号 ----
+  {
+    const A = ref(/提交按钮/);
+    const epoch1 = s.refEpoch;
+    check(typeof epoch1 === 'string' && epoch1.length > 3, `快照带 refEpoch：${epoch1}`);
+    const tab = ctx.pages().find((p) => p.url() === url);
+    check((await tab.evaluate(() => document.querySelectorAll('[data-ob-ref]').length)) === 0, '不往页面 DOM 里写任何编号属性');
+    s = ok(await call({ action: 'click', ref: ref(/插入元素/) }), 'insert');
+    check(/新按钮/.test(s.interactiveElements.split('\n')[0]), '页面在最前面插入了新元素');
+    check(ref(/提交按钮/) === A && ref(/新按钮/) !== A, `插入元素后，原来的「提交按钮」编号不变（${A} → ${ref(/提交按钮/)}），新元素拿到新编号 ${ref(/新按钮/)}`);
+    check(s.refEpoch === epoch1, '同一个页面文档，refEpoch 不变');
+    s = ok(await call({ action: 'click', ref: A }), 'click old ref');
+    check(/^点了:/.test(s.title), `用插入前拿到的旧编号点击，点到的还是原来的按钮（标题=${s.title}）`);
+    // 页面跳转后，旧编号作废：明确报错，不会点到新页面上同编号的别的元素
+    ok(await call({ action: 'navigate', url: `${url}?again=1` }), 'navigate again');
+    const stale = await call({ action: 'click', ref: A });
+    check(!stale.ok && /编号会失效/.test(stale.error), `页面跳转后旧编号作废并明确报错：${stale.error}`);
+    s = ok(await call({ action: 'snapshot' }), 'snapshot');
+    check(s.refEpoch && s.refEpoch !== epoch1, '新页面文档的 refEpoch 变了');
+    s = ok(await call({ action: 'navigate', url }), 'navigate back');
+  }
   s = ok(await call({ action: 'type', ref: ref(/搜索/), text: '牛马' }), 'type');
   s = ok(await call({ action: 'select', ref: ref(/select/), values: ['乙'] }), 'select');
   s = ok(await call({ action: 'click', ref: ref(/提交按钮/) }), 'click');

@@ -112,3 +112,48 @@ describe('浏览器扩展：本机浏览器的审批更严', () => {
     assert.equal(decide(bot, 'browser_snapshot', {}, labels, undefined, { localBrowser: true }).action, 'allow');
   });
 });
+
+describe('稳定的元素编号：审批标签的合并规则', () => {
+  it('云电脑（没有 refEpoch）：每次快照都清空重建，编号被复用时不会用到旧文字', async () => {
+    const { learnLabels } = await import('../src/agent/labels.js');
+    const st = { labels: new Map<string, string>() } as { labels: Map<string, string>; epoch?: string };
+    learnLabels(st, { interactiveElements: '[1] button "搜索"\n[2] a "首页"' });
+    learnLabels(st, { interactiveElements: '[1] button "删除账号"' });
+    assert.deepEqual([...st.labels], [['1', '删除账号']]);
+  });
+
+  it('扩展（同一个页面文档）：旧编号不在新快照里也保留文字，所以点「删除」仍会被拦', async () => {
+    const { learnLabels } = await import('../src/agent/labels.js');
+    const { decide } = await import('../src/lib/policy.js');
+    const st = { labels: new Map<string, string>() } as { labels: Map<string, string>; epoch?: string };
+    learnLabels(st, { refEpoch: 'doc1', interactiveElements: '[3] button "删除账号"\n[4] a "首页"' });
+    // 页面滚动后，新快照里不再列出编号 3
+    learnLabels(st, { refEpoch: 'doc1', interactiveElements: '[4] a "首页"\n[9] button "加载更多"' });
+    assert.equal(st.labels.get('3'), '删除账号');
+    const bot = { approvalMode: 'smart', alwaysAllow: [] as string[] };
+    assert.equal(decide(bot, 'browser_click', { ref: '3' }, st.labels, undefined, { localBrowser: true }).action, 'ask', '用旧编号点「删除账号」必须先问');
+    assert.equal(decide(bot, 'browser_click', { ref: '4' }, st.labels, undefined, { localBrowser: true }).action, 'allow');
+    // 同一个编号的文字变了：以最新快照为准
+    learnLabels(st, { refEpoch: 'doc1', interactiveElements: '[3] button "取消"' });
+    assert.equal(st.labels.get('3'), '取消');
+  });
+
+  it('扩展（页面刷新或跳转，refEpoch 变了）：旧编号全部作废，不会拿上一个页面的文字去套新页面', async () => {
+    const { learnLabels } = await import('../src/agent/labels.js');
+    const st = { labels: new Map<string, string>() } as { labels: Map<string, string>; epoch?: string };
+    learnLabels(st, { refEpoch: 'doc1', interactiveElements: '[3] button "删除账号"' });
+    learnLabels(st, { refEpoch: 'doc2', interactiveElements: '[1] a "首页"' });
+    assert.deepEqual([...st.labels], [['1', '首页']]);
+    // 新页面没有任何可交互元素：也要清空
+    learnLabels(st, { refEpoch: 'doc3', interactiveElements: '' });
+    assert.equal(st.labels.size, 0);
+  });
+
+  it('不是快照的结果（报错、截图）不改动已有标签', async () => {
+    const { learnLabels } = await import('../src/agent/labels.js');
+    const st = { labels: new Map([['3', '删除账号']]) } as { labels: Map<string, string>; epoch?: string };
+    assert.equal(learnLabels(st, { }), false);
+    assert.equal(learnLabels(st, null), false);
+    assert.equal(st.labels.get('3'), '删除账号');
+  });
+});
