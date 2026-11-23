@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { tlsTrustForHost } from './trusted-chain.js';
 import type { NodeBridgeConfig } from './config.js';
 
 export type LocalAgentCli = 'codex' | 'claude-code' | 'antigravity';
@@ -287,9 +288,17 @@ export class DesktopNodeClient {
     }
 
     const wsUrl = `${apiBase.replace(/^http/, 'ws')}/api/nodes/ws`;
+    // 公司内部 CA 的服务器：复用 Chromium 已验证通过的证书链（Node 自己看不到系统证书）
+    let trust: ReturnType<typeof tlsTrustForHost>;
+    try {
+      trust = wsUrl.startsWith('wss:') ? tlsTrustForHost(new URL(wsUrl).hostname) : undefined;
+    } catch {
+      trust = undefined;
+    }
     const ws = new WebSocket(wsUrl, {
       headers: { cookie: cookieHeader },
       handshakeTimeout: 10_000,
+      ...(trust ?? {}),
     });
     this.ws = ws;
 

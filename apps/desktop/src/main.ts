@@ -16,6 +16,7 @@ import {
 import path from 'node:path';
 import { SandboxImageBuilder } from './sandbox-image.js';
 import { describeConnectError, notNiumaBotMessage } from './connect-errors.js';
+import { recordVerifiedChain } from './trusted-chain.js';
 import { INVITE_SCHEME, findInviteArg, parseInviteLink } from './invite-link.js';
 import {
   loadConfig,
@@ -1169,6 +1170,12 @@ app.whenReady().then(() => {
       return callback(true);
     }
     callback(false);
+  });
+
+  // 记录 Chromium 验证通过的证书链，供节点桥接（Node 的 ws）复用；-3 = 沿用 Chromium 自己的验证结果，不改变任何信任决定
+  session.defaultSession.setCertificateVerifyProc((request, callback) => {
+    if (request.verificationResult === 'net::OK') recordVerifiedChain(request.hostname, request.certificate);
+    callback(-3);
   });
 
   if (app.isPackaged) app.setAsDefaultProtocolClient(INVITE_SCHEME);

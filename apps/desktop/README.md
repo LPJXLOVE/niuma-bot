@@ -29,7 +29,7 @@ npm run dev:desktop
 ## 测试
 
 ```bash
-npm test -w @openbot/desktop   # 邀请链接解析、连接错误翻译
+npm test -w @openbot/desktop   # 邀请链接解析、连接错误翻译、节点桥接依赖的证书链行为
 ```
 
 ## 打包发布
