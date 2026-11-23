@@ -1,7 +1,7 @@
 import net from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
-import { getVncTarget, sandboxCall } from '../sandbox/index.js';
+import { getVncTarget, sandboxCall, sandboxStatus } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 import { tenant } from '../lib/tenant.js';
 import { draftFromRecording } from '../lib/recording.js';
@@ -12,6 +12,9 @@ const WS_PATH = '/api/sandbox/vnc/ws';
 
 /** 云电脑的远程画面：返回连接信息，并把浏览器的 WebSocket 转发到容器里的 websockify */
 export async function sandboxRoutes(app: FastifyInstance) {
+  /** 云电脑是否可用（Docker 是否连得上、镜像是否已构建），网页据此提示用户 */
+  app.get('/api/sandbox/status', async () => sandboxStatus());
+
   app.get('/api/sandbox/vnc', async (req, reply) => {
     const t = await getVncTarget(tenant(req).teamId);
     if (!t) return reply.code(404).send({ error: '远程画面只在 Docker 云电脑模式下可用' });

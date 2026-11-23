@@ -64,6 +64,47 @@ async function waitHealthy(sb: Sandbox, userId?: string) {
 // ---------------- Docker 驱动 ----------------
 const docker = new Docker();
 
+export interface SandboxStatus {
+  driver: 'docker' | 'local';
+  ready: boolean;
+  /** ok = 可用；docker-unavailable = 连不上 Docker；image-missing = Docker 可用但云电脑镜像还没构建 */
+  reason: 'ok' | 'docker-unavailable' | 'image-missing';
+  image: string;
+  /** 面向用户的说明（不可用时） */
+  message?: string;
+}
+
+/** 云电脑是否可用：Docker 能连上，并且镜像存在 */
+export async function sandboxStatus(): Promise<SandboxStatus> {
+  const image = config.sandboxImage;
+  if (config.sandboxDriver === 'local') return { driver: 'local', ready: true, reason: 'ok', image: '' };
+  try {
+    await docker.ping();
+  } catch {
+    return {
+      driver: 'docker',
+      ready: false,
+      reason: 'docker-unavailable',
+      image,
+      message: '云电脑需要 Docker，但没有检测到正在运行的 Docker。请安装并启动 Docker（macOS / Windows 可用 Docker Desktop）后重试。',
+    };
+  }
+  try {
+    await docker.getImage(image).inspect();
+  } catch {
+    return {
+      driver: 'docker',
+      ready: false,
+      reason: 'image-missing',
+      image,
+      message: config.desktop
+        ? `云电脑镜像「${image}」还没有构建。请在桌面端的「本机服务托管」页，找到「云电脑」，点击「构建云电脑镜像」。`
+        : `云电脑镜像「${image}」不存在。请先构建：npm run sandbox:build（服务器部署版会由 compose 自动构建）。`,
+    };
+  }
+  return { driver: 'docker', ready: true, reason: 'ok', image };
+}
+
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
 const SANDBOX_VERSION = '18';
 
@@ -77,6 +118,8 @@ export async function getVncTarget(userId = 'default'): Promise<VncTarget | null
 }
 
 async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
+  const st = await sandboxStatus();
+  if (!st.ready) throw Object.assign(new Error(st.message ?? '云电脑不可用'), { statusCode: 503, code: 'sandbox_unavailable', reason: st.reason });
   const name = `${config.sandboxPrefix}-${userId}`;
   const volume = config.sandboxPrefix === 'openbot-sandbox' ? `openbot-ws-${userId}` : `${config.sandboxPrefix}-ws-${userId}`;
   // Worker/API 自己也在容器里时：云电脑加入同一个网络，用容器名访问，不映射端口

@@ -33,6 +33,8 @@ export const config = {
   sandboxPrefix: process.env.SANDBOX_PREFIX || 'openbot-sandbox',
   /** 启动时执行数据库迁移（生产环境） */
   runMigrations: process.env.RUN_MIGRATIONS === '1',
+  /** 由桌面应用托管启动（错误提示里给出桌面端的操作路径） */
+  desktop: process.env.OPENBOT_DESKTOP === '1',
   /** 审批卡片超时时间 */
   approvalTimeoutMs: 30 * 60 * 1000,
 };

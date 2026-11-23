@@ -281,8 +281,11 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
   const [email, setEmail] = useState<string | null>(null);
   useEffect(() => { api<{ address: string | null }>(`/api/bots/${bot.id}/email`).then((r) => setEmail(r.address)).catch(() => {}); }, [bot.id]);
   const [saved, setSaved] = useState(false);
+  // 云电脑是否可用（Docker 连不上 / 镜像还没构建时给出提示，而不是等任务跑到一半才报错）
+  const [sandbox, setSandbox] = useState<{ ready: boolean; message?: string } | null>(null);
   useEffect(() => {
     api<Provider[]>('/api/providers').then(setProviders).catch(() => {});
+    api<{ ready: boolean; message?: string }>('/api/sandbox/status').then(setSandbox).catch(() => {});
     api<LocalAgent[]>('/api/local-agents').then(setAgents).catch(() => {});
   }, []);
   const ac = f.agentConfig ?? {};
@@ -647,6 +650,9 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
       </Section>
 
       <Section title="云电脑与文件">
+        {sandbox && !sandbox.ready && (
+          <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{sandbox.message}</p>
+        )}
         {local && <Toggle
           checked={ac.cloudComputer !== false}
           onChange={(v) => setAc({ cloudComputer: v })}
