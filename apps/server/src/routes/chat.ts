@@ -19,6 +19,8 @@ import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.
 import { forDisplay } from '../lib/display.js';
 import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
 import { listUserForms, submitUserForm } from '../lib/user-forms.js';
+import { restoreFromSnapshot, snapshotRuns, workdirChanges } from '../lib/workdir-snapshots.js';
+import { auditReq } from '../lib/audit.js';
 import { denySecretRequest, listSecretRequests, SECRET_REQUEST_TOOL, submitSecretRequest } from '../lib/secret-requests.js';
 import { ALL_ENGINES, engineLabel } from '../agent/adapters/types.js';
 
@@ -123,7 +125,10 @@ export async function chatRoutes(app: FastifyInstance) {
         },
       ]),
     );
-    return { ...conv, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
+    // 本机 Bot 的运行前快照：哪些运行可以「恢复到这次运行之前」
+    const snapRuns = new Set(await snapshotRuns(conv.botId).catch(() => [] as string[]));
+    const workdirSnapshots = [...new Set(messages.map((m) => m.runId).filter((id): id is string => !!id && snapRuns.has(id)))];
+    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
   });
 
   /**
@@ -452,6 +457,25 @@ export async function chatRoutes(app: FastifyInstance) {
     await db.update(schema.conversations).set({ engineOverride: nextOverride }).where(eq(schema.conversations.id, conv.id));
     await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
     return { engineOverride: nextOverride };
+  });
+
+  /** 本机 Bot：和这次运行前的快照比，工作目录里哪些文件被删了、被改了 */
+  app.get<{ Params: { id: string } }>('/api/runs/:id/workdir-changes', async (req, reply) => {
+    const run = await runOf(req, req.params.id);
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
+    if (!bot || bot.engine === 'model') return reply.code(404).send({ error: '只有本机 Bot 有工作目录快照' });
+    return workdirChanges(bot, run.id);
+  });
+
+  /** 把被删、被改的文件恢复成这次运行之前的样子（新建的文件不动） */
+  app.post<{ Params: { id: string } }>('/api/runs/:id/workdir-restore', async (req, reply) => {
+    const { paths } = z.object({ paths: z.array(z.string().max(1000)).max(2000).optional() }).parse(req.body ?? {});
+    const run = await runOf(req, req.params.id);
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
+    if (!bot || bot.engine === 'model') return reply.code(404).send({ error: '只有本机 Bot 有工作目录快照' });
+    const r = await restoreFromSnapshot(bot, run.id, paths);
+    await auditReq(req, { action: 'workdir.restore', target: { type: 'bot', id: bot.id }, summary: `把「${bot.name}」工作目录里的 ${r.restored.length} 个文件恢复到运行前`, detail: { runId: run.id, restored: r.restored.slice(0, 200), skipped: r.skipped.slice(0, 200) } });
+    return r;
   });
 
   app.post<{ Params: { id: string } }>('/api/user-forms/:id/submit', async (req, reply) => {

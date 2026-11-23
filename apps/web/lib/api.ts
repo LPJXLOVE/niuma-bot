@@ -132,6 +132,8 @@ export interface ConversationDetail extends Conversation {
   secretRequests?: SecretRequest[];
   engineOverride?: ConversationOverride | null;
   runStats?: Record<string, RunStat>;
+  /** 本机 Bot：有运行前快照的运行（可以把工作目录恢复到那次运行之前） */
+  workdirSnapshots?: string[];
   activeRun: { id: string; botId?: string; status: string; createdAt?: string; reason?: string } | null;
   /** 这个对话派出去、还在做的任务 */
   activeDelegations?: { runId: string; botId: string; botName: string; status: string; conversationId: string; waitingForInput?: boolean }[];

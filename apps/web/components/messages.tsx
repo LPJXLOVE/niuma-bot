@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useId, useState } from 'react';
+import { WorkdirRestore } from './workdir-restore';
 import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type SecretRequest, type StoredMessage, type UserForm } from '@/lib/api';
 import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
 import { Avatar } from './avatar';
@@ -75,7 +76,8 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats }: {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats, workdirSnapshots }: {
+  workdirSnapshots?: string[];
   userForms?: UserForm[];
   secretRequests?: SecretRequest[];
   runStats?: Record<string, RunStat>;
@@ -273,6 +275,11 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
         <Turn steps={steps} durationMs={durationMs} runStat={turnStat} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
           secretRequests={msgs.flatMap((message) => secretsByMessage.get(message.id) ?? [])}
           delegationResults={runIds.flatMap((id) => unlinkedResults.get(id) ?? [])} />
+        {(() => {
+          // 本机 Bot：这一轮最早那次运行之前的快照（恢复到这一轮开始之前）
+          const snap = runIds.find((id) => workdirSnapshots?.includes(id));
+          return snap ? <WorkdirRestore runId={snap} /> : null;
+        })()}
         {(() => {
           const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();
           const isLast = msgs.includes(lastVisible);

@@ -132,7 +132,7 @@ function GroupChat({ id }: { id: string }) {
               </p>
             </div>
           )}
-          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} />}
+          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} workdirSnapshots={d.workdirSnapshots} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
           {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && (
             <BotContext.Provider value={liveBot}>

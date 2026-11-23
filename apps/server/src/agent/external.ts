@@ -30,6 +30,7 @@ import type { RunContext } from './approval.js';
 import { copyToDir, type UploadRefPart } from './attachments.js';
 import { runAcpAgent } from './adapters/acp.js';
 import { getEngineCapabilities } from './adapters/types.js';
+import { takeSnapshot } from '../lib/workdir-snapshots.js';
 import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv, deepseekMcpCommand } from './adapters/deepseek-harness.js';
 import { isStaleSessionFailure } from '../lib/stale-session.js';
 
@@ -262,6 +263,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const cfg = bot.agentConfig ?? {};
   const cwd = cfg.cwd || defaultAgentCwd(bot.id);
   mkdirSync(cwd, { recursive: true });
+  // 运行前给暂存工作目录做快照：这次运行删掉、改掉的文件都能恢复（见 lib/workdir-snapshots.ts）；失败不影响运行
+  await takeSnapshot(bot, runId).then((r) => { if (!r.ok) console.warn('[snapshot]', bot.id, r.reason); }).catch((e) => console.error('[snapshot] 出错', e?.message ?? e));
   // 技能同步成本机 Agent 原生的技能文件夹；失败不影响运行
   await syncNativeSkills(cwd, bot.engine, opts.skills).catch((e) => console.error('[skills] 同步失败', e?.message ?? e));
 
