@@ -161,6 +161,18 @@ export function checkWebhookKey(r: Routine, given: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// ---------------- Webhook 去重 ----------------
+
+/** 第一次见到这次投递返回 null（调用方继续执行）；重复的返回之前那次的 runId（可能还没生成，是空串） */
+export async function claimDelivery(d: { key: string; ttl: number }): Promise<string | null> {
+  const ok = await redis.set(d.key, '', 'EX', d.ttl, 'NX');
+  if (ok) return null;
+  return (await redis.get(d.key)) ?? '';
+}
+export const finishDelivery = (d: { key: string; ttl: number }, runId: string) => redis.set(d.key, runId, 'EX', d.ttl);
+/** 没有真正开始（被限频、出错）时放开，对方重试才有机会成功 */
+export const releaseDelivery = (d: { key: string }) => redis.del(d.key);
+
 // ---------------- 运行 ----------------
 
 /** 每小时次数限制：超过时抛出 Automation run rate limit exceeded */

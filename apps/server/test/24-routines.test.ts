@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
 import { decide } from '../src/lib/policy.js';
 import { checkCron, nextRuns } from '../src/lib/cron.js';
+import { deliveryKey } from '../src/lib/webhook-dedup-rules.js';
 import { API } from './env.js';
 import { Client, chat, lastToolOutput, mockBot, newTeam, sleep, waitRun } from './helpers.js';
 
@@ -25,6 +26,21 @@ describe('定时任务：规则', () => {
     assert.equal(decide(smart, 'delete_routine', { id: 'r' }).action, 'ask');
     assert.equal(decide(smart, 'list_routines', {}).action, 'allow');
     assert.equal(decide(smart, 'save_skill', { name: 'x' }).action, 'allow');
+  });
+});
+
+describe('Webhook 去重键', () => {
+  it('有投递编号按编号（24 小时），没有编号只对非空内容短时间去重', () => {
+    const a = deliveryKey('r1', { 'x-github-delivery': 'abc' }, '{"a":1}');
+    const b = deliveryKey('r1', { 'x-github-delivery': 'abc' }, '{"a":2}');
+    assert.equal(a?.key, b?.key, '同一个编号，内容变了也算同一次');
+    assert.equal(a?.ttl, 24 * 3600);
+    assert.notEqual(a?.key, deliveryKey('r2', { 'x-github-delivery': 'abc' }, '')?.key, '不同定时任务互不影响');
+    const c1 = deliveryKey('r1', {}, '{"a":1}');
+    assert.equal(c1?.key, deliveryKey('r1', {}, '{"a":1}')?.key);
+    assert.notEqual(c1?.key, deliveryKey('r1', {}, '{"a":2}')?.key);
+    assert.ok(c1!.ttl <= 60, '没有编号时窗口很短，避免吞掉真正重复发生的同类事件');
+    assert.equal(deliveryKey('r1', {}, '  '), null, '空内容不去重（外部定时 ping）');
   });
 });
 
@@ -101,6 +117,28 @@ describe('定时任务：接口、Webhook、运行记录', () => {
     assert.equal((await hook(`Bearer ${key}`, {})).status, 401);
     await c.ok('PATCH', `/api/routines/${rt.id}`, { enabled: false });
     assert.equal((await hook(`Bearer ${rotated.key}`, {})).status, 409);
+  });
+
+  it('Webhook：同一个投递编号重复到达只运行一次', async () => {
+    const b2 = (await mockBot(c, { approvalMode: 'auto' })).id; // 独立的 Bot：不影响别的用例对定时任务个数的统计
+    const rt = await c.ok<any>('POST', `/api/bots/${b2}/routines`, { name: '去重', triggerType: 'webhook', prompt: '处理' });
+    const { key, path } = await c.ok<any>('GET', `/api/routines/${rt.id}/webhook`);
+    const hook = (id: string, body: unknown) => fetch(API + path, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': id }, body: JSON.stringify(body) });
+    const first = await (await hook('evt-1', { n: 1 })).json();
+    assert.ok(first.runId && !first.duplicate);
+    const again = await hook('evt-1', { n: 1 });
+    assert.equal(again.status, 200, '重复也回 200，对方才不会继续重试');
+    const dup = await again.json();
+    assert.equal(dup.duplicate, true);
+    assert.equal(dup.runId, first.runId);
+
+    // 等第一次跑完（同一个定时任务的对话还在忙时不能再开始）
+    const [listed] = await c.ok<any[]>('GET', `/api/bots/${b2}/routines`);
+    await waitRun(c, listed.conversationId);
+    const res = await hook('evt-2', { n: 1 });
+    const other = await res.json();
+    assert.ok(other.runId && other.runId !== first.runId, `换了编号就是新的一次：${res.status} ${JSON.stringify(other)}`);
+    assert.equal((await c.ok<any[]>('GET', `/api/routines/${rt.id}/runs`)).length, 2);
   });
 
   it('复制 Bot：带设置、技能和定时任务（默认暂停），不带记忆', async () => {
