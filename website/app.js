@@ -37,6 +37,20 @@ const REPO_URL = '';
     });
   });
 
+  // ---- 窄屏导航菜单 ----
+  const nav = document.querySelector('.nav');
+  const menuBtn = document.getElementById('menu-toggle');
+  const setMenu = (open) => {
+    nav.toggleAttribute('data-open', open);
+    menuBtn.setAttribute('aria-expanded', String(open));
+  };
+  menuBtn?.addEventListener('click', () => setMenu(!nav.hasAttribute('data-open')));
+  nav?.querySelectorAll('.nav-links a').forEach((a) => a.addEventListener('click', () => setMenu(false)));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && nav?.hasAttribute('data-open')) { setMenu(false); menuBtn.focus(); }
+  });
+  matchMedia('(min-width: 1041px)').addEventListener('change', (e) => { if (e.matches) setMenu(false); });
+
   // ---- 主题 ----
   const syncTheme = () => {
     const meta = document.querySelector('meta[name="theme-color"]');

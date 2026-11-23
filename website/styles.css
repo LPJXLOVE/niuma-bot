@@ -120,6 +120,9 @@ p code, li code { padding: 1px 5px; border-radius: 5px; background: var(--tint);
 }
 .icon-btn:hover { color: var(--ink); border-color: var(--ink-3); }
 .icon-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.menu-btn { display: none; }
+.menu-btn .m-close, .nav[data-open] .menu-btn .m-open { display: none; }
+.nav[data-open] .menu-btn .m-close { display: inline; }
 :root[data-theme="dark"] .i-moon, :root:not([data-theme="dark"]) .i-sun { display: none; }
 
 /* ---------- Hero ---------- */
@@ -429,7 +432,14 @@ p code, li code { padding: 1px 5px; border-radius: 5px; background: var(--tint);
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1040px) {
-  .nav-links { display: none; }
+  .menu-btn { display: grid; }
+  .nav-links {
+    display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; gap: 0;
+    padding: 8px 16px 14px; background: var(--paper); border-bottom: 1px solid var(--line);
+  }
+  .nav[data-open] .nav-links { display: flex; }
+  .nav-links a { padding: 13px 4px; font-size: var(--fs-2); border-top: 1px solid var(--line); }
+  .nav-links a:first-child { border-top: 0; }
   .hero-grid, .split, .step { grid-template-columns: 1fr; gap: 48px; }
   .hero { padding: 72px 0 88px; }
   .step { gap: 28px; }
