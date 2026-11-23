@@ -12,3 +12,4 @@ apps/web/playwright-report/
 apps/desktop/release/
 apps/desktop/bundle/
 apps/desktop/.cache/
+.DS_Store
