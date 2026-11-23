@@ -1,0 +1,1 @@
+ALTER TABLE "routines" ADD COLUMN "event_seen" jsonb;

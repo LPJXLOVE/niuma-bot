@@ -21,11 +21,22 @@ const stateKey = (routineId: string) => `evs:${routineId}`;
 interface PollState { seen: SeenMap | null; nextAt: number; lastFireAt?: number; last?: { at: number; items: number; matched: number; fired: number; error?: string | null; note?: string } }
 const loadState = async (id: string): Promise<PollState> => {
   const raw = await redis.get(stateKey(id));
-  return raw ? JSON.parse(raw) : { seen: null, nextAt: 0 };
+  if (raw) return JSON.parse(raw);
+  // Redis 里没有（被清空、重启）：用数据库里存的「已经见过哪些」恢复。
+  // 不这样的话会当成第一次检查：只记现状、不触发，这段时间里出现的新事件就悄悄漏掉了
+  const [row] = await db.select({ e: schema.routines.eventSeen }).from(schema.routines).where(eq(schema.routines.id, id));
+  if (row?.e?.seen) return { seen: row.e.seen, nextAt: 0, ...(row.e.lastFireAt ? { lastFireAt: row.e.lastFireAt } : {}) };
+  return { seen: null, nextAt: 0 };
 };
 const saveState = (id: string, s: PollState) => redis.set(stateKey(id), JSON.stringify(s));
+/** 只有「已见过」或「上次触发时间」变了才写数据库（下次检查时间、上次结果这些丢了无所谓，不用存） */
+const persistSeen = (id: string, s: PollState) =>
+  db.update(schema.routines).set({ eventSeen: s.seen ? { seen: s.seen, ...(s.lastFireAt ? { lastFireAt: s.lastFireAt } : {}) } : null }).where(eq(schema.routines.id, id));
 /** 改了配置就重新建立基线（旧的记录不再适用） */
-export const resetEventState = (routineId: string) => redis.del(stateKey(routineId));
+export async function resetEventState(routineId: string) {
+  await db.update(schema.routines).set({ eventSeen: null }).where(eq(schema.routines.id, routineId));
+  await redis.del(stateKey(routineId));
+}
 export async function eventSourceStatus(routineId: string) {
   const s = await loadState(routineId);
   return { nextAt: s.nextAt || null, last: s.last ?? null, lastFireAt: s.lastFireAt ?? null };
@@ -149,6 +160,10 @@ export async function pollEventSource(r: typeof schema.routines.$inferSelect, op
     next.last = { at: now, items: 0, matched: 0, fired: 0, error: String(e?.message ?? e).slice(0, 300) };
     // 出错就拉长一点再试，免得一直刷
     next.nextAt = now + Math.max(cfg.everyMinutes, 5) * 60_000;
+  }
+  if (JSON.stringify(next.seen) !== JSON.stringify(state.seen) || next.lastFireAt !== state.lastFireAt) {
+    // 写失败不能影响这次结果：Redis 里照样记下，免得刚触发过的又重复触发；数据库只是旧一点
+    await persistSeen(r.id, next).catch((e) => console.error('[event-source] 保存已见过的条目失败', r.id, e?.message ?? e));
   }
   await saveState(r.id, next);
 }

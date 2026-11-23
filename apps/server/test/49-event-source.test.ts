@@ -3,6 +3,7 @@ import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { Redis } from 'ioredis';
 import { z } from 'zod';
 import { chat, Client, lastToolOutput, mockBot, newTeam, sleep, waitRun } from './helpers.js';
 
@@ -237,6 +238,39 @@ describe('条件触发：轮询与触发', () => {
     assert.equal(p.last.fired, 0);
     assert.match(p.last.note, /不算/, '模拟模型回的不是肯定的 JSON，按「不触发」处理');
     assert.equal((await poll(r.id)).last.matched, 0, '已经判断过的不再追问');
+  });
+
+  it('Redis 里的状态丢了（被清空、重启）：靠数据库恢复，不当成第一次检查，这段时间出现的新事件照样触发；改了设置则数据库里的记录也清掉', async () => {
+    const redis = new Redis('redis://localhost:6380/1');
+    try {
+      alerts.splice(0, alerts.length, { id: 50, sev: 'critical', msg: '早就有的' });
+      const r = await c.ok<any>('POST', `/api/bots/${bot}/routines`, body({}, { name: '状态丢失' }));
+      assert.match((await poll(r.id)).last.note, /首次检查/);
+
+      await redis.del(`evs:${r.id}`); // 模拟 Redis 被清空
+      alerts.push({ id: 51, sev: 'critical', msg: '状态丢失期间新出现的' });
+      const after = await poll(r.id);
+      assert.doesNotMatch(after.last.note ?? '', /首次检查/, '不能重新建立基线，否则这条会被当成存量漏掉');
+      assert.equal(after.last.fired, 1, '只触发新的这一条，早就有的不重复');
+      const list = await runs(r.id);
+      assert.equal(list.length, 1);
+      const d = await waitRun(c, list[0].conversationId);
+      const user = JSON.stringify(d.messages.find((m: any) => m.role === 'user').content);
+      assert.match(user, /状态丢失期间新出现的/);
+      assert.ok(!user.includes('早就有的'));
+
+      // 再丢一次：已经触发过的不会因为恢复而重复触发
+      await redis.del(`evs:${r.id}`);
+      assert.equal((await poll(r.id)).last.fired, 0);
+      assert.equal((await runs(r.id)).length, 1);
+
+      // 改了设置：旧记录不再适用，数据库里的也要清掉，否则 Redis 一丢又会用回旧的
+      await c.ok('PATCH', `/api/routines/${r.id}`, { eventSource: body({ filter: [{ field: 'sev', op: 'eq', value: 'critical' }] }).eventSource });
+      await redis.del(`evs:${r.id}`);
+      assert.match((await poll(r.id)).last.note, /首次检查/, '改了设置后，Redis 再丢也是重新记现状');
+    } finally {
+      await redis.quit();
+    }
   });
 
   it('修改条件后重新建立基线；其他团队碰不到；非条件触发的不能这样检查', async () => {

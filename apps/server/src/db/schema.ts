@@ -344,6 +344,8 @@ export const routines = pgTable('routines', {
   githubFilter: jsonb('github_filter').$type<GithubFilter>(),
   /** 条件触发：轮询连接器的只读工具，符合条件才触发 */
   eventSource: jsonb('event_source').$type<EventSourceConfig>(),
+  /** 条件触发「已经见过哪些条目」：Redis 里的状态丢了（被清空、重启）时靠它恢复，否则会重新建立基线、漏掉这段时间的新事件 */
+  eventSeen: jsonb('event_seen').$type<{ seen: Record<string, string>; lastFireAt?: number }>(),
   /** Webhook 触发的密钥（加密存储） */
   webhookKey: text('webhook_key'),
   /** 常驻任务授权：用户批准过的范围（网站操作、连接器写入、git push、凭据），每次运行都有效；只能由用户通过专门的接口设置，改了说明或触发方式就清空 */
