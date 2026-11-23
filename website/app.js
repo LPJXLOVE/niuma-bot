@@ -1,4 +1,4 @@
-/* OpenBot 官网交互 */
+/* Niuma Bot 官网交互 */
 
 // 仓库公开后在这里填上地址（例如 https://github.com/xxx/openbot），全站的 GitHub 按钮、
 // README 链接和部署命令里的 git clone 都会随之生效。留空时按钮显示「即将开源」。
@@ -29,6 +29,13 @@ const REPO_URL = '';
       p.append(link);
     });
   }
+
+  // ---- 切换语言时停在同一节 ----
+  document.querySelectorAll('a[hreflang]').forEach((a) => {
+    a.addEventListener('click', () => {
+      if (location.hash) a.href = a.href.split('#')[0] + location.hash;
+    });
+  });
 
   // ---- 主题 ----
   const syncTheme = () => {
