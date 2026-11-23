@@ -13,6 +13,10 @@ files:
   - assets/**/*
   - package.json
 
+extraResources:
+  - from: bundle
+    to: bundle
+
 mac:
   category: public.app-category.productivity
   icon: assets/icon.png

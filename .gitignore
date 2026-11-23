@@ -10,3 +10,4 @@ test/.logs/
 apps/web/test-results/
 apps/web/playwright-report/
 apps/desktop/release/
+apps/desktop/bundle/

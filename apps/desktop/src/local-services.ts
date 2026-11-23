@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 export type ServiceName = 'api' | 'worker' | 'web';
 export type ServiceStatus = 'stopped' | 'starting' | 'running' | 'error';
@@ -148,6 +149,45 @@ function buildSpawnEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+
+/** 安装包里自带的 server / web（由 scripts/bundle.mjs 生成，electron-builder 放进 resources/bundle） */
+let userDataDir = '';
+export function setUserDataDir(dir: string) {
+  userDataDir = dir;
+}
+
+export function findBundle(): { server: string; web: string } | null {
+  const res = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const candidates = [res && path.join(res, 'bundle'), path.resolve(__dirname, '..', 'bundle')].filter(Boolean) as string[];
+  for (const base of candidates) {
+    const server = path.join(base, 'server', 'apps', 'server', 'dist', 'api.js');
+    const web = path.join(base, 'web', 'apps', 'web', 'server.js');
+    if (fs.existsSync(server) && fs.existsSync(web)) return { server: path.dirname(path.dirname(server)), web: path.dirname(web) };
+  }
+  return null;
+}
+
+/** 首次启动生成并保存 SECRET_KEY（用来加密保存的 API Key，生成后不能改） */
+function ensureSecretKey(): string {
+  const file = path.join(userDataDir, 'secret.key');
+  try {
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (existing) return existing;
+  } catch {
+    // 首次启动
+  }
+  const key = randomBytes(32).toString('hex');
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.writeFileSync(file, key, { mode: 0o600 });
+  return key;
+}
+
+/** 使用自带 server 时：不需要用户选仓库目录 */
+function shouldUseBundle(projectDir: string, mode: 'dev' | 'prod'): boolean {
+  if (!findBundle()) return false;
+  return !(mode === 'dev' && projectDir && validateProjectDir(projectDir).ok);
+}
+
 function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
   const pid = child.pid;
   if (!pid) return;
@@ -278,10 +318,13 @@ export class LocalServiceManager {
     if (this.children.has(name)) {
       return { ok: true };
     }
-    const check = validateProjectDir(projectDir);
-    if (!check.ok) {
-      this.setState(name, { status: 'error', lastError: check.error ?? '目录无效' });
-      return check;
+    const bundle = shouldUseBundle(projectDir, mode) ? findBundle() : null;
+    if (!bundle) {
+      const check = validateProjectDir(projectDir);
+      if (!check.ok) {
+        this.setState(name, { status: 'error', lastError: check.error ?? '目录无效' });
+        return check;
+      }
     }
 
     const meta = SERVICE_META[name];
@@ -290,14 +333,37 @@ export class LocalServiceManager {
 
     this.stopping.delete(name);
     this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
-    this.pushLog(name, 'system', `启动 ${meta.label}: ${npmCmd} ${args.join(' ')}`);
-
-    const child = spawn(npmCmd, args, {
-      cwd: projectDir,
-      env: buildSpawnEnv(),
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    let child: ChildProcess;
+    if (bundle) {
+      // 用 Electron 自带的 Node 运行打包好的产物：用户不需要安装 Node / npm，也不需要源码仓库
+      const dataDir = path.join(userDataDir, 'data');
+      fs.mkdirSync(dataDir, { recursive: true });
+      const isWeb = name === 'web';
+      const entry = isWeb ? path.join(bundle.web, 'server.js') : path.join(bundle.server, 'dist', name === 'api' ? 'api.js' : 'worker.js');
+      this.pushLog(name, 'system', `启动 ${meta.label}（内置运行时）: ${entry}`);
+      child = spawn(process.execPath, [entry], {
+        cwd: isWeb ? bundle.web : bundle.server,
+        env: {
+          ...buildSpawnEnv(),
+          ELECTRON_RUN_AS_NODE: '1',
+          NODE_ENV: 'production',
+          DATA_DIR: dataDir,
+          SECRET_KEY: process.env.SECRET_KEY || ensureSecretKey(),
+          RUN_MIGRATIONS: '1',
+          ...(isWeb ? { PORT: '3000', HOSTNAME: '127.0.0.1' } : {}),
+        },
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } else {
+      this.pushLog(name, 'system', `启动 ${meta.label}: ${npmCmd} ${args.join(' ')}`);
+      child = spawn(npmCmd, args, {
+        cwd: projectDir,
+        env: buildSpawnEnv(),
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    }
 
     this.children.set(name, child);
     this.setState(name, { pid: child.pid ?? null });
@@ -363,8 +429,10 @@ export class LocalServiceManager {
   }
 
   startAll(projectDir: string, mode: 'dev' | 'prod' = 'dev'): { ok: boolean; error?: string } {
-    const check = validateProjectDir(projectDir);
-    if (!check.ok) return check;
+    if (!shouldUseBundle(projectDir, mode)) {
+      const check = validateProjectDir(projectDir);
+      if (!check.ok) return check;
+    }
     for (const name of ALL_SERVICES) {
       const res = this.start(name, projectDir, mode);
       if (!res.ok) return res;

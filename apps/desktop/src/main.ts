@@ -25,6 +25,7 @@ import {
 import {
   ALL_SERVICES,
   checkLocalDeps,
+  setUserDataDir,
   LocalServiceManager,
   validateProjectDir,
   type ServiceLogEntry,
@@ -936,6 +937,7 @@ function sendToConnectPage(channel: string, payload: unknown) {
 
 // 改名后仍沿用旧的用户数据目录，已保存的服务器列表和登录状态不丢
 app.setPath('userData', path.join(app.getPath('appData'), 'OpenBot'));
+setUserDataDir(app.getPath('userData'));
 app.setName(APP_NAME);
 
 app.on('second-instance', () => {

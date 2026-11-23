@@ -10,11 +10,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "npm run build && electron .",
     "start": "electron .",
-    "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win",
-    "dist:linux": "npm run build && electron-builder --linux"
+    "pack": "npm run build && npm run bundle && electron-builder --dir",
+    "dist": "npm run build && npm run bundle && electron-builder",
+    "dist:mac": "npm run build && npm run bundle && electron-builder --mac",
+    "dist:win": "npm run build && npm run bundle && electron-builder --win",
+    "dist:linux": "npm run build && npm run bundle && electron-builder --linux",
+    "bundle": "node scripts/bundle.mjs"
   },
   "dependencies": {
     "ws": "^8.23.0"
