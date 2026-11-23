@@ -14,6 +14,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron';
 import path from 'node:path';
+import { SandboxImageBuilder } from './sandbox-image.js';
 import {
   loadConfig,
   normalizeServerUrl,
@@ -218,6 +219,7 @@ function bootModeActive(): boolean {
 }
 
 let bootRunning = false;
+let sandboxBuilder: SandboxImageBuilder | null = null;
 
 function loadConfiguredServer(skipBoot = false) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -904,6 +906,30 @@ function registerIpc() {
     return { states: localServices.getStates(), logs: localServices.getLogs('all').slice(-200) };
   });
 
+  // ── 云电脑镜像：检测 Docker / 镜像，在本机构建 ──
+  const builder = () => {
+    if (!sandboxBuilder) {
+      sandboxBuilder = new SandboxImageBuilder(
+        (e) => sendToConnectPage('sandbox:build', e),
+        (line) => sendToConnectPage('sandbox:log', line),
+      );
+    }
+    return sandboxBuilder;
+  };
+  ipcMain.handle('sandbox:status', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return { ...(await builder().status()), build: builder().getState(), logs: builder().getLogs() };
+  });
+  ipcMain.handle('sandbox:build', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return builder().build();
+  });
+  ipcMain.handle('sandbox:cancel', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    builder().cancel();
+    return { ok: true };
+  });
+
   ipcMain.handle('local:get-logs', (event, service?: ServiceName | 'all') => {
     if (!isFileSender(event)) throw new Error('Forbidden');
     return localServices.getLogs(service);
@@ -1115,6 +1141,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', (event) => {
   isQuitting = true;
+  sandboxBuilder?.cancel();
   nodeClient?.dispose();
   if (!cleanupDone && localServices && localServices.runningCount() > 0) {
     event.preventDefault();

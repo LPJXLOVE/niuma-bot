@@ -430,6 +430,18 @@
         <div id="serviceList" class="services"></div>
       </section>
 
+      <section class="section" id="sandboxSection">
+        <div class="section-title">云电脑（需要 Docker）</div>
+        <div class="row wrap">
+          <span id="sbStatus" class="hint" style="flex: 1; margin: 0;">检测中…</span>
+          <button type="button" id="sbRefreshBtn" class="sm">刷新</button>
+          <button type="button" id="sbBuildBtn" class="sm primary" disabled>构建云电脑镜像</button>
+          <button type="button" id="sbCancelBtn" class="sm danger" hidden>取消构建</button>
+        </div>
+        <div class="hint" id="sbHint" style="margin-top: 6px;">云电脑给 Bot 提供隔离的浏览器和终端。没有它，模型 Bot 的对话、记忆、定时任务和本机 Agent 仍可正常使用。</div>
+        <div id="sbLog" class="log-box" style="height: 140px; margin-top: 8px;" hidden></div>
+      </section>
+
       <section class="section">
         <div class="log-toolbar">
           <span class="section-title" style="margin: 0;">实时日志</span>
@@ -947,6 +959,86 @@
         showStatus('ok', res.config.globalShortcut ? `已启用全局快捷键：${res.config.globalShortcut}` : '已禁用全局快捷键');
       }
     });
+
+
+    // ── 云电脑镜像 ──
+    const sbStatus = document.getElementById('sbStatus');
+    const sbBuildBtn = document.getElementById('sbBuildBtn');
+    const sbCancelBtn = document.getElementById('sbCancelBtn');
+    const sbRefreshBtn = document.getElementById('sbRefreshBtn');
+    const sbLog = document.getElementById('sbLog');
+    let sbBuilding = false;
+
+    function sbAppend(line) {
+      const div = document.createElement('div');
+      div.textContent = line;
+      sbLog.append(div);
+      while (sbLog.childElementCount > 300) sbLog.firstChild.remove();
+      sbLog.scrollTop = sbLog.scrollHeight;
+    }
+
+    async function refreshSandbox() {
+      sbRefreshBtn.disabled = true;
+      try {
+        const st = await api.getSandboxStatus();
+        sbBuilding = st.building;
+        sbCancelBtn.hidden = !st.building;
+        sbBuildBtn.hidden = st.building;
+        if (st.building) {
+          sbStatus.textContent = '正在构建云电脑镜像，首次需要几分钟…';
+          sbStatus.style.color = '';
+          sbLog.hidden = false;
+          if (!sbLog.childElementCount) st.logs.forEach(sbAppend);
+        } else if (st.docker !== 'ok') {
+          sbStatus.textContent = st.detail || 'Docker 不可用';
+          sbStatus.style.color = 'var(--err)';
+          sbBuildBtn.disabled = true;
+        } else if (st.image === 'present') {
+          sbStatus.textContent = `云电脑镜像已就绪（${st.imageName}）`;
+          sbStatus.style.color = 'var(--ok)';
+          sbBuildBtn.textContent = '重新构建';
+          sbBuildBtn.disabled = !st.sourceDir;
+        } else {
+          sbStatus.textContent = `云电脑镜像还没有构建（${st.imageName}，约 1GB）`;
+          sbStatus.style.color = 'var(--warn)';
+          sbBuildBtn.textContent = '构建云电脑镜像';
+          sbBuildBtn.disabled = !st.sourceDir;
+        }
+        if (st.docker === 'ok' && !st.sourceDir) sbStatus.textContent += ' · 找不到构建文件，无法在本机构建';
+        if (!st.building && st.build && st.build.state === 'error' && st.build.error) {
+          sbLog.hidden = false;
+        }
+      } catch (err) {
+        sbStatus.textContent = `检测失败：${err && err.message ? err.message : err}`;
+      } finally {
+        sbRefreshBtn.disabled = false;
+      }
+    }
+
+    sbRefreshBtn.addEventListener('click', () => { void refreshSandbox(); });
+    sbBuildBtn.addEventListener('click', async () => {
+      sbLog.textContent = '';
+      sbLog.hidden = false;
+      sbBuildBtn.disabled = true;
+      const r = await api.buildSandboxImage();
+      if (!r.ok) {
+        sbAppend(r.error || '无法开始构建');
+        sbStatus.textContent = r.error || '无法开始构建';
+        sbStatus.style.color = 'var(--err)';
+      }
+      void refreshSandbox();
+    });
+    sbCancelBtn.addEventListener('click', () => { void api.cancelSandboxBuild(); });
+    api.onSandboxLog(sbAppend);
+    api.onSandboxBuild((e) => {
+      if (e.state === 'error' && e.error) sbAppend(e.error);
+      if (e.state === 'cancelled') sbAppend('已取消构建');
+      void refreshSandbox().then(() => {
+        if (e.state === 'error') { sbStatus.textContent = '构建失败，详见下方日志'; sbStatus.style.color = 'var(--err)'; }
+        if (e.state === 'cancelled') sbStatus.textContent = '已取消构建';
+      });
+    });
+    void refreshSandbox();
 
     api.onLocalStatus((states) => {
       renderServices(states);

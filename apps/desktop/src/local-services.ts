@@ -146,13 +146,24 @@ export function validateProjectDir(dir: string): { ok: boolean; error?: string }
 }
 
 /** 补全 macOS/Linux GUI 启动时缺失的常用 PATH（Homebrew / nvm / volta 等） */
-function buildSpawnEnv(): NodeJS.ProcessEnv {
+export function buildSpawnEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: '0' };
   if (process.platform === 'darwin' || process.platform === 'linux') {
-    const extra = ['/opt/homebrew/bin', '/usr/local/bin', `${process.env.HOME ?? ''}/.volta/bin`, `${process.env.HOME ?? ''}/.nodenv/shims`];
+    const extra = [
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      // Docker Desktop 的命令行工具（GUI 启动的应用拿不到 shell 的 PATH）
+      '/Applications/Docker.app/Contents/Resources/bin',
+      `${process.env.HOME ?? ''}/.docker/bin`,
+      `${process.env.HOME ?? ''}/.volta/bin`,
+      `${process.env.HOME ?? ''}/.nodenv/shims`,
+    ];
     const current = (env.PATH ?? '').split(':').filter(Boolean);
     const merged = Array.from(new Set([...extra, ...current]));
     env.PATH = merged.join(':');
+    // Docker Desktop 新版默认不再创建 /var/run/docker.sock，只有 ~/.docker/run/docker.sock
+    const userSock = `${process.env.HOME ?? ''}/.docker/run/docker.sock`;
+    if (!env.DOCKER_HOST && !fs.existsSync('/var/run/docker.sock') && fs.existsSync(userSock)) env.DOCKER_HOST = `unix://${userSock}`;
   }
   return env;
 }
@@ -268,7 +279,7 @@ function shouldUseBundle(projectDir: string, mode: 'dev' | 'prod'): boolean {
   return !(mode === 'dev' && projectDir && validateProjectDir(projectDir).ok);
 }
 
-function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
+export function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
   const pid = child.pid;
   if (!pid) return;
   try {
@@ -564,6 +575,7 @@ export class LocalServiceManager {
         env: {
           ...buildSpawnEnv(),
           ELECTRON_RUN_AS_NODE: '1',
+          OPENBOT_DESKTOP: '1',
           NODE_ENV: 'production',
           DATA_DIR: dataDir,
           SECRET_KEY: process.env.SECRET_KEY || ensureSecretKey(),

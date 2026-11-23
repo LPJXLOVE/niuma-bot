@@ -59,6 +59,20 @@ if (window.location.protocol === 'file:') {
       ipcRenderer.on('local:log', handler);
       return () => ipcRenderer.removeListener('local:log', handler);
     },
+    // 云电脑镜像
+    getSandboxStatus: () => ipcRenderer.invoke('sandbox:status'),
+    buildSandboxImage: () => ipcRenderer.invoke('sandbox:build'),
+    cancelSandboxBuild: () => ipcRenderer.invoke('sandbox:cancel'),
+    onSandboxBuild: (callback: (e: { state: string; error?: string }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, e: { state: string; error?: string }) => callback(e);
+      ipcRenderer.on('sandbox:build', handler);
+      return () => ipcRenderer.removeListener('sandbox:build', handler);
+    },
+    onSandboxLog: (callback: (line: string) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, line: string) => callback(line);
+      ipcRenderer.on('sandbox:log', handler);
+      return () => ipcRenderer.removeListener('sandbox:log', handler);
+    },
     // 云端 + 本机协同节点桥接
     updateNodeConfig: (patch: {
       enabled?: boolean;

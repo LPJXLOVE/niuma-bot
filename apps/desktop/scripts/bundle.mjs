@@ -39,6 +39,10 @@ copy(standalone, web);
 copy(path.join(root, 'apps/web/.next/static'), path.join(web, 'apps/web/.next/static'));
 if (fs.existsSync(path.join(root, 'apps/web/public'))) copy(path.join(root, 'apps/web/public'), path.join(web, 'apps/web/public'));
 
+// 云电脑镜像的构建上下文（Dockerfile + 守护进程等，约 100KB）：桌面端在用户点「构建云电脑镜像」时用它在本机 docker build
+copy(path.join(root, 'sandbox'), path.join(out, 'sandbox'));
+fs.rmSync(path.join(out, 'sandbox', 'node_modules'), { recursive: true, force: true });
+
 // 3. 内置 Postgres / Redis：桌面端自己托管，用户不需要 Docker
 // 缓存放 apps/desktop/.cache，只在第一次（或版本变化时）下载 / 编译
 const cache = path.resolve(here, '../.cache');
