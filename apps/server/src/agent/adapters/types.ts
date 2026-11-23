@@ -30,6 +30,20 @@ export interface EngineCapabilities {
   supportsCustomCommand: boolean;
   /** 该引擎实际支持的审批模式 */
   supportedApprovalModes: ('ask' | 'smart' | 'auto')[];
+  /** 该引擎怎么向用户提问（把问题显示成对话里的表单，答案交回给模型） */
+  question: QuestionSupport;
+}
+
+/**
+ * 向用户提问的三种接法（统一的问题格式就是 lib/user-form-fields 里的表单字段，翻译在 lib/question-adapters.ts）：
+ * - builtin：模型 API 引擎，自带 request_user_form 工具
+ * - native：引擎自带提问工具（tool 是它的名字），由我们接住它的调用、转成表单，把答案按它要的方式交回去（都是阻塞等待用户）
+ * - bridge：引擎没有提问工具，通过 MCP 桥提供 request_user_form，靠指令引导模型使用（不保证模型一定会用）
+ * 实测：Codex 的 exec 模式里 MCP 标准的 elicitation 会被自动 decline，所以走不通，只能用 bridge。
+ */
+export interface QuestionSupport {
+  via: 'builtin' | 'native' | 'bridge';
+  tool?: string;
 }
 
 export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
@@ -46,6 +60,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     supportsWebLogin: false,
     supportsCustomCommand: false,
     supportedApprovalModes: ['ask', 'smart', 'auto'],
+    question: { via: 'builtin' },
   },
   codex: {
     id: 'codex',
@@ -60,6 +75,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     supportsWebLogin: true,
     supportsCustomCommand: false,
     supportedApprovalModes: ['ask', 'smart', 'auto'],
+    question: { via: 'bridge' },
   },
   'claude-code': {
     id: 'claude-code',
@@ -74,6 +90,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     supportsWebLogin: true,
     supportsCustomCommand: false,
     supportedApprovalModes: ['ask', 'smart', 'auto'],
+    question: { via: 'native', tool: 'AskUserQuestion' },
   },
   antigravity: {
     id: 'antigravity',
@@ -88,6 +105,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     supportsWebLogin: false,
     supportsCustomCommand: false,
     supportedApprovalModes: ['ask', 'smart', 'auto'],
+    question: { via: 'native', tool: 'ask_question' },
   },
   'deepseek-harness': {
     id: 'deepseek-harness',
@@ -102,6 +120,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     supportsWebLogin: false,
     supportsCustomCommand: false,
     supportedApprovalModes: ['ask', 'smart', 'auto'],
+    question: { via: 'bridge' },
   },
   acp: {
     id: 'acp',
@@ -116,6 +135,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     supportsWebLogin: false,
     supportsCustomCommand: true,
     supportedApprovalModes: ['ask', 'smart', 'auto'],
+    question: { via: 'bridge' },
   },
 };
 

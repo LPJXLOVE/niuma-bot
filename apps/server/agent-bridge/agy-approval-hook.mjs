@@ -99,8 +99,12 @@ async function main() {
       body: JSON.stringify({ runId: cfg.runId, token: cfg.token, toolName: mapped.toolName, input: mapped.input }),
       signal: AbortSignal.timeout(LONG),
     });
-    const { status, message } = await res.json();
-    if (status === 'approved') {
+    const { status, message, answers, text } = await res.json();
+    if (status === 'approved' && answers) {
+      // ask_question：用户已经在 Niuma Bot 的表单里回答了。agy 没有办法把答案放进工具结果，
+      // 所以拒绝这次调用，把答案写在拒绝理由里（实测：模型会把它当作答案，直接据此继续）
+      reply({ decision: 'deny', reason: `${text ?? ''}请直接按这些答案继续，不要再调用 ask_question 重复提问。` });
+    } else if (status === 'approved') {
       reply({ decision: 'auto_approve' });
     } else {
       reply({

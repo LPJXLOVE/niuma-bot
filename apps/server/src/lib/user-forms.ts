@@ -106,14 +106,15 @@ export async function requestForm(ctx: RunContext, form: UserFormFields, toolCal
   }
 }
 
-export function userFormTools(ctx: RunContext) {
+/** notify：本机 Agent 通过桥用这个工具时，人可能不在界面前，要发通知；模型 Bot 的表单本来就在对话里，不用 */
+export function userFormTools(ctx: RunContext, opts: { notify?: boolean } = {}) {
   return {
     [USER_FORM_TOOL]: tool({
       description: '当任务缺少会明显影响结果的结构化信息时，在聊天中直接显示表单，等待用户提交并返回字段值。把需要补充的信息一次问齐；已知内容可以预填，能合理默认的内容直接继续，单个开放问题可用文字询问。仅填写普通任务参数；凭据、验证码和付款卡信息使用保险箱或云电脑接管。表单返回后依据答案继续原任务。',
       inputSchema: userFormSchema,
       execute: async (form, { toolCallId }) => {
         const error = formDefinitionError(form);
-        return error ? { error } : requestForm(ctx, form, toolCallId);
+        return error ? { error } : requestForm(ctx, form, toolCallId, opts.notify ? { title: `${ctx.bot.name} 想问你：${form.title}`, body: `${form.fields[0].label}\n请回到对话里回答。`.slice(0, 300) } : undefined);
       },
     }),
   };

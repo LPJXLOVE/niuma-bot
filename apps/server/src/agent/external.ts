@@ -29,6 +29,7 @@ import { resolveSecretRefs } from '../lib/secret-refs.js';
 import type { RunContext } from './approval.js';
 import { copyToDir, type UploadRefPart } from './attachments.js';
 import { runAcpAgent } from './adapters/acp.js';
+import { getEngineCapabilities } from './adapters/types.js';
 import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv, deepseekMcpCommand } from './adapters/deepseek-harness.js';
 import { isStaleSessionFailure } from '../lib/stale-session.js';
 
@@ -89,10 +90,12 @@ class Transcript {
 }
 
 /** 提供给 Agent 的团队上下文：角色、长期记忆、技能清单 */
-function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string, teamMemories: MemoryRow[] = []) {
+export function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string, teamMemories: MemoryRow[] = []) {
   return [
     `你是 Niuma Bot 团队里的「${bot.name}」，用户通过 Niuma Bot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 Niuma Bot 的 deliver_files，提交已生成且可读取的文件路径。',
+    // 没有原生提问工具的引擎：不要自己猜、也不要只在回复里写问题就往下做，用表单把问题交给用户
+    getEngineCapabilities(bot.engine).question.via === 'bridge' ? '需要用户拿主意（有几个方案要选、缺少会明显影响结果的信息）时，调用 Niuma Bot 的 request_user_form 弹出表单，等用户提交后再继续；不要自己猜，也不要只在回复里写个问题就接着往下做。' : '',
     '多步骤任务（预计 3 步以上）开始时先调用 update_plan 列出 3–5 个具体业务里程碑；每完成一个里程碑就立即再调用一次标成 completed，结束汇报前最后更新一次让计划反映最终状态（只开头调用一次，用户看到的进度会一直是 0）。简单 1–2 步任务无需调用。',
     cloud !== 'off' && bot.agentConfig.deliveryLocation === 'cloud' ? '当前 Bot 的交付位置是云电脑。渲染可以在本机做；最终成品必须通过 deliver_files 交付，工具会复制并验证云端文件。汇报时使用工具返回的云端路径；如果工具报告交付失败，说明本机已生成、云端尚未交付。' : '',
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
@@ -515,10 +518,12 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const hasAskOrBlock = Object.values(policy).some((v) => v === 'ask' || v === 'block') || (bot.approvalRules ?? []).some((r) => r.effect === 'ask');
     if (ctx.trigger === 'exchange') {
       args.push('--mode', 'plan', '--settings', JSON.stringify({ permissions: { allow: ['mcp(openbot/*)'] } }));
-    } else if (bot.approvalMode === 'auto' && !hasAskOrBlock) {
-      args.push('--dangerously-skip-permissions');
     } else {
-      // 通过 PreToolUse 钩子把权限判断和审批卡片接入 Niuma Bot（token 放临时文件，不进 agy 环境变量）
+      const auto = bot.approvalMode === 'auto' && !hasAskOrBlock;
+      if (auto) args.push('--dangerously-skip-permissions');
+      // 通过 PreToolUse 钩子把权限判断和审批卡片接入 Niuma Bot（token 放临时文件，不进 agy 环境变量）。
+      // 全自动时钩子只管 ask_question：普通工具不需要审批，但向用户提问必须有人回答。
+      // 注意：全自动下钩子会不会被调用，我没能验证（agy 的 --dangerously-skip-permissions 不能在这里实测），所以全自动下的提问不保证能显示成表单。
       const authFile = path.join(os.tmpdir(), `openbot-agy-${runId}.json`);
       writeFileSync(authFile, JSON.stringify({ api: `http://127.0.0.1:${config.apiPort}`, runId, token: approvalToken(runId) }), { mode: 0o600 });
       cleanups.push(() => { try { unlinkSync(authFile); } catch {} });
@@ -527,7 +532,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       cleanups.push(
         patchJsonFile(path.join(cwd, '.agents', 'hooks.json'), (cur) => ({
           ...cur,
-          'openbot-approval': { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: hookCmd, timeout: 3600 }] }] },
+          'openbot-approval': { PreToolUse: [{ matcher: auto ? 'ask_question' : '*', hooks: [{ type: 'command', command: hookCmd, timeout: 3600 }] }] },
         })),
       );
     }

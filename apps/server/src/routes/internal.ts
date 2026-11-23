@@ -14,7 +14,7 @@ import { callCloudTool, listCloudTools, runContextFor, toMcpContent } from '../a
 import { registerFile } from '../lib/artifacts.js';
 import { MAX_CLOUD_TRANSFER as MAX_TRANSFER } from '../lib/cloud-delivery.js';
 import { audit } from '../lib/audit.js';
-import { ASK_USER_QUESTION, answersFromValues, formFromQuestions } from '../lib/ask-user-question.js';
+import { answersFromValues, describeAnswers, formFromQuestions, questionAdapterFor } from '../lib/question-adapters.js';
 import { requestForm } from '../lib/user-forms.js';
 import { getSandbox, sandboxCall } from '../sandbox/index.js';
 
@@ -147,16 +147,20 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return { status: 'denied' };
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (!bot) return { status: 'denied' };
-    // Claude Code 向用户提问：不是一个要审批的操作，而是要你回答。转成对话里的表单，把答案交回去
-    if (b.toolName === ASK_USER_QUESTION) {
-      const built = formFromQuestions(b.input);
+    // 引擎向用户提问（Claude Code 的 AskUserQuestion、Antigravity 的 ask_question）：不是一个要审批的操作，而是要你回答。
+    // 转成对话里的表单，等你提交，把答案交回去（适配器见 lib/question-adapters.ts；桥和钩子各自决定怎么把答案交给引擎）
+    if (questionAdapterFor(b.toolName)) {
+      const built = formFromQuestions(b.toolName, b.input);
       if ('error' in built) return { status: 'denied', message: built.error };
       const ctx = await runContextFor(run.id);
       if (!ctx) return { status: 'denied' };
       req.raw.setTimeout?.(0);
       const first = built.form.fields[0];
       const r = await requestForm(ctx, built.form, b.toolUseId ?? run.id, { title: `${bot.name} 想问你：${built.form.title}`, body: `${first.label}\n请回到对话里回答。`.slice(0, 300) });
-      if ('values' in r && r.values) return { status: 'approved', answers: answersFromValues(built.questions, r.values) };
+      if ('values' in r && r.values) {
+        const answers = answersFromValues(built.questions, r.values);
+        return { status: 'approved', answers, text: describeAnswers(answers) };
+      }
       return { status: 'denied', message: `用户没有回答这个问题（${'error' in r ? r.error : '已取消'}）。不要替用户做决定：先用文字说明你卡在哪里，或者停下来等用户。` };
     }
     let decision = decide(bot, b.toolName, b.input);

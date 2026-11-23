@@ -125,6 +125,20 @@ npm run dev                     # 同时启动 API(4000)、Worker、Web(3000)
 
 如果 API 和 Worker 分开部署，两侧都需要安装 CLI 并配置相应凭据，页面上的连接检测由 API 执行，Bot 任务由 Worker 执行。
 
+### Agent 向你提问
+
+Agent 遇到自己拿不了主意的事，会在对话里弹出一张表单（单选、多选、可以自己写「其他」、选项带说明），你提交后答案回到 Agent 手里，它接着往下做。统一的问题格式就是表单字段，每个引擎只需要一个很薄的翻译（`apps/server/src/lib/question-adapters.ts`），引擎的声明在 `ENGINE_CAPABILITIES.question`。
+
+| 引擎 | 怎么接 | 状态 |
+|---|---|---|
+| 模型 API | 自带 `request_user_form` 工具 | 可用 |
+| Claude Code | 原生 `AskUserQuestion`：审批桥收到权限请求，答案放进 `updatedInput.answers` | 可用（智能、全自动模式都用真实 CLI 验证过） |
+| Antigravity | 原生 `ask_question`：`PreToolUse` 钩子拒绝这次调用，答案写在拒绝理由里，模型据此继续 | 智能 / 每次都问模式用真实 CLI 验证过；**全自动模式下钩子会不会被调用没有验证** |
+| Codex | 没有原生提问工具；通过 MCP 桥提供 `request_user_form`，指令里要求模型用它 | 用真实 CLI 验证过一次；靠模型照指令使用，不保证每次都用 |
+| DeepSeek Harness、通用 ACP | 同 Codex（经桥提供 `request_user_form`） | **没有验证**，不确定它们会不会用 |
+
+实测过的死路：MCP 标准的 `elicitation/create` 在 `codex exec` 里会被自动 decline，没法用来向用户提问。
+
 ### 本机 Agent 使用云电脑
 
 Codex / Claude Code 始终在本机运行，但可以通过 Niuma Bot 的 MCP 服务（`agent-bridge/approval-mcp.mjs`）操作云电脑（Bot 设置里的「可以使用云电脑」，默认开启）：
