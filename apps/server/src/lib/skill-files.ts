@@ -4,7 +4,7 @@
  */
 import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { repoRoot } from './paths.js';
+import { dataDir } from './paths.js';
 
 export const MAX_FILES = 200;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -14,10 +14,10 @@ export interface SkillFile { path: string; size: number }
 
 const bad = (msg: string) => Object.assign(new Error(msg), { statusCode: 400 });
 
-export const skillFilesRoot = path.join(repoRoot, 'data', 'skill-files');
+export const skillFilesRoot = path.join(dataDir, 'skill-files');
 export const skillDir = (skillId: string) => path.join(skillFilesRoot, skillId);
 export const teamSkillDir = (id: string) => path.join(skillFilesRoot, 'team', id);
-export const importRoot = path.join(repoRoot, 'data', 'skill-import');
+export const importRoot = path.join(dataDir, 'skill-import');
 
 /** 规范化相对路径：统一成 / 分隔，拒绝绝对路径、.. 、空字节 */
 export function normalizeRel(p: string): string {

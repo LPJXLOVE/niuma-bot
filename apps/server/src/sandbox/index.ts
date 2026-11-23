@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Docker from 'dockerode';
 import { config } from '../config.js';
+import { dataDir } from '../lib/paths.js';
 
 /**
  * 一个团队的执行环境（云电脑）。团队里的 Bot 共用同一台：共享工作区和浏览器登录状态，文件和浏览器登录状态都会持久保存；
@@ -149,7 +150,7 @@ const freePort = () =>
 async function ensureLocalSandbox(userId: string): Promise<Sandbox> {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const daemon = path.resolve(here, '../../../../sandbox/daemon.mjs');
-  const workspace = path.resolve(here, '../../../../data/workspace', userId);
+  const workspace = path.join(dataDir, 'workspace', userId);
   mkdirSync(workspace, { recursive: true });
   const port = await freePort();
   const token = randomBytes(24).toString('hex');
