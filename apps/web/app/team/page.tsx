@@ -102,6 +102,7 @@ export default function TeamPage() {
 
           {tab === '成员' && (
             <>
+              {isAdmin && <DesktopInvite teamName={auth.team?.name} />}
               <div className="card divide-y divide-line overflow-hidden">
                 {members.map((m) => (
                   <div key={m.userId} className="group/row flex items-center gap-3 px-4 py-3 transition hover:bg-hover/30">
@@ -310,6 +311,32 @@ function Channels({ isAdmin }: { isAdmin: boolean }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** 桌面端邀请链接：成员点开后桌面应用会自动填好服务器地址（仍需本人确认后才连接） */
+function DesktopInvite({ teamName }: { teamName?: string }) {
+  const [copied, setCopied] = useState(false);
+  const link = typeof window === 'undefined'
+    ? ''
+    : `niumabot://connect?${new URLSearchParams({ url: window.location.origin, ...(teamName ? { name: teamName } : {}) }).toString()}`;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt('复制这条邀请链接', link);
+    }
+  }
+  return (
+    <div className="card mb-3 flex items-center gap-3 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-sm">桌面端邀请链接</div>
+        <div className="truncate text-xs text-muted">发给成员，点开后桌面应用会自动填好本服务器的地址。</div>
+      </div>
+      <button type="button" className="btn-primary h-8 shrink-0 px-3 text-xs" onClick={copy}>{copied ? '已复制' : '复制链接'}</button>
     </div>
   );
 }

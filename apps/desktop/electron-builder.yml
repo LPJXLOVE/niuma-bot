@@ -13,6 +13,12 @@ files:
   - assets/**/*
   - package.json
 
+# 邀请链接 niumabot://connect?url=…：macOS 写入 Info.plist，Windows 写注册表，Linux 写 .desktop
+protocols:
+  - name: Niuma Bot
+    schemes:
+      - niumabot
+
 extraResources:
   - from: bundle
     to: bundle

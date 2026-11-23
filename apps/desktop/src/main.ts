@@ -16,6 +16,7 @@ import {
 import path from 'node:path';
 import { SandboxImageBuilder } from './sandbox-image.js';
 import { describeConnectError, notNiumaBotMessage } from './connect-errors.js';
+import { INVITE_SCHEME, findInviteArg, parseInviteLink } from './invite-link.js';
 import {
   loadConfig,
   normalizeServerUrl,
@@ -198,14 +199,36 @@ async function resolveApiBase(): Promise<string | null> {
   return null;
 }
 
-function openConnectPage(errorMsg?: string | null, tab: 'connect' | 'local' | 'node' | 'settings' = 'connect') {
+function openConnectPage(errorMsg?: string | null, tab: 'connect' | 'local' | 'node' | 'settings' = 'connect', extraQuery: Record<string, string> = {}) {
   lastLoadError = errorMsg ?? null;
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow(true, tab);
     return;
   }
   showWindow(true);
-  void mainWindow.loadFile(CONNECT_HTML, { query: { tab } });
+  void mainWindow.loadFile(CONNECT_HTML, { query: { tab, ...extraQuery } });
+}
+
+/** 邀请链接（niumabot://connect?url=…）：只把地址填进连接页并检测，必须由用户确认后才连接 */
+let pendingInvite: string | null = findInviteArg(process.argv);
+function handleInvite(raw: string) {
+  if (!app.isReady() || !config) {
+    pendingInvite = raw; // 应用还没准备好：等 ready 后处理
+    return;
+  }
+  const invite = parseInviteLink(raw);
+  if (!invite) {
+    openConnectPage('邀请链接格式不正确或不安全，已忽略。请向管理员重新获取邀请链接。');
+    showWindow(true);
+    return;
+  }
+  if (invite.url === config.serverUrl && mainWindow && !mainWindow.isDestroyed()) {
+    showWindow(true); // 已经连着这个服务器了
+    return;
+  }
+  const wasMissing = !mainWindow || mainWindow.isDestroyed();
+  openConnectPage(null, 'connect', { invite: invite.url, inviteName: invite.name });
+  if (wasMissing) showWindow(true);
 }
 
 /**
@@ -402,6 +425,11 @@ function buildTrayMenu(): Menu {
           click: (item: Electron.MenuItem) => {
             config = saveConfig({ ...config, launchAtLogin: item.checked });
             applyLaunchAtLogin();
+  if (pendingInvite) {
+    const link = pendingInvite;
+    pendingInvite = null;
+    handleInvite(link);
+  }
             refreshMenus();
           },
         }]
@@ -1094,8 +1122,17 @@ app.setPath('userData', process.env.OPENBOT_USER_DATA || path.join(app.getPath('
 setUserDataDir(app.getPath('userData'));
 app.setName(APP_NAME);
 
-app.on('second-instance', () => {
-  showWindow(true);
+// macOS：点链接会触发 open-url（应用没启动时也一样，所以必须在 ready 之前注册）
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  handleInvite(url);
+});
+
+// Windows / Linux：链接作为命令行参数传给已运行的实例
+app.on('second-instance', (_event, argv) => {
+  const link = findInviteArg(argv);
+  if (link) handleInvite(link);
+  else showWindow(true);
 });
 
 app.whenReady().then(() => {
@@ -1133,6 +1170,8 @@ app.whenReady().then(() => {
     }
     callback(false);
   });
+
+  if (app.isPackaged) app.setAsDefaultProtocolClient(INVITE_SCHEME);
 
   registerIpc();
   createTray();

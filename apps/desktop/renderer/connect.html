@@ -1051,6 +1051,24 @@
       appendLogDom(entry);
     });
 
+    // 邀请链接：把地址填进去并自动检测，但不会自动连接，必须由用户确认
+    async function applyInvite(params) {
+      const inviteUrl = params.get('invite');
+      if (!inviteUrl) return;
+      urlInput.value = inviteUrl;
+      const nameEl = document.getElementById('serverName');
+      if (nameEl) nameEl.value = params.get('inviteName') || '';
+      let host = inviteUrl;
+      try { host = new URL(inviteUrl).host; } catch {}
+      showStatus('ok', `来自邀请链接：将连接到「${host}」。请确认这是你们团队的服务器，检测通过后点「连接」。`);
+      await doTest();
+      // 检测结果会覆盖上面的提示；把两者合在一起，保证用户点「连接」前一定看得到要连到哪个主机
+      const result = statusEl.textContent || '';
+      const failed = statusEl.classList.contains('err');
+      showStatus(failed ? 'err' : 'ok', `来自邀请链接，目标服务器「${host}」。${result} ${failed ? '' : '确认是你们团队的服务器后，点「连接」。'}`.trim());
+      urlInput.focus();
+    }
+
     (async () => {
       const params = new URLSearchParams(window.location.search);
       const initialTab = params.get('tab');
@@ -1089,6 +1107,7 @@
       if (lastError) {
         showStatus('err', lastError);
       }
+      await applyInvite(params);
     })();
   </script>
 </body>
