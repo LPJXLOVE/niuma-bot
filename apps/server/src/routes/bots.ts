@@ -1,3 +1,4 @@
+import { ALL_ENGINES } from '../agent/adapters/types.js';
 import type { McpServerConfig } from '../db/schema.js';
 import { cleanMemory, looksSensitive } from '../lib/memory.js';
 import { randomBytes } from 'node:crypto';
@@ -44,7 +45,7 @@ const botBody = z.object({
   name: z.string().min(1),
   avatar: z.string().optional(),
   role: z.string().optional(),
-  engine: z.enum(['model', 'codex', 'claude-code', 'antigravity', 'acp']).optional(),
+  engine: z.enum(ALL_ENGINES).optional(),
   agentConfig: z
     .object({
       cwd: z.string().refine((v) => !v || v.startsWith('/'), '工作目录必须是绝对路径').optional(),
@@ -97,7 +98,7 @@ async function clearOtherPrimary(id: string, teamId: string) {
   await db.update(schema.bots).set({ isPrimary: true }).where(eq(schema.bots.id, id));
 }
 
-/** 模板链接或分享 ID → 模板。别的 OpenBot 的链接只接受 https，大小有限制 */
+/** 模板链接或分享 ID → 模板。别的 Niuma Bot 的链接只接受 https，大小有限制 */
 async function templateFromLink(link: string): Promise<unknown> {
   const m = /(?:\/api\/share\/templates\/)?([A-Za-z0-9_-]{8,40})\/?$/.exec(link);
   if (!m) throw Object.assign(new Error('不是有效的模板链接或分享 ID'), { statusCode: 400 });
@@ -284,7 +285,7 @@ export async function botRoutes(app: FastifyInstance) {
         t = parsed.data;
       } else {
         const grok = (!b.link || grokShareId) && adaptGrokBot(b.template);
-        if (!grok) throw Object.assign(new Error(`不是有效的 OpenBot 模板或 Grok Bot 数据：${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}`), { statusCode: 400 });
+        if (!grok) throw Object.assign(new Error(`不是有效的 Niuma Bot 模板或 Grok Bot 数据：${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}`), { statusCode: 400 });
         t = grok.template;
         migrationNotes = grok.notes;
       }

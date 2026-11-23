@@ -21,7 +21,7 @@ type Ev = { id: string; kind: string; line: string; actor: string; url?: string;
 
 async function gh(path: string, token: string, etag?: string | null) {
   const res = await fetch(`${API()}${path}`, {
-    headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'OpenBot', ...(etag ? { 'if-none-match': etag } : {}) },
+    headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'Niuma Bot', ...(etag ? { 'if-none-match': etag } : {}) },
     signal: AbortSignal.timeout(20_000),
   });
   if (res.status === 304) return { status: 304 as const, etag, data: null };

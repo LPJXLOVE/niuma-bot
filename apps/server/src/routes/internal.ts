@@ -99,7 +99,7 @@ export async function internalRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  /** 本机 Agent 通过 MCP 工具 save_skill 保存/更新可复用流程到 OpenBot 技能库 */
+  /** 本机 Agent 通过 MCP 工具 save_skill 保存/更新可复用流程到 Niuma Bot 技能库 */
   app.post('/api/internal/skills/save', async (req, reply) => {
     const b = z.object({
       runId: z.string(),

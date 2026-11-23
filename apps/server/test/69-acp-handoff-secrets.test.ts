@@ -18,13 +18,71 @@ import { clearOpCache, isOpRef, resolveOpRef, testOpRef } from '../src/lib/vault
 import { secretRequestSchema } from '../src/lib/secret-requests.js';
 
 describe('1. Adapter 能力声明与通用 ACP 协议', () => {
-  it('声明全部 5 种引擎的能力矩阵', () => {
+  it('声明全部 6 种引擎的能力矩阵', () => {
     assert.equal(engineLabel('acp'), 'ACP 通用引擎');
     assert.equal(getEngineCapabilities('acp').supportsCustomCommand, true);
     assert.equal(getEngineCapabilities('acp').supportsApprovalCard, true);
     assert.equal(getEngineCapabilities('codex').supportsSandboxMode, true);
     assert.equal(getEngineCapabilities('model').isLocal, false);
-    assert.deepEqual(Object.keys(ENGINE_CAPABILITIES).sort(), ['acp', 'antigravity', 'claude-code', 'codex', 'model']);
+    assert.equal(getEngineCapabilities('deepseek-harness').supportsResume, true);
+    assert.deepEqual(Object.keys(ENGINE_CAPABILITIES).sort(), ['acp', 'antigravity', 'claude-code', 'codex', 'deepseek-harness', 'model']);
+  });
+
+  it('续接 DeepSeek Harness 会话，并用 ACP 配置选项设置模型和推理强度', async () => {
+    const script = `
+const readline = require('node:readline');
+const assert = require('node:assert/strict');
+const model = { id: 'model', type: 'select', currentValue: 'old-model', options: [{
+  group: 'deepseek-official', options: [{ name: 'DeepSeek Pro', value: '["deepseek-official","deepseek-v4-pro"]' }],
+}] };
+const effort = { id: 'reasoning_effort', type: 'select', currentValue: 'high', options: [
+  { name: 'Low', value: 'low' }, { name: 'High', value: 'high' },
+] };
+const configOptions = [model, effort];
+let resumed = false;
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  function reply(result) {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
+  }
+  if (method === 'initialize') return reply({ agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } });
+  assert.equal(params.sessionId, 'previous-session');
+  if (method === 'session/resume') {
+    resumed = true;
+    return reply({ configOptions });
+  }
+  assert.ok(resumed);
+  if (method === 'session/set_config_option') {
+    const option = configOptions.find((item) => item.id === params.configId);
+    assert.ok(option);
+    option.currentValue = params.value;
+    return reply({ configOptions });
+  }
+  if (method === 'session/prompt') {
+    assert.equal(model.currentValue, '["deepseek-official","deepseek-v4-pro"]');
+    assert.equal(effort.currentValue, 'low');
+    return reply({ stopReason: 'end_turn' });
+  }
+  assert.equal(method, 'session/close');
+  reply({});
+});
+`;
+    const result = await runAcpAgent({
+      runId: 'run_dsh', conversationId: 'conv_dsh', bot: { approvalMode: 'ask' },
+    } as Parameters<typeof runAcpAgent>[0], {
+      command: process.execPath,
+      args: ['-e', script],
+      cwd: process.cwd(),
+      env: process.env,
+      prompt: 'Continue',
+      deepseekHarness: true,
+      sessionId: 'previous-session',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: 'low',
+      onSessionId: () => assert.fail('replaced the existing session'),
+    });
+    assert.equal(result.failure, undefined);
+    assert.equal(result.sessionId, 'previous-session');
   });
 
   it('probeAcpCommand 与 runAcpAgent 可与真实 stdio JSON-RPC ACP 进程交互', async () => {

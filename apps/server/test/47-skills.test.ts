@@ -346,7 +346,7 @@ describe('本机 Agent 原生技能同步', () => {
       { id: 's2', name: '周报', description: '', content: '写周报' },
     ], rootFiles);
     const md = await readFile(path.join(root, 'review-code', 'SKILL.md'), 'utf8');
-    assert.match(md, /^---\nname: review-code\ndescription: ".*OpenBot 技能「review-code」，用户输入 \/review-code 时会附上全文）"\n---/);
+    assert.match(md, /^---\nname: review-code\ndescription: ".*Niuma Bot 技能「review-code」，用户输入 \/review-code 时会附上全文）"\n---/);
     assert.match(md, /# 步骤/);
     assert.equal(await readFile(path.join(root, 'review-code', 'scripts', 'a.sh'), 'utf8'), 'echo 1');
     await stat(path.join(root, 'review-code', '.openbot-managed'));

@@ -2,8 +2,8 @@
   "name": "@openbot/desktop",
   "version": "0.1.0",
   "private": true,
-  "author": "OpenBot",
-  "description": "OpenBot Desktop Client (macOS / Windows / Linux)",
+  "author": "Niuma Bot",
+  "description": "Niuma Bot Desktop Client (macOS / Windows / Linux)",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -45,7 +45,7 @@ export function PushSettings() {
           <button className={on ? 'btn' : 'btn-primary'} onClick={toggle} disabled={busy || !supported}>{on ? '关闭' : '开启'}</button>
         )}
       </div>
-      {!supported && <p className="text-xs text-muted">这个浏览器不支持系统通知。iPhone / iPad 请先在 Safari 里「分享 → 添加到主屏幕」，再从主屏幕打开 OpenBot 开启。</p>}
+      {!supported && <p className="text-xs text-muted">这个浏览器不支持系统通知。iPhone / iPad 请先在 Safari 里「分享 → 添加到主屏幕」，再从主屏幕打开 Niuma Bot 开启。</p>}
       {msg && <p className="text-xs">{msg}</p>}
     </div>
   );

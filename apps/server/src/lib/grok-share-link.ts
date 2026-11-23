@@ -56,7 +56,7 @@ export async function fetchGrokSharePreview(id: string, request = fetch) {
     }
   } catch (err) {
     if (err instanceof Error && 'statusCode' in err) throw err;
-    throw error('OpenBot 无法连接 x.ai，请检查 OpenBot 服务端的网络后重试。', 502);
+    throw error('Niuma Bot 无法连接 x.ai，请检查 Niuma Bot 服务端的网络后重试。', 502);
   }
 
   const dom = parseDocument(html);

@@ -1,5 +1,5 @@
 /**
- * 飞书开放平台接口（只实现 OpenBot 用到的部分）。
+ * 飞书开放平台接口（只实现 Niuma Bot 用到的部分）。
  * 用 fetch 直接调用，方便测试时指向模拟服务（FEISHU_API_BASE）。
  */
 import { createCipheriv, createDecipheriv, createHash } from 'node:crypto';

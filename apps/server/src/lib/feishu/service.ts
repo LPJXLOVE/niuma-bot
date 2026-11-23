@@ -3,7 +3,7 @@
  * - 收：单聊直接发，群聊里 @机器人；文字、富文本、图片、文件交给当前 Bot；卡片按钮处理审批、切换 Bot
  * - 发：任务结果以 Markdown 卡片回到发起的聊天（群聊里回复那条消息）；通知（审批带按钮）推送给已绑定的成员
  *
- * 用户身份按 open_id 绑定到 OpenBot 账号，所以群聊里也能分清是谁说的。
+ * 用户身份按 open_id 绑定到 Niuma Bot 账号，所以群聊里也能分清是谁说的。
  * 两种接收方式共用这里的处理逻辑：长连接（worker 里，不需要公网地址）和事件回调地址（routes/feishu.ts）。
  */
 import { randomBytes } from 'node:crypto';
@@ -166,7 +166,7 @@ export async function handleFeishuMessage(teamId: string, cfg: FsLoaded, ev: any
     if (isGroup) return say(cfg, chatId, '请在和我的**单聊**里发送绑定码，不要发在群里。', replyTo);
     const raw = await redis.getdel(LINK_CODE(bind[1].toUpperCase()));
     const info = raw ? (JSON.parse(raw) as { teamId: string; userId: string }) : null;
-    if (!info || info.teamId !== teamId) return say(cfg, chatId, '绑定码无效或已过期。请在 OpenBot 网页的「团队设置 → 飞书」里重新获取。');
+    if (!info || info.teamId !== teamId) return say(cfg, chatId, '绑定码无效或已过期。请在 Niuma Bot 网页的「团队设置 → 飞书」里重新获取。');
     await db
       .insert(schema.feishuLinks)
       .values({ id: newId('fsl'), teamId, userId: info.userId, openId, p2pChatId: chatId })
@@ -174,12 +174,12 @@ export async function handleFeishuMessage(teamId: string, cfg: FsLoaded, ev: any
     const [team] = await db.select().from(schema.teams).where(eq(schema.teams.id, teamId));
     const bot = await primaryBot(teamId, (await chatOf(teamId, chatId, 'p2p')).activeBotId ?? cfg.defaultBotId);
     await audit({ teamId, actor: { type: 'user', id: info.userId, name: '飞书' }, action: 'feishu.link', summary: '绑定飞书账号' });
-    return say(cfg, chatId, `✅ 已绑定 OpenBot 团队「${team?.name}」。\n现在和你对话的是「${bot?.name ?? '（还没有 Bot）'}」。\n\n${HELP}`);
+    return say(cfg, chatId, `✅ 已绑定 Niuma Bot 团队「${team?.name}」。\n现在和你对话的是「${bot?.name ?? '（还没有 Bot）'}」。\n\n${HELP}`);
   }
 
   const link = await linkOf(teamId, openId);
   if (!link) {
-    return say(cfg, chatId, isGroup ? '你还没有绑定 OpenBot 账号。请先在和我的单聊里完成绑定（在 OpenBot 网页「团队设置 → 飞书」里获取绑定码）。' : '还没有绑定 OpenBot 账号。请在 OpenBot 网页的「团队设置 → 飞书」里点「绑定我的飞书」，把绑定码发给我。', replyTo);
+    return say(cfg, chatId, isGroup ? '你还没有绑定 Niuma Bot 账号。请先在和我的单聊里完成绑定（在 Niuma Bot 网页「团队设置 → 飞书」里获取绑定码）。' : '还没有绑定 Niuma Bot 账号。请在 Niuma Bot 网页的「团队设置 → 飞书」里点「绑定我的飞书」，把绑定码发给我。', replyTo);
   }
   if (!isGroup && link.p2pChatId !== chatId) await db.update(schema.feishuLinks).set({ p2pChatId: chatId }).where(eq(schema.feishuLinks.id, link.id));
   const chat = await chatOf(teamId, chatId, isGroup ? 'group' : 'p2p');
@@ -254,7 +254,7 @@ export async function handleFeishuCardAction(teamId: string, cfg: FsLoaded, ev: 
   const v = ev?.action?.value ?? {};
   const chatId = ev?.context?.open_chat_id;
   const link = openId ? await linkOf(teamId, openId) : null;
-  if (!link) return toast('error', '请先绑定 OpenBot 账号');
+  if (!link) return toast('error', '请先绑定 Niuma Bot 账号');
 
   if (v.k === 'sw' && chatId) {
     const [b] = await db.select().from(schema.bots).where(and(eq(schema.bots.id, String(v.id)), eq(schema.bots.teamId, teamId)));
@@ -311,7 +311,7 @@ export async function feishuNotify(
   const opts = {
     title: `${ICON[n.kind]} ${n.botName}：${n.title}`,
     template: TEMPLATE[n.kind],
-    markdown: (n.body || ' ').slice(0, 1500) + (n.kind === 'takeover' ? '\n\n请在 OpenBot 网页上打开云电脑画面完成操作。' : ''),
+    markdown: (n.body || ' ').slice(0, 1500) + (n.kind === 'takeover' ? '\n\n请在 Niuma Bot 网页上打开云电脑画面完成操作。' : ''),
     buttons:
       n.kind === 'approval' && n.approvalId
         ? [

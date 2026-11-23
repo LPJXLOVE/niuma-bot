@@ -1,3 +1,4 @@
+import { ALL_ENGINES } from '../adapters/types.js';
 import { tool, type ToolSet } from 'ai';
 import { cleanMemory, looksSensitive, redactSecrets, searchMemories, titleOf, trustFor } from '../../lib/memory.js';
 import { normalizeResources } from '../../lib/collab.js';
@@ -328,7 +329,7 @@ export function pageTools(ctx: RunContext): ToolSet {
   return {
     publish_page: tool({
       description:
-        '把结果发布成一个网页报告（HTML，可以带 CSS、图表脚本、表格），用户在聊天和「成果」页里都能打开，也可以分享给别人。适合调研报告、数据看板、对比表、周报。可以直接传 html，或者传 /workspace 里一个 .html 文件的路径。要修改之前发布的页面时传 pageId，会生成新版本。页面在沙箱里展示，不能访问 OpenBot 的接口，图片请内嵌（data URL）或用公开链接。',
+        '把结果发布成一个网页报告（HTML，可以带 CSS、图表脚本、表格），用户在聊天和「成果」页里都能打开，也可以分享给别人。适合调研报告、数据看板、对比表、周报。可以直接传 html，或者传 /workspace 里一个 .html 文件的路径。要修改之前发布的页面时传 pageId，会生成新版本。页面在沙箱里展示，不能访问 Niuma Bot 的接口，图片请内嵌（data URL）或用公开链接。',
       inputSchema: z.object({
         title: z.string().min(1).max(120),
         html: z.string().optional().describe('完整的 HTML 文档'),
@@ -800,11 +801,11 @@ export function teamTools(ctx: RunContext): ToolSet {
     ...(ctx.trigger === 'user' ? {
       create_bot: tool({
         description:
-          '用户明确要求新建一位 AI 同事（或改配已有同名 Bot 的模型/职责）时，在当前团队创建或更新 Bot。根据用户的目标写好名称和角色职责；如果用户指定了本机引擎（antigravity / claude-code / codex）、API 服务商（如 DeepSeek、OpenAI、Claude）或具体模型（如 deepseek-flash、gpt-6.1-sol、gemini-3.8-flash-medium），通过 engine / provider / model 参数传入。不传时默认沿用你当前的模型。若指定的服务商或模型尚未在团队「模型」页配置，工具会返回当前团队所有可用的服务商与模型列表供你告知用户。只有用户也明确交代了任务，才在创建完成后用 delegate_task 继续派活。',
+          '用户明确要求新建一位 AI 同事（或改配已有同名 Bot 的模型/职责）时，在当前团队创建或更新 Bot。根据用户的目标写好名称和角色职责；如果用户指定了本机引擎（antigravity / claude-code / codex / deepseek-harness）、API 服务商（如 DeepSeek、OpenAI、Claude）或具体模型（如 deepseek-flash、gpt-6.1-sol、gemini-3.8-flash-medium），通过 engine / provider / model 参数传入。不传时默认沿用你当前的模型。若指定的服务商或模型尚未在团队「模型」页配置，工具会返回当前团队所有可用的服务商与模型列表供你告知用户。只有用户也明确交代了任务，才在创建完成后用 delegate_task 继续派活。',
         inputSchema: z.object({
           name: z.string().trim().min(1).max(60).describe('新 Bot 的名称'),
           role: z.string().trim().min(1).max(20000).describe('角色指令，描述职责、工作方法和期望交付'),
-          engine: z.enum(['model', 'claude-code', 'codex', 'antigravity', 'acp']).optional().describe('运行引擎：默认 model（云端 API 模型），或本机 Agent（antigravity / claude-code / codex / acp）'),
+          engine: z.enum(ALL_ENGINES).optional().describe('运行引擎：默认 model（云端 API 模型），或本机 Agent（antigravity / claude-code / codex / deepseek-harness / acp）'),
           provider: z.string().trim().max(120).optional().describe('可选：API 服务商名称或 ID（如 DeepSeek、OpenAI、Anthropic）'),
           model: z.string().trim().max(120).optional().describe('可选：模型 ID 或关键字（如 deepseek-flash、gpt-6.1-sol、gemini-3.8-flash-medium）'),
           updateExisting: z.boolean().optional().describe('可选：若同名 Bot 已存在，是否直接更新它的职责与模型配置'),

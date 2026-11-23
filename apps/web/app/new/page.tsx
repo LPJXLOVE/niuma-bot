@@ -4,10 +4,10 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { PageHeader } from '@/components/shell';
-import { API_URL, api, refreshSidebar, type Bot, type Provider } from '@/lib/api';
+import { API_URL, api, refreshSidebar, type Bot, type Engine, type Provider } from '@/lib/api';
 import { isGrokRosterFile, readGrokRoster } from './grok-roster';
 
-type Template = { id: string; name: string; avatar: string; summary: string; role: string; engine: 'model' | 'codex' | 'claude-code' | 'antigravity' | 'acp'; skills: number; routines: number };
+type Template = { id: string; name: string; avatar: string; summary: string; role: string; engine: Engine; skills: number; routines: number };
 type ImportResult = { bot: Bot; notes: string[] };
 type GrokChoice = { id: string; name: string; request: { template: unknown } | { grokBotId: string } };
 
@@ -142,7 +142,7 @@ export default function NewBotPage() {
             <button onClick={blank} disabled={busy} className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line p-4 text-muted transition hover:bg-hover">
               ＋ 空白 Bot
             </button>
-            <button onClick={() => fileRef.current?.click()} disabled={busy} className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line p-4 text-muted transition hover:bg-hover" title="支持 OpenBot 模板和 Grok Bot 模板 JSON">
+            <button onClick={() => fileRef.current?.click()} disabled={busy} className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-line p-4 text-muted transition hover:bg-hover" title="支持 Niuma Bot 模板和 Grok Bot 模板 JSON">
               ⤓ 导入模板文件
             </button>
             <input ref={fileRef} type="file" accept=".json,.blob,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f); }} />
@@ -178,7 +178,7 @@ export default function NewBotPage() {
               const link = String(new FormData(e.currentTarget).get('link') ?? '').trim();
               if (link && !busy) void run({ link });
             }}>
-              <input name="link" className="input min-w-0" aria-label="Bot 模板分享链接或 ID" placeholder="粘贴 OpenBot 或 Grok Bot 分享链接" disabled={busy} />
+              <input name="link" className="input min-w-0" aria-label="Bot 模板分享链接或 ID" placeholder="粘贴 Niuma Bot 或 Grok Bot 分享链接" disabled={busy} />
               <button className="btn shrink-0" disabled={busy}>导入</button>
             </form>
             <p className="text-xs text-muted">Grok Bot 公开链接会导入名称和简介。用「导入模板文件」可同时带入模板中的角色指令、技能、记忆和定时任务。</p>

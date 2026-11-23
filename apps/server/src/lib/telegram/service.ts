@@ -103,13 +103,13 @@ export async function handleUpdate(teamId: string, token: string, update: any) {
   const chatId = String(msg.chat.id);
   const text: string = (msg.text ?? msg.caption ?? '').trim();
 
-  // /start <连接码>：把这个聊天绑定到 OpenBot 账号
+  // /start <连接码>：把这个聊天绑定到 Niuma Bot 账号
   if (text.startsWith('/start')) {
     const code = text.split(/\s+/)[1];
     const raw = code ? await redis.getdel(LINK_CODE(code)) : null;
     const info = raw ? (JSON.parse(raw) as { teamId: string; userId: string }) : null;
     if (!info || info.teamId !== teamId) {
-      return send(token, chatId, '连接码无效或已过期。请在 OpenBot 网页的「团队设置 → Telegram」里重新点「连接我的 Telegram」。');
+      return send(token, chatId, '连接码无效或已过期。请在 Niuma Bot 网页的「团队设置 → Telegram」里重新点「连接我的 Telegram」。');
     }
     const cfg = await getTgConfig(teamId);
     const bot = await primaryBot(teamId, cfg?.defaultBotId);
@@ -119,11 +119,11 @@ export async function handleUpdate(teamId: string, token: string, update: any) {
       .onConflictDoUpdate({ target: [schema.telegramLinks.teamId, schema.telegramLinks.chatId], set: { userId: info.userId, username: msg.from?.username ?? null } });
     const [team] = await db.select().from(schema.teams).where(eq(schema.teams.id, teamId));
     await audit({ teamId, actor: { type: 'user', id: info.userId, name: msg.from?.username ? `@${msg.from.username}` : 'Telegram' }, action: 'telegram.link', summary: '连接 Telegram' });
-    return send(token, chatId, `✅ 已连接 OpenBot 团队「${team?.name}」。\n现在和你对话的是「${bot?.name ?? '（还没有 Bot）'}」。\n\n${HELP}`);
+    return send(token, chatId, `✅ 已连接 Niuma Bot 团队「${team?.name}」。\n现在和你对话的是「${bot?.name ?? '（还没有 Bot）'}」。\n\n${HELP}`);
   }
 
   const link = await linkOf(teamId, chatId);
-  if (!link) return send(token, chatId, '这个聊天还没有连接 OpenBot。请在 OpenBot 网页的「团队设置 → Telegram」里点「连接我的 Telegram」，按提示操作。');
+  if (!link) return send(token, chatId, '这个聊天还没有连接 Niuma Bot。请在 Niuma Bot 网页的「团队设置 → Telegram」里点「连接我的 Telegram」，按提示操作。');
 
   if (text === '/help') return send(token, chatId, HELP);
   if (text === '/bots') {
@@ -178,7 +178,7 @@ async function handleCallback(teamId: string, token: string, cq: any) {
   const chatId = String(cq.message?.chat?.id ?? '');
   const answer = (text: string) => tg(token, 'answerCallbackQuery', { callback_query_id: cq.id, text }).catch(() => {});
   const link = chatId ? await linkOf(teamId, chatId) : null;
-  if (!link) return answer('这个聊天还没有连接 OpenBot');
+  if (!link) return answer('这个聊天还没有连接 Niuma Bot');
   const [kind, id, decision] = String(cq.data ?? '').split(':');
 
   if (kind === 'sw') {
@@ -231,7 +231,7 @@ export async function telegramNotify(
         ? { inline_keyboard: [[{ text: '允许', callback_data: `ap:${n.approvalId}:approve` }, { text: '始终允许', callback_data: `ap:${n.approvalId}:always` }, { text: '拒绝', callback_data: `ap:${n.approvalId}:deny` }]] }
         : undefined;
     try {
-      const m = await send(cfg.token, l.chatId, n.kind === 'takeover' ? `${text}\n\n请在 OpenBot 网页上打开云电脑画面完成操作。` : text, keyboard ? { reply_markup: keyboard } : {});
+      const m = await send(cfg.token, l.chatId, n.kind === 'takeover' ? `${text}\n\n请在 Niuma Bot 网页上打开云电脑画面完成操作。` : text, keyboard ? { reply_markup: keyboard } : {});
       if (n.approvalId && m?.message_id) {
         await redis.rpush(APPROVAL_MSGS(n.approvalId), JSON.stringify({ chatId: l.chatId, messageId: m.message_id, text }));
         await redis.expire(APPROVAL_MSGS(n.approvalId), 3600);

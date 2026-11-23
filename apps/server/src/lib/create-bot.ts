@@ -1,3 +1,4 @@
+import type { EngineKind } from '../agent/adapters/types.js';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
@@ -31,7 +32,7 @@ export function pickDistinctAvatar(existingAvatars: string[], name = ''): string
 export interface ChatModelRequest {
   providerId: string | null;
   modelId: string | null;
-  requestedEngine?: 'model' | 'claude-code' | 'codex' | 'antigravity' | 'acp';
+  requestedEngine?: EngineKind;
   requestedProvider?: string;
   requestedModel?: string;
   updateExisting?: boolean;

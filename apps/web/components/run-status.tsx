@@ -78,7 +78,7 @@ export function RunLine({ steps = [], info }: { steps?: Doing[]; info: RunInfo }
 
 type PlanItem = { text: string; status: 'done' | 'active' | 'pending' | 'failed' };
 
-/** 提取本轮显式计划（OpenBot update_plan / Claude Code TodoWrite / Codex todo_list） */
+/** 提取本轮显式计划（Niuma Bot update_plan / Claude Code TodoWrite / Codex todo_list） */
 export function extractPlan(steps: Doing[]): PlanItem[] | null {
   for (let i = steps.length - 1; i >= 0; i--) {
     const s = steps[i];

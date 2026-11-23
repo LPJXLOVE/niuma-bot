@@ -120,7 +120,7 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
     return { ok: true, tag };
   }
 
-  const message = (reason, grantable = true) => `OpenBot 网络出口拦截：${reason}。${grantable ? '需要访问这个网站时，先调用 request_network_access 请用户确认。' : '这类地址不对云电脑里的命令开放。'}\n`;
+  const message = (reason, grantable = true) => `Niuma Bot 网络出口拦截：${reason}。${grantable ? '需要访问这个网站时，先调用 request_network_access 请用户确认。' : '这类地址不对云电脑里的命令开放。'}\n`;
 
   /** 解析出要连的地址；解析到内网就拒绝。返回 { ip } 或 { error } —— 之后直接连这个 ip，不再解析第二次 */
   async function resolve(host) {

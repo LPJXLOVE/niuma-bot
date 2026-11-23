@@ -43,7 +43,7 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-const APP_NAME = 'OpenBot';
+const APP_NAME = 'Niuma Bot';
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const CONNECT_HTML = path.join(__dirname, '..', 'renderer', 'connect.html');
 const QUICK_HTML = path.join(__dirname, '..', 'renderer', 'quick-chat.html');
@@ -298,7 +298,7 @@ function buildTrayMenu(): Menu {
 
   return Menu.buildFromTemplate([
     {
-      label: mainWindow?.isVisible() ? '隐藏 OpenBot' : '打开 OpenBot',
+      label: mainWindow?.isVisible() ? '隐藏 Niuma Bot' : '打开 Niuma Bot',
       click: () => {
         if (mainWindow?.isVisible()) {
           mainWindow.hide();
@@ -376,7 +376,7 @@ function buildTrayMenu(): Menu {
       : []),
     { type: 'separator' },
     {
-      label: '退出 OpenBot',
+      label: '退出 Niuma Bot',
       accelerator: 'CommandOrControl+Q',
       click: () => {
         isQuitting = true;
@@ -393,16 +393,16 @@ function buildAppMenu(): Menu {
       ? [{
           label: APP_NAME,
           submenu: [
-            { role: 'about' as const, label: '关于 OpenBot' },
+            { role: 'about' as const, label: '关于 Niuma Bot' },
             { type: 'separator' as const },
             { label: '服务器与客户端设置…', accelerator: 'Command+,', click: () => openConnectPage(null) },
             { type: 'separator' as const },
-            { role: 'hide' as const, label: '隐藏 OpenBot' },
+            { role: 'hide' as const, label: '隐藏 Niuma Bot' },
             { role: 'hideOthers' as const, label: '隐藏其他' },
             { role: 'unhide' as const, label: '全部显示' },
             { type: 'separator' as const },
             {
-              label: '退出 OpenBot',
+              label: '退出 Niuma Bot',
               accelerator: 'Command+Q',
               click: () => {
                 isQuitting = true;
@@ -711,7 +711,7 @@ function registerIpc() {
   ipcMain.handle('local:pick-dir', async (event) => {
     if (!isFileSender(event)) throw new Error('Forbidden');
     const result = await dialog.showOpenDialog(mainWindow!, {
-      title: '选择 OpenBot 仓库目录',
+      title: '选择 Niuma Bot 仓库目录',
       properties: ['openDirectory'],
       defaultPath: config.localServices.projectDir || undefined,
     });
@@ -804,13 +804,13 @@ function registerIpc() {
   // Spotlight 悬浮快捷对话窗 IPC（使用 defaultSession.fetch 自动复用主窗口登录态 Cookie）
   ipcMain.handle('quick:load-bots', async (event) => {
     if (!isFileSender(event)) throw new Error('Forbidden');
-    if (!config.serverUrl) return { ok: false, error: '尚未配置 OpenBot 服务器地址' };
+    if (!config.serverUrl) return { ok: false, error: '尚未配置 Niuma Bot 服务器地址' };
     const apiBase = await resolveApiBase();
-    if (!apiBase) return { ok: false, error: `无法连接到 OpenBot 服务（${config.serverUrl}）` };
+    if (!apiBase) return { ok: false, error: `无法连接到 Niuma Bot 服务（${config.serverUrl}）` };
     try {
       const authRes = await session.defaultSession.fetch(`${apiBase}/api/auth/state`);
       const authJson = (await authRes.json().catch(() => null)) as { user?: unknown } | null;
-      if (!authJson?.user) return { ok: false, error: '请先在 OpenBot 主窗口登录账号' };
+      if (!authJson?.user) return { ok: false, error: '请先在 Niuma Bot 主窗口登录账号' };
 
       const botsRes = await session.defaultSession.fetch(`${apiBase}/api/bots/overview`);
       if (!botsRes.ok) return { ok: false, error: `拉取 Bot 列表失败（HTTP ${botsRes.status}）` };
@@ -824,7 +824,7 @@ function registerIpc() {
   ipcMain.handle('quick:send', async (event, payload: { botId: string; text: string; openAfter?: boolean }) => {
     if (!isFileSender(event)) throw new Error('Forbidden');
     const apiBase = await resolveApiBase();
-    if (!apiBase) return { ok: false, error: '无法连接到 OpenBot 服务' };
+    if (!apiBase) return { ok: false, error: '无法连接到 Niuma Bot 服务' };
     try {
       const res = await session.defaultSession.fetch(`${apiBase}/api/chat`, {
         method: 'POST',
@@ -934,6 +934,8 @@ function sendToConnectPage(channel: string, payload: unknown) {
   }
 }
 
+// 改名后仍沿用旧的用户数据目录，已保存的服务器列表和登录状态不丢
+app.setPath('userData', path.join(app.getPath('appData'), 'OpenBot'));
 app.setName(APP_NAME);
 
 app.on('second-instance', () => {
@@ -965,7 +967,7 @@ app.whenReady().then(() => {
     },
   });
 
-  // 允许已配置 OpenBot 域名的通知与剪贴板权限
+  // 允许已配置 Niuma Bot 域名的通知与剪贴板权限
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     const allowedOrigin = getAllowedOrigin();
     const url = webContents.getURL();

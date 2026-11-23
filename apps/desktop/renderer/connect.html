@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OpenBot 桌面端</title>
+  <title>Niuma Bot 桌面端</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -299,10 +299,10 @@
 <body>
   <main class="card">
     <div class="header">
-      <img src="../assets/icon.png" alt="OpenBot" />
+      <img src="../assets/icon.png" alt="Niuma Bot" />
       <div>
-        <h1>OpenBot 桌面端</h1>
-        <p>连接远程服务器，或直接托管本机 OpenBot 服务</p>
+        <h1>Niuma Bot 桌面端</h1>
+        <p>连接远程服务器，或直接托管本机 Niuma Bot 服务</p>
       </div>
     </div>
 
@@ -338,7 +338,7 @@
     <!-- Tab 2: 本机节点桥接（云端 + 本机协同） -->
     <div id="pane-node" class="tab-pane">
       <div class="toggle">
-        <span><strong>启用本机节点桥接</strong>（把授权目录与本机 Agent 暴露给当前连接的 OpenBot）</span>
+        <span><strong>启用本机节点桥接</strong>（把授权目录与本机 Agent 暴露给当前连接的 Niuma Bot）</span>
         <input type="checkbox" id="nodeEnabled" />
       </div>
 
@@ -366,7 +366,7 @@
       </section>
 
       <section class="section">
-        <div class="section-title">本机执行权限（写入 / 命令 / Agent 仍会触发 OpenBot 审批卡片）</div>
+        <div class="section-title">本机执行权限（写入 / 命令 / Agent 仍会触发 Niuma Bot 审批卡片）</div>
         <div class="toggle">
           <span>允许写入本机文件（<code>local_write_file</code>）</span>
           <input type="checkbox" id="nodeAllowWrite" />
@@ -393,7 +393,7 @@
 
     <!-- Tab 3: 本机服务托管 -->
     <div id="pane-local" class="tab-pane">
-      <label class="field" for="projectDir">OpenBot 仓库目录</label>
+      <label class="field" for="projectDir">Niuma Bot 仓库目录</label>
       <div class="row">
         <input id="projectDir" type="text" placeholder="/path/to/openbot" />
         <button type="button" id="pickDirBtn">浏览…</button>
@@ -460,12 +460,12 @@
           <input id="globalShortcut" type="text" placeholder="CommandOrControl+Shift+K" />
           <button type="button" id="saveShortcutBtn">保存</button>
         </div>
-        <div class="hint">在任何应用中按下此快捷键，立即唤出 OpenBot 并打开快捷对话（留空可禁用）。</div>
+        <div class="hint">在任何应用中按下此快捷键，立即唤出 Niuma Bot 并打开快捷对话（留空可禁用）。</div>
       </div>
     </div>
 
     <div class="footer">
-      <span id="versionText">OpenBot Desktop</span>
+      <span id="versionText">Niuma Bot Desktop</span>
       <span>提示：随时可在菜单栏 / 托盘中切换服务器或管理本机服务</span>
     </div>
   </main>
@@ -725,7 +725,7 @@
         showStatus('err', res.error);
       } else {
         projectDirEl.value = res.dir;
-        showStatus('ok', '已更新 OpenBot 仓库目录');
+        showStatus('ok', '已更新 Niuma Bot 仓库目录');
       }
     });
 
@@ -965,7 +965,7 @@
 
       const state = await api.getState();
       const { config, platform, version, lastError, localStates, localLogs, nodeStatus, nodeActivities: initActivities } = state;
-      versionText.textContent = `OpenBot Desktop v${version}`;
+      versionText.textContent = `Niuma Bot Desktop v${version}`;
       urlInput.value = config.serverUrl || 'http://localhost:3000';
       minimizeEl.checked = Boolean(config.minimizeToTray);
       launchEl.checked = Boolean(config.launchAtLogin);

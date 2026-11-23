@@ -2,7 +2,7 @@
  * 本机 Agent CLI（Codex / Claude Code / Antigravity）的登录态检测与官方 OAuth 登录拉起。
  *
  * 安全边界：
- * - OpenBot 不读取、不解析、不存储任何 OAuth Token 明文，凭据 100% 由官方 CLI 自行管理。
+ * - Niuma Bot 不读取、不解析、不存储任何 OAuth Token 明文，凭据 100% 由官方 CLI 自行管理。
  * - 登录/退出接口仅限团队管理员调用，且单次登录会话最多保留 5 分钟自动清理。
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';

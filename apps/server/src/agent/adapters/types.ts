@@ -5,7 +5,7 @@
  * 推理强度、沙箱级别、自定义命令、网页登录等）集中在这里声明，编排层与前端不再散落 if/else。
  */
 
-export const ALL_ENGINES = ['model', 'codex', 'claude-code', 'antigravity', 'acp'] as const;
+export const ALL_ENGINES = ['model', 'codex', 'claude-code', 'antigravity', 'deepseek-harness', 'acp'] as const;
 export type EngineKind = (typeof ALL_ENGINES)[number];
 export type ExternalEngineKind = Exclude<EngineKind, 'model'>;
 
@@ -16,7 +16,7 @@ export interface EngineCapabilities {
   isLocal: boolean;
   /** 是否支持原生会话续接（sessionId / threadId） */
   supportsResume: boolean;
-  /** 是否支持把本机 Agent 的权限请求转成 OpenBot 审批卡片 */
+  /** 是否支持把本机 Agent 的权限请求转成 Niuma Bot 审批卡片 */
   supportsApprovalCard: boolean;
   /** 是否支持调节推理强度（reasoningEffort） */
   supportsReasoningEffort: boolean;
@@ -36,7 +36,7 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
   model: {
     id: 'model',
     label: '模型 API',
-    vendor: 'OpenBot',
+    vendor: 'Niuma Bot',
     isLocal: false,
     supportsResume: true,
     supportsApprovalCard: true,
@@ -83,6 +83,20 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     supportsResume: true,
     supportsApprovalCard: true,
     supportsReasoningEffort: false,
+    supportsSandboxMode: false,
+    supportsCloudComputer: true,
+    supportsWebLogin: false,
+    supportsCustomCommand: false,
+    supportedApprovalModes: ['ask', 'smart', 'auto'],
+  },
+  'deepseek-harness': {
+    id: 'deepseek-harness',
+    label: 'DeepSeek Harness',
+    vendor: 'DeepSeek',
+    isLocal: true,
+    supportsResume: true,
+    supportsApprovalCard: true,
+    supportsReasoningEffort: true,
     supportsSandboxMode: false,
     supportsCloudComputer: true,
     supportsWebLogin: false,

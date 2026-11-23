@@ -1,4 +1,4 @@
-# OpenBot 执行环境（云电脑）：Ubuntu + Node + 有画面的 Chromium + 远程画面（VNC over WebSocket）
+# Niuma Bot 执行环境（云电脑）：Ubuntu + Node + 有画面的 Chromium + 远程画面（VNC over WebSocket）
 FROM mcr.microsoft.com/playwright:v1.64.1-noble
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

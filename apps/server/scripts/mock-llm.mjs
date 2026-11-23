@@ -124,7 +124,7 @@ function decide(messages, tools) {
   if (call && has(call[1])) return { tool: call[1], args: call[2].trim() ? JSON.parse(call[2]) : {} };
   const pg = text.match(/发布页面(?:\s+(art_[a-z0-9]+))?/);
   if (pg && has('publish_page')) {
-    const html = '<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body><h1>本周进展</h1><table><tr><th>项目</th><th>进度</th></tr><tr><td>OpenBot</td><td>90%</td></tr></table><script>document.body.dataset.cookie = String(document.cookie); fetch("/api/bots").then(r => document.title = "LEAK " + r.status).catch(() => document.title = "BLOCKED")</script></body></html>';
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body><h1>本周进展</h1><table><tr><th>项目</th><th>进度</th></tr><tr><td>Niuma Bot</td><td>90%</td></tr></table><script>document.body.dataset.cookie = String(document.cookie); fetch("/api/bots").then(r => document.title = "LEAK " + r.status).catch(() => document.title = "BLOCKED")</script></body></html>';
     return { tool: 'publish_page', args: { title: pg[1] ? '本周进展（修订）' : '本周进展', html, ...(pg[1] ? { pageId: pg[1] } : {}) } };
   }
   // 一次派出多个：「委派多个 bot_a：任务一；bot_b：任务二」
@@ -147,7 +147,7 @@ function decide(messages, tools) {
     const imgs = (last.content ?? []).filter?.((c) => c.type === 'image_url').length ?? 0;
     return { text: `我收到了 ${imgs} 张图片。` };
   }
-  if (/写文件/.test(text) && has('write_file')) return { tool: 'write_file', args: { path: '/workspace/notes/hello.md', content: '# Hello\n由 OpenBot 写入\n' } };
+  if (/写文件/.test(text) && has('write_file')) return { tool: 'write_file', args: { path: '/workspace/notes/hello.md', content: '# Hello\n由 Niuma Bot 写入\n' } };
   // 耗时任务：4 秒后才回复（测试资源排队、转交用）；回复里带上任务原文，方便看清是谁做的哪一个
   if (/耗时任务/.test(text)) return { delay: 4000, text: `耗时任务完成：${text.replace(/[\s\S]*?(耗时任务\S*)[\s\S]*/, '$1')}` };
   return { text: `收到：${text}` };

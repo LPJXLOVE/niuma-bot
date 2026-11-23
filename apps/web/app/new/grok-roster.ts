@@ -27,7 +27,7 @@ export function readGrokRoster(payload: unknown) {
   return rows.flatMap((raw, i) => {
     const row = asRecord(raw);
     if (row?.viewerIsOwner !== true || row.isGroup !== false || row.isRemovedFromSidebar === true || typeof row.name !== 'string' || !row.name.trim()) return [];
-    // 只把名称和角色字段提交给 OpenBot，缓存里的聊天预览留在浏览器。
+    // 只把名称和角色字段提交给 Niuma Bot，缓存里的聊天预览留在浏览器。
     return [{
       index: i,
       name: row.name,

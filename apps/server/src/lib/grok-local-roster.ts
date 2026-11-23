@@ -21,7 +21,7 @@ export function requireLocalRosterAccess(req: FastifyRequest) {
   if (process.platform !== 'darwin' || !loopback.has(config.apiHost) || !loopback.has(webHost) ||
       !loopback.has(apiHostname) || !sockets.has(req.raw.socket.remoteAddress ?? '') ||
       req.headers.origin !== config.webOrigin || !userId || teamRole !== 'owner') {
-    throw Object.assign(new Error('请用团队所有者账号，在运行 OpenBot 的 Mac 上通过 localhost 打开页面，或选择模板文件导入。'), { statusCode: 403 });
+    throw Object.assign(new Error('请用团队所有者账号，在运行 Niuma Bot 的 Mac 上通过 localhost 打开页面，或选择模板文件导入。'), { statusCode: 403 });
   }
 }
 

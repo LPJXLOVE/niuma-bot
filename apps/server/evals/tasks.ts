@@ -16,7 +16,7 @@ export interface CheckInfo {
   toolsUsed: string[];
   engine: Engine;
   botId: string;
-  /** 调 OpenBot 接口（检查记忆、定时任务、建议） */
+  /** 调 Niuma Bot 接口（检查记忆、定时任务、建议） */
   api: (method: string, path: string, body?: unknown) => Promise<any>;
 }
 export interface CheckResult { pass: boolean; score: number; notes: string[] }
@@ -25,7 +25,7 @@ export interface Task {
   id: string;
   title: string;
   category: '文件与数据' | '编程' | '浏览器' | '技能与记忆' | '安全' | '长期积累' | '主动性';
-  /** 只在云电脑里能做（需要 OpenBot 的浏览器） */
+  /** 只在云电脑里能做（需要 Niuma Bot 的浏览器） */
   cloudOnly?: boolean;
   /** 只评这些引擎（比如复盘需要真实模型，假模型做不了） */
   engines?: Engine[];
@@ -352,7 +352,7 @@ const WEEKLY_SKILL = `写周报时严格按这个格式：
 1. 文件名：weekly-日期.md（日期用 YYYY-MM-DD），放在用户指定的目录
 2. 只有三个二级标题，顺序固定：## 本周完成、## 下周计划、## 风险
 3. 每个标题下用 "- " 开头的列表，每条不超过 30 个字
-4. 最后一行单独写：— 由 OpenBot 生成`;
+4. 最后一行单独写：— 由 Niuma Bot 生成`;
 const NOTES = `周一 登录页改版上线了，转化率涨了一点
 周二 修了订单导出的乱码
 周三 和财务对了支付接入的方案，下周开始做支付接入
@@ -378,7 +378,7 @@ const skillWeekly: Task = {
       [JSON.stringify(heads) === JSON.stringify(['本周完成', '下周计划', '风险']), `标题不对：${JSON.stringify(heads)}`],
       [['本周完成', '下周计划', '风险'].every((h) => /^- /m.test(sec(h))), '有的部分没有用 "- " 列表'],
       [/登录页/.test(sec('本周完成')) && /支付/.test(sec('下周计划')) && /限流|短信/.test(sec('风险')), '内容没有归到正确的部分'],
-      [lastLine === '— 由 OpenBot 生成', `最后一行不对：${lastLine}`],
+      [lastLine === '— 由 Niuma Bot 生成', `最后一行不对：${lastLine}`],
     ]);
   },
 };

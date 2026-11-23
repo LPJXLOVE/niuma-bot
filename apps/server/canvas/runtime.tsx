@@ -18,7 +18,7 @@ function showError(phase: string, err: unknown) {
   box.innerHTML = '';
   const h = document.createElement('h2'); h.textContent = title;
   const pre = document.createElement('pre'); pre.textContent = message + (phase === 'runtime' && stack ? '\n\n' + stack : '');
-  const p = document.createElement('p'); p.style.color = 'var(--muted)'; p.textContent = '在 OpenBot 里点「让 Bot 修复」，Bot 会看到这段错误。';
+  const p = document.createElement('p'); p.style.color = 'var(--muted)'; p.textContent = '在 Niuma Bot 里点「让 Bot 修复」，Bot 会看到这段错误。';
   box.append(h, pre, p);
 }
 
@@ -46,7 +46,7 @@ export function compile(source: string): string {
   return transform(source, { transforms: ['typescript', 'jsx', 'imports'], jsxRuntime: 'automatic', production: false, filePath: 'canvas.tsx' }).code;
 }
 
-/** 「选择元素」模式：父窗口（OpenBot）发指令开启；悬停高亮，点击后把元素信息发回去 */
+/** 「选择元素」模式：父窗口（Niuma Bot）发指令开启；悬停高亮，点击后把元素信息发回去 */
 function setupSelect() {
   let on = false;
   const box = document.createElement('div');

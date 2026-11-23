@@ -79,7 +79,7 @@ export function adaptGrokBot(payload: unknown): { template: BotTemplate; notes: 
           checkCron(cron, timezone);
           schedule = cron;
         } catch {
-          // 保留任务说明，待用户在 OpenBot 中设定时间。
+          // 保留任务说明，待用户在 Niuma Bot 中设定时间。
         }
       }
       if (!schedule) drafts++;
@@ -98,11 +98,11 @@ export function adaptGrokBot(payload: unknown): { template: BotTemplate; notes: 
         return plugin.success ? [plugin.data.name] : [];
       });
       const listed = pluginNames.length ? `（${pluginNames.slice(0, 10).join('、')}${pluginNames.length > 10 ? '等' : ''}）` : '';
-      notes.push(`${bot.plugins.length} 个 Grok Bot 插件${listed}需在 OpenBot 里重新连接。`);
+      notes.push(`${bot.plugins.length} 个 Grok Bot 插件${listed}需在 Niuma Bot 里重新连接。`);
     }
     notes.push('请检查已导入的角色、技能和记忆，并重新配置所需的模型和密钥。');
   }
-  if (bot.name.length > 60 || role.length > 20000) notes.push('名称或角色说明超过 OpenBot 长度上限，已截短。');
+  if (bot.name.length > 60 || role.length > 20000) notes.push('名称或角色说明超过 Niuma Bot 长度上限，已截短。');
 
   const template = templateSchema.parse({
     format: TEMPLATE_FORMAT,

@@ -1,5 +1,5 @@
 /**
- * 模拟 Telegram Bot API（只实现 OpenBot 用到的部分），供测试使用。
+ * 模拟 Telegram Bot API（只实现 Niuma Bot 用到的部分），供测试使用。
  * 测试用接口：
  *   POST /_test/updates { token, update }  模拟用户发来的消息 / 按钮点击
  *   GET  /_test/sent?token=&chat_id=      查看机器人发出的消息
@@ -82,7 +82,7 @@ http
 
     switch (method) {
       case 'getMe':
-        return send(res, 200, { ok: true, result: { id: 777, is_bot: true, first_name: 'OpenBot Test', username: 'openbot_test_bot' } });
+        return send(res, 200, { ok: true, result: { id: 777, is_bot: true, first_name: 'Niuma Bot Test', username: 'openbot_test_bot' } });
       case 'deleteWebhook':
       case 'setMyCommands':
       case 'answerCallbackQuery':

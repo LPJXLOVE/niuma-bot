@@ -1,11 +1,11 @@
 /**
- * OpenBot 评测：用真实的智能体跑一组真实任务，按结果打分。
+ * Niuma Bot 评测：用真实的智能体跑一组真实任务，按结果打分。
  *
  *   npm run eval -w @openbot/server -- --engines codex,claude-code
  *   npm run eval -w @openbot/server -- --engines model --tasks browser-form,csv-summary --repeat 3
  *
  * 引擎：
- *   model        OpenBot 自己的智能体 + 云电脑（需要 EVAL_BASE_URL / EVAL_API_KEY / EVAL_MODEL，可选 EVAL_KIND）
+ *   model        Niuma Bot 自己的智能体 + 云电脑（需要 EVAL_BASE_URL / EVAL_API_KEY / EVAL_MODEL，可选 EVAL_KIND）
  *   mock         同上，但用假模型（检查评测框架本身，分数没有意义）
  *   codex        驱动本机已登录的 Codex（用量记在你的 Codex 账号上）
  *   claude-code  驱动本机已登录的 Claude Code（用量记在你的 Claude 账号上）
@@ -134,7 +134,7 @@ async function runJob(ctx: EngineCtx, task: Task, rep: number, db: pg.Client): P
       name: `评测-${task.id}`,
       role: '你是团队里的通用助理，按用户的要求完成任务，完成后简短说明结果。',
       engine: ctx.engine === 'mock' ? 'model' : ctx.engine,
-      // 云电脑里用默认的智能审批；本机 Agent 也走 OpenBot 审批（评测里自动处理，但不许碰工作目录以外的路径）
+      // 云电脑里用默认的智能审批；本机 Agent 也走 Niuma Bot 审批（评测里自动处理，但不许碰工作目录以外的路径）
       approvalMode: 'smart',
       providerId: ctx.providerId ?? null,
       modelId: ctx.modelId ?? null,
@@ -242,7 +242,7 @@ const sec = (ms: number) => `${Math.round(ms / 1000)}s`;
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
 function report(results: JobResult[], meta: Record<string, unknown>) {
-  const L: string[] = [`# OpenBot 评测报告 ${stamp}`, '', '```', JSON.stringify(meta, null, 2), '```', '', '## 总览', '', '| 引擎 | 通过 | 平均得分 | 平均耗时 | 平均工具调用 | 平均输入 token | 其中未命中缓存 | 平均输出 token | 费用 |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
+  const L: string[] = [`# Niuma Bot 评测报告 ${stamp}`, '', '```', JSON.stringify(meta, null, 2), '```', '', '## 总览', '', '| 引擎 | 通过 | 平均得分 | 平均耗时 | 平均工具调用 | 平均输入 token | 其中未命中缓存 | 平均输出 token | 费用 |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|'];
   for (const e of engines) {
     const rs = results.filter((r) => r.engine === e);
     if (!rs.length) continue;

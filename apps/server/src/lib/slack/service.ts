@@ -1,6 +1,6 @@
 /**
  * Slack：在私聊里和 Bot 对话，频道里 @它（回复在消息串里，同一个消息串接着同一个对话）。
- * 和飞书一样先绑定 OpenBot 账号才能用；审批卡片带按钮；任务结果发回原处。
+ * 和飞书一样先绑定 Niuma Bot 账号才能用；审批卡片带按钮；任务结果发回原处。
  * 用 Socket Mode 连接，不需要公网地址。数据存在设置表和 Redis 里。
  */
 import { randomBytes } from 'node:crypto';
@@ -127,16 +127,16 @@ export async function handleSlackMessage(teamId: string, cfg: SlackLoaded, ev: a
     if (!isDm) return say('请在和我的*私聊*里发送绑定码，不要发在频道里。');
     const raw = await redis.getdel(LINK_CODE(bind[1].toUpperCase()));
     const info = raw ? (JSON.parse(raw) as { teamId: string; userId: string }) : null;
-    if (!info || info.teamId !== teamId) return say('绑定码无效或已过期。请在 OpenBot 网页的「团队设置 → Slack」里重新获取。');
+    if (!info || info.teamId !== teamId) return say('绑定码无效或已过期。请在 Niuma Bot 网页的「团队设置 → Slack」里重新获取。');
     await setLink(teamId, ev.user, { userId: info.userId, dm: ev.channel, notify: true });
     const [team] = await db.select().from(schema.teams).where(eq(schema.teams.id, teamId));
     const bot = await pickBot(teamId, (await chatState(teamId, ev.channel)).activeBotId ?? cfg.defaultBotId);
     await audit({ teamId, actor: { type: 'user', id: info.userId, name: 'Slack' }, action: 'slack.link', summary: '绑定 Slack 账号' });
-    return say(`✅ 已绑定 OpenBot 团队「${team?.name}」。现在和你对话的是「${bot?.name ?? '（还没有 Bot）'}」。\n\n${HELP}`);
+    return say(`✅ 已绑定 Niuma Bot 团队「${team?.name}」。现在和你对话的是「${bot?.name ?? '（还没有 Bot）'}」。\n\n${HELP}`);
   }
 
   const link = await linkOf(teamId, ev.user);
-  if (!link) return say('你还没有绑定 OpenBot 账号：在 OpenBot 网页「团队设置 → Slack」里获取绑定码，然后在和我的私聊里发「link 绑定码」。');
+  if (!link) return say('你还没有绑定 Niuma Bot 账号：在 Niuma Bot 网页「团队设置 → Slack」里获取绑定码，然后在和我的私聊里发「link 绑定码」。');
   if (isDm && link.dm !== ev.channel) await setLink(teamId, ev.user, { ...link, dm: ev.channel });
 
   const state = await chatState(teamId, ev.channel);
@@ -192,7 +192,7 @@ export async function handleSlackAction(teamId: string, cfg: SlackLoaded, p: any
   if (!a || !user) return;
   const link = await linkOf(teamId, user);
   const reply = (t: string) => (channel ? post(cfg, channel, t, { threadTs: p?.message?.thread_ts ?? null }).catch(() => {}) : undefined);
-  if (!link) return reply('请先绑定 OpenBot 账号。');
+  if (!link) return reply('请先绑定 Niuma Bot 账号。');
   const [kind, arg] = String(a.action_id).split(':');
   if (kind === 'sw' && channel) {
     const [b] = await db.select().from(schema.bots).where(and(eq(schema.bots.id, String(a.value)), eq(schema.bots.teamId, teamId)));
@@ -233,7 +233,7 @@ export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; 
   }
   if (isApproval && origin && !targets.some((t) => t.channel === origin.channel)) targets.push(origin);
   if (!targets.length) return;
-  const text = `${ICON[n.kind]} *${n.botName}：${n.title}*\n${(n.body || '').slice(0, 1500)}${n.kind === 'takeover' ? '\n请在 OpenBot 网页上打开云电脑画面完成操作。' : ''}`;
+  const text = `${ICON[n.kind]} *${n.botName}：${n.title}*\n${(n.body || '').slice(0, 1500)}${n.kind === 'takeover' ? '\n请在 Niuma Bot 网页上打开云电脑画面完成操作。' : ''}`;
   const blocks =
     n.kind === 'approval' && n.approvalId
       ? [{ type: 'actions', elements: [['approve', '允许', 'primary'], ['always', '始终允许', undefined], ['deny', '拒绝', 'danger']].map(([d, label, style]) => ({ type: 'button', text: { type: 'plain_text', text: label }, action_id: `ap:${d}`, value: n.approvalId, ...(style ? { style } : {}) })) }]

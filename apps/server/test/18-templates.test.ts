@@ -130,6 +130,6 @@ describe('Bot 模板', () => {
   it('无效文件给出可读的错误', async () => {
     const r = await c.req('POST', '/api/bots/import', { template: { hello: 1 } });
     assert.equal(r.status, 400);
-    assert.match(r.json.error, /不是有效的 OpenBot 模板/);
+    assert.match(r.json.error, /不是有效的 Niuma Bot 模板/);
   });
 });

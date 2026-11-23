@@ -30,7 +30,7 @@ export function mcpToolAccess(tool: Pick<Tool, 'name' | 'annotations' | 'inputSc
   if (tool.annotations?.readOnlyHint === false || tool.annotations?.destructiveHint === true) return 'may-write';
   const inferred = inferMcpToolAccess(tool.name, catalogId, serverName);
   if (inferred === 'may-write') return inferred;
-  // 目录内的连接器由 OpenBot 选择服务地址。自定义服务的声明不能单独决定放行。
+  // 目录内的连接器由 Niuma Bot 选择服务地址。自定义服务的声明不能单独决定放行。
   if (catalogId && tool.annotations?.readOnlyHint === true) return 'declared-read';
   const properties = Object.keys(tool.inputSchema.properties ?? {});
   return properties.some((key) => words(key).some((word) => EXECUTABLE_INPUT.test(word))) ? 'unknown' : inferred;

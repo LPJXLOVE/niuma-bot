@@ -96,7 +96,7 @@ export async function connectorRoutes(app: FastifyInstance) {
     if (q.error || !q.code || !q.state) return reply.code(400).send(page('授权没有完成', esc(q.error_description || q.error || '缺少授权码'), false));
     try {
       const { connector } = await finishOAuth(q.state, q.code);
-      return page(connector.status === 'connected' ? `已连接 ${esc(connector.name)}` : `${esc(connector.name)} 授权成功，但连接失败`, connector.status === 'connected' ? '可以关闭这个窗口，回到 OpenBot。' : esc(connector.error ?? ''), connector.status === 'connected');
+      return page(connector.status === 'connected' ? `已连接 ${esc(connector.name)}` : `${esc(connector.name)} 授权成功，但连接失败`, connector.status === 'connected' ? '可以关闭这个窗口，回到 Niuma Bot。' : esc(connector.error ?? ''), connector.status === 'connected');
     } catch (e: any) {
       return reply.code(400).send(page('授权没有完成', esc(String(e?.message ?? e)), false));
     }

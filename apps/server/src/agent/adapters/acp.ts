@@ -4,10 +4,10 @@
  * 通过 stdio 上的换行分隔 JSON-RPC 2.0 与任意兼容 ACP 的本地 Coding Agent 通信
  * （如 opencode、cursor-agent、dsh、kiro-cli、claude-agent-acp、自定义 ACP 脚本等）：
  * 1. `initialize` 握手并探测能力；
- * 2. `session/new` 或 `session/load` 建立/续接会话（可透传 MCP 服务）；
- * 3. 可选 `session/set_model` 指定模型；
+ * 2. `session/new`、`session/resume` 或 `session/load` 建立/续接会话（可透传 MCP 服务）；
+ * 3. 通过会话配置选项或旧版 `session/set_model` 指定模型；
  * 4. `session/prompt` 发送任务，消费 `session/update` 流式事件；
- * 5. 将 Agent 发来的 `session/request_permission` 请求实时转为 OpenBot 审批卡片；
+ * 5. 将 Agent 发来的 `session/request_permission` 请求实时转为 Niuma Bot 审批卡片；
  * 6. 用户停止时发送 `session/cancel` 并优雅退出子进程。
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -23,12 +23,44 @@ export interface AcpRunOptions {
   env: Record<string, string | undefined>;
   prompt: string;
   model?: string;
+  reasoningEffort?: string | null;
+  deepseekHarness?: boolean;
+  readOnly?: boolean;
+  onProcess?: (proc: ChildProcessWithoutNullStreams) => void;
   sessionId?: string | null;
   mcpServers?: Array<
     | { name: string; command: string; args?: string[]; env?: Array<{ name: string; value: string }> }
     | { type: 'http'; name: string; url: string; headers?: Array<{ name: string; value: string }> }
   >;
   onSessionId?: (sessionId: string) => Promise<void> | void;
+}
+
+interface AcpSelectChoice {
+  value: string;
+  name: string;
+  options?: AcpSelectChoice[];
+}
+
+interface AcpConfigOption {
+  id: string;
+  category?: string;
+  type: string;
+  currentValue: string;
+  options: AcpSelectChoice[];
+}
+
+interface AcpSessionResponse {
+  sessionId?: string;
+  configOptions?: AcpConfigOption[];
+}
+
+function matchesHarnessModel(value: string, modelId: string) {
+  try {
+    const route: unknown = JSON.parse(value);
+    return Array.isArray(route) && route.length === 2 && route[1] === modelId;
+  } catch {
+    return false;
+  }
 }
 
 export interface AcpTranscriptMessage {
@@ -50,6 +82,7 @@ export interface AcpProbeResult {
   agentName?: string;
   agentVersion?: string;
   capabilities?: Record<string, unknown>;
+  modelCheck?: 'passed' | 'failed';
   error?: string;
 }
 
@@ -78,6 +111,8 @@ class AcpClient {
     });
 
     this.rl = readline.createInterface({ input: proc.stdout });
+    // A child can exit while the client is sending an approval or cancellation.
+    proc.stdin.on('error', () => {});
     this.rl.on('line', (line) => {
       const trimmed = line.trim();
       if (!trimmed || !trimmed.startsWith('{')) return;
@@ -149,6 +184,7 @@ class AcpClient {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
     this.rl.close();
     try {
@@ -156,8 +192,35 @@ class AcpClient {
     } catch {}
     if (!this.proc.killed) {
       this.proc.kill('SIGTERM');
+      const timer = setTimeout(() => this.proc.kill('SIGKILL'), 5_000);
+      timer.unref();
+      this.proc.once('close', () => clearTimeout(timer));
     }
   }
+}
+
+async function setSessionOption(
+  client: AcpClient,
+  sessionId: string,
+  option: AcpConfigOption,
+  requested: string,
+  harnessModel = false,
+) {
+  const choices = option.options.flatMap((choice) => choice.options ?? [choice]);
+  const exact = choices.find((choice) => choice.value === requested);
+  const named = choices.filter((choice) => choice.name === requested || (harnessModel && matchesHarnessModel(choice.value, requested)));
+  const value = exact?.value ?? (named.length === 1 ? named[0].value : undefined);
+  if (value === undefined) {
+    throw new Error(`ACP 选项「${option.id}」无法选择「${requested}」。可用值：${choices.map((choice) => choice.name).join('、')}`);
+  }
+  if (value === option.currentValue) return;
+  const response = await client.request<AcpSessionResponse>('session/set_config_option', {
+    sessionId, configId: option.id, value,
+  }, 10_000);
+  if (response.configOptions?.find((item) => item.id === option.id)?.currentValue !== value) {
+    throw new Error(`ACP 未确认「${option.id}」已切换到「${requested}」`);
+  }
+  return response.configOptions;
 }
 
 /** 探测本地 ACP 命令是否可用并返回协议/Agent 信息 */
@@ -166,6 +229,7 @@ export async function probeAcpCommand(
   args: string[] = [],
   env: Record<string, string | undefined> = process.env,
   cwd = process.cwd(),
+  testModel = false,
 ): Promise<AcpProbeResult> {
   if (!command.trim()) return { ok: false, error: '请先填写 ACP 可执行命令' };
   let proc: ChildProcessWithoutNullStreams;
@@ -179,9 +243,13 @@ export async function probeAcpCommand(
     proc.once('error', (e) => reject(e));
   });
 
+  let receivedText = false;
   const client = new AcpClient(
     proc,
-    () => {},
+    (method, params) => {
+      if (method === 'session/update' && params?.update?.sessionUpdate === 'agent_message_chunk'
+        && params.update.content?.type === 'text' && params.update.content.text?.trim()) receivedText = true;
+    },
     async (id) => {
       client.replyError(id, -32601, 'Not supported during probe');
     },
@@ -193,20 +261,39 @@ export async function probeAcpCommand(
         'initialize',
         {
           protocolVersion: 1,
-          clientInfo: { name: 'OpenBot', version: '1.0.0' },
+          clientInfo: { name: 'Niuma Bot', version: '1.0.0' },
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         },
         12_000,
       ),
       spawnErr,
     ]);
-    return {
+    const result: AcpProbeResult = {
       ok: true,
       protocolVersion: typeof res?.protocolVersion === 'number' ? res.protocolVersion : 1,
       agentName: res?.agentInfo?.name ?? command,
       agentVersion: res?.agentInfo?.version ?? undefined,
       capabilities: res?.agentCapabilities ?? {},
     };
+    if (!testModel) return result;
+
+    let sessionId: string | undefined;
+    try {
+      const session = await client.request<AcpSessionResponse>('session/new', { cwd, mcpServers: [] }, 12_000);
+      sessionId = session.sessionId;
+      if (!sessionId) throw new Error('ACP Agent 未返回 sessionId');
+      const response = await client.request<{ stopReason: string }>('session/prompt', {
+        sessionId, prompt: [{ type: 'text', text: 'Reply with OK only. Do not use tools.' }],
+      }, 30_000);
+      if (response.stopReason !== 'end_turn' || !receivedText) throw new Error('模型未返回完整文本');
+      return { ...result, modelCheck: 'passed' };
+    } catch (err) {
+      return { ...result, modelCheck: 'failed', error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      if (sessionId && res?.agentCapabilities?.sessionCapabilities?.close) {
+        await client.request('session/close', { sessionId }, 3_000).catch(() => {});
+      }
+    }
   } catch (err: any) {
     const detail = client.stderr.trim().split('\n').slice(-2).join(' ');
     return { ok: false, error: `${String(err?.message ?? err)}${detail ? `（${detail}）` : ''}` };
@@ -284,11 +371,14 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
   }
 
   let activeSessionId: string | null = opts.sessionId ?? null;
+  let openedSession = false;
+  opts.onProcess?.(proc);
 
   const client = new AcpClient(
     proc,
     (method, params) => {
       if (method !== 'session/update' || !params?.update) return;
+      if (opts.deepseekHarness && (!openedSession || params.sessionId !== activeSessionId)) return;
       const u = params.update;
       const kind = u.sessionUpdate ?? u.type;
       switch (kind) {
@@ -311,6 +401,7 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
         case 'tool_call_update': {
           const callId = String(u.toolCallId ?? '');
           const tracked = openTools.get(callId);
+          if (tracked && u.rawInput !== undefined) tracked.input = u.rawInput;
           const toolName = tracked?.name ?? String(u.title ?? u.kind ?? 'tool');
           if (!tracked && callId) emitToolCall(callId, toolName, u.rawInput ?? {});
           if (u.status === 'completed' || u.status === 'failed' || u.status === 'cancelled') {
@@ -333,21 +424,29 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
         const options: Array<{ optionId: string; name?: string; kind?: string }> = Array.isArray(params?.options) ? params.options : [];
         const allowOption =
           options.find((o) => o.kind === 'allow_once') ??
-          options.find((o) => o.kind === 'allow_always') ??
-          options[0];
+          options.find((o) => o.kind === 'allow_always');
         const rejectOption = options.find((o) => o.kind === 'reject_once') ?? options.find((o) => o.kind === 'reject_always');
 
-        if (bot.approvalMode === 'auto' && allowOption) {
+        if (ctx.abortSignal?.aborted || opts.readOnly) {
+          client.replyResult(id, { outcome: { outcome: 'cancelled' } });
+          return;
+        }
+        const tc = params?.toolCall ?? {};
+        const tracked = openTools.get(String(tc.toolCallId ?? ''));
+        const input = tc.rawInput ?? tracked?.input;
+        const needsSandboxApproval = opts.deepseekHarness && (
+          !input || (typeof input === 'object' && 'sandbox_permissions' in input)
+        );
+        if (bot.approvalMode === 'auto' && allowOption && !needsSandboxApproval) {
           client.replyResult(id, { outcome: { outcome: 'selected', optionId: allowOption.optionId } });
           return;
         }
 
-        const tc = params?.toolCall ?? {};
-        const toolName = String(tc.title ?? tc.kind ?? 'acp_action');
+        const toolName = String(tc.title ?? tracked?.name ?? tc.kind ?? 'acp_action');
         const reason = `ACP 引擎请求执行：${toolName}`;
         try {
-          const decision = await requestApproval(ctx, toolName, tc.rawInput ?? tc, reason);
-          if (decision === 'approved' && allowOption) {
+          const decision = await requestApproval(ctx, toolName, input ?? tc, reason);
+          if (decision === 'approved' && allowOption && !ctx.abortSignal?.aborted) {
             client.replyResult(id, { outcome: { outcome: 'selected', optionId: allowOption.optionId } });
           } else if (rejectOption) {
             client.replyResult(id, { outcome: { outcome: 'selected', optionId: rejectOption.optionId } });
@@ -363,9 +462,12 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
     },
   );
 
+  let canClose = false;
+  let abortTimer: NodeJS.Timeout | undefined;
   const onAbort = () => {
-    if (activeSessionId) client.notify('session/cancel', { sessionId: activeSessionId });
-    setTimeout(() => client.close(), 300);
+    if (openedSession) client.notify('session/cancel', { sessionId: activeSessionId });
+    abortTimer = setTimeout(() => client.close(), 3_000);
+    abortTimer.unref();
   };
   ctx.abortSignal?.addEventListener('abort', onAbort, { once: true });
 
@@ -377,37 +479,62 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
   let failure: string | undefined;
 
   try {
+    ctx.abortSignal?.throwIfAborted();
     const initRes = await Promise.race([
       client.request<any>('initialize', {
         protocolVersion: 1,
-        clientInfo: { name: 'OpenBot', version: '1.0.0' },
+        clientInfo: { name: 'Niuma Bot', version: '1.0.0' },
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       }, 20_000),
       spawnErr,
     ]);
 
-    const canLoad = !!initRes?.agentCapabilities?.loadSession;
-    let loaded = false;
-    if (activeSessionId && canLoad) {
+    const capabilities = initRes?.agentCapabilities;
+    const resumeMethod = capabilities?.sessionCapabilities?.resume ? 'session/resume'
+      : capabilities?.loadSession ? 'session/load' : null;
+    canClose = !!capabilities?.sessionCapabilities?.close;
+    const workspace = { cwd: opts.cwd, mcpServers: opts.mcpServers ?? [] };
+    let session: AcpSessionResponse | undefined;
+    if (activeSessionId && resumeMethod) {
       try {
-        await client.request('session/load', { sessionId: activeSessionId, cwd: opts.cwd, mcpServers: opts.mcpServers ?? [] }, 20_000);
-        loaded = true;
-      } catch {
+        session = await client.request<AcpSessionResponse>(resumeMethod, { sessionId: activeSessionId, ...workspace }, 20_000) ?? {};
+        openedSession = true;
+      } catch (err) {
+        if (opts.deepseekHarness) throw new Error(`无法续接 DeepSeek Harness 会话：${err instanceof Error ? err.message : String(err)}`);
         activeSessionId = null;
       }
+    } else if (activeSessionId && opts.deepseekHarness) {
+      throw new Error('当前 DeepSeek Harness 版本未声明会话续接能力');
     }
 
-    if (!loaded) {
-      const sessionRes = await client.request<any>('session/new', { cwd: opts.cwd, mcpServers: opts.mcpServers ?? [] }, 20_000);
-      activeSessionId = String(sessionRes?.sessionId ?? '');
+    ctx.abortSignal?.throwIfAborted();
+    if (!openedSession) {
+      session = await client.request<AcpSessionResponse>('session/new', workspace, 20_000);
+      activeSessionId = session?.sessionId ?? null;
       if (!activeSessionId) throw new Error('ACP Agent 未返回 sessionId');
-      await opts.onSessionId?.(activeSessionId);
+      openedSession = true;
     }
 
-    if (opts.model) {
+    if (!activeSessionId) throw new Error('ACP Agent 未返回 sessionId');
+    let configOptions = session?.configOptions;
+    if (opts.model && opts.deepseekHarness) {
+      const model = configOptions?.find((option) => option.type === 'select' && (option.id === 'model' || option.category === 'model'));
+      if (!model) throw new Error('当前 DeepSeek Harness 会话未提供模型选择');
+      configOptions = await setSessionOption(client, activeSessionId, model, opts.model, true) ?? configOptions;
+    } else if (opts.model) {
       await client.request('session/set_model', { sessionId: activeSessionId, modelId: opts.model }, 10_000).catch(() => {});
     }
 
+    if (opts.reasoningEffort) {
+      const effort = configOptions?.find((option) => option.type === 'select' && (option.id === 'reasoning_effort' || option.category === 'thought_level'));
+      if (!effort) throw new Error('当前模型未提供推理强度设置');
+      const value = opts.reasoningEffort === 'medium' ? 'high' : opts.reasoningEffort;
+      await setSessionOption(client, activeSessionId, effort, value);
+    }
+
+    ctx.abortSignal?.throwIfAborted();
+    if (activeSessionId !== opts.sessionId) await opts.onSessionId?.(activeSessionId);
+    ctx.abortSignal?.throwIfAborted();
     // Prompt 执行允许较长时间（含等待审批）
     const promptRes = await client.request<any>(
       'session/prompt',
@@ -419,16 +546,25 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
     );
 
     if (promptRes?.usage) usage = promptRes.usage;
-    if (promptRes?.stopReason === 'cancelled' && ctx.abortSignal?.aborted) {
-      throw new Error('任务已被用户停止');
-    }
+    ctx.abortSignal?.throwIfAborted();
+    if (opts.deepseekHarness && promptRes?.stopReason === 'refusal') failure = 'DeepSeek Harness 拒绝了该请求';
+    if (opts.deepseekHarness && promptRes?.stopReason === 'cancelled') failure = 'DeepSeek Harness 取消了该请求';
   } catch (err: any) {
     if (ctx.abortSignal?.aborted) {
       throw new Error('任务已被用户停止');
     }
     const stderrTail = client.stderr.trim().split('\n').slice(-3).join(' ');
-    failure = `${String(err?.message ?? err)}${stderrTail ? `（${stderrTail}）` : ''}`;
+    failure = err?.code === 'ENOENT' && opts.deepseekHarness
+      ? 'Niuma Bot Worker 未找到 dsh，请在 Worker 所在机器安装 DeepSeek Harness'
+      : `${String(err?.message ?? err)}${stderrTail ? `（${stderrTail}）` : ''}`;
+    if (opts.deepseekHarness && opts.env.DEEPSEEK_API_KEY) {
+      failure = failure.replaceAll(opts.env.DEEPSEEK_API_KEY, '[已隐藏]');
+    }
   } finally {
+    if (canClose && openedSession && activeSessionId) {
+      await client.request('session/close', { sessionId: activeSessionId }, 3_000).catch(() => {});
+    }
+    clearTimeout(abortTimer);
     ctx.abortSignal?.removeEventListener('abort', onAbort);
     client.close();
   }

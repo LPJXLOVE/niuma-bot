@@ -37,7 +37,7 @@ export async function pushRoutes(app: FastifyInstance) {
 
   app.post('/api/push/test', async (req) => {
     const userId = userOf(req);
-    const r = await pushToUser(userId, tenant(req).teamId, { title: 'OpenBot', body: '系统通知已开启：Bot 完成任务、需要你确认时会提醒你。', url: '/', tag: 'test' });
+    const r = await pushToUser(userId, tenant(req).teamId, { title: 'Niuma Bot', body: '系统通知已开启：Bot 完成任务、需要你确认时会提醒你。', url: '/', tag: 'test' });
     return r;
   });
 }

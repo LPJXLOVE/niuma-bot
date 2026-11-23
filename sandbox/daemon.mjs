@@ -1,4 +1,4 @@
-// OpenBot sandbox daemon：在执行环境（Docker 容器或本机目录）里提供命令、文件、浏览器能力。
+// Niuma Bot sandbox daemon：在执行环境（Docker 容器或本机目录）里提供命令、文件、浏览器能力。
 // 只依赖 Node 内置模块；浏览器功能需要 playwright（容器镜像里已安装）。
 import { spawn } from 'node:child_process';
 import { chmodSync, createReadStream, existsSync } from 'node:fs';

@@ -38,8 +38,8 @@ export function TeamSwitcher({ auth }: { auth: AuthState }) {
       <button onClick={() => setOpen(!open)} className="flex min-w-0 items-center gap-2 rounded-xl px-1.5 py-1 transition hover:bg-hover">
         <TeamAvatar id={team?.id ?? 'openbot'} />
         <span className="min-w-0 text-left leading-tight">
-          <span className="block truncate font-semibold tracking-tight">{team?.name ?? 'OpenBot'}</span>
-          <span className="block text-[10px] text-muted">OpenBot · {team ? TEAM_ROLE_LABEL[team.role] : ''}</span>
+          <span className="block truncate font-semibold tracking-tight">{team?.name ?? 'Niuma Bot'}</span>
+          <span className="block text-[10px] text-muted">Niuma Bot · {team ? TEAM_ROLE_LABEL[team.role] : ''}</span>
         </span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted" />
       </button>

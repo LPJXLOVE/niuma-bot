@@ -83,7 +83,7 @@ export class ConnectorOAuth implements OAuthClientProvider {
     return this.c.redirectUrl;
   }
   get clientMetadata(): OAuthClientMetadata {
-    return { client_name: 'OpenBot', redirect_uris: [this.c.redirectUrl ?? ''], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' };
+    return { client_name: 'Niuma Bot', redirect_uris: [this.c.redirectUrl ?? ''], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' };
   }
   state() {
     return this.state_;
@@ -148,7 +148,7 @@ export async function startOAuth(teamId: string, c: Connector) {
 /** 授权回调：用 code 换令牌 */
 export async function finishOAuth(state: string, code: string) {
   const raw = await redis.getdel(STATE(state));
-  if (!raw) throw Object.assign(new Error('授权已过期，请回到 OpenBot 重新连接'), { statusCode: 400 });
+  if (!raw) throw Object.assign(new Error('授权已过期，请回到 Niuma Bot 重新连接'), { statusCode: 400 });
   const { teamId, id } = JSON.parse(raw);
   const c = (await listConnectors(teamId)).find((x) => x.id === id);
   if (!c) throw Object.assign(new Error('连接器已删除'), { statusCode: 404 });

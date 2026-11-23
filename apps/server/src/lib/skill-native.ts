@@ -1,6 +1,6 @@
 /**
  * 把 Bot 的技能同步成本机 Agent 原生的技能文件夹：
- * Claude Code → <cwd>/.claude/skills/<slug>/，Codex / Antigravity → <cwd>/.agents/skills/<slug>/。
+ * Claude Code → .claude/skills，Codex / Antigravity → .agents/skills，DeepSeek Harness → .dsh/skills。
  * 每个文件夹里放 SKILL.md、附带文件和 .openbot-managed 标记；只会清理带标记的文件夹。
  */
 import { createHash } from 'node:crypto';
@@ -11,7 +11,7 @@ import { listFiles, skillDir } from './skill-files.js';
 const MARK = '.openbot-managed';
 
 export const nativeSkillsDir = (cwd: string, engine: string) =>
-  path.join(cwd, ...(engine === 'codex' || engine === 'antigravity' ? ['.agents', 'skills'] : ['.claude', 'skills']));
+  path.join(cwd, engine === 'deepseek-harness' ? '.dsh' : engine === 'codex' || engine === 'antigravity' ? '.agents' : '.claude', 'skills');
 
 export function skillSlug(name: string) {
   return /^[a-z0-9-]{1,64}$/.test(name) ? name : `skill-${createHash('sha1').update(name).digest('hex').slice(0, 8)}`;
@@ -31,7 +31,7 @@ export async function syncNativeSkills(cwd: string, engine: string, skills: Nati
     const dir = path.join(root, slug);
     const exists = existing.includes(slug);
     if (exists && !(await managed(slug))) continue; // 用户自己的文件夹，不碰
-    const desc = `${s.description || s.name}（OpenBot 技能「${s.name}」，用户输入 /${s.name} 时会附上全文）`.replace(/\s+/g, ' ');
+    const desc = `${s.description || s.name}（Niuma Bot 技能「${s.name}」，用户输入 /${s.name} 时会附上全文）`.replace(/\s+/g, ' ');
     const md = `---\nname: ${slug}\ndescription: ${JSON.stringify(desc)}\n---\n\n${s.content}\n`;
     const files = await listFiles(filesRoot(s.id));
     // 内容没变就不重写，避免每次运行都动文件

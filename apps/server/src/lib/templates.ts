@@ -1,3 +1,4 @@
+import { ALL_ENGINES } from '../agent/adapters/types.js';
 /**
  * Bot 模板：把一个 Bot 的角色、技能、定时任务、（可选）记忆打包成 JSON，
  * 可以导出分享、导入到别的团队；也内置几个常用模板。
@@ -23,7 +24,7 @@ export const templateSchema = z.object({
   avatar: z.string().max(100).default('img:bot-gray'),
   summary: z.string().max(300).default(''),
   role: z.string().max(20000).default(''),
-  engine: z.enum(['model', 'codex', 'claude-code', 'antigravity', 'acp']).default('model'),
+  engine: z.enum(ALL_ENGINES).default('model'),
   agentConfig: z.object({ model: z.string().optional(), sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional() }).default({}),
   maxSteps: z.number().int().min(0).default(0),
   temperature: z.number().min(0).max(2).nullish(),

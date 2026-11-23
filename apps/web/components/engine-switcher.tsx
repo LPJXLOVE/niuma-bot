@@ -161,7 +161,12 @@ export function EngineSwitcherDialog({
                     key={a.id}
                     type="button"
                     disabled={saving || unusable}
-                    onClick={() => apply({ engine: a.id, agentModel: a.defaultModel ?? null })}
+                    onClick={() => apply({
+                      engine: a.id,
+                      agentModel: a.id === 'deepseek-harness' && bot.engine === a.id
+                        ? bot.agentConfig?.model ?? null
+                        : a.defaultModel ?? null,
+                    })}
                     className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition ${
                       isCurrent ? 'bg-accent-soft font-medium text-accent' : 'hover:bg-hover'
                     } disabled:opacity-45`}

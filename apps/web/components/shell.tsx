@@ -46,7 +46,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       })
       .catch(() => setOffline(true));
   }, []);
-  if (offline) return <div className="flex h-dvh items-center justify-center p-6 text-center text-muted">无法连接 OpenBot 服务，请确认后端已启动后刷新页面。</div>;
+  if (offline) return <div className="flex h-dvh items-center justify-center p-6 text-center text-muted">无法连接 Niuma Bot 服务，请确认后端已启动后刷新页面。</div>;
   if (!auth?.user) return <div className="flex h-dvh items-center justify-center"><span className="size-6 animate-spin rounded-full border-2 border-line border-t-accent" /></div>;
   return <DeleteConfirmationProvider><SignedInShell me={auth.user} auth={auth}>{children}</SignedInShell></DeleteConfirmationProvider>;
 }

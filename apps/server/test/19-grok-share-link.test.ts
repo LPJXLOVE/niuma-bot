@@ -9,7 +9,7 @@ const preview = `<meta property="og:url" content="${url}">
   <article><h1 title="R&amp;D">R&amp;D</h1><p>by Team</p>
   <p title="Test &quot;quotes&quot; and &amp; entities">Intro</p><a href="${appUrl}">Add to Grok Bot</a></article>`;
 
-it('recognizes Grok Bot web and app links without treating OpenBot links as Grok links', () => {
+it('recognizes Grok Bot web and app links without treating Niuma Bot links as Grok links', () => {
   assert.equal(parseGrokShareLink(`${url}?utm_source=test#share`), id);
   assert.equal(parseGrokShareLink(appUrl), id);
   assert.equal(parseGrokShareLink('https://openbot.example/api/share/templates/abcdefgh123'), null);

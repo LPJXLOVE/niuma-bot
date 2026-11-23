@@ -8,7 +8,7 @@ export function PageCard({ id, title, version }: { id: string; title: string; ve
   return (
     <Link href={`/pages/${id}`} className="group block w-full max-w-md overflow-hidden rounded-2xl border border-line bg-panel transition hover:shadow-soft">
       <div className="relative h-44 overflow-hidden border-b border-line bg-white">
-        {/* 沙箱：不同源、不能访问 OpenBot */}
+        {/* 沙箱：不同源、不能访问 Niuma Bot */}
         <iframe
           src={pageViewUrl(id)}
           sandbox="allow-scripts"

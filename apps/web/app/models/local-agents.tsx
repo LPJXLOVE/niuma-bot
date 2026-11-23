@@ -78,6 +78,25 @@ export function LocalAgentsTab({ isAdmin, onCount }: { isAdmin: boolean; onCount
     setLogin(null);
   }
 
+  async function checkDeepSeek(testModel: boolean) {
+    setBusy('deepseek-harness');
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api<{ ok: boolean; modelCheck?: 'passed' | 'failed'; error?: string }>(
+        '/api/local-agents/deepseek-harness/probe',
+        { method: 'POST', body: { testModel } },
+      );
+      if (!result.ok) setError(`DeepSeek Harness ACP 握手失败。 ${result.error ?? ''}`);
+      else if (result.modelCheck === 'failed') setError(`ACP 握手成功，默认模型调用失败。 ${result.error ?? ''}`);
+      else setNotice(result.modelCheck === 'passed' ? 'DeepSeek Harness ACP 握手和默认模型调用成功。' : 'DeepSeek Harness ACP 握手成功。');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'DeepSeek Harness 检测失败');
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function logout(a: LocalAgent) {
     if (!await confirmDelete({ title: `退出 ${a.name} 登录？`, description: '将清除本机 CLI 的登录态，使用该引擎的 Bot 需重新登录后才能运行。', confirmLabel: '退出登录' })) return;
     setBusy(a.id);
@@ -98,7 +117,7 @@ export function LocalAgentsTab({ isAdmin, onCount }: { isAdmin: boolean; onCount
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted">
-          直接调用本机官方 CLI，凭据由官方 CLI 自行保管，OpenBot 不存储任何 OAuth Token。
+          直接调用本机官方 CLI，凭据由官方 CLI 自行保管，Niuma Bot 不存储任何 OAuth Token。
         </p>
         <button type="button" className="btn h-8 px-2.5 text-xs" onClick={() => void load()}>
           <RefreshIcon className="size-3.5" /> 刷新状态
@@ -147,6 +166,17 @@ export function LocalAgentsTab({ isAdmin, onCount }: { isAdmin: boolean; onCount
                     )}
                   </div>
                 </div>
+
+                {a.id === 'deepseek-harness' && a.installed && isAdmin && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button type="button" className="btn h-8 px-2.5 text-xs" disabled={busy === a.id} onClick={() => void checkDeepSeek(false)}>
+                      检测 ACP
+                    </button>
+                    <button type="button" className="btn h-8 px-2.5 text-xs" disabled={busy === a.id} onClick={() => void checkDeepSeek(true)}>
+                      测试默认模型
+                    </button>
+                  </div>
+                )}
 
                 {a.installed && auth?.supportsLogin && isAdmin && (
                   <div className="flex shrink-0 items-center gap-1.5">

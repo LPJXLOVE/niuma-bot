@@ -1,4 +1,4 @@
-# OpenBot
+# Niuma Bot
 
 一个参照 xAI **Grok Bot** 功能形态的开源 AI 同事平台，**模型可以自由配置**：任意 OpenAI 兼容接口（DeepSeek、通义千问、Kimi、智谱、OpenRouter、xAI、Ollama、vLLM…）、Anthropic 原生、OpenAI 官方，每个 Bot 可以用不同的模型。
 
@@ -6,7 +6,7 @@
 
 | 功能 | 说明 |
 |---|---|
-| 🦾 本机 Agent 引擎 | Bot 可以直接驱动你电脑上已登录的 **Codex**、**Claude Code** 或 **Antigravity CLI** 干活，不需要配置任何服务商；会话可续接，过程实时显示，Claude Code / Antigravity 的权限请求会变成 OpenBot 的审批卡片；还能通过 MCP 操作云电脑的浏览器和终端 |
+| 🦾 本机 Agent 引擎 | Bot 可以直接驱动你电脑上已登录的 **Codex**、**Claude Code** 或 **Antigravity CLI** 干活，不需要配置任何服务商；会话可续接，过程实时显示，Claude Code / Antigravity 的权限请求会变成 Niuma Bot 的审批卡片；还能通过 MCP 操作云电脑的浏览器和终端 |
 | 🧠 自定义模型 | 在「模型」页添加服务商（选预设或自定义 Base URL + API Key），保存前就能「检测连接并拉取模型」，模型用标签增删；卡片显示有几个 Bot 在用、测试连接。API Key 用 AES-256-GCM 加密存储，不会返回给前端 |
 | 🤖 多 Bot 团队 | 每个 Bot 有自己的名字、角色、模型、温度、步数上限；一个主 Bot 可以把任务委派给其他 Bot |
 | 💻 云电脑 | 每个团队一个 Docker 容器（Ubuntu + Chromium + git/python/node），`/workspace` 持久化，所有 Bot 共享；每个 Bot 有自己的浏览器标签页，几个 Bot 同时上网互不干扰，登录状态共享并会保留 |
@@ -97,15 +97,15 @@ npm run dev                     # 同时启动 API(4000)、Worker、Web(3000)
 
 `npm run mock-llm -w @openbot/server` 会启动一个本地的假模型（http://127.0.0.1:11999/v1，OpenAI 兼容）。把它添加为服务商后：消息里带「命令」会触发 bash，带「写文件」会触发 write_file，带「记住」会触发 remember。
 
-## 本机 Agent 引擎（Codex / Claude Code / Antigravity）
+## 本机 Agent 引擎
 
-在 Bot 设置的「引擎」里选择 Codex、Claude Code 或 Antigravity 即可（OpenBot 会自动检测本机是否安装）。
+在 Bot 设置的「引擎」里选择本机 Agent。Niuma Bot 会自动检测 CLI 是否已安装。
 
 | | Codex | Claude Code | Antigravity |
 |---|---|---|---|
 | 调用方式 | `codex exec --json`，续接用 `codex exec resume <thread>` | `claude -p --output-format stream-json`，续接用 `--resume <session>` | `agy -p --output-format stream-json`，续接用 `--conversation <id>` |
 | 工作目录 | 默认 `data/agents/<botId>`，可改成任意项目路径 | 同左 | 同左 |
-| 权限 | 沙箱级别：只读 / 可写工作目录 / 完全访问 | 「先征求同意」时通过 `--permission-prompt-tool` 把权限请求转成 OpenBot 审批卡片（`apps/server/agent-bridge/approval-mcp.mjs`）；「全部自动」= `bypassPermissions` | 通过 `PreToolUse` 钩子（`apps/server/agent-bridge/agy-approval-hook.mjs`）把权限请求转成 OpenBot 审批卡片；「全部自动」= `--dangerously-skip-permissions` |
+| 权限 | 沙箱级别：只读 / 可写工作目录 / 完全访问 | 「先征求同意」时通过 `--permission-prompt-tool` 把权限请求转成 Niuma Bot 审批卡片（`apps/server/agent-bridge/approval-mcp.mjs`）；「全部自动」= `bypassPermissions` | 通过 `PreToolUse` 钩子（`apps/server/agent-bridge/agy-approval-hook.mjs`）把权限请求转成 Niuma Bot 审批卡片；「全部自动」= `--dangerously-skip-permissions` |
 | 上下文 | 首轮把角色、记忆、技能清单放在任务前 | 每轮用 `--append-system-prompt` 注入 | 首轮把角色、记忆、技能清单放在任务前 |
 | MCP | 通过 `-c mcp_servers.*` 传入 | Bot 配置的 MCP 服务通过 `--mcp-config` 传入 | 运行期间合并写入工作区 `.agents/mcp_config.json`，结束后还原 |
 
@@ -113,9 +113,19 @@ npm run dev                     # 同时启动 API(4000)、Worker、Web(3000)
 - Agent 在回复里写 `<remember>…</remember>` 时，内容会自动存入这个 Bot 的长期记忆。
 - 本机 Agent 运行在 worker 所在的机器上（不在 Docker 云电脑里），登录信息也只留在本机。
 
+### DeepSeek Harness
+
+在 Niuma Bot Worker 所在机器安装官方 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)，确认服务进程的 `PATH` 能找到 `dsh`。可在 Harness 的模型设置中保存 API Key，也可通过服务进程的 `DEEPSEEK_API_KEY` 提供。
+
+1. 打开「模型 → 本机引擎」，在 **DeepSeek Harness** 卡片上检测 ACP 或测试默认模型。
+2. 在 Bot 设置中选择 **DeepSeek Harness**。工作目录留空时使用 `data/agents/<botId>`。模型留空时沿用 Harness 的会话设置。
+3. 在会话中发送任务。Niuma Bot 会保留 Harness 的会话 ID，并将 Harness 发出的权限请求显示为审批卡片。
+
+如果 API 和 Worker 分开部署，两侧都需要安装 CLI 并配置相应凭据，页面上的连接检测由 API 执行，Bot 任务由 Worker 执行。
+
 ### 本机 Agent 使用云电脑
 
-Codex / Claude Code 始终在本机运行，但可以通过 OpenBot 的 MCP 服务（`agent-bridge/approval-mcp.mjs`）操作云电脑（Bot 设置里的「可以使用云电脑」，默认开启）：
+Codex / Claude Code 始终在本机运行，但可以通过 Niuma Bot 的 MCP 服务（`agent-bridge/approval-mcp.mjs`）操作云电脑（Bot 设置里的「可以使用云电脑」，默认开启）：
 
 - `browser_*`：云电脑里的浏览器（登录状态保留，实时画面可见，每个 Bot 自己的标签页）
 - `cloud_bash` / `cloud_read_file` / `cloud_write_file` / `cloud_list_files`：在云电脑上执行（加 `cloud_` 前缀，和本机自带的命令、文件工具区分）
@@ -129,7 +139,7 @@ Codex / Claude Code 始终在本机运行，但可以通过 OpenBot 的 MCP 服�
 
 点「停止」时，这次运行在云电脑上启动的命令（包括后台进程）会一起结束（模型 Bot 也一样）。
 
-这些工具在 OpenBot 服务端执行（`/api/internal/tools*`，每次运行独立的 token，运行结束即失效），审批、审计、凭据脱敏和模型 Bot 完全一样；Claude Code 用 `--allowedTools mcp__openbot` 避免重复确认，Codex 的工具超时调到 1 小时以便等审批。
+这些工具在 Niuma Bot 服务端执行（`/api/internal/tools*`，每次运行独立的 token，运行结束即失效），审批、审计、凭据脱敏和模型 Bot 完全一样；Claude Code 用 `--allowedTools mcp__openbot` 避免重复确认，Codex 的工具超时调到 1 小时以便等审批。
 
 ## 测试
 

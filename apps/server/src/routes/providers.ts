@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { generateText } from 'ai';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -12,6 +15,7 @@ import { antigravityModels, claudeModels, codexModels } from '../lib/agent-model
 import { cancelLoginSession, detectAgentAuth, getLoginSession, logoutAgent, startAgentLogin } from '../lib/local-agent-auth.js';
 import { ENGINE_CAPABILITIES } from '../agent/adapters/types.js';
 import { probeAcpCommand } from '../agent/adapters/acp.js';
+import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv } from '../agent/adapters/deepseek-harness.js';
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
 import { providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
@@ -57,7 +61,9 @@ async function detect(command: string) {
 
 export async function providerRoutes(app: FastifyInstance) {
   app.get('/api/local-agents', async () => {
-    const [codex, claude, agy] = await Promise.all([detect('codex'), detect('claude'), detect('agy')]);
+    const [codex, claude, agy, deepseek] = await Promise.all([
+      detect('codex'), detect('claude'), detect('agy'), detect(DEEPSEEK_HARNESS_COMMAND),
+    ]);
     const [codexAuth, claudeAuth, agyAuth, agyModels] = await Promise.all([
       detectAgentAuth('codex', codex.installed),
       detectAgentAuth('claude-code', claude.installed),
@@ -68,6 +74,16 @@ export async function providerRoutes(app: FastifyInstance) {
       { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels(), auth: codexAuth, capabilities: ENGINE_CAPABILITIES.codex },
       { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels(), auth: claudeAuth, capabilities: ENGINE_CAPABILITIES['claude-code'] },
       { id: 'antigravity', name: 'Antigravity', vendor: 'Google', ...agy, ...agyModels, auth: agyAuth, capabilities: ENGINE_CAPABILITIES.antigravity },
+      {
+        id: 'deepseek-harness',
+        name: 'DeepSeek Harness',
+        vendor: 'DeepSeek',
+        ...deepseek,
+        models: [],
+        defaultModel: null,
+        auth: { loggedIn: null, account: '已安装 · 凭据由 Harness 管理', supportsLogin: false },
+        capabilities: ENGINE_CAPABILITIES['deepseek-harness'],
+      },
       {
         id: 'acp',
         name: 'ACP 通用引擎',
@@ -81,6 +97,22 @@ export async function providerRoutes(app: FastifyInstance) {
         capabilities: ENGINE_CAPABILITIES.acp,
       },
     ];
+  });
+
+  app.post('/api/local-agents/deepseek-harness/probe', async (req) => {
+    requireTeamAdmin(req);
+    const { testModel } = z.object({ testModel: z.boolean().default(false) }).parse(req.body ?? {});
+    const cwd = await mkdtemp(path.join(tmpdir(), 'openbot-dsh-probe-'));
+    const env = deepseekHarnessEnv(true);
+    try {
+      const result = await probeAcpCommand(DEEPSEEK_HARNESS_COMMAND, DEEPSEEK_HARNESS_ARGS, env, cwd, testModel);
+      const error = env.DEEPSEEK_API_KEY && result.error
+        ? result.error.replaceAll(env.DEEPSEEK_API_KEY, '[已隐藏]')
+        : result.error;
+      return { ...result, error };
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   app.post('/api/local-agents/acp/probe', async (req, reply) => {

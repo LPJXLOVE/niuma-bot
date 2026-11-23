@@ -3,10 +3,10 @@ import './globals.css';
 import { Shell } from '@/components/shell';
 
 export const metadata: Metadata = {
-  title: 'OpenBot',
+  title: 'Niuma Bot',
   description: '可自定义模型的 AI 同事',
   manifest: '/manifest.webmanifest',
-  appleWebApp: { capable: true, title: 'OpenBot', statusBarStyle: 'default' },
+  appleWebApp: { capable: true, title: 'Niuma Bot', statusBarStyle: 'default' },
   icons: {
     icon: { url: '/icon.png', type: 'image/png', sizes: '64x64' },
     apple: '/apple-touch-icon.png',

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OpenBot 快捷对话</title>
+  <title>Niuma Bot 快捷对话</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -168,8 +168,8 @@
 <body>
   <div class="shell">
     <div id="emptyBox" class="empty">
-      <span id="emptyMsg">尚未登录或未连接 OpenBot 服务器</span>
-      <button type="button" id="openMainFromEmpty" class="btn primary">打开 OpenBot</button>
+      <span id="emptyMsg">尚未登录或未连接 Niuma Bot 服务器</span>
+      <button type="button" id="openMainFromEmpty" class="btn primary">打开 Niuma Bot</button>
     </div>
 
     <div id="composerBox">
@@ -244,7 +244,7 @@
       setHint('', '');
       const res = await qapi.loadBots();
       if (!res.ok) {
-        emptyMsg.textContent = res.error || '请先在 OpenBot 主窗口登录或配置服务器';
+        emptyMsg.textContent = res.error || '请先在 Niuma Bot 主窗口登录或配置服务器';
         emptyBox.classList.add('show');
         composerBox.style.display = 'none';
         return;

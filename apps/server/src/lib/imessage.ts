@@ -1,7 +1,7 @@
 /**
  * iMessage：用手机给 Bot 发短信（iMessage），Bot 回复到手机。只在 macOS 上可用。
  *
- * - 收：定期读本机「信息」的数据库 ~/Library/Messages/chat.db（需要给运行 OpenBot 的程序开「完全磁盘访问权限」）
+ * - 收：定期读本机「信息」的数据库 ~/Library/Messages/chat.db（需要给运行 Niuma Bot 的程序开「完全磁盘访问权限」）
  * - 发：用 AppleScript 让「信息」发出去（第一次会请求控制「信息」的权限）
  * - 先绑定：从手机发「link 绑定码」证明号码是你的；没绑定的号码发来的消息直接忽略，不回复陌生人
  * - 审批：发一条文字，回复「允许」或「拒绝」
@@ -45,7 +45,7 @@ export function imessageStatus() {
     return {
       supported: true,
       readable: false,
-      reason: existsSync(CHAT_DB()) ? '读不到「信息」的数据库：请在 系统设置 → 隐私与安全性 → 完全磁盘访问权限 里加入运行 OpenBot 的程序（终端或 node），然后重启 OpenBot' : '这台 Mac 上还没有用过「信息」：请先打开「信息」并登录 iMessage',
+      reason: existsSync(CHAT_DB()) ? '读不到「信息」的数据库：请在 系统设置 → 隐私与安全性 → 完全磁盘访问权限 里加入运行 Niuma Bot 的程序（终端或 node），然后重启 Niuma Bot' : '这台 Mac 上还没有用过「信息」：请先打开「信息」并登录 iMessage',
     };
   }
 }
@@ -217,7 +217,7 @@ export async function imessageNotify(n: { kind: string; title: string; body: str
   if (!n.conversationId || (n.kind !== 'approval' && n.kind !== 'takeover')) return;
   const origin = JSON.parse((await redis.get(ORIGIN(n.conversationId))) ?? 'null');
   if (!origin) return;
-  const tail = n.kind === 'approval' ? '\n\n回复「允许」或「拒绝」' : '\n\n请在 OpenBot 网页上打开云电脑画面完成操作';
+  const tail = n.kind === 'approval' ? '\n\n回复「允许」或「拒绝」' : '\n\n请在 Niuma Bot 网页上打开云电脑画面完成操作';
   await sendImessage(origin.handle, `🛡️ ${n.botName}：${n.title}\n${(n.body || '').slice(0, 800)}${tail}`).catch((e) => console.error('[imessage] notify', e?.message ?? e));
 }
 

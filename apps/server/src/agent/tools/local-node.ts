@@ -4,9 +4,9 @@ import { callNode, listOnlineNodes } from '../../lib/nodes.js';
 import type { RunContext } from '../approval.js';
 
 /**
- * 桌面端本机节点工具：当用户把 OpenBot 桌面端桥接到当前团队时，
+ * 桌面端本机节点工具：当用户把 Niuma Bot 桌面端桥接到当前团队时，
  * 云端 Bot 可以通过这些工具安全访问用户授权的本机目录、执行命令或调用本机 Codex / Claude Code / Antigravity。
- * 所有写操作、命令与 Agent 调用都会经过 OpenBot 审批策略拦截确认。
+ * 所有写操作、命令与 Agent 调用都会经过 Niuma Bot 审批策略拦截确认。
  */
 export async function localNodeTools(ctx: RunContext): Promise<ToolSet> {
   const nodes = await listOnlineNodes(ctx.bot.teamId);

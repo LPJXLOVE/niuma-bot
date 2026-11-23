@@ -13,8 +13,8 @@ interface SlackState {
 /** 创建 Slack 应用时粘贴的配置：权限、事件、Socket Mode 一次配好 */
 const MANIFEST = JSON.stringify(
   {
-    display_information: { name: 'OpenBot' },
-    features: { bot_user: { display_name: 'OpenBot', always_online: true }, app_home: { messages_tab_enabled: true, messages_tab_read_only_enabled: false } },
+    display_information: { name: 'Niuma Bot' },
+    features: { bot_user: { display_name: 'Niuma Bot', always_online: true }, app_home: { messages_tab_enabled: true, messages_tab_read_only_enabled: false } },
     oauth_config: { scopes: { bot: ['app_mentions:read', 'chat:write', 'im:history', 'im:read', 'im:write', 'reactions:write'] } },
     settings: { event_subscriptions: { bot_events: ['app_mention', 'message.im'] }, interactivity: { is_enabled: true }, socket_mode_enabled: true },
   },
@@ -201,7 +201,7 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
               {code && (
                 <div className="space-y-1.5 rounded-xl border border-dashed border-line p-3 text-xs">
                   <div className="flex items-center justify-between gap-2 text-muted">
-                    <span>在 Slack 中私聊 OpenBot 发送以下口令</span>
+                    <span>在 Slack 中私聊 Niuma Bot 发送以下口令</span>
                     <span>10 分钟内有效，绑定后自动更新</span>
                   </div>
                   <div className="flex items-center gap-1.5">

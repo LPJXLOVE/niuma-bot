@@ -1,4 +1,4 @@
-# OpenBot 网页（Next.js standalone）。构建上下文：仓库根目录
+# Niuma Bot 网页（Next.js standalone）。构建上下文：仓库根目录
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./

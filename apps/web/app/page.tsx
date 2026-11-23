@@ -28,7 +28,7 @@ export default function Home() {
         <div className="flex justify-center">
           <TeamAvatar id={teamId} size={64} />
         </div>
-        <h1 className="mt-4 text-xl font-semibold">开始使用 OpenBot</h1>
+        <h1 className="mt-4 text-xl font-semibold">开始使用 Niuma Bot</h1>
         <p className="mt-1 text-sm text-muted">接入模型，创建你的第一个 Bot。</p>
         <div className="mt-6 space-y-2 text-left">
           <Step n={1} done={state.providers.length > 0} href="/models" title="配置模型（可选）" desc="支持 DeepSeek、Claude、OpenAI、Ollama 等，也可直接使用本机 Agent" />

@@ -31,7 +31,7 @@ async function waitSent(pred: (m: any) => boolean, ms = 60_000) {
 
 describe('飞书接入：工具函数', () => {
   it('取消息文字：去掉 @机器人，保留 @其他人；富文本拼接', () => {
-    assert.equal(messageText('text', JSON.stringify({ text: '@_user_1 帮我查一下 @_user_2' }), [{ key: '@_user_1', name: 'OpenBot' }, { key: '@_user_2', name: '张三' }], ['@_user_1']), '帮我查一下 @张三');
+    assert.equal(messageText('text', JSON.stringify({ text: '@_user_1 帮我查一下 @_user_2' }), [{ key: '@_user_1', name: 'Niuma Bot' }, { key: '@_user_2', name: '张三' }], ['@_user_1']), '帮我查一下 @张三');
     const post = { zh_cn: { title: '周报', content: [[{ tag: 'text', text: '本周' }, { tag: 'a', text: '链接', href: 'https://x.com' }], [{ tag: 'text', text: '第二行' }]] } };
     assert.equal(messageText('post', JSON.stringify(post)), '周报\n本周链接(https://x.com)\n第二行');
   });
@@ -55,7 +55,7 @@ describe('飞书双向对话（事件回调方式）', () => {
     return fetch(`${API}/api/feishu/events/${teamId}`, { method: 'POST', headers, body });
   };
   const say = (text: string, o: { chat?: string; openId?: string; group?: boolean; mention?: boolean; type?: string; content?: any } = {}) => {
-    const mentions = o.mention ? [{ key: '@_user_1', id: { open_id: 'ou_bot' }, name: 'OpenBot 测试' }] : [];
+    const mentions = o.mention ? [{ key: '@_user_1', id: { open_id: 'ou_bot' }, name: 'Niuma Bot 测试' }] : [];
     return event('im.message.receive_v1', {
       sender: { sender_id: { open_id: o.openId ?? ALICE }, sender_type: 'user' },
       message: {
@@ -87,7 +87,7 @@ describe('飞书双向对话（事件回调方式）', () => {
     const noToken = await c.req('PUT', '/api/feishu', { appId: 'cli_test', appSecret: 'secret-ok', mode: 'webhook' });
     assert.match(noToken.json.error, /Verification Token/);
     const ok = await c.ok('PUT', '/api/feishu', { appId: 'cli_test', appSecret: 'secret-ok', mode: 'webhook', verificationToken: VT, defaultBotId: bot });
-    assert.equal(ok.botName, 'OpenBot 测试');
+    assert.equal(ok.botName, 'Niuma Bot 测试');
     const st = await c.ok('GET', '/api/feishu');
     assert.equal(st.configured, true);
     assert.equal(st.eventPath, `/api/feishu/events/${teamId}`);
@@ -113,11 +113,11 @@ describe('飞书双向对话（事件回调方式）', () => {
 
   it('没绑定时收到指引；用绑定码绑定；同一个码不能再用', async () => {
     await say('你好', { openId: 'ou_stranger', chat: 'oc_stranger' });
-    await waitSent((m) => m.to === 'oc_stranger' && /还没有绑定 OpenBot 账号/.test(textOf(m)));
+    await waitSent((m) => m.to === 'oc_stranger' && /还没有绑定 Niuma Bot 账号/.test(textOf(m)));
     const link = await c.ok('POST', '/api/feishu/link-code');
     assert.match(link.message, /^绑定 [0-9A-F]{8}$/);
     await say(link.message);
-    await waitSent((m) => m.to === P2P && /已绑定 OpenBot 团队「飞书测试」/.test(textOf(m)) && /小助理/.test(textOf(m)));
+    await waitSent((m) => m.to === P2P && /已绑定 Niuma Bot 团队「飞书测试」/.test(textOf(m)) && /小助理/.test(textOf(m)));
     await say(link.message, { openId: 'ou_bob', chat: 'oc_bob' });
     await waitSent((m) => m.to === 'oc_bob' && /绑定码无效/.test(textOf(m)));
     assert.equal((await c.ok('GET', '/api/feishu')).links.length, 1);
@@ -206,6 +206,6 @@ describe('飞书双向对话（事件回调方式）', () => {
     const st = await c.ok('GET', '/api/feishu');
     await c.ok('DELETE', `/api/feishu/links/${st.links[0].id}`);
     await say('还在吗');
-    await waitSent((m) => m.to === P2P && /还没有绑定 OpenBot 账号/.test(textOf(m)));
+    await waitSent((m) => m.to === P2P && /还没有绑定 Niuma Bot 账号/.test(textOf(m)));
   });
 });

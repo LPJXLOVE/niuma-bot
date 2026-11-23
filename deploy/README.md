@@ -1,4 +1,4 @@
-# 部署 OpenBot 到服务器
+# 部署 Niuma Bot 到服务器
 
 部署后，Bot 跑在你的服务器上：关掉自己的电脑，定时任务和进行中的任务都会继续执行，你可以在任何设备上用浏览器（HTTPS）访问。
 
@@ -60,7 +60,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec postgres
 
 ## 安全说明
 
-- **worker 和 api 挂载了 `/var/run/docker.sock`**，用来创建云电脑容器。这等同于服务器的 root 权限，所以服务器只用来跑 OpenBot，不要和其他重要服务混用。需要更强隔离时，可以给云电脑换用 gVisor（`runsc`）或 Sysbox 运行时。
+- **worker 和 api 挂载了 `/var/run/docker.sock`**，用来创建云电脑容器。这等同于服务器的 root 权限，所以服务器只用来跑 Niuma Bot，不要和其他重要服务混用。需要更强隔离时，可以给云电脑换用 gVisor（`runsc`）或 Sysbox 运行时。
 - 云电脑容器以非 root 用户运行，限制 2 核 / 2GB / 512 进程，只在内部网络里，不对外暴露端口；远程画面经过 API 登录校验后才转发。
 - 登录会话是 httpOnly + Secure Cookie；登录接口有失败次数限制。
 - API Key 用 `SECRET_KEY` 加密存储。**`SECRET_KEY` 一旦设置不要再改**，否则已保存的 API Key 无法解密。

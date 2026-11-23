@@ -41,7 +41,7 @@ export const TEAM_ROLE_LABEL: Record<TeamRole, string> = { owner: '所有者', a
 export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'anthropic' | 'openai';
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[]; /** 图片生成模型（和对话模型分开登记） */ imageModels: string[]; /** 单张图片估价（美元，用户填） */ imagePriceUsd: number | null }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; /** 停用（比如从模板导入、还没确认的本地命令） */ disabled?: boolean }
-export type Engine = 'model' | 'codex' | 'claude-code' | 'antigravity' | 'acp';
+export type Engine = 'model' | 'codex' | 'claude-code' | 'antigravity' | 'deepseek-harness' | 'acp';
 export interface WebSearchStatus { configured: boolean; provider: 'tavily'; enabled: boolean }
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'max';
 export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; reasoningEffort?: ReasoningEffort | null; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null; /** 通用 ACP 启动命令 */ acpCommand?: string; /** 通用 ACP 启动参数 */ acpArgs?: string[]; /** 通用 ACP 环境变量 */ acpEnv?: Record<string, string> }
@@ -64,7 +64,7 @@ export interface EngineCapabilities {
   supportedApprovalModes: ('ask' | 'smart' | 'auto')[];
 }
 export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null; models: AgentModel[]; defaultModel: string | null; auth?: LocalAgentAuth; capabilities?: EngineCapabilities }
-export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', acp: 'ACP 通用引擎' };
+export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', 'deepseek-harness': 'DeepSeek Harness', acp: 'ACP 通用引擎' };
 
 export interface ApprovalRule { effect: 'allow' | 'ask'; tool: string; pattern?: string }
 

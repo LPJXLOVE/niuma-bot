@@ -143,7 +143,7 @@ const insideSandboxDirs = (p: string) => !p.startsWith('/') || p.startsWith('/wo
 
 /**
  * bash 命令的风险。
- * - 云电脑里（OpenBot 自己的 bash 工具）：容器本身就是边界，跑脚本、装依赖、改工作目录里的文件都直接执行；
+ * - 云电脑里（Niuma Bot 自己的 bash 工具）：容器本身就是边界，跑脚本、装依赖、改工作目录里的文件都直接执行；
  *   只有删除、提权、推送/发布、向外发数据、连远程主机、写工作目录以外的位置才问。
  * - 本机（Claude Code 的 Bash）：只读命令放行，其余都问。
  */

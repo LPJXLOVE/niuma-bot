@@ -46,7 +46,7 @@ describe('Telegram 双向对话', () => {
 
   it('未连接的聊天收到连接指引；无效连接码被拒绝', async () => {
     await say('你好', 999);
-    await waitSent((m) => /还没有连接 OpenBot/.test(m.text), 999);
+    await waitSent((m) => /还没有连接 Niuma Bot/.test(m.text), 999);
     await say('/start not-a-code', 999);
     await waitSent((m) => /连接码无效/.test(m.text), 999);
   });
@@ -55,7 +55,7 @@ describe('Telegram 双向对话', () => {
     const link = await c.ok('POST', '/api/telegram/link-code');
     assert.match(link.url, /^https:\/\/t\.me\/openbot_test_bot\?start=/);
     await say(`/start ${link.code}`);
-    await waitSent((m) => /已连接 OpenBot 团队「Telegram 测试」/.test(m.text));
+    await waitSent((m) => /已连接 Niuma Bot 团队「Telegram 测试」/.test(m.text));
     // 同一个码不能再用
     await say(`/start ${link.code}`, 1001);
     await waitSent((m) => /连接码无效/.test(m.text), 1001);
@@ -120,7 +120,7 @@ describe('Telegram 双向对话', () => {
     const st = await c.ok('GET', '/api/telegram');
     await c.ok('DELETE', `/api/telegram/links/${st.links[0].id}`);
     await say('还在吗');
-    await waitSent((m) => /还没有连接 OpenBot/.test(m.text) && m.message_id > 0);
+    await waitSent((m) => /还没有连接 Niuma Bot/.test(m.text) && m.message_id > 0);
   });
 
   it('普通成员不能修改 Telegram 配置', async () => {

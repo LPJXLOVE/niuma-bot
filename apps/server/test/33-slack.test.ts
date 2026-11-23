@@ -88,7 +88,7 @@ describe('Slack', () => {
     assert.ok(sl.acks.includes(e1), '事件要回执');
     const { code } = await c.ok<any>('POST', '/api/slack/link-code');
     event({ type: 'message', channel_type: 'im', channel: 'D1', user: 'U1', text: `link ${code}`, ts: '1.2' });
-    await until(() => sentTo('D1', /已绑定 OpenBot 团队/));
+    await until(() => sentTo('D1', /已绑定 Niuma Bot 团队/));
     const s = await c.ok<any>('GET', '/api/slack');
     assert.equal(s.links.length, 1);
     assert.equal(s.links[0].mine, true);

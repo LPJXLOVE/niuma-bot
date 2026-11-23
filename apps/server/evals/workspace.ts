@@ -1,6 +1,6 @@
 /**
  * 任务的工作目录：
- * - 模型引擎（OpenBot 自己的智能体）在云电脑容器里干活 → 用 docker exec 读写
+ * - 模型引擎（Niuma Bot 自己的智能体）在云电脑容器里干活 → 用 docker exec 读写
  * - Codex / Claude Code 在本机目录里干活 → 直接读写本机文件
  */
 import { execFileSync, spawnSync } from 'node:child_process';

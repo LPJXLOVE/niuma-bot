@@ -29,7 +29,7 @@ export const config = {
   cookieSecure: process.env.COOKIE_SECURE === '1',
   /** 云电脑容器加入的 Docker 网络（Worker 自己也在容器里运行时设置，例如 openbot_default） */
   sandboxNetwork: process.env.SANDBOX_NETWORK || '',
-  /** 云电脑容器名前缀（同一台机器跑多套 OpenBot 时区分） */
+  /** 云电脑容器名前缀（同一台机器跑多套 Niuma Bot 时区分） */
   sandboxPrefix: process.env.SANDBOX_PREFIX || 'openbot-sandbox',
   /** 启动时执行数据库迁移（生产环境） */
   runMigrations: process.env.RUN_MIGRATIONS === '1',

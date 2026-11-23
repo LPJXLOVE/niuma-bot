@@ -53,7 +53,7 @@ function Login() {
       <form onSubmit={submit} className="w-full max-w-sm rounded-3xl border border-line bg-panel p-7 shadow-soft">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.png" alt="" className="mx-auto size-14 rounded-2xl" />
-        <h1 className="mt-4 text-center text-xl font-semibold">{state?.needsSetup ? '创建管理员账号' : '登录 OpenBot'}</h1>
+        <h1 className="mt-4 text-center text-xl font-semibold">{state?.needsSetup ? '创建管理员账号' : '登录 Niuma Bot'}</h1>
         <p className="mt-1 text-center text-sm text-muted">{state?.needsSetup ? '第一次使用：这个账号将拥有全部权限' : '你的 AI 团队在等你'}</p>
         <div className="mt-6 space-y-3">
           <label className="block">

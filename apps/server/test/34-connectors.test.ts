@@ -79,7 +79,7 @@ describe('连接器（OAuth MCP）', () => {
     assert.equal(r.connector.status, 'pending');
     assert.ok(r.authorizeUrl.startsWith(`${BASE}/authorize`));
     assert.equal(o.registered, 1);
-    // 浏览器打开授权页 → 跳回 OpenBot 的回调地址
+    // 浏览器打开授权页 → 跳回 Niuma Bot 的回调地址
     const toCallback = await fetch(r.authorizeUrl, { redirect: 'manual' });
     const cb = toCallback.headers.get('location')!;
     assert.ok(cb.startsWith(`${API}/api/connectors/callback`), cb);

@@ -1,4 +1,4 @@
-# OpenBot 生产部署：docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+# Niuma Bot 生产部署：docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 name: openbot-prod
 
 x-server: &server

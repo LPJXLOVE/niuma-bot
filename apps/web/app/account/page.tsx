@@ -47,7 +47,7 @@ function QuickChatSettings() {
     <div className="card space-y-3 p-4">
       <div>
         <div className="font-medium">快捷对话</div>
-        <div className="text-xs text-muted">在 OpenBot 里任何页面按 <kbd className="rounded bg-code px-1 font-mono">⌘K</kbd> 直接给 Bot 发消息。想在 Mac 上任何地方都能用，生成一个令牌，配合「快捷指令」绑定全局快捷键。</div>
+        <div className="text-xs text-muted">在 Niuma Bot 里任何页面按 <kbd className="rounded bg-code px-1 font-mono">⌘K</kbd> 直接给 Bot 发消息。想在 Mac 上任何地方都能用，生成一个令牌，配合「快捷指令」绑定全局快捷键。</div>
       </div>
       {token ? (
         <div className="space-y-1.5">

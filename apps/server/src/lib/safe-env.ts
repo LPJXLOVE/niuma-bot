@@ -1,7 +1,7 @@
 /**
- * 给子进程的环境变量：不把 OpenBot 服务器自己的密钥（加密密钥、数据库、管理令牌……）传下去。
+ * 给子进程的环境变量：不把 Niuma Bot 服务器自己的密钥（加密密钥、数据库、管理令牌……）传下去。
  *
- * - 本机 Agent（Codex / Claude Code）：去掉 OpenBot 的密钥，其余照旧（它们要用你本机的登录、代理等）。
+ * - 本机 Agent（Codex / Claude Code）：去掉 Niuma Bot 的密钥，其余照旧（它们要用你本机的登录、代理等）。
  * - 本地命令型 MCP（stdio）：只给最小的一组（PATH、HOME、语言、代理），加上它自己配置的变量。
  */
 const OPENBOT_SECRETS = /^(SECRET_KEY|DATABASE_URL|REDIS_URL|ADMIN_TOKEN|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|NOTIFY_WEBHOOK_URL|SMTP_\w+|OPENBOT_TEST_\w+|COOKIE_SECURE)$/;

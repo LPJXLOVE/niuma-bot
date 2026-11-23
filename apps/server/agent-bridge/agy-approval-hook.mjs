@@ -1,5 +1,5 @@
-// OpenBot 给本机 Antigravity CLI（agy）的 PreToolUse 钩子：
-// 把 agy 的工具调用映射成 OpenBot 的工具名，交由 /api/internal/approvals 按 Bot 的审批策略决定放行、弹审批卡片或拒绝。
+// Niuma Bot 给本机 Antigravity CLI（agy）的 PreToolUse 钩子：
+// 把 agy 的工具调用映射成 Niuma Bot 的工具名，交由 /api/internal/approvals 按 Bot 的审批策略决定放行、弹审批卡片或拒绝。
 //
 // 配置通过临时 JSON 文件路径（argv[2]）传入，避免把 OPENBOT_TOKEN 暴露给 agy 子进程的环境变量。
 import { readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ function reply(obj) {
   process.stdout.write(JSON.stringify(obj));
 }
 
-/** 把 agy 的工具名和参数映射成 OpenBot policy.ts 识别的名称和主参数 */
+/** 把 agy 的工具名和参数映射成 Niuma Bot policy.ts 识别的名称和主参数 */
 function mapTool(name, args) {
   const a = args && typeof args === 'object' ? args : {};
   switch (name) {
@@ -76,7 +76,7 @@ async function main() {
     return;
   }
 
-  // OpenBot 自己的 MCP 工具（云电脑、记忆等）在服务端已按规则审批，不需要再问一遍
+  // Niuma Bot 自己的 MCP 工具（云电脑、记忆等）在服务端已按规则审批，不需要再问一遍
   if ((name === 'call_mcp_tool' && args?.ServerName === 'openbot') || name.startsWith('mcp_openbot_')) {
     reply({ decision: 'auto_approve' });
     return;

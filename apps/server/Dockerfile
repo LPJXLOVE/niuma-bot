@@ -1,4 +1,4 @@
-# OpenBot API / Worker（同一个镜像，启动命令不同）。构建上下文：仓库根目录
+# Niuma Bot API / Worker（同一个镜像，启动命令不同）。构建上下文：仓库根目录
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./

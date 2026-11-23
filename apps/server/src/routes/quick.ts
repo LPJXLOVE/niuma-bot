@@ -51,7 +51,7 @@ export async function quickRoutes(app: FastifyInstance) {
     const m = /^Bearer (obq_[A-Za-z0-9_-]{20,})$/.exec(String(req.headers.authorization ?? ''));
     const rec = m ? await getSetting<{ userId: string; teamId: string }>(TOKEN(hash(m[1]))) : null;
     // 只存令牌的哈希：按哈希查到记录就是有效令牌
-    if (!rec) return reply.code(401).send({ error: '快捷对话令牌无效，请在 OpenBot 网页的「账号」页面重新生成' });
+    if (!rec) return reply.code(401).send({ error: '快捷对话令牌无效，请在 Niuma Bot 网页的「账号」页面重新生成' });
     const [member] = await db.select().from(schema.memberships).where(and(eq(schema.memberships.teamId, rec.teamId), eq(schema.memberships.userId, rec.userId)));
     if (!member) return reply.code(401).send({ error: '你已经不在这个团队里了' });
     const b = z.object({ text: z.string().trim().min(1).max(8000), botId: z.string().optional(), wait: z.boolean().optional() }).parse(req.body);
@@ -66,7 +66,7 @@ export async function quickRoutes(app: FastifyInstance) {
     const end = Date.now() + 120_000;
     while (Date.now() < end) {
       const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, r.runId));
-      if (run?.status === 'waiting_approval') return { bot: bot.name, url, status: 'waiting_approval', reply: `有一步需要你确认，请打开 OpenBot：${url}` };
+      if (run?.status === 'waiting_approval') return { bot: bot.name, url, status: 'waiting_approval', reply: `有一步需要你确认，请打开 Niuma Bot：${url}` };
       if (run && ['succeeded', 'failed', 'cancelled'].includes(run.status)) {
         const msgs = await db.select().from(schema.messages).where(and(eq(schema.messages.conversationId, r.conversationId), eq(schema.messages.role, 'assistant'))).orderBy(asc(schema.messages.seq));
         const text = run.status === 'succeeded' ? fullReply(msgs.map((x) => x.content)) : `任务${run.status === 'failed' ? '失败' : '已停止'}：${run.error ?? ''}`;
@@ -74,6 +74,6 @@ export async function quickRoutes(app: FastifyInstance) {
       }
       await new Promise((res) => setTimeout(res, 700));
     }
-    return { bot: bot.name, url, status: 'running', reply: `还在处理，完成后可以在 OpenBot 里查看：${url}` };
+    return { bot: bot.name, url, status: 'running', reply: `还在处理，完成后可以在 Niuma Bot 里查看：${url}` };
   });
 }

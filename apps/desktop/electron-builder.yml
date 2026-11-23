@@ -1,6 +1,6 @@
 appId: ai.openbot.desktop
-productName: OpenBot
-copyright: Copyright © 2026 OpenBot
+productName: Niuma Bot
+copyright: Copyright © 2026 Niuma Bot
 electronVersion: 35.7.5
 
 directories:
@@ -27,7 +27,7 @@ mac:
         - x64
 
 dmg:
-  title: OpenBot
+  title: Niuma Bot
 
 win:
   icon: assets/icon.png

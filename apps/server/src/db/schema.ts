@@ -1,5 +1,7 @@
 import { boolean, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
+import { ALL_ENGINES, type EngineKind } from '../agent/adapters/types.js';
+
 const id = () => text('id').primaryKey();
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -72,7 +74,7 @@ export interface AgentConfig {
 
 /** 单条对话中临时切换的引擎/模型配置（支持便携式上下文交接） */
 export interface ConversationOverride {
-  engine: 'model' | 'codex' | 'claude-code' | 'antigravity' | 'acp';
+  engine: EngineKind;
   providerId?: string | null;
   modelId?: string | null;
   agentModel?: string | null;
@@ -113,8 +115,8 @@ export const bots = pgTable('bots', {
   avatar: text('avatar').notNull().default('🤖'),
   /** 角色说明，会进入系统提示词 */
   role: text('role').notNull().default(''),
-  /** model: 通过模型 API 运行内置智能体；codex / claude-code / antigravity / acp: 直接驱动本机 Agent CLI */
-  engine: text('engine', { enum: ['model', 'codex', 'claude-code', 'antigravity', 'acp'] }).notNull().default('model'),
+  /** model: 通过模型 API 运行内置智能体；其余引擎直接驱动本机 Agent CLI */
+  engine: text('engine', { enum: ALL_ENGINES }).notNull().default('model'),
   agentConfig: jsonb('agent_config').$type<AgentConfig>().notNull().default({}),
   providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
   modelId: text('model_id'),
@@ -459,7 +461,7 @@ export const auditLogs = pgTable(
   (t) => [index('audit_team_time_idx').on(t.teamId, t.createdAt)],
 );
 
-/** Telegram：聊天与 OpenBot 账号的绑定（每个团队、每个聊天一条） */
+/** Telegram：聊天与 Niuma Bot 账号的绑定（每个团队、每个聊天一条） */
 export const telegramLinks = pgTable(
   'telegram_links',
   {
@@ -486,7 +488,7 @@ export const telegramConversations = pgTable('telegram_conversations', {
   chatId: text('chat_id').notNull(),
 });
 
-/** 飞书：用户（open_id）与 OpenBot 账号的绑定 */
+/** 飞书：用户（open_id）与 Niuma Bot 账号的绑定 */
 export const feishuLinks = pgTable(
   'feishu_links',
   {

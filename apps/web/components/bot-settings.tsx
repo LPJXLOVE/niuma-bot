@@ -357,9 +357,9 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
   const [acpProbing, setAcpProbing] = useState(false);
   const [acpProbeResult, setAcpProbeResult] = useState<{ ok: boolean; text: string } | null>(null);
   const approvalOptions = [
-    { value: 'smart' as const, title: '智能（推荐）', desc: '涉及删除、外发、付款或填密码时先确认' },
-    { value: 'ask' as const, title: '每次确认', desc: '除只读查看外，每次执行前询问' },
-    { value: 'auto' as const, title: '自动执行', desc: f.engine === 'claude-code' || f.engine === 'antigravity' || f.engine === 'acp' ? '跳过所有确认，请谨慎开启' : '自动放行，但下方的「询问」规则仍生效' },
+    { value: 'smart' as const, title: '智能（推荐）', desc: f.engine === 'deepseek-harness' ? 'Harness 发出的本机权限请求会显示审批卡片' : '涉及删除、外发、付款或填密码时先确认' },
+    { value: 'ask' as const, title: '每次确认', desc: f.engine === 'deepseek-harness' ? '确认 Harness 发出的权限请求，并按配置审批 Niuma Bot 工具' : '除只读查看外，每次执行前询问' },
+    { value: 'auto' as const, title: '自动执行', desc: f.engine === 'deepseek-harness' ? '自动处理一般权限请求，扩大本机沙箱权限仍需确认' : f.engine === 'claude-code' || f.engine === 'antigravity' || f.engine === 'acp' ? '跳过所有确认，请谨慎开启' : '自动放行，但下方的「询问」规则仍生效' },
   ];
   const ruleCount = (bot.approvalRules?.length ?? 0) + (bot.allowInstructions?.length ?? 0) + (bot.blockInstructions?.length ?? 0) + bot.alwaysAllow.length;
 
@@ -432,7 +432,7 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
           compact
           value={f.engine}
           onChange={(e) => setF({ ...f, engine: e, ...(e !== f.engine ? { agentConfig: { ...(f.agentConfig ?? {}), model: undefined } } : {}) })}
-          options={(['model', 'codex', 'claude-code', 'antigravity', 'acp'] as Engine[]).map((e) => {
+          options={(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => {
             const a = agents.find((x) => x.id === e);
             return {
               value: e,
@@ -581,7 +581,14 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <span className="label">模型</span>
-                <AgentModelPicker key={f.engine} agent={agents.find((a) => a.id === f.engine)} value={ac.model ?? ''} onChange={(model) => setAc({ model })} />
+                {f.engine === 'deepseek-harness' ? (
+                  <>
+                    <input aria-label="DeepSeek Harness 模型" className="input font-mono" placeholder="默认（跟随 Harness 会话）" value={ac.model ?? ''} onChange={(e) => setAc({ model: e.target.value })} />
+                    <p className="mt-1 text-xs text-muted">可填写 Harness 已配置的模型名称。工作目录位于 Niuma Bot Worker 所在机器。</p>
+                  </>
+                ) : (
+                  <AgentModelPicker key={f.engine} agent={agents.find((a) => a.id === f.engine)} value={ac.model ?? ''} onChange={(model) => setAc({ model })} />
+                )}
               </div>
               {f.engine === 'codex' && (
                 <Field label="沙箱级别">

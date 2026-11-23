@@ -123,15 +123,15 @@ export async function checkLocalDeps(projectDir: string): Promise<LocalDepsStatu
   };
 }
 
-/** 校验所选目录是否为合法的 OpenBot 仓库目录 */
+/** 校验所选目录是否为合法的 Niuma Bot 仓库目录 */
 export function validateProjectDir(dir: string): { ok: boolean; error?: string } {
   const trimmed = dir.trim();
-  if (!trimmed) return { ok: false, error: '请先选择 OpenBot 项目目录' };
+  if (!trimmed) return { ok: false, error: '请先选择 Niuma Bot 项目目录' };
   if (!fs.existsSync(trimmed)) return { ok: false, error: '目录不存在' };
   const pkgPath = path.join(trimmed, 'package.json');
   if (!fs.existsSync(pkgPath)) return { ok: false, error: '该目录下未找到 package.json' };
   if (!fs.existsSync(path.join(trimmed, 'apps', 'server')) || !fs.existsSync(path.join(trimmed, 'apps', 'web'))) {
-    return { ok: false, error: '该目录不是有效的 OpenBot 仓库（缺少 apps/server 或 apps/web）' };
+    return { ok: false, error: '该目录不是有效的 Niuma Bot 仓库（缺少 apps/server 或 apps/web）' };
   }
   return { ok: true };
 }

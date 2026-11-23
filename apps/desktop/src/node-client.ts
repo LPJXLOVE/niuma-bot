@@ -272,7 +272,7 @@ export class DesktopNodeClient {
 
     const apiBase = await this.resolveApiBase();
     if (!apiBase) {
-      this.setStatus({ state: 'error', error: '无法连接 OpenBot 服务器，稍后自动重试', serverUrl: null });
+      this.setStatus({ state: 'error', error: '无法连接 Niuma Bot 服务器，稍后自动重试', serverUrl: null });
       this.scheduleReconnect();
       return;
     }
@@ -281,7 +281,7 @@ export class DesktopNodeClient {
     const cookies = await session.defaultSession.cookies.get({ url: apiBase }).catch(() => []);
     const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
     if (!cookieHeader) {
-      this.setStatus({ state: 'error', serverUrl: apiBase, error: '尚未登录 OpenBot，请先在主窗口登录后自动重连' });
+      this.setStatus({ state: 'error', serverUrl: apiBase, error: '尚未登录 Niuma Bot，请先在主窗口登录后自动重连' });
       this.scheduleReconnect();
       return;
     }

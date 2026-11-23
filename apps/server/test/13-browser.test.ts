@@ -17,7 +17,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>浏览器�
 <a href="data:text/plain;charset=utf-8,hello%20download" download="hello.txt">下载文件</a>
 <a href="file:///workspace/t/second.html" target="_blank">新标签页打开</a>
 <button onclick="setTimeout(()=>document.getElementById('st').textContent='加载完成',1200)">异步加载</button>
-<table><tr><th>项目</th><th>进度</th></tr><tr><td>OpenBot</td><td>90%</td></tr><tr><td>文档</td><td>60%</td></tr></table>
+<table><tr><th>项目</th><th>进度</th></tr><tr><td>Niuma Bot</td><td>90%</td></tr><tr><td>文档</td><td>60%</td></tr></table>
 <iframe srcdoc="<button onclick=&quot;document.body.insertAdjacentHTML('beforeend','<p>iframe 已点击</p>')&quot;>框内按钮</button>" width="300" height="80"></iframe>
 <p id="st">初始状态</p>
 </body></html>`;
@@ -138,7 +138,7 @@ describe('浏览器操作能力', () => {
 
   it('把表格提取成 Markdown', async () => {
     const out = await call('browser_extract');
-    assert.equal(out.tables[0], '| 项目 | 进度 |\n| --- | --- |\n| OpenBot | 90% |\n| 文档 | 60% |');
+    assert.equal(out.tables[0], '| 项目 | 进度 |\n| --- | --- |\n| Niuma Bot | 90% |\n| 文档 | 60% |');
   });
 
   it('等待异步出现的文字', async () => {

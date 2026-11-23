@@ -1,5 +1,5 @@
 /**
- * 模拟飞书开放平台（只实现 OpenBot 用到的接口），供测试使用。
+ * 模拟飞书开放平台（只实现 Niuma Bot 用到的接口），供测试使用。
  *   GET  /_test/sent   查看机器人发出的消息、回复、卡片更新、表情
  *   POST /_test/reset  清空
  * App Secret 为 secret-ok 时凭证有效。
@@ -45,7 +45,7 @@ http
       return json(res, { code: 0, tenant_access_token: `t-${b.app_id}`, expire: 7200 });
     }
     if (!String(req.headers.authorization ?? '').startsWith('Bearer t-')) return json(res, { code: 99991663, msg: 'invalid token' }, 400);
-    if (p === '/open-apis/bot/v3/info') return json(res, { code: 0, bot: { app_name: 'OpenBot 测试', open_id: 'ou_bot' } });
+    if (p === '/open-apis/bot/v3/info') return json(res, { code: 0, bot: { app_name: 'Niuma Bot 测试', open_id: 'ou_bot' } });
     if (p === '/open-apis/im/v1/messages' && req.method === 'POST') {
       const id = `om_${nextId++}`;
       sent.push({ kind: 'send', id, to: b.receive_id, idType: url.searchParams.get('receive_id_type'), msgType: b.msg_type, content: parse(b.content) });

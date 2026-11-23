@@ -91,7 +91,7 @@ export async function callNode(
 ): Promise<NodeRpcResponse> {
   const nodes = await listOnlineNodes(teamId);
   if (!nodes.length) {
-    return { ok: false, error: '当前团队没有在线的 OpenBot 桌面端本机节点' };
+    return { ok: false, error: '当前团队没有在线的 Niuma Bot 桌面端本机节点' };
   }
   const target = nodeId ? nodes.find((n) => n.id === nodeId) : nodes[0];
   if (!target) {

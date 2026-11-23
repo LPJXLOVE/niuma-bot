@@ -142,7 +142,7 @@ export function historicalFilePaths(text: string) {
 export const newShareToken = () => randomBytes(18).toString('base64url');
 
 /**
- * Bot 生成的 HTML 一律放进沙箱：不同源、拿不到 Cookie、不能调用 OpenBot 接口。
+ * Bot 生成的 HTML 一律放进沙箱：不同源、拿不到 Cookie、不能调用 Niuma Bot 接口。
  * 允许脚本（图表、交互）和外链资源。
  */
 export const PAGE_HEADERS = {
