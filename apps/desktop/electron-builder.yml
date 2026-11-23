@@ -26,6 +26,12 @@ extraResources:
 mac:
   category: public.app-category.productivity
   icon: assets/icon.png
+  # 签名 + 公证（发布时在 CI 里通过环境变量提供证书；没有证书时自动跳过，只生成未签名的包，见 RELEASING.md）
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
   target:
     - target: dmg
       arch:

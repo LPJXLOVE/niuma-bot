@@ -1,0 +1,22 @@
+name: desktop-ci
+
+# 桌面端的类型检查和单元测试：邀请链接解析、连接错误翻译、节点桥接依赖的证书链行为
+on:
+  pull_request:
+    paths: ['apps/desktop/**', '.github/workflows/desktop-*.yml', 'package-lock.json']
+  push:
+    branches: [main]
+    paths: ['apps/desktop/**', '.github/workflows/desktop-*.yml', 'package-lock.json']
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --workspace @openbot/desktop --include-workspace-root
+      - run: npm run typecheck -w @openbot/desktop
+      - run: npm test -w @openbot/desktop
