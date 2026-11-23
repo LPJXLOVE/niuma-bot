@@ -279,6 +279,111 @@ const pExtract = (ref) => {
   return { url: location.href, ...(ref ? { text: root.innerText.slice(0, 20000) } : {}), tables };
 };
 
+// ---------------- 真实输入（CDP）----------------
+// 参考 Claude in Chrome 的做法：用 chrome.debugger 发送浏览器层面的鼠标键盘事件，页面看到的是 isTrusted=true 的真实输入，
+// 这样严格的网站（只认真实点击）、拖拽、悬停菜单都能工作。没授权调试权限时退回到页面内模拟事件（见下面的 p* 函数）。
+// 调试期间浏览器会在窗口顶部显示「正在调试此浏览器」提示条：用户点「取消」就是急停，我们把整个扩展暂停。
+const attached = new Map(); // tabId -> 空闲后自动断开的计时器
+const IDLE_DETACH_MS = 20_000;
+
+const hasDebugger = () => chrome.permissions.contains({ permissions: ['debugger'] });
+
+async function cdp(tabId, method, params = {}) {
+  const origin = originOf((await chrome.tabs.get(tabId)).url ?? '');
+  if (!origin) throw new Error('当前标签页还不是网页');
+  await ensureGranted(origin); // 调试权限不能绕过网站授权
+  listenDebugger();
+  if (!attached.has(tabId)) {
+    try { await chrome.debugger.attach({ tabId }, '1.3'); } catch (e) {
+      throw new Error(`无法控制这个标签页（可能已被开发者工具占用）：${String(e.message ?? e).slice(0, 100)}`);
+    }
+  }
+  clearTimeout(attached.get(tabId));
+  attached.set(tabId, setTimeout(() => detach(tabId), IDLE_DETACH_MS));
+  return chrome.debugger.sendCommand({ tabId }, method, params);
+}
+async function detach(tabId) {
+  if (!attached.has(tabId)) return;
+  clearTimeout(attached.get(tabId));
+  attached.delete(tabId);
+  await chrome.debugger.detach({ tabId }).catch(() => {});
+}
+// chrome.debugger 是可选权限：没授权时这个对象不存在，授权后才出现。所以监听器要在能用时再注册（后台重启后也会重新注册）
+let debuggerListening = false;
+function listenDebugger() {
+  if (debuggerListening || !chrome.debugger) return;
+  debuggerListening = true;
+  chrome.debugger.onDetach.addListener(async ({ tabId }, reason) => {
+    const mine = attached.has(tabId);
+    attached.delete(tabId);
+    // 用户点了提示条上的「取消」：这是明确的叫停，整个扩展暂停，要在弹窗里手动继续
+    if (mine && reason === 'canceled_by_user') {
+      await store.set({ paused: true });
+      chrome.notifications.create('stopped', { type: 'basic', iconUrl: 'icon.png', title: 'Niuma Bot 已暂停', message: '你关闭了调试提示条，Bot 对浏览器的操作已全部停止。要继续，请在扩展弹窗里点「继续」。' }, () => void chrome.runtime.lastError);
+    }
+  });
+}
+listenDebugger();
+chrome.tabs.onRemoved.addListener((tabId) => { clearTimeout(attached.get(tabId)); attached.delete(tabId); });
+
+const mouse = (tabId, p) => cdp(tabId, 'Input.dispatchMouseEvent', p);
+async function mouseClick(tabId, x, y, { double = false, button = 'left' } = {}) {
+  await mouse(tabId, { type: 'mouseMoved', x, y });
+  for (let i = 1; i <= (double ? 2 : 1); i++) {
+    await mouse(tabId, { type: 'mousePressed', x, y, button, clickCount: i });
+    await mouse(tabId, { type: 'mouseReleased', x, y, button, clickCount: i });
+  }
+}
+async function mouseDrag(tabId, a, b) {
+  await mouse(tabId, { type: 'mouseMoved', x: a.x, y: a.y });
+  await mouse(tabId, { type: 'mousePressed', x: a.x, y: a.y, button: 'left', clickCount: 1 });
+  for (let i = 1; i <= 8; i++) await mouse(tabId, { type: 'mouseMoved', x: a.x + ((b.x - a.x) * i) / 8, y: a.y + ((b.y - a.y) * i) / 8, button: 'left', buttons: 1 });
+  await mouse(tabId, { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 });
+}
+
+const KEYS = {
+  Enter: [13, 'Enter', '\r'], Tab: [9, 'Tab'], Escape: [27, 'Escape'], Backspace: [8, 'Backspace'], Delete: [46, 'Delete'],
+  ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'],
+  Home: [36, 'Home'], End: [35, 'End'], PageUp: [33, 'PageUp'], PageDown: [34, 'PageDown'], Space: [32, 'Space', ' '],
+};
+const MOD = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Command: 4, Shift: 8 };
+/** 「Enter」「Control+a」「Shift+Tab」这类按键 */
+async function pressKey(tabId, spec) {
+  const parts = String(spec).split('+').map((x) => x.trim()).filter(Boolean);
+  const name = parts.pop() ?? '';
+  const modifiers = parts.reduce((m, p) => m | (MOD[p] ?? 0), 0);
+  const norm = name === ' ' ? 'Space' : name;
+  const k = KEYS[norm];
+  const ch = name.length === 1 ? name : '';
+  const vk = k ? k[0] : ch ? ch.toUpperCase().charCodeAt(0) : 0;
+  if (!vk) throw new Error(`不认识的按键：${spec}`);
+  const code = k ? k[1] : /[a-z]/i.test(ch) ? `Key${ch.toUpperCase()}` : /\d/.test(ch) ? `Digit${ch}` : '';
+  const text = modifiers & ~8 ? undefined : k ? k[2] : ch || undefined; // 带 Ctrl/Alt/Meta 的组合不产生文字
+  const base = { key: k ? (norm === 'Space' ? ' ' : norm) : ch, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...base, ...(text ? { text } : {}) });
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+}
+
+// 取元素中心（视口坐标），顺便滚到可见处；注入页面执行，必须自包含
+const pCenter = (ref) => {
+  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
+  if (!el) return { __error: '找不到这个元素，页面可能变了，请重新获取快照' };
+  el.scrollIntoView({ block: 'center', inline: 'center' });
+  const r = el.getBoundingClientRect();
+  return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+};
+// 聚焦并选中已有内容，接下来输入会替换它
+const pFocusSelect = (ref) => {
+  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
+  if (!el) return { __error: '找不到这个输入框，页面可能变了，请重新获取快照' };
+  el.scrollIntoView({ block: 'center' });
+  el.focus();
+  if (el.isContentEditable) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  else if (typeof el.select === 'function') el.select();
+  else return { __error: '这个元素不能输入文字' };
+  return { ok: true };
+};
+
 // ---------------- 动作 ----------------
 async function snapshot(tabId) {
   const tab = await chrome.tabs.get(tabId);
@@ -313,28 +418,15 @@ async function settle(owner) {
 }
 
 async function screenshot(tabId) {
-  // chrome.tabs.captureVisibleTab 只认 <all_urls> 或 activeTab，按网站授权不够用。
-  // 改用调试接口截图：权限是可选的，由用户在弹窗里主动开启；截图时浏览器会短暂显示「正在调试」提示条。
+  // chrome.tabs.captureVisibleTab 只认 <all_urls> 或 activeTab，按网站授权不够用，所以走调试接口；
   // 好处是不用把标签页切到前台，也就不会打断用户。
-  const tab = await chrome.tabs.get(tabId);
-  const origin = originOf(tab.url ?? '');
-  if (!origin) throw new Error('当前标签页还不是网页，请先用 browser_navigate 打开一个网址');
-  await ensureGranted(origin);
-  if (!(await chrome.permissions.contains({ permissions: ['debugger'] }))) {
-    throw new Error('截图需要用户在扩展弹窗里开启「允许截图」。请告诉用户，或者改用 browser_snapshot 读取页面文字。');
-  }
-  const target = { tabId };
-  await chrome.debugger.attach(target, '1.3');
-  try {
-    const r = await chrome.debugger.sendCommand(target, 'Page.captureScreenshot', { format: 'png' });
-    return { url: tab.url, base64: r.data };
-  } finally {
-    await chrome.debugger.detach(target).catch(() => {});
-  }
+  if (!(await hasDebugger())) throw new Error('截图需要用户在扩展弹窗里开启「允许真实点击输入与截图」。请告诉用户，或者改用 browser_snapshot 读取页面文字。');
+  const r = await cdp(tabId, 'Page.captureScreenshot', { format: 'png' });
+  return { url: (await chrome.tabs.get(tabId)).url, base64: r.data };
 }
 
 const UNSUPPORTED = {
-  drag: '拖拽', upload: '上传文件', download: '下载文件', record_start: '录制', record_stop: '录制', record_status: '录制',
+  upload: '上传文件', download: '下载文件', record_start: '录制', record_stop: '录制', record_status: '录制',
 };
 
 async function runAction(b) {
@@ -364,13 +456,49 @@ async function runAction(b) {
       return snapshot(tabId);
     }
     case 'snapshot': return snapshot(tabId);
-    case 'click': badRef(b.ref); await inPage(tabId, pClick, [String(b.ref)]); return snapshot(await settle(owner));
-    case 'click_xy': await inPage(tabId, pClickXY, [Number(b.x), Number(b.y), !!b.double]); return snapshot(await settle(owner));
-    case 'hover': badRef(b.ref); await inPage(tabId, pHover, [String(b.ref)]); await sleep(500); return snapshot(tabId);
-    case 'type': badRef(b.ref); await inPage(tabId, pType, [String(b.ref), String(b.text ?? ''), !!b.submit]); return snapshot(await settle(owner));
+    case 'click': {
+      badRef(b.ref);
+      if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(b.ref)]); await mouseClick(tabId, c.x, c.y, { double: !!b.double, button: b.button === 'right' ? 'right' : 'left' }); }
+      else await inPage(tabId, pClick, [String(b.ref)]);
+      return snapshot(await settle(owner));
+    }
+    case 'click_xy':
+      if (await hasDebugger()) await mouseClick(tabId, Number(b.x), Number(b.y), { double: !!b.double, button: b.button === 'right' ? 'right' : 'left' });
+      else await inPage(tabId, pClickXY, [Number(b.x), Number(b.y), !!b.double]);
+      return snapshot(await settle(owner));
+    case 'hover': {
+      badRef(b.ref);
+      if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(b.ref)]); await mouse(tabId, { type: 'mouseMoved', x: c.x, y: c.y }); }
+      else await inPage(tabId, pHover, [String(b.ref)]);
+      await sleep(500);
+      return snapshot(tabId);
+    }
+    case 'drag': {
+      if (!(await hasDebugger())) throw new Error('拖拽需要用户在扩展弹窗里开启「允许真实点击输入与截图」。');
+      badRef(b.from); badRef(b.to);
+      const from = await inPage(tabId, pCenter, [String(b.from)]);
+      const to = await inPage(tabId, pCenter, [String(b.to)]);
+      await mouseDrag(tabId, from, to);
+      await sleep(500);
+      return snapshot(tabId);
+    }
+    case 'type': {
+      badRef(b.ref);
+      if (await hasDebugger()) {
+        await inPage(tabId, pFocusSelect, [String(b.ref)]);
+        const text = String(b.text ?? '');
+        if (text) await cdp(tabId, 'Input.insertText', { text });
+        else await pressKey(tabId, 'Backspace');
+        if (b.submit) await pressKey(tabId, 'Enter');
+      } else await inPage(tabId, pType, [String(b.ref), String(b.text ?? ''), !!b.submit]);
+      return snapshot(await settle(owner));
+    }
     case 'select': badRef(b.ref); await inPage(tabId, pSelect, [String(b.ref), [].concat(b.values ?? b.value ?? []).map(String)]); await sleep(400); return snapshot(tabId);
     case 'scroll': await inPage(tabId, pScroll, [b.direction === 'up' ? -700 : 700]); await sleep(400); return snapshot(tabId);
-    case 'press': await inPage(tabId, pPress, [String(b.key ?? '')]); return snapshot(await settle(owner));
+    case 'press':
+      if (await hasDebugger()) await pressKey(tabId, String(b.key ?? ''));
+      else await inPage(tabId, pPress, [String(b.key ?? '')]);
+      return snapshot(await settle(owner));
     case 'back': await chrome.tabs.goBack(tabId); return snapshot(await settle(owner));
     case 'wait': {
       const ms = Math.min(Number(b.ms) || 15_000, 60_000);
