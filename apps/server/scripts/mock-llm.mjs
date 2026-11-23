@@ -49,7 +49,9 @@ function decide(messages, tools) {
   if (last.role === 'user' && /^【委派进度：/.test(typeof last.content === 'string' ? last.content : '')) return { text: '知道了，继续等它' };
   // 没配置图片生成：系统提示里会告诉 Bot 怎么回答
   const sysText = messages.filter((m) => m.role === 'system').map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n');
-  if (/## 图片生成没有配置/.test(sysText) && last.role === 'user' && /生成.{0,8}图|画/.test(typeof last.content === 'string' ? last.content : '')) return { text: `还没有选图片模型：请先在「模型」页登记图片模型，再到 Bot 设置（${sysText.match(/\/b\/[\w]+\/settings/)?.[0] ?? '/b/…/settings'}）里选择「图片模型」。` };
+  // 显式的「调用工具 …」消息不算在要图：它的参数里可以带任何文字（比如测试页面里的「画布」），不能被这条规则拦走
+  const explicitToolCall = /^(?:@\S+\s+)*调用工具 /.test(typeof last.content === 'string' ? last.content : '');
+  if (/## 图片生成没有配置/.test(sysText) && last.role === 'user' && !explicitToolCall && /生成.{0,8}图|画/.test(typeof last.content === 'string' ? last.content : '')) return { text: `还没有选图片模型：请先在「模型」页登记图片模型，再到 Bot 设置（${sysText.match(/\/b\/[\w]+\/settings/)?.[0] ?? '/b/…/settings'}）里选择「图片模型」。` };
   // 步数上限：最后一步系统会要求直接给出最终回复；「一直查」的任务否则会一直调用工具
   if (last.role === 'user' && /^【系统提示】已经到了步数上限/.test(typeof last.content === 'string' ? last.content : '')) return { text: '已到步数上限：先给出目前的结论，没做完的下次继续。' };
   // 「连续查N次」：调用 N 次工具后再给出文字（测试不限制步数）
