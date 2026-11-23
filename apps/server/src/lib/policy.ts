@@ -8,6 +8,8 @@
  *   4. 模式：auto 全部放行；ask 全部询问；smart 按风险判断
  */
 
+import { realpathSync } from 'node:fs';
+import os from 'node:os';
 import { posix } from 'node:path';
 import { inferMcpToolAccess, type McpToolAccess } from './mcp-approval.js';
 import { parseShell, render } from './shell-parse.js';
@@ -22,7 +24,15 @@ export interface Decision {
   undo?: { paths: string[]; cwd: string };
 }
 /** 云电脑报告的能力（sandboxCaps）：决定哪些操作可以改成「直接做、可撤销」 */
-export interface SandboxOpts { egressEnforced?: boolean; isolated?: boolean; undoable?: boolean; /** 浏览器工具跑在用户自己的 Chrome 里（扩展），碰的是真实账号 */ localBrowser?: boolean }
+export interface SandboxOpts {
+  egressEnforced?: boolean; isolated?: boolean; undoable?: boolean;
+  /** 浏览器工具跑在用户自己的 Chrome 里（扩展），碰的是真实账号 */
+  localBrowser?: boolean;
+  /** 本机 Agent 的工作目录（绝对路径）。改文件的工具按它判断是否越界 */
+  localRoot?: string;
+  /** 工作目录是 Niuma Bot 默认的暂存目录（data/agents/<botId>）：本机命令只要效果不出这个目录就全部放行（见 assessLocalBounded） */
+  localScratch?: boolean;
+}
 
 export const MAX_RULES_PER_EFFECT = 20;
 
@@ -88,8 +98,11 @@ function allowRuleFor(rules: ApprovalRule[], tool: string, arg: string, segs: Se
   if (segs.some((x) => x.via && ELEVATED_VIA.test(x.via))) return undefined;
   const real = segs.filter((x) => !(NAV_CMDS.has(cmdName(x.argv[0])) && !x.writes.length));
   if (!real.length) return undefined;
-  const hits = real.map((x) => allows.find((r) => ruleHits(r, tool, x.text)));
-  return hits.every(Boolean) ? hits[0] : undefined;
+  // 只读的片段（head、tail、true…）不需要规则也算覆盖：否则 npx … | grep … | head 会因为 head 没有规则整条失效
+  const readOnly = (x: Segment) => !x.writes.length && (cmdName(x.argv[0]) === 'true' || (READONLY_CMDS.has(cmdName(x.argv[0])) && !(cmdName(x.argv[0]) === 'sed' && x.argv.some((w) => /^(-i|--in-place)/.test(w)))));
+  const hits = real.map((x) => allows.find((r) => ruleHits(r, tool, x.text)) ?? (readOnly(x) ? null : undefined));
+  const first = hits.find((h): h is ApprovalRule => !!h);
+  return hits.every((h) => h !== undefined) && first ? first : undefined;
 }
 
 // ---------------- 风险判断（smart 模式） ----------------
@@ -261,6 +274,7 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
     case 'bash':
       return assessCommand(String(input?.command ?? ''), true, { ...opts, cwd: posix.resolve(SANDBOX_ROOT, String(input?.cwd ?? '.')) });
     case 'Bash':
+      if (opts.localScratch && opts.localRoot) return assessLocalBounded(String(input?.command ?? ''), opts.localRoot);
       return assessCommand(String(input?.command ?? ''), false);
     case 'write_file':
       return String(input?.path ?? '').startsWith('/workspace/') || !String(input?.path ?? '').startsWith('/') ? { action: 'allow', reason: '只写云电脑工作目录' } : { action: 'ask', reason: '写工作目录以外的位置' };
@@ -323,7 +337,14 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
     case 'Write':
     case 'Edit':
     case 'MultiEdit':
-      return { action: 'allow', reason: '修改工作目录里的文件' };
+    case 'NotebookEdit': {
+      // 以前不看路径一律放行（理由却写着「工作目录里」）；Claude 的钩子放行后 Claude Code 不再自己检查，工作目录外的改动也就没人拦了
+      if (!opts.localRoot) return { action: 'allow', reason: '修改工作目录里的文件' };
+      const target = String(input?.file_path ?? input?.notebook_path ?? input?.path ?? '');
+      const abs = target ? resolveLocalPath(target, opts.localRoot) : null;
+      if (abs && insideLocal(abs, opts.localRoot)) return { action: 'allow', reason: '修改工作目录里的文件' };
+      return { action: 'ask', reason: `会修改工作目录以外的文件${target ? `：${target.slice(0, 80)}` : ''}` };
+    }
     case 'local_write_file':
       return { action: 'ask', reason: `将在你的本机电脑写入文件：${input?.path ?? ''}` };
     case 'local_bash':
@@ -346,6 +367,163 @@ export function longWaitIn(command: string): string | null {
   // 先用 date 算出要等到几点，再 sleep 那个变量
   if (/\bsleep\s+"?\$\{?\w+/.test(command) && /\bdate\b/.test(command)) return '等到某个时间点再继续';
   return null;
+}
+
+// ---------------- 本机：按工作目录边界判断（暂存工作目录的本机 Bot） ----------------
+//
+// 第一性原理：风险不在命令叫什么，而在效果落在哪里。本机 Bot 默认的工作目录 data/agents/<botId> 是它自己的暂存区，
+// 删掉、改掉的都只是它自己的产物（2026-11-23 用户同意：工作目录内全部放行，越界才问）。
+// 所以这里不再看「是不是只读命令」，而是看：写到哪、删到哪、会不会动到工作目录以外的系统和应用、会不会往外发。
+// 认不出的路径（变量、命令替换）一律按越界处理；任意程序（ffmpeg、python3 脚本）内部写到哪里，文本上看不出来，这一点只能接受。
+
+const TMP_ROOTS = [...new Set(['/tmp', '/private/tmp', posix.resolve(os.tmpdir()), '/var/folders'])];
+
+/**
+ * 命令里的一个路径参数 → 绝对路径；认不出（$变量、`命令`、~别人）返回 null。
+ * loopVars：for 循环变量里取值全是不含 / 的字面量的，引用它（$f、${f}、${f%.png}）只会是当前目录里的一个名字，换成占位名再判断
+ */
+function resolveLocalPath(word: string, cwd: string | null, loopVars: Record<string, string[] | null> = {}): string | null {
+  if (!word) return null;
+  word = word.replace(/\$\{([A-Za-z_]\w*)([^}/]*)\}|\$([A-Za-z_]\w*)/g, (m, a, _mod, b) => (loopVars[a ?? b] ? '_v_' : m));
+  if (/[$`\\\n]/.test(word)) return null;
+  let p = word;
+  if (p === '~' || p.startsWith('~/')) p = os.homedir() + p.slice(1);
+  else if (p.startsWith('~')) return null;
+  if (p.startsWith('/')) return posix.resolve(p);
+  return cwd ? posix.resolve(cwd, p) : null;
+}
+
+/** 已存在的最近一级目录的真实路径：工作目录里放一个指向外面的符号链接，也不能借道写出去 */
+function realOf(abs: string): string {
+  let cur = abs;
+  const rest: string[] = [];
+  for (let i = 0; i < 64; i++) {
+    try { return posix.join(realpathSync(cur), ...rest.reverse()); } catch { /* 还不存在：往上找 */ }
+    const parent = posix.dirname(cur);
+    if (parent === cur) break;
+    rest.push(posix.basename(cur));
+    cur = parent;
+  }
+  return abs;
+}
+
+const within = (p: string, root: string) => p === root || p.startsWith(root.endsWith('/') ? root : `${root}/`);
+/** 在工作目录或临时目录里（按真实路径） */
+function insideLocal(abs: string, root: string): boolean {
+  const glob = abs.search(/[*?[]/);
+  const fixed = glob >= 0 ? posix.dirname(abs.slice(0, glob) + 'x') : abs; // 通配符只看固定的前缀部分
+  const real = realOf(fixed);
+  const realRoot = realOf(posix.resolve(root));
+  // 只按真实路径判断：字面上在临时目录里、实际通过链接指向别处的，不算
+  return within(real, realRoot) || TMP_ROOTS.some((t) => within(real, realOf(t)));
+}
+
+/** 会动到工作目录以外的系统或应用：不管路径，都要问 */
+const LOCAL_ESCAPES: { why: string; hit: (a: string[]) => boolean }[] = [
+  { why: '控制其他应用或系统界面', hit: (a) => ['osascript', 'open', 'shortcuts'].includes(cmdName(a[0])) },
+  { why: '修改系统设置、计划任务或钥匙串', hit: (a) => ['launchctl', 'crontab', 'security', 'diskutil', 'networksetup', 'systemsetup', 'scutil', 'pmset', 'csrutil', 'spctl', 'tccutil'].includes(cmdName(a[0])) || (cmdName(a[0]) === 'defaults' && ['write', 'delete', 'import'].includes(a[1])) },
+  { why: '在系统里安装或卸载软件', hit: (a) => cmdName(a[0]) === 'brew' || cmdName(a[0]) === 'installer' || (['npm', 'pnpm', 'yarn'].includes(cmdName(a[0])) && (a.includes('-g') || a.includes('--global') || a[1] === 'global')) || (['pip', 'pip3'].includes(cmdName(a[0])) && a.includes('--user')) },
+];
+
+/** 一条命令的非选项参数（-- 之后的都算参数） */
+function positional(argv: string[]): string[] {
+  const out: string[] = [];
+  let end = false;
+  for (const w of argv.slice(1)) {
+    if (!end && w === '--') end = true;
+    else if (!end && w.startsWith('-') && w !== '-') continue;
+    else out.push(w);
+  }
+  return out;
+}
+
+/** 取选项的值：-C dir、--prefix dir、--prefix=dir */
+function flagValue(argv: string[], ...flags: string[]): string | undefined {
+  for (let i = 1; i < argv.length; i++) {
+    for (const f of flags) {
+      if (argv[i] === f) return argv[i + 1];
+      if (f.startsWith('--') && argv[i].startsWith(`${f}=`)) return argv[i].slice(f.length + 1);
+    }
+  }
+  return undefined;
+}
+
+/** 这条命令会写 / 删的路径（按命令的参数位置）；不写文件的命令返回空 */
+function localWriteTargets(argv: string[]): { paths: string[]; deletes: boolean } | 'remote' {
+  const name = cmdName(argv[0]);
+  const args = positional(argv);
+  const optValue = (...flags: string[]) => flagValue(argv, ...flags);
+  if (DELETE_CMDS.includes(name)) return { paths: args, deletes: true };
+  if (name === 'find' && DANGER[0].hit(argv)) {
+    // find 的搜索起点：表达式（-name、( 、!）之前的参数；没写就是当前目录
+    const roots: string[] = [];
+    for (const w of argv.slice(1)) { if (w.startsWith('-') || w === '(' || w === '!') break; roots.push(w); }
+    return { paths: roots.length ? roots : ['.'], deletes: true };
+  }
+  if (name === 'mv') return { paths: args, deletes: true };  // 源文件会被移走：源和目标都得在工作目录里
+  if (['cp', 'ln', 'install'].includes(name)) { const t = optValue('-t', '--target-directory'); return { paths: t ? [t] : args.slice(-1), deletes: false }; }
+  if (['mkdir', 'touch', 'tee', 'truncate', 'rmdir'].includes(name)) return { paths: args, deletes: false };
+  if (['chmod', 'chown', 'chgrp'].includes(name)) return { paths: args.slice(1), deletes: false };
+  if (name === 'dd') { const of = argv.find((w) => w.startsWith('of=')); return { paths: of ? [of.slice(3)] : [], deletes: false }; }
+  if (name === 'sed' || name === 'perl') {
+    // 就地修改：-i、-i.bak、--in-place，或合在一起的 -Ei / -pi
+    if (!argv.some((w) => w.startsWith('--in-place') || /^-[a-zA-Z]*i/.test(w))) return { paths: [], deletes: false };
+    const script = argv.some((w) => w === '-e' || w === '-f' || w.startsWith('--expression') || w.startsWith('--file'));
+    return { paths: script ? args : args.slice(1), deletes: false };
+  }
+  if (name === 'curl') { const o = optValue('-o', '--output'); return { paths: o ? [o] : [], deletes: false }; }
+  if (name === 'wget') { const o = optValue('-O', '--output-document', '-P', '--directory-prefix'); return { paths: o ? [o] : ['.'], deletes: false }; }
+  if (name === 'rsync' || name === 'scp') {
+    if (args.some((w) => /^[^/\s]*[^/\\\s]:/.test(w) && !/^[A-Za-z]:/.test(w))) return 'remote';
+    return { paths: [...args.slice(-1), ...(argv.includes('--remove-source-files') ? args.slice(0, -1) : [])], deletes: argv.includes('--delete') };
+  }
+  if (name === 'tar' && argv.some((w) => /^-?[a-zA-Z]*x/.test(w) && !w.startsWith('--'))) { const c = optValue('-C', '--directory'); return { paths: [c ?? '.'], deletes: false }; }
+  if (name === 'unzip') { const d = optValue('-d'); return { paths: [d ?? '.'], deletes: false }; }
+  return { paths: [], deletes: false };
+}
+
+function assessLocalBounded(cmd: string, root: string): Decision {
+  const parsed = parseShell(cmd);
+  if (parsed.failed) return { action: 'ask', reason: `命令无法解析（${parsed.reason}），无法判断效果落在哪里` };
+  const shell = stripSingleQuoted(stripHeredocs(cmd));
+  if (PIPE_TO_SHELL.test(shell)) return { action: 'ask', reason: '命令可能下载并执行脚本' };
+  let cwd: string | null = posix.resolve(root);
+  const vars = parsed.loopVars ?? {};
+  for (const c of parsed.commands) {
+    const name = cmdName(c.argv[0]);
+    if (c.via && ELEVATED_VIA.test(c.via)) return { action: 'ask', reason: '命令可能提升权限' };
+    // 切换目录：跟踪当前目录（cd 到外面本身没关系，之后的写入会按外面的路径判断）
+    if (name === 'cd' || name === 'pushd') {
+      const target = c.argv[1];
+      cwd = !target || target === '~' ? os.homedir() : target === '-' ? null : resolveLocalPath(target, cwd, vars);
+      continue;
+    }
+    if (name === 'popd') { cwd = null; continue; }
+    const escape = LOCAL_ESCAPES.find((e) => e.hit(c.argv));
+    if (escape) return { action: 'ask', reason: `命令会${escape.why}` };
+    // 删除、复制、改权限这些按路径判断；其余危险操作照旧要问（提权、推送、发布、连远程、结束进程、往外发数据）
+    const danger = DANGER.find((d) => d.hit(c.argv));
+    const pathJudged = danger && ['删除文件', '连接远程主机', '修改权限或磁盘'].includes(danger.why) && !(danger.why === '连接远程主机' && !['rsync', 'scp'].includes(name)) && !(danger.why === '修改权限或磁盘' && name.startsWith('mkfs'));
+    if (danger && !pathJudged) return { action: 'ask', reason: `命令可能${danger.why}${c.via ? `（藏在 ${c.via} 里）` : ''}` };
+    // 程序默认写到「当前目录」：当前目录在工作目录外（或认不出），只读命令以外的都要问。
+    // git -C / make -C / npm --prefix 这类「到别处去执行」的参数同理
+    const readOnlyCmd = READONLY_CMDS.has(name) || name === 'true' || (name === 'git' && SAFE_GIT.has(gitSub(c.argv)[0]));
+    if (!readOnlyCmd) {
+      const elsewhere = ['git', 'make', 'pnpm'].includes(name) ? flagValue(c.argv, '-C', '--dir') : ['npm', 'yarn', 'pnpm'].includes(name) ? flagValue(c.argv, '--prefix', '--cwd') : undefined;
+      const runDir = elsewhere !== undefined ? resolveLocalPath(elsewhere, cwd, vars) : cwd;
+      if (!runDir) return { action: 'ask', reason: `认不出「${name}」在哪个目录执行，无法确认是否在工作目录里` };
+      if (!insideLocal(runDir, root)) return { action: 'ask', reason: `会在工作目录以外（${runDir.slice(0, 60)}）运行「${name}」，可能写到那里` };
+    }
+    const t = localWriteTargets(c.argv);
+    if (t === 'remote') return { action: 'ask', reason: '命令可能连接远程主机' };
+    for (const w of [...t.paths, ...c.writes]) {
+      const abs = resolveLocalPath(w, cwd, vars);
+      if (!abs) return { action: 'ask', reason: `认不出「${w.slice(0, 40)}」指向哪里（变量或命令替换），无法确认是否在工作目录里` };
+      if (!insideLocal(abs, root)) return { action: 'ask', reason: `会${t.deletes ? '删除或移动' : '写入'}工作目录以外的 ${abs.slice(0, 80)}` };
+      if (t.deletes && realOf(abs) === realOf(posix.resolve(root))) return { action: 'ask', reason: '会删除整个工作目录' };
+    }
+  }
+  return { action: 'allow', reason: '在工作目录里执行（效果不出工作目录）' };
 }
 
 export function decide(
@@ -413,7 +591,8 @@ export function ruleFromExample(tool: string, input: any): ApprovalRule | null {
   if (tool !== 'bash' && tool !== 'Bash') return null;
   const parsed = parseShell(String(input?.command ?? ''));
   if (parsed.failed) return null;
-  const c = parsed.commands.find((x) => !NAV_CMDS.has(cmdName(x.argv[0])));
+  // 单独的变量赋值（d=x;）解析出来是一条 true：跳过它，找真正干活的命令（否则对 d=x; ffmpeg … 生成的是没用的「true *」）
+  const c = parsed.commands.find((x) => !NAV_CMDS.has(cmdName(x.argv[0])) && !(cmdName(x.argv[0]) === 'true' && x.argv.length === 1));
   if (!c || (c.via && ELEVATED_VIA.test(c.via))) return null;
   const [p0, p1, p2] = c.argv;
   const name = cmdName(p0);

@@ -18,6 +18,8 @@ export interface ParsedShell {
   failed: boolean;
   reason?: string;
   commands: SimpleCommand[];
+  /** for 循环变量 → 取值。只有取值全是不含 / 的字面量时才记（这时 $变量 只会是当前目录里的一个名字）；否则记 null */
+  loopVars?: Record<string, string[] | null>;
 }
 
 const WRAPPERS_PASS = new Set(['sudo', 'doas', 'env', 'time', 'nohup', 'nice', 'ionice', 'command', 'builtin', 'exec', 'stdbuf', 'timeout', 'setsid', 'xargs']);
@@ -238,6 +240,19 @@ function unwrap(argv: string[], via: { v?: string }): { argv: string[]; nested?:
   return { argv: a };
 }
 
+/** 开头的这些词是 shell 语法，后面才是真正执行的命令 */
+const LEADING_KEYWORDS = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!', '{']);
+/** 单独出现时只是结构，不执行任何程序 */
+const STRUCTURE_ONLY = new Set(['done', 'fi', 'esac', '}']);
+/** 去掉 shell 关键字，只留下真正执行的命令；循环头（for x in …、select、case … in）不执行程序，返回空 */
+export function stripKeywords(words: string[]): string[] {
+  let w = words;
+  while (w.length && LEADING_KEYWORDS.has(w[0])) w = w.slice(1);
+  if (w[0] === 'for' || w[0] === 'select' || w[0] === 'case') return [];
+  if (w.length && w.every((x) => STRUCTURE_ONLY.has(x))) return [];
+  return w;
+}
+
 export function parseShell(src: string, depth = 0): ParsedShell {
   if (depth > MAX_DEPTH) return { failed: true, reason: '命令嵌套太深', commands: [] };
   const inner: string[] = [];
@@ -245,11 +260,22 @@ export function parseShell(src: string, depth = 0): ParsedShell {
   if (typeof toks === 'string') return { failed: true, reason: toks, commands: [] };
 
   const commands: SimpleCommand[] = [];
+  const loopVars: Record<string, string[] | null> = {};
   let words: string[] = [];
   let writes: string[] = [];
   let parenDepth = 0;
   let failed: string | undefined;
   const flush = () => {
+    if (!words.length && !writes.length) return;
+    let k = words;
+    while (k.length && LEADING_KEYWORDS.has(k[0])) k = k.slice(1);
+    if (k[0] === 'for' && /^[A-Za-z_]\w*$/.test(k[1] ?? '') && k[2] === 'in') {
+      const vals = k.slice(3);
+      loopVars[k[1]] = vals.length && vals.every((v) => v && !/[$`/\\]/.test(v) && v !== '.' && v !== '..') ? vals : null;
+    }
+    // shell 关键字不是程序：for x in a; do rm -rf y; done 解析出来是 [do, rm, -rf, y]，
+    // 不剥掉的话真正执行的 rm 就藏在 do 后面，删除、推送、提权都认不出来（云电脑里循环里的删除会不备份直接执行）
+    words = stripKeywords(words);
     if (!words.length && !writes.length) return;
     if (words.length) {
       const via: { v?: string } = {};
@@ -299,8 +325,8 @@ export function parseShell(src: string, depth = 0): ParsedShell {
     if (sub.failed) failed = failed ?? `命令替换里的命令：${sub.reason}`;
     commands.push(...sub.commands.map((c) => ({ ...c, via: c.via ?? '命令替换' })));
   }
-  if (failed) return { failed: true, reason: failed, commands };
-  return { failed: false, commands };
+  if (failed) return { failed: true, reason: failed, commands, loopVars };
+  return { failed: false, commands, loopVars };
 }
 
 /** 一条命令的人话写法（用于规则匹配和展示） */

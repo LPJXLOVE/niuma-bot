@@ -16,6 +16,20 @@ import { MAX_CLOUD_TRANSFER as MAX_TRANSFER } from '../lib/cloud-delivery.js';
 import { audit } from '../lib/audit.js';
 import { answersFromValues, describeAnswers, formFromQuestions, questionAdapterFor } from '../lib/question-adapters.js';
 import { requestForm } from '../lib/user-forms.js';
+import { agentRoot } from '../lib/bot-files.js';
+import { defaultAgentCwd } from '../lib/paths.js';
+import path from 'node:path';
+import type { SandboxOpts } from '../lib/policy.js';
+
+/**
+ * 本机 Agent 的工作目录边界：改文件的工具按它判断是否越界；工作目录是默认的暂存目录（data/agents/<botId>）时，
+ * 本机命令只要效果不出这个目录就全部放行（2026-11-23 用户同意）。工作目录指向真实项目的 Bot 仍按原来的方式判断。
+ */
+function localBoundary(bot: typeof schema.bots.$inferSelect): SandboxOpts {
+  if (bot.engine === 'model') return {};
+  const root = path.resolve(agentRoot(bot));
+  return { localRoot: root, localScratch: root === path.resolve(defaultAgentCwd(bot.id)) };
+}
 import { getSandbox, sandboxCall } from '../sandbox/index.js';
 
 /** 本机 Agent 每次运行有独立的 token（runId 的 HMAC） */
@@ -163,13 +177,14 @@ export async function internalRoutes(app: FastifyInstance) {
       }
       return { status: 'denied', message: `用户没有回答这个问题（${'error' in r ? r.error : '已取消'}）。不要替用户做决定：先用文字说明你卡在哪里，或者停下来等用户。` };
     }
-    let decision = decide(bot, b.toolName, b.input);
+    const boundary = localBoundary(bot);
+    let decision = decide(bot, b.toolName, b.input, undefined, undefined, boundary);
     // 任务级授权（连接器写入、git push）：用户批准过的范围里不再问；有禁止规则时只对照禁止规则再看一眼
     if (decision.action === 'ask' && decision.basis === 'smart') {
       const { grantFor, describeGrant } = await import('../lib/task-grants.js');
       const { effectiveGrants } = await import('../lib/routine-grants.js');
       const otherOk = (segment: string) => {
-        const d = decide(bot, b.toolName, { ...(b.input as object), command: segment });
+        const d = decide(bot, b.toolName, { ...(b.input as object), command: segment }, undefined, undefined, boundary);
         return d.action === 'allow' && !d.undo;
       };
       const g = grantFor(await effectiveGrants(run.id, run.conversationId), b.toolName, b.input, undefined, otherOk);
