@@ -17,7 +17,9 @@ import { fetchGrokSharePreview, parseGrokShareLink } from '../lib/grok-share-lin
 import { readLocalGrokBots, requireLocalRosterAccess } from '../lib/grok-local-roster.js';
 import { eventSourceSchema, eventSourceStatus, pollEventSource, previewEventSource } from '../lib/event-source.js';
 import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBody, routineHistory, routinePatch, updateRoutine, webhookKeyOf, type Routine } from '../lib/routines.js';
-import { botOf, childOf, providerOf, tenant } from '../lib/tenant.js';
+import { botOf, childOf, providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
+import { setRoutineGrants } from '../lib/routine-grants.js';
+import { describeGrant, GRANT_KINDS } from '../lib/task-grants.js';
 import { listFiles, replaceDir, skillDir } from '../lib/skill-files.js';
 import { purgeSkill } from '../lib/skills.js';
 import { toolTitle } from '../agent/tool-names.js';
@@ -509,6 +511,18 @@ export async function botRoutes(app: FastifyInstance) {
   app.patch<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
     return withWebhook(await updateRoutine(r, routinePatch.parse(req.body)));
+  });
+  /** 常驻授权：定时任务没人在场时，用户事先批准的范围（见 lib/routine-grants.ts）。只有团队管理员能改，Bot 改不了 */
+  app.get<{ Params: { rid: string } }>('/api/routines/:rid/grants', async (req) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    return { kinds: GRANT_KINDS, grants: (r.grants ?? []).map((g) => ({ ...g, text: describeGrant(g) })) };
+  });
+  app.put<{ Params: { rid: string } }>('/api/routines/:rid/grants', async (req) => {
+    requireTeamAdmin(req);
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    const grants = await setRoutineGrants(r, (req.body as any)?.grants);
+    await auditReq(req, { action: 'routine.grants', target: { type: 'routine', id: r.id }, summary: `${grants.length ? '设置' : '清空'}定时任务「${r.name}」的常驻授权`, detail: { grants } });
+    return { grants: grants.map((g) => ({ ...g, text: describeGrant(g) })) };
   });
   app.delete<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
     await childOf(req, schema.routines, req.params.rid, '定时任务');

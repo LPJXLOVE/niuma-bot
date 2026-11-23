@@ -346,6 +346,8 @@ export const routines = pgTable('routines', {
   eventSource: jsonb('event_source').$type<EventSourceConfig>(),
   /** Webhook 触发的密钥（加密存储） */
   webhookKey: text('webhook_key'),
+  /** 常驻任务授权：用户批准过的范围（网站操作、连接器写入、git push、凭据），每次运行都有效；只能由用户通过专门的接口设置，改了说明或触发方式就清空 */
+  grants: jsonb('grants').$type<{ kind: 'site_actions' | 'connector_write' | 'git_push' | 'use_credential'; where: string; detail?: string }[]>(),
   timezone: text('timezone').notNull().default('Asia/Shanghai'),
   prompt: text('prompt').notNull(),
   enabled: boolean('enabled').notNull().default(true),

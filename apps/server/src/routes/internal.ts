@@ -148,12 +148,13 @@ export async function internalRoutes(app: FastifyInstance) {
     let decision = decide(bot, b.toolName, b.input);
     // 任务级授权（连接器写入、git push）：用户批准过的范围里不再问；有禁止规则时只对照禁止规则再看一眼
     if (decision.action === 'ask' && decision.basis === 'smart') {
-      const { conversationGrants, grantFor, describeGrant } = await import('../lib/task-grants.js');
+      const { grantFor, describeGrant } = await import('../lib/task-grants.js');
+      const { effectiveGrants } = await import('../lib/routine-grants.js');
       const otherOk = (segment: string) => {
         const d = decide(bot, b.toolName, { ...(b.input as object), command: segment });
         return d.action === 'allow' && !d.undo;
       };
-      const g = grantFor(await conversationGrants(run.conversationId), b.toolName, b.input, undefined, otherOk);
+      const g = grantFor(await effectiveGrants(run.id, run.conversationId), b.toolName, b.input, undefined, otherOk);
       if (g) {
         decision = { action: 'allow', reason: `在你批准的任务范围内（${describeGrant(g)}）`, basis: 'grant' };
         const { classifyAction, cleanInstructions } = await import('../lib/rule-classifier.js');

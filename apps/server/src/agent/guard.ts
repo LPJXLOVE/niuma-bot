@@ -103,13 +103,14 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         // 任务级授权：用户批准过这次任务的范围（request_task_permissions），按风险猜出来要问的这一步落在范围里就不再问。
         // 用户写的禁止规则优先：有禁止规则时，让分类器只对照禁止规则再看一眼。
         if (decision.action === 'ask' && decision.basis === 'smart') {
-          const { conversationGrants, grantFor, describeGrant } = await import('../lib/task-grants.js');
+          const { grantFor, describeGrant } = await import('../lib/task-grants.js');
+          const { effectiveGrants } = await import('../lib/routine-grants.js');
           // 命令里除了推送之外的子命令：按平常的规则单独看，每条都能直接放行（且不需要删除前备份）才算在范围里
           const otherOk = (segment: string) => {
             const d = decide(bot, name, { ...(input as object), command: segment }, labels, undefined, caps);
             return d.action === 'allow' && !d.undo;
           };
-          const g = grantFor(await conversationGrants(ctx.conversationId), name, input, await currentPage(), otherOk);
+          const g = grantFor(await effectiveGrants(ctx.runId, ctx.conversationId), name, input, await currentPage(), otherOk);
           if (g) {
             decision = { action: 'allow', reason: `在你批准的任务范围内（${describeGrant(g)}）`, basis: 'grant' };
             if (cleanInstructions(bot.blockInstructions).length) {
@@ -121,8 +122,9 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         }
         // 已经批准过同样范围的授权：不用再弹卡片
         if (name === 'request_task_permissions' && decision.action === 'ask' && decision.basis !== 'rule') {
-          const { conversationGrants, normalizeGrants } = await import('../lib/task-grants.js');
-          const have = await conversationGrants(ctx.conversationId);
+          const { normalizeGrants } = await import('../lib/task-grants.js');
+          const { effectiveGrants } = await import('../lib/routine-grants.js');
+          const have = await effectiveGrants(ctx.runId, ctx.conversationId);
           const { ok } = normalizeGrants((input as any)?.permissions);
           if (ok.length && ok.every((g) => have.some((h) => h.kind === g.kind && h.where === g.where))) decision = { action: 'allow', reason: '这些范围已经批准过', basis: 'rule' };
         }

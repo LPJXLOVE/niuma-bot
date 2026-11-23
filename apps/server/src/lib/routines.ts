@@ -122,6 +122,8 @@ export async function updateRoutine(r: Routine, raw: Partial<RoutineInput>): Pro
   const set: Partial<Routine> = { ...patch } as Partial<Routine>;
   if (next.triggerType === 'webhook' && !r.webhookKey) set.webhookKey = encrypt(newWebhookKey());
   if (patch.cron !== undefined) set.cron = patch.cron.trim();
+  // 常驻授权是针对「这件事」批准的：说明或触发方式变了，就不再适用，要用户重新批准
+  if (r.grants?.length && ((patch.prompt !== undefined && patch.prompt !== r.prompt) || (patch.triggerType !== undefined && patch.triggerType !== r.triggerType))) set.grants = null;
   const [u] = await db.update(schema.routines).set(set).where(eq(schema.routines.id, r.id)).returning();
   await syncRoutine(u);
   // 条件触发改了设置：重新建立基线
