@@ -15,6 +15,7 @@ import {
 } from 'electron';
 import path from 'node:path';
 import { SandboxImageBuilder } from './sandbox-image.js';
+import { describeConnectError, notNiumaBotMessage } from './connect-errors.js';
 import {
   loadConfig,
   normalizeServerUrl,
@@ -209,10 +210,13 @@ function openConnectPage(errorMsg?: string | null, tab: 'connect' | 'local' | 'n
 
 /**
  * 使用安装包自带的本机服务：此时打开应用要先走启动页（拉起数据库和服务、显示进度、出错给修复办法），
- * 就绪后再进入网页。开发模式（选了源码仓库）或已连接远程服务器时不走启动页。
+ * 就绪后再进入网页。
+ * 默认定位是团队服务器的客户端，所以只有用户主动选择过「使用本机内置服务」才走这里；
+ * 首次打开、开发模式（选了源码仓库）、已连接远程服务器时都不走启动页。
  */
 function bootModeActive(): boolean {
   if (!findBundle()) return false;
+  if (!config.localServices.useBundled) return false;
   const { projectDir, mode } = config.localServices;
   if (mode === 'dev' && projectDir && validateProjectDir(projectDir).ok) return false;
   return !config.serverUrl || config.serverUrl === LOCAL_URL;
@@ -622,36 +626,42 @@ async function testOpenBotServer(rawUrl: string): Promise<{
     return { ok: false, error: err?.message ?? '地址格式不正确' };
   }
 
-  const started = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  // 用和窗口相同的 Chromium 网络栈检测：证书信任（含系统钥匙串里的公司根证书）、代理设置都和真正打开页面时一致。
+  // 用 Node 的 fetch 会出现「检测失败但其实能连」或反过来的情况。
+  const candidates = [url];
   try {
-    // 优先检测同域 /api/auth/state（生产环境 Caddy 转发），若开发模式前端(:3000)与后端(:4000)分离则回退检测首页
-    const apiRes = await fetch(`${url}/api/auth/state`, { signal: controller.signal }).catch(() => null);
-    if (apiRes && apiRes.ok) {
-      const json = (await apiRes.json().catch(() => null)) as { needsSetup?: boolean; user?: unknown } | null;
-      if (json && typeof json.needsSetup === 'boolean') {
-        return {
-          ok: true,
-          url,
-          latencyMs: Date.now() - started,
-          needsSetup: json.needsSetup,
-          loggedIn: Boolean(json.user),
-        };
-      }
-    }
-
-    const pageRes = await fetch(url, { signal: controller.signal });
-    if (!pageRes.ok) {
-      return { ok: false, url, error: `服务器返回 HTTP ${pageRes.status}` };
-    }
-    return { ok: true, url, latencyMs: Date.now() - started };
-  } catch (err: any) {
-    const msg = err?.name === 'AbortError' ? '连接超时（8 秒）' : (err?.cause?.message || err?.message || '网络不可达');
-    return { ok: false, url, error: msg };
-  } finally {
-    clearTimeout(timer);
+    const u = new URL(url);
+    // 本机开发：网页在 :3000、API 在 :4000
+    if ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') && u.port === '3000') candidates.push(`${u.protocol}//${u.hostname}:4000`);
+  } catch {
+    // 忽略
   }
+
+  const started = Date.now();
+  let netErr: unknown = null;
+  let httpStatus: number | null = null;
+  for (const base of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await session.defaultSession.fetch(`${base}/api/auth/state`, { signal: controller.signal });
+      httpStatus = res.status;
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as { needsSetup?: boolean; user?: unknown } | null;
+        // 必须带 Niuma Bot 的特征字段，否则随便一个返回 200 的网站都会被当成服务器
+        if (json && typeof json.needsSetup === 'boolean') {
+          return { ok: true, url, latencyMs: Date.now() - started, needsSetup: json.needsSetup, loggedIn: Boolean(json.user) };
+        }
+      }
+    } catch (err) {
+      netErr = err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  // 只要有一个候选拿到了 HTTP 响应，说明网络是通的，问题是「不是 Niuma Bot」；否则报网络层的错误
+  if (httpStatus !== null) return { ok: false, url, error: notNiumaBotMessage(httpStatus) };
+  return { ok: false, url, error: describeConnectError(netErr, url) };
 }
 
 function registerIpc() {
@@ -808,6 +818,10 @@ function registerIpc() {
 
   ipcMain.handle('local:start-and-open', async (event) => {
     if (!isFileSender(event)) throw new Error('Forbidden');
+    // 记住用户的选择：之后打开应用会先拉起内置服务，而不是停在连接页
+    if (findBundle() && !config.localServices.useBundled) {
+      config = saveConfig({ ...config, localServices: { ...config.localServices, useBundled: true } });
+    }
     const started = localServices.startAll(config.localServices.projectDir, config.localServices.mode);
     if (!started.ok) return started;
     const ready = await localServices.waitUntilReady(30000);

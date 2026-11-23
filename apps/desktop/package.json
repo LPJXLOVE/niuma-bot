@@ -15,7 +15,8 @@
     "dist:mac": "npm run build && npm run bundle && electron-builder --mac",
     "dist:win": "npm run build && npm run bundle && electron-builder --win",
     "dist:linux": "npm run build && npm run bundle && electron-builder --linux",
-    "bundle": "node scripts/bundle.mjs"
+    "bundle": "node scripts/bundle.mjs",
+    "test": "npm run build && node --test 'test/*.test.mjs'"
   },
   "dependencies": {
     "ws": "^8.23.0"

@@ -21,6 +21,8 @@ export interface LocalServicesConfig {
   projectDir: string;
   mode: 'dev' | 'prod';
   autoStart: boolean;
+  /** 用户主动选择过「使用本机内置服务」：之后打开应用才会走本机启动页（默认是连接团队服务器） */
+  useBundled: boolean;
 }
 
 export interface NodeBridgeConfig {
@@ -58,9 +60,7 @@ function detectDefaultProjectDir(): string {
 
 const DEFAULT_CONFIG: DesktopConfig = {
   serverUrl: '',
-  recentServers: [
-    { url: 'http://localhost:3000', name: '本机开发服务', lastUsedAt: 0 },
-  ],
+  recentServers: [],
   globalShortcut: 'CommandOrControl+Shift+K',
   minimizeToTray: true,
   launchAtLogin: false,
@@ -69,6 +69,7 @@ const DEFAULT_CONFIG: DesktopConfig = {
     projectDir: '',
     mode: 'dev',
     autoStart: false,
+    useBundled: false,
   },
   nodeBridge: {
     enabled: false,

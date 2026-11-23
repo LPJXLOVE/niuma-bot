@@ -14,6 +14,15 @@ const copy = (from, to) => fs.cpSync(from, to, { recursive: true, dereference: t
 
 fs.rmSync(out, { recursive: true, force: true });
 
+// 默认只打「纯客户端」：桌面端的主要用途是连接团队服务器，不需要带 server / 数据库 / Redis（能把安装包从 600MB+ 降到只剩 Electron 本体）。
+// 需要「单机试用」的版本才打内置服务：NIUMA_BUNDLE_LOCAL=1 npm run dist:mac -w @openbot/desktop（或 node scripts/bundle.mjs --local）
+if (process.env.NIUMA_BUNDLE_LOCAL !== '1' && !process.argv.includes('--local')) {
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, '.thin'), 'thin client build: no bundled local services\n');
+  console.log('==> thin client build（不含本机内置服务；需要时加 NIUMA_BUNDLE_LOCAL=1）');
+  process.exit(0);
+}
+
 // 1. server：编译 + 仅生产依赖
 console.log('==> build server');
 run('npx', ['tsc', '-p', 'tsconfig.json'], path.join(root, 'apps/server'));

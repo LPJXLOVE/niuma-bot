@@ -302,7 +302,7 @@
       <img src="../assets/icon.png" alt="Niuma Bot" />
       <div>
         <h1>Niuma Bot 桌面端</h1>
-        <p>连接远程服务器，或直接托管本机 Niuma Bot 服务</p>
+        <p>连接你们团队的 Niuma Bot 服务器</p>
       </div>
     </div>
 
@@ -320,13 +320,14 @@
       <form id="connectForm">
         <label class="field" for="serverUrl">服务器地址</label>
         <div class="row">
-          <input id="serverUrl" type="url" placeholder="http://localhost:3000 或 https://bot.example.com" required />
+          <input id="serverUrl" type="url" placeholder="https://bot.example.com" required />
           <button type="button" id="testBtn">检测</button>
           <button type="submit" id="connectBtn" class="primary">连接</button>
         </div>
         <div style="margin-top: 8px;">
-          <input id="serverName" type="text" placeholder="备注名称（可选，如：公司团队 / 本机）" />
+          <input id="serverName" type="text" placeholder="备注名称（可选，如：公司团队）" />
         </div>
+        <div class="hint">地址由团队管理员提供，就是你在浏览器里打开 Niuma Bot 登录页的网址。</div>
       </form>
 
       <section class="section">
@@ -1060,7 +1061,7 @@
       const state = await api.getState();
       const { config, platform, version, lastError, localStates, localLogs, nodeStatus, nodeActivities: initActivities } = state;
       versionText.textContent = `Niuma Bot Desktop v${version}`;
-      urlInput.value = config.serverUrl || 'http://localhost:3000';
+      urlInput.value = config.serverUrl || '';
       minimizeEl.checked = Boolean(config.minimizeToTray);
       launchEl.checked = Boolean(config.launchAtLogin);
       shortcutEl.value = config.globalShortcut || '';
