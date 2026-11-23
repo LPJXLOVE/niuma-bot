@@ -14,6 +14,8 @@ import { callCloudTool, listCloudTools, runContextFor, toMcpContent } from '../a
 import { registerFile } from '../lib/artifacts.js';
 import { MAX_CLOUD_TRANSFER as MAX_TRANSFER } from '../lib/cloud-delivery.js';
 import { audit } from '../lib/audit.js';
+import { ASK_USER_QUESTION, answersFromValues, formFromQuestions } from '../lib/ask-user-question.js';
+import { requestForm } from '../lib/user-forms.js';
 import { getSandbox, sandboxCall } from '../sandbox/index.js';
 
 /** 本机 Agent 每次运行有独立的 token（runId 的 HMAC） */
@@ -136,7 +138,7 @@ export async function internalRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/internal/approvals', async (req, reply) => {
-    const b = z.object({ runId: z.string(), token: z.string(), toolName: z.string(), input: z.unknown() }).parse(req.body);
+    const b = z.object({ runId: z.string(), token: z.string(), toolName: z.string(), input: z.unknown(), toolUseId: z.string().max(200).optional() }).parse(req.body);
     const expected = Buffer.from(approvalToken(b.runId));
     const got = Buffer.from(b.token);
     if (expected.length !== got.length || !timingSafeEqual(expected, got)) return reply.code(401).send({ error: 'bad token' });
@@ -145,6 +147,18 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return { status: 'denied' };
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (!bot) return { status: 'denied' };
+    // Claude Code 向用户提问：不是一个要审批的操作，而是要你回答。转成对话里的表单，把答案交回去
+    if (b.toolName === ASK_USER_QUESTION) {
+      const built = formFromQuestions(b.input);
+      if ('error' in built) return { status: 'denied', message: built.error };
+      const ctx = await runContextFor(run.id);
+      if (!ctx) return { status: 'denied' };
+      req.raw.setTimeout?.(0);
+      const first = built.form.fields[0];
+      const r = await requestForm(ctx, built.form, b.toolUseId ?? run.id, { title: `${bot.name} 想问你：${built.form.title}`, body: `${first.label}\n请回到对话里回答。`.slice(0, 300) });
+      if ('values' in r && r.values) return { status: 'approved', answers: answersFromValues(built.questions, r.values) };
+      return { status: 'denied', message: `用户没有回答这个问题（${'error' in r ? r.error : '已取消'}）。不要替用户做决定：先用文字说明你卡在哪里，或者停下来等用户。` };
+    }
     let decision = decide(bot, b.toolName, b.input);
     // 任务级授权（连接器写入、git push）：用户批准过的范围里不再问；有禁止规则时只对照禁止规则再看一眼
     if (decision.action === 'ask' && decision.basis === 'smart') {

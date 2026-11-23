@@ -664,7 +664,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       // 回答别的 Bot 的问题：只读（plan 模式不改文件、不执行命令）
       args.push('--permission-mode', 'plan');
     } else if (bot.approvalMode === 'auto' && !Object.values(policy).includes('ask')) {
-      args.push('--permission-mode', 'bypassPermissions');
+      // 全自动下普通工具直接放行、不会走审批桥（已验证）；但 AskUserQuestion 需要用户回答，必须有审批桥接住它，否则模型只会收到「没有回答」
+      args.push('--permission-mode', 'bypassPermissions', '--permission-prompt-tool', 'mcp__openbot__approve');
     } else {
       // 需要权限的操作交给 Niuma Bot 审批卡片
       args.push('--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'mcp__openbot__approve');

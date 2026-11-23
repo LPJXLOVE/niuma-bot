@@ -77,14 +77,15 @@ const STATIC = [
     name: 'approve',
     description: 'Ask the Niuma Bot user to approve a tool call',
     inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name'] },
-    async call({ tool_name, input = {} }) {
+    async call({ tool_name, input = {}, tool_use_id }) {
       let decision = { behavior: 'deny', message: 'Niuma Bot 审批服务不可用' };
       try {
-        const res = await post('/api/internal/approvals', { toolName: tool_name, input }, LONG);
-        const { status, message } = await res.json();
+        const res = await post('/api/internal/approvals', { toolName: tool_name, input, ...(tool_use_id ? { toolUseId: tool_use_id } : {}) }, LONG);
+        const { status, message, answers } = await res.json();
         decision =
           status === 'approved'
-            ? { behavior: 'allow', updatedInput: input }
+            // AskUserQuestion：答案要放进 updatedInput.answers，模型才拿得到（否则它会收到「The user did not answer the questions」）
+            ? { behavior: 'allow', updatedInput: answers ? { ...input, answers } : input }
             : { behavior: 'deny', message: message ?? (status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作。请换个方案或询问用户。') };
       } catch (e) {
         decision = { behavior: 'deny', message: `审批请求失败：${e?.message ?? e}` };

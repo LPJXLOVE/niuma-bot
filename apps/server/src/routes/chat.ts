@@ -456,7 +456,7 @@ export async function chatRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>('/api/user-forms/:id/submit', async (req, reply) => {
     const { values } = z.object({
-      values: z.record(z.string().max(48), z.union([z.string().max(2000), z.boolean()])),
+      values: z.record(z.string().max(48), z.union([z.string().max(2000), z.boolean(), z.array(z.string().max(300)).max(21)])),
     }).parse(req.body);
     const row = await approvalOf(req, req.params.id);
     await conversationOf(req, row.conversationId);

@@ -15,7 +15,7 @@ const SEARCH = new Set(['web_search', 'WebSearch']);
 const TEAM = new Set(['delegate_task', 'handoff', 'ask_members', 'cloud_task', 'Task', 'Agent']);
 const ASK = new Set(['ask_bot']);
 const COMPUTER = new Set(['cua_repl', 'computer', 'computer_use']);
-const QUIET = new Set(['list_bots', 'get_current_time', 'TodoWrite', 'todo_list', 'update_plan', 'deliver_files', 'use_skill', 'Skill', 'list_secrets', 'list_routines']);
+const QUIET = new Set(['list_bots', 'get_current_time', 'TodoWrite', 'todo_list', 'update_plan', 'deliver_files', 'use_skill', 'Skill', 'list_secrets', 'list_routines', 'AskUserQuestion']);
 
 /** 过滤本机 CLI 内部读取 MCP schema 的噪音步骤（如 agy 的 ~/.gemini/antigravity-cli/mcp/…） */
 export function isInternalNoise(t: { name?: string; input?: unknown }): boolean {

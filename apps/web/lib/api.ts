@@ -76,10 +76,12 @@ export interface Bot {
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean; /** exchange：这个 Bot 回答别的 Bot 的问答 */ kind?: string }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null; proposedRule?: string | null; proposedReplaces?: string | null }
-export type UserFormValues = Record<string, string | boolean>;
-type UserFormField = { id: string; label: string; required?: boolean } & (
+export type UserFormValues = Record<string, string | boolean | string[]>;
+export type UserFormOption = { label: string; value: string; description?: string };
+export type UserFormField = { id: string; label: string; required?: boolean; hint?: string } & (
   | { type: 'text' | 'textarea'; defaultValue?: string }
-  | { type: 'select'; options: { label: string; value: string }[]; defaultValue?: string }
+  | { type: 'select'; options: UserFormOption[]; defaultValue?: string; allowOther?: boolean }
+  | { type: 'multiselect'; options: UserFormOption[]; allowOther?: boolean }
   | { type: 'checkbox'; defaultValue?: boolean }
 );
 export interface UserForm {
@@ -178,7 +180,7 @@ export const TOOL_LABELS: Record<string, string> = {
   invoke_subagent: '调用子任务', manage_subagents: '管理子任务', run_workflow: '执行工作流', send_message: '发送消息', ask_question: '请求确认', recall: '检索记忆',
   TodoWrite: '更新待办', todo_list: '更新待办', update_plan: '更新计划', Task: '子任务', Agent: '子任务', edit_files: '修改文件', Skill: '使用技能',
   request_human_takeover: '请你接管', request_network_access: '访问网站', request_task_permissions: '批准任务范围', network: '访问网站（域名）', publish_page: '发布网页', canvas_write: '发布 Canvas', generate_image: '生成图片', list_pollable_tools: '查看可轮询的工具', preview_event_source: '试查条件触发', canvas_edit: '修改 Canvas', canvas_read: '读取 Canvas', deliver_files: '交付文件', handoff: '交给其他成员', ask_members: '并行分派', board_update: '更新看板', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', create_bot: '创建 Bot', delegate_task: '委派任务', stop_delegation: '停止委派任务', ask_bot: '问队友', get_current_time: '查看时间', cua_repl: '操作电脑',
-  transfer_task: '转交任务', request_user_form: '请求补充信息', request_secret: '请求提供凭据',
+  transfer_task: '转交任务', request_user_form: '请求补充信息', AskUserQuestion: '向你提问', request_secret: '请求提供凭据',
   save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能', list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务',
 };
 export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);

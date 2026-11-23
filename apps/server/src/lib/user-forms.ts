@@ -7,7 +7,7 @@ import { approvalChannel, publish } from './events.js';
 import { newId } from './id.js';
 import { createRedis, redis } from './redis.js';
 import { markWaiting } from './slots.js';
-import { publishTeam } from './notify.js';
+import { notify, publishTeam } from './notify.js';
 import { USER_FORM_TOOL, formDefinitionError, userFormSchema, validateFormValues, type FormValues, type UserFormFields } from './user-form-fields.js';
 
 const approvals = schema.approvals;
@@ -49,7 +49,8 @@ export async function submitUserForm(row: FormRow, values: FormValues) {
   return { form: view(saved) };
 }
 
-async function requestForm(ctx: RunContext, form: UserFormFields, toolCallId: string) {
+/** 创建表单并等用户提交。notice：要不要给用户发一条通知（本机 Agent 的提问；模型 Bot 的表单本来就在对话里） */
+export async function requestForm(ctx: RunContext, form: UserFormFields, toolCallId: string, notice?: { title: string; body: string }) {
   const id = newId('frm');
   const created = await db.transaction(async (tx) => {
     const [run] = await tx.select({ status: schema.runs.status }).from(schema.runs).where(eq(schema.runs.id, ctx.runId)).for('update');
@@ -74,6 +75,8 @@ async function requestForm(ctx: RunContext, form: UserFormFields, toolCallId: st
   try {
     await markWaiting(ctx.runId, true);
     await refresh();
+    // 不带 approvalId：渠道（Telegram / 飞书 / Slack）里不会出现「允许 / 拒绝」按钮，只是提醒用户回到对话里回答
+    if (notice) await notify({ botId: ctx.bot.id, conversationId: ctx.conversationId, runId: ctx.runId, kind: 'approval', title: notice.title, body: notice.body }).catch((e) => console.error('[notify]', e));
     while (!ctx.abortSignal?.aborted && Date.now() < deadline) {
       const [row] = await db.select().from(approvals).where(eq(approvals.id, id));
       if (!row || row.status !== 'pending') break;

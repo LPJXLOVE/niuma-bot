@@ -167,7 +167,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
       const parts = message.content.content;
       if (!Array.isArray(parts)) continue;
       for (const part of parts) {
-        if (part.type === 'tool-call' && part.toolName === 'request_user_form') {
+        if (part.type === 'tool-call' && (part.toolName === 'request_user_form' || part.toolName === 'AskUserQuestion')) {
           callMessages.set(`${message.runId}:${part.toolCallId}`, message.id);
         }
       }
