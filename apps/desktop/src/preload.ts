@@ -83,6 +83,27 @@ if (window.location.protocol === 'file:') {
     },
   });
 
+  // 启动页接口（使用安装包自带服务时）
+  contextBridge.exposeInMainWorld('openbotBoot', {
+    run: () => ipcRenderer.invoke('boot:run'),
+    retry: () => ipcRenderer.invoke('boot:retry'),
+    killPid: (pid: number) => ipcRenderer.invoke('boot:kill-pid', pid),
+    resetData: () => ipcRenderer.invoke('boot:reset-data'),
+    openSettings: () => ipcRenderer.invoke('boot:open-settings'),
+    openLogs: () => ipcRenderer.invoke('boot:open-logs'),
+    getState: () => ipcRenderer.invoke('boot:get-state'),
+    onStatus: (callback: (states: unknown[]) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, states: unknown[]) => callback(states);
+      ipcRenderer.on('local:status', handler);
+      return () => ipcRenderer.removeListener('local:status', handler);
+    },
+    onLog: (callback: (entry: unknown) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, entry: unknown) => callback(entry);
+      ipcRenderer.on('local:log', handler);
+      return () => ipcRenderer.removeListener('local:log', handler);
+    },
+  });
+
   // Spotlight 式悬浮快捷对话窗接口
   contextBridge.exposeInMainWorld('openbotQuick', {
     loadBots: () => ipcRenderer.invoke('quick:load-bots'),

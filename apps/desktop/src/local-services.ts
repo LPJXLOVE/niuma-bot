@@ -217,6 +217,51 @@ function ensureSecretKey(): string {
   return persistedSecret('secret.key', 32);
 }
 
+export interface PortConflict {
+  port: number;
+  /** 这个端口原本给哪个服务用 */
+  service: ServiceName;
+  label: string;
+  pid: number | null;
+  command: string | null;
+}
+
+const SERVICE_PORTS: Array<{ service: ServiceName; port: number }> = [
+  { service: 'postgres', port: EMBEDDED_PG_PORT },
+  { service: 'redis', port: EMBEDDED_REDIS_PORT },
+  { service: 'api', port: 4000 },
+  { service: 'web', port: 3000 },
+];
+
+/** 谁在监听这个端口（macOS / Linux 用 lsof；Windows 暂不查进程，只知道被占用） */
+function findListener(port: number): { pid: number; command: string } | null {
+  if (process.platform === 'win32') return null;
+  const r = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc'], { encoding: 'utf8' });
+  if (r.status !== 0 || !r.stdout) return null;
+  const pid = /^p(\d+)/m.exec(r.stdout);
+  const cmd = /^c(.+)$/m.exec(r.stdout);
+  return pid ? { pid: Number(pid[1]), command: cmd ? cmd[1] : '' } : null;
+}
+
+/** 启动前检查端口是否被别的程序占用（排除本管理器自己已启动的服务），避免启动后才报一堆难懂的 EADDRINUSE */
+export async function checkPortConflicts(owned: Set<ServiceName>): Promise<PortConflict[]> {
+  const out: PortConflict[] = [];
+  for (const { service, port } of SERVICE_PORTS) {
+    if (owned.has(service)) continue;
+    const listener = findListener(port);
+    const busy = listener ? true : await probeTcp('127.0.0.1', port, 400);
+    if (busy) out.push({ port, service, label: SERVICE_META[service].label, pid: listener?.pid ?? null, command: listener?.command ?? null });
+  }
+  return out;
+}
+
+/** 删除内置数据（数据库、队列、附件、密钥）。调用前必须先停掉所有服务 */
+export function resetEmbeddedData(): void {
+  if (!userDataDir) throw new Error('userData 目录未设置');
+  fs.rmSync(path.join(userDataDir, 'data'), { recursive: true, force: true });
+  for (const f of ['pg.pass', 'secret.key', 'pg.pwfile']) fs.rmSync(path.join(userDataDir, f), { force: true });
+}
+
 /** 使用自带 server 时：不需要用户选仓库目录 */
 function shouldUseBundle(projectDir: string, mode: 'dev' | 'prod'): boolean {
   if (!findBundle()) return false;
@@ -269,6 +314,11 @@ export class LocalServiceManager {
         lastError: null,
       });
     }
+  }
+
+  /** 当前由本管理器托管（有子进程）的服务 */
+  ownedServices(): Set<ServiceName> {
+    return new Set(this.children.keys());
   }
 
   getStates(): ServiceState[] {
@@ -614,7 +664,7 @@ export class LocalServiceManager {
   }
 
   /** 等待本机 API 与 Web 端口真正就绪（用于“一键启动并打开”） */
-  async waitUntilReady(timeoutMs = 30000): Promise<{ ok: boolean; error?: string }> {
+  async waitUntilReady(timeoutMs = 90000): Promise<{ ok: boolean; error?: string }> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const [apiOk, webOk] = await Promise.all([
@@ -623,14 +673,14 @@ export class LocalServiceManager {
       ]);
       if (apiOk && webOk) return { ok: true };
 
-      const apiState = this.states.get('api');
-      const webState = this.states.get('web');
-      if (apiState?.status === 'error') return { ok: false, error: `API 启动失败：${apiState.lastError ?? '请查看日志'}` };
-      if (webState?.status === 'error') return { ok: false, error: `Web 启动失败：${webState.lastError ?? '请查看日志'}` };
+      for (const name of ALL_SERVICES) {
+        const st = this.states.get(name);
+        if (st?.status === 'error') return { ok: false, error: `${SERVICE_META[name].label} 启动失败：${st.lastError ?? '请查看日志'}` };
+      }
 
       await new Promise((r) => setTimeout(r, 600));
     }
-    return { ok: false, error: '等待服务就绪超时（30 秒），请查看下方日志排查' };
+    return { ok: false, error: `等待服务就绪超时（${Math.round(timeoutMs / 1000)} 秒），请查看日志排查` };
   }
 
   async stopAll(): Promise<void> {

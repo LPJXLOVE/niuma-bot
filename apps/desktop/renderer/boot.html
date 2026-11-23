@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:" />
+  <title>Niuma Bot</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9; --panel: #ffffff; --fg: #111827; --muted: #6b7280; --line: #e5e7eb;
+      --accent: #2563eb; --accent-hover: #1d4ed8; --ok: #15803d; --err: #b91c1c; --err-bg: #fee2e2;
+      --log-bg: #111318; --log-fg: #e5e7eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115; --panel: #171a21; --fg: #f3f4f6; --muted: #9ca3af; --line: #2a2f3a;
+        --accent: #3b82f6; --accent-hover: #60a5fa; --ok: #4ade80; --err: #fca5a5; --err-bg: #3b1a1a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      background: var(--bg); color: var(--fg);
+    }
+    main { width: min(460px, calc(100vw - 32px)); padding: 24px 0; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .sub { color: var(--muted); font-size: 14px; margin: 0 0 20px; min-height: 20px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 16px; }
+    .step { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+    .step:last-child { border-bottom: 0; }
+    .step .name { flex: 1; }
+    .step .state { color: var(--muted); font-size: 12px; }
+    .dot { width: 18px; height: 18px; flex: none; display: grid; place-items: center; font-size: 13px; }
+    .dot.wait::before { content: ''; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--line); }
+    .dot.run::before { content: ''; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+    .dot.ok { color: var(--ok); } .dot.ok::before { content: '✓'; font-weight: 700; }
+    .dot.err { color: var(--err); } .dot.err::before { content: '✕'; font-weight: 700; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .error { margin-top: 16px; background: var(--err-bg); color: var(--err); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.5; }
+    .error b { display: block; margin-bottom: 4px; }
+    .hint { margin-top: 12px; color: var(--muted); font-size: 12px; min-height: 16px; }
+    .conflict { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--fg); background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+    .conflict span { flex: 1; word-break: break-all; }
+    pre { margin: 10px 0 0; background: var(--log-bg); color: var(--log-fg); border-radius: 8px; padding: 10px; font-size: 11px; line-height: 1.5; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    button { font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: var(--accent-hover); }
+    button.danger { color: var(--err); }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .links { margin-top: 18px; font-size: 12px; color: var(--muted); }
+    .links a { color: var(--muted); cursor: pointer; text-decoration: underline; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Niuma Bot</h1>
+    <p class="sub" id="sub">正在启动本机服务…</p>
+    <div class="card" id="steps"></div>
+    <div class="hint" id="hint"></div>
+    <div class="error" id="error" hidden></div>
+    <div class="actions" id="actions" hidden></div>
+    <div class="links"><a id="otherServer">连接其他服务器</a> · <a id="openLogs">查看完整日志</a></div>
+  </main>
+
+  <script>
+    const boot = window.openbotBoot;
+    const STEPS = [
+      ['postgres', '数据库'],
+      ['redis', '任务队列'],
+      ['api', '服务'],
+      ['worker', '执行器'],
+      ['web', '界面'],
+    ];
+    const LABEL = Object.fromEntries(STEPS);
+    const STATE_TEXT = { stopped: '等待', starting: '启动中…', running: '已就绪', error: '失败' };
+    const $ = (id) => document.getElementById(id);
+
+    let states = [];
+    let logs = [];
+    let running = false;
+    let firstRun = false;
+
+    function renderSteps() {
+      const box = $('steps');
+      box.textContent = '';
+      for (const [name, label] of STEPS) {
+        const st = states.find((s) => s.name === name);
+        const status = st ? st.status : 'stopped';
+        const row = document.createElement('div');
+        row.className = 'step';
+        const dot = document.createElement('span');
+        dot.className = 'dot ' + (status === 'running' ? 'ok' : status === 'error' ? 'err' : status === 'starting' ? 'run' : 'wait');
+        const nm = document.createElement('span');
+        nm.className = 'name';
+        nm.textContent = label;
+        const stt = document.createElement('span');
+        stt.className = 'state';
+        stt.textContent = STATE_TEXT[status] || status;
+        row.append(dot, nm, stt);
+        box.append(row);
+      }
+      $('hint').textContent = running && firstRun ? '首次启动需要初始化数据库，大约需要十几秒，之后每次都会很快。' : '';
+    }
+
+    function tail(service, n = 12) {
+      return logs.filter((l) => l.service === service).slice(-n).map((l) => l.line).join('\n');
+    }
+
+    function button(text, cls, onClick) {
+      const b = document.createElement('button');
+      b.textContent = text;
+      if (cls) b.className = cls;
+      b.addEventListener('click', onClick);
+      return b;
+    }
+
+    function showError(title, detail, extra, actions) {
+      const err = $('error');
+      err.hidden = false;
+      err.textContent = '';
+      const b = document.createElement('b');
+      b.textContent = title;
+      err.append(b, document.createTextNode(detail || ''));
+      if (extra) err.append(...extra);
+      const acts = $('actions');
+      acts.hidden = false;
+      acts.textContent = '';
+      acts.append(...actions);
+      $('sub').textContent = '启动没有成功';
+    }
+
+    function clearError() {
+      $('error').hidden = true;
+      $('actions').hidden = true;
+    }
+
+    async function start(retry) {
+      if (running) return;
+      running = true;
+      clearError();
+      $('sub').textContent = '正在启动本机服务…';
+      if (retry) await boot.retry();
+      const snapshot = await boot.getState();
+      states = snapshot.states;
+      logs = snapshot.logs;
+      firstRun = !logs.some((l) => l.service === 'postgres' && l.line.includes('启动 Postgres')) && !states.some((s) => s.name === 'postgres' && s.startedAt);
+      renderSteps();
+
+      let res;
+      try {
+        res = await boot.run();
+      } catch (err) {
+        res = { ok: false, kind: 'start', error: String((err && err.message) || err) };
+      }
+      running = false;
+      renderSteps();
+      if (res.ok) {
+        $('sub').textContent = '已就绪，正在进入…';
+        return;
+      }
+      if (res.kind === 'busy') return;
+      if (res.kind === 'ports') return showPortConflicts(res.conflicts);
+      showStartFailure(res.error);
+    }
+
+    function showPortConflicts(conflicts) {
+      const rows = conflicts.map((c) => {
+        const row = document.createElement('div');
+        row.className = 'conflict';
+        const t = document.createElement('span');
+        t.textContent = `端口 ${c.port}（${LABEL[c.service] || c.service}）被${c.command ? ` ${c.command}` : '其他程序'}${c.pid ? `（PID ${c.pid}）` : ''}占用`;
+        row.append(t);
+        if (c.pid) {
+          row.append(button('结束进程', 'danger', async () => {
+            const r = await boot.killPid(c.pid);
+            if (r.ok) start(false);
+          }));
+        }
+        return row;
+      });
+      showError('有端口被占用', 'Niuma Bot 需要下面这些端口。可以结束占用它们的程序，或关闭后重试。', rows, [
+        button('重试', 'primary', () => start(false)),
+      ]);
+    }
+
+    function showStartFailure(message) {
+      const failed = states.find((s) => s.status === 'error');
+      const svc = failed ? failed.name : null;
+      // 日志最后一行常和错误信息一模一样，去掉重复的
+      const log = (svc ? logs.filter((l) => l.service === svc).slice(-12) : logs.slice(-12))
+        .filter((l) => l.line !== message)
+        .map((l) => (svc ? l.line : `[${l.service}] ${l.line}`))
+        .join('\n');
+      const extra = [];
+      if (log) {
+        const pre = document.createElement('pre');
+        pre.textContent = log;
+        extra.push(pre);
+      }
+      showError(svc ? `${LABEL[svc] || svc} 启动失败` : '启动失败', message || '', extra, [
+        button('重试', 'primary', () => start(true)),
+        button('重置本机数据…', 'danger', async () => {
+          const r = await boot.resetData();
+          if (r.ok) start(false);
+        }),
+      ]);
+    }
+
+    boot.onStatus((s) => { states = s; renderSteps(); });
+    boot.onLog((entry) => { logs.push(entry); if (logs.length > 400) logs.shift(); });
+    $('otherServer').addEventListener('click', () => boot.openSettings());
+    $('openLogs').addEventListener('click', () => boot.openLogs());
+
+    renderSteps();
+    start(false);
+  </script>
+</body>
+</html>

@@ -25,6 +25,9 @@ import {
 import {
   ALL_SERVICES,
   checkLocalDeps,
+  checkPortConflicts,
+  findBundle,
+  resetEmbeddedData,
   setUserDataDir,
   LocalServiceManager,
   validateProjectDir,
@@ -38,6 +41,9 @@ import {
   type NodeBridgeStatus,
 } from './node-client.js';
 
+// 测试 / 多实例：单实例锁按 userData 目录区分，所以要在加锁前设置
+if (process.env.OPENBOT_USER_DATA) app.setPath('userData', process.env.OPENBOT_USER_DATA);
+
 // 单实例锁：避免重复打开多个桌面端窗口
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -47,6 +53,8 @@ if (!app.requestSingleInstanceLock()) {
 const APP_NAME = 'Niuma Bot';
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const CONNECT_HTML = path.join(__dirname, '..', 'renderer', 'connect.html');
+const BOOT_HTML = path.join(__dirname, '..', 'renderer', 'boot.html');
+const LOCAL_URL = 'http://localhost:3000';
 const QUICK_HTML = path.join(__dirname, '..', 'renderer', 'quick-chat.html');
 const PRELOAD_JS = path.join(__dirname, 'preload.js');
 
@@ -198,8 +206,25 @@ function openConnectPage(errorMsg?: string | null, tab: 'connect' | 'local' | 'n
   void mainWindow.loadFile(CONNECT_HTML, { query: { tab } });
 }
 
-function loadConfiguredServer() {
+/**
+ * 使用安装包自带的本机服务：此时打开应用要先走启动页（拉起数据库和服务、显示进度、出错给修复办法），
+ * 就绪后再进入网页。开发模式（选了源码仓库）或已连接远程服务器时不走启动页。
+ */
+function bootModeActive(): boolean {
+  if (!findBundle()) return false;
+  const { projectDir, mode } = config.localServices;
+  if (mode === 'dev' && projectDir && validateProjectDir(projectDir).ok) return false;
+  return !config.serverUrl || config.serverUrl === LOCAL_URL;
+}
+
+let bootRunning = false;
+
+function loadConfiguredServer(skipBoot = false) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!skipBoot && bootModeActive()) {
+    void mainWindow.loadFile(BOOT_HTML);
+    return;
+  }
   if (!config.serverUrl) {
     void mainWindow.loadFile(CONNECT_HTML);
     return;
@@ -572,7 +597,7 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
     openConnectPage(`无法连接到 ${validatedURL}（${errorDescription || `错误码 ${errorCode}`}）`);
   });
 
-  if (forceConnectPage || !config.serverUrl) {
+  if (forceConnectPage || (!config.serverUrl && !bootModeActive())) {
     void mainWindow.loadFile(CONNECT_HTML, { query: { tab: initialTab } });
   } else {
     loadConfiguredServer();
@@ -791,6 +816,94 @@ function registerIpc() {
     return { ok: true };
   });
 
+
+  // ── 启动页（使用安装包自带服务时）：端口检查 → 拉起服务 → 等就绪 → 进入网页 ──
+  ipcMain.handle('boot:run', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    if (bootRunning) return { ok: false, kind: 'busy', error: '正在启动中' };
+    bootRunning = true;
+    try {
+      const conflicts = await checkPortConflicts(localServices.ownedServices());
+      if (conflicts.length > 0) return { ok: false, kind: 'ports', conflicts };
+      const started = localServices.startAll(config.localServices.projectDir, config.localServices.mode);
+      if (!started.ok) return { ok: false, kind: 'start', error: started.error ?? '启动失败' };
+      const ready = await localServices.waitUntilReady();
+      if (!ready.ok) return { ok: false, kind: 'start', error: ready.error ?? '启动失败' };
+      config = recordServer(config, LOCAL_URL, '本机服务');
+      refreshMenus();
+      loadConfiguredServer(true);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, kind: 'start', error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      bootRunning = false;
+    }
+  });
+
+  ipcMain.handle('boot:retry', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    await localServices.stopAll();
+    return { ok: true };
+  });
+
+  ipcMain.handle('boot:kill-pid', async (event, pid: number) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return { ok: false, error: '无效的进程' };
+    // 只允许结束确实在监听我们需要的端口的进程，防止被滥用成任意 kill
+    const conflicts = await checkPortConflicts(localServices.ownedServices());
+    if (!conflicts.some((c) => c.pid === pid)) return { ok: false, error: '该进程已不再占用所需端口' };
+    const c = conflicts.find((x) => x.pid === pid)!;
+    const { response } = await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      buttons: ['结束进程', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      message: `结束占用 ${c.port} 端口的进程？`,
+      detail: `${c.command || '未知进程'}（PID ${pid}）。如果这是你正在运行的开发服务，它会被终止。`,
+    });
+    if (response !== 0) return { ok: false, error: '已取消' };
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    return { ok: true };
+  });
+
+  ipcMain.handle('boot:reset-data', async (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const { response } = await dialog.showMessageBox(mainWindow!, {
+      type: 'warning',
+      buttons: ['删除并重新初始化', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      message: '重置本机数据？',
+      detail: '将删除本机的数据库、对话、Bot、附件和已保存的模型 API Key，且无法恢复。仅在服务一直启动失败、确认不需要这些数据时使用。',
+    });
+    if (response !== 0) return { ok: false, error: '已取消' };
+    await localServices.stopAll();
+    resetEmbeddedData();
+    return { ok: true };
+  });
+
+  ipcMain.handle('boot:open-settings', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    openConnectPage(null, 'connect');
+    return { ok: true };
+  });
+
+  ipcMain.handle('boot:open-logs', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    openConnectPage(null, 'local');
+    return { ok: true };
+  });
+
+  ipcMain.handle('boot:get-state', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    return { states: localServices.getStates(), logs: localServices.getLogs('all').slice(-200) };
+  });
+
   ipcMain.handle('local:get-logs', (event, service?: ServiceName | 'all') => {
     if (!isFileSender(event)) throw new Error('Forbidden');
     return localServices.getLogs(service);
@@ -936,7 +1049,8 @@ function sendToConnectPage(channel: string, payload: unknown) {
 }
 
 // 改名后仍沿用旧的用户数据目录，已保存的服务器列表和登录状态不丢
-app.setPath('userData', path.join(app.getPath('appData'), 'OpenBot'));
+// OPENBOT_USER_DATA：测试 / 多实例时指定独立的用户数据目录
+app.setPath('userData', process.env.OPENBOT_USER_DATA || path.join(app.getPath('appData'), 'OpenBot'));
 setUserDataDir(app.getPath('userData'));
 app.setName(APP_NAME);
 
@@ -987,7 +1101,7 @@ app.whenReady().then(() => {
   registerAppShortcut();
   applyLaunchAtLogin();
 
-  if (config.localServices.autoStart && config.localServices.projectDir) {
+  if (config.localServices.autoStart && config.localServices.projectDir && !bootModeActive()) {
     localServices.startAll(config.localServices.projectDir, config.localServices.mode);
   }
   if (config.nodeBridge.enabled) {
