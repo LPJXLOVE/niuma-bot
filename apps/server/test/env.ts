@@ -36,6 +36,9 @@ export const serverEnv = (): Record<string, string> => ({
   IMESSAGE_POLL_MS: '300',
   // 委派的「等多少分钟」：测试里一分钟算 400 毫秒
   DELEGATION_MINUTE_MS: '400',
+  // Webhook 排队重试：测试里 1 秒试一次、最多 8 次
+  WEBHOOK_RETRY_MS: '1000',
+  WEBHOOK_RETRY_ATTEMPTS: '8',
   ADMIN_TOKEN: 'test-admin-token',
   API_PORT: String(T.apiPort),
   API_HOST: '127.0.0.1',

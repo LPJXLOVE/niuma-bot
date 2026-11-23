@@ -586,7 +586,7 @@ function RoutineItem({ r, flash, onChanged, onEdit, onRemove }: { r: Routine; fl
           <div className="flex items-center gap-2"><span className="w-12 shrink-0">地址</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? '已复制' : '复制'}</button></div>
           <div className="flex items-center gap-2"><span className="w-12 shrink-0">请求头</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn py-0.5 text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? '已复制' : '复制'}</button></div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="flex-1">请求体会交给 Bot 处理，返回 200 表示已触发。</span>
+            <span className="flex-1">请求体会交给 Bot 处理，返回 200 表示已触发；返回 202 表示上一次还没跑完，已排队稍后自动处理。</span>
             <button className="btn py-0.5 text-xs" onClick={async () => { if (confirm('更换新密钥？旧密钥会立即失效。')) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>更换密钥</button>
           </div>
         </div>

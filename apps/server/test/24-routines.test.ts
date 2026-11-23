@@ -142,6 +142,59 @@ describe('定时任务：接口、Webhook、运行记录', () => {
     assert.equal((await c.ok<any[]>('GET', `/api/routines/${rt.id}/runs`)).length, 2);
   });
 
+  describe('Webhook：上一次运行还没结束（对话是忙的）', () => {
+    /** 一个「每次都问」的 Bot：Webhook 触发的运行会停在审批卡片上，对话就一直是忙的 */
+    async function busyHook(name: string, tag: string) {
+      const b = (await mockBot(c, { approvalMode: 'ask' })).id;
+      const rt = await c.ok<any>('POST', `/api/bots/${b}/routines`, { name, triggerType: 'webhook', prompt: '运行命令' });
+      const { key, path } = await c.ok<any>('GET', `/api/routines/${rt.id}/webhook`);
+      const hook = (id: string, body: unknown) => fetch(API + path, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': id }, body: JSON.stringify(body) });
+      const first = await (await hook(`${tag}-1`, { n: 1 })).json(); // 请求头只能放 ASCII，所以编号不用中文名
+      assert.ok(first.runId);
+      const [listed] = await c.ok<any[]>('GET', `/api/bots/${b}/routines`);
+      const busy = await waitRun(c, listed.conversationId, 'approval'); // 停在审批上：对话忙
+      return { rt, hook, conversationId: listed.conversationId as string, busy };
+    }
+
+    it('不再回 409 丢事件：先收下排队（202），重发不重复排，对话空闲后自动处理', async () => {
+      const { rt, hook, conversationId, busy } = await busyHook('排队', 'queue');
+      const second = await hook('queue-2', { n: 2 });
+      assert.equal(second.status, 202, '对话忙时收下来排队，不是 409');
+      assert.equal((await second.json()).queued, true);
+      const dup = await hook('queue-2', { n: 2 });
+      assert.equal(dup.status, 200);
+      assert.deepEqual(await dup.json(), { ok: true, duplicate: true, queued: true }, '发送方重发同一个投递：不重复排');
+      assert.equal((await c.ok<any[]>('GET', `/api/routines/${rt.id}/runs`)).length, 1, '对话还忙，排队的事件没有抢着运行');
+
+      // 批准第一次运行的卡片，让它结束 → 排队的自动开始
+      for (const a of busy.pendingApprovals) await c.ok('POST', `/api/approvals/${a.id}`, { decision: 'approve' });
+      let list: any[] = [];
+      for (let i = 0; i < 60 && list.length < 2; i++) {
+        await sleep(500);
+        list = await c.ok<any[]>('GET', `/api/routines/${rt.id}/runs`);
+      }
+      assert.equal(list.length, 2, '排队的事件自动处理了');
+      const d = await waitRun(c, conversationId, 'approval'); // 第二次运行又停在审批上
+      const lastUser = d.messages.filter((m: any) => m.role === 'user').at(-1).content.content; // 正文（不是转义后的 JSON）
+      assert.match(typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser), /"n": 2/, '带着排队时的内容');
+      for (const a of d.pendingApprovals) await c.ok('POST', `/api/approvals/${a.id}`, { decision: 'approve' });
+    });
+
+    it('一直排不上（对话一直忙）：等够次数后放弃，并提醒用户，不静默丢', async () => {
+      const { hook } = await busyHook('排不上', 'drop');
+      assert.equal((await hook('drop-2', { n: 2 })).status, 202);
+      let alerts: any[] = [];
+      for (let i = 0; i < 60 && !alerts.length; i++) {
+        await sleep(500);
+        alerts = (await c.ok<any[]>('GET', '/api/notifications')).filter((n) => /排不上/.test(n.title));
+      }
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0].kind, 'failed');
+      assert.match(alerts[0].body, /没能运行/);
+      assert.match(alerts[0].body, /排队等了很久/);
+    });
+  });
+
   it('到点却没能运行（每小时次数已满）：以前只在日志里一行，现在提醒用户', async () => {
     const redis = new Redis('redis://localhost:6380/1');
     try {

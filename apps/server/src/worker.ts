@@ -37,6 +37,8 @@ const runWorker = new Worker<{ runId: string }>('runs', async (job) => {
 const routineWorker = new Worker<{ routineId: string }>(
   'routines',
   async (job) => {
+    // 对话忙时排队的 Webhook（见 lib/webhook-queue.ts）：抛错会让 BullMQ 稍后重试
+    if (job.name === 'webhook') return (await import('./lib/webhook-queue.js')).processWebhookJob(job as any);
     const [r] = await db.select().from(schema.routines).where(eq(schema.routines.id, job.data.routineId));
     if (!r || !r.enabled) return;
     try {
