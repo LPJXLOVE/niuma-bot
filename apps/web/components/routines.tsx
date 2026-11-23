@@ -438,6 +438,84 @@ export function RoutinesTab({ botId }: { botId: string }) {
   );
 }
 
+// ---------------- 常驻授权 ----------------
+
+type GrantKind = 'site_actions' | 'connector_write' | 'git_push' | 'use_credential';
+type Grant = { kind: GrantKind; where: string; detail?: string };
+const GRANT_KINDS: GrantKind[] = ['git_push', 'connector_write', 'site_actions', 'use_credential'];
+const GRANT_LABEL: Record<GrantKind, string> = {
+  git_push: '推送代码到远程仓库',
+  connector_write: '通过连接器新建、修改内容',
+  site_actions: '在网站上上传、提交、发布',
+  use_credential: '把保险箱里的凭据填进网页',
+};
+const GRANT_PLACEHOLDER: Record<GrantKind, string> = {
+  git_push: '远程名，例如 origin',
+  connector_write: '连接器名，例如 notion',
+  site_actions: '网站域名，例如 creator.douyin.com',
+  use_credential: '保险箱里的凭据名',
+};
+const grantText = (g: Grant) => `${GRANT_LABEL[g.kind] ?? g.kind}：${g.where}${g.detail ? `（${g.detail}）` : ''}`;
+const toGrant = (g: Grant): Grant => ({ kind: g.kind, where: g.where, ...(g.detail ? { detail: g.detail } : {}) });
+
+/** 定时任务没人在场时，事先批准的范围：范围内的操作不用等审批卡片 */
+function GrantsPanel({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean, text: string) => void; onChanged: () => void }) {
+  const [items, setItems] = useState<Grant[] | null>(null);
+  const [draft, setDraft] = useState<Grant>({ kind: 'git_push', where: '' });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ grants: Grant[] }>(`/api/routines/${r.id}/grants`).then((x) => setItems(x.grants.map(toGrant))).catch((e) => flash(false, e.message));
+  }, [r.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function save(next: Grant[], done: string) {
+    setBusy(true);
+    try {
+      const res = await api<{ grants: Grant[] }>(`/api/routines/${r.id}/grants`, { method: 'PUT', body: { grants: next } });
+      setItems(res.grants.map(toGrant)); // 服务端整理过的写法（例如网址换成域名）
+      setDraft({ ...draft, where: '', detail: undefined });
+      flash(true, done);
+      onChanged();
+    } catch (e: any) {
+      flash(false, e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const add = () => {
+    const where = draft.where.trim();
+    if (!where || !items) return;
+    save([...items, { kind: draft.kind, where, ...(draft.detail?.trim() ? { detail: draft.detail.trim() } : {}) }], '已保存授权');
+  };
+
+  return (
+    <div className="mt-2 space-y-2.5 rounded-xl bg-code p-2.5 text-xs text-muted" data-grants={r.id}>
+      <p>
+        任务没人在场时，下面这些操作可以直接执行，不用等你点确认。<b className="text-fg">删除、付款这类撤不回的操作仍会询问</b>；读过网页、邮件等外部内容之后，也仍会自动复查。
+        修改任务内容或触发方式会清空这里的授权。只有团队管理员能修改。
+      </p>
+      {items === null ? <div>加载中…</div> : items.length === 0 ? (
+        <div>还没有授权：遇到需要确认的操作，会等你在审批卡片上点确认（30 分钟内没处理就过期）。</div>
+      ) : (
+        <ul className="divide-y divide-line rounded-lg border border-line">
+          {items.map((g, i) => (
+            <li key={`${g.kind}:${g.where}`} className="flex items-center gap-2 px-2.5 py-1.5">
+              <span className="min-w-0 flex-1 truncate text-fg">{grantText(g)}</span>
+              <button className="hover:text-err" disabled={busy} onClick={() => save(items.filter((_, j) => j !== i), '已移除授权')}>移除</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <select className="input w-full py-1 text-xs sm:w-auto" value={draft.kind} onChange={(x) => setDraft({ ...draft, kind: x.target.value as GrantKind })} aria-label="授权类型">
+          {GRANT_KINDS.map((k) => <option key={k} value={k}>{GRANT_LABEL[k]}</option>)}
+        </select>
+        <input className="input min-w-[10rem] flex-1 py-1 text-xs" placeholder={GRANT_PLACEHOLDER[draft.kind]} value={draft.where} onChange={(x) => setDraft({ ...draft, where: x.target.value })} onKeyDown={(x) => { if (x.key === 'Enter') add(); }} aria-label="授权范围" />
+        <button className="btn py-1 text-xs" disabled={busy || items === null || !draft.where.trim()} onClick={add}>添加</button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------- 列表项、运行记录、Webhook ----------------
 
 type RoutineRun = { id: string; conversationId: string; status: string; error: string | null; createdAt: string; finishedAt: string | null };
@@ -449,6 +527,7 @@ const RUN_STATUS: Record<string, [string, string]> = {
 function RoutineItem({ r, flash, onChanged, onEdit, onRemove }: { r: Routine; flash: (ok: boolean, text: string) => void; onChanged: () => void; onEdit: () => void; onRemove: () => void }) {
   const [runs, setRuns] = useState<RoutineRun[] | null>(null);
   const [hook, setHook] = useState<{ path: string; key: string } | null>(null);
+  const [showGrants, setShowGrants] = useState(false);
   const [copied, setCopied] = useState('');
   const url = hook ? `${API_URL || window.location.origin}${hook.path}` : '';
   const copy = (label: string, text: string) => navigator.clipboard.writeText(text).then(() => { setCopied(label); setTimeout(() => setCopied(''), 1500); });
@@ -480,6 +559,9 @@ function RoutineItem({ r, flash, onChanged, onEdit, onRemove }: { r: Routine; fl
         <button className="hover:text-fg" onClick={() => (runs ? setRuns(null) : api<RoutineRun[]>(`/api/routines/${r.id}/runs`).then(setRuns))}>
           {runs ? '收起记录' : '运行记录'}
         </button>
+        <button className="hover:text-fg" aria-expanded={showGrants} onClick={() => setShowGrants((v) => !v)}>
+          {showGrants ? '收起授权' : `授权${r.grants?.length ? `（${r.grants.length}）` : ''}`}
+        </button>
         {r.triggerType === 'webhook' && (
           <button className="hover:text-fg" onClick={() => (hook ? setHook(null) : api<{ path: string; key: string }>(`/api/routines/${r.id}/webhook`).then(setHook))}>
             {hook ? '收起 Webhook' : 'Webhook'}
@@ -498,6 +580,7 @@ function RoutineItem({ r, flash, onChanged, onEdit, onRemove }: { r: Routine; fl
         </span>
       </div>
       {r.triggerType === 'event_source' && <EventStatus r={r} flash={flash} onChanged={onChanged} />}
+      {showGrants && <GrantsPanel r={r} flash={flash} onChanged={onChanged} />}
       {hook && (
         <div className="mt-2 space-y-1.5 rounded-xl bg-code p-2.5 text-xs text-muted">
           <div className="flex items-center gap-2"><span className="w-12 shrink-0">地址</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? '已复制' : '复制'}</button></div>
