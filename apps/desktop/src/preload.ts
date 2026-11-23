@@ -40,8 +40,8 @@ if (window.location.protocol === 'file:') {
     pickProjectDir: () => ipcRenderer.invoke('local:pick-dir'),
     updateLocalConfig: (patch: { projectDir?: string; mode?: 'dev' | 'prod'; autoStart?: boolean }) =>
       ipcRenderer.invoke('local:update-config', patch),
-    startService: (name: 'api' | 'worker' | 'web') => ipcRenderer.invoke('local:start', name),
-    stopService: (name: 'api' | 'worker' | 'web') => ipcRenderer.invoke('local:stop', name),
+    startService: (name: 'postgres' | 'redis' | 'api' | 'worker' | 'web') => ipcRenderer.invoke('local:start', name),
+    stopService: (name: 'postgres' | 'redis' | 'api' | 'worker' | 'web') => ipcRenderer.invoke('local:stop', name),
     startAllServices: () => ipcRenderer.invoke('local:start-all'),
     stopAllServices: () => ipcRenderer.invoke('local:stop-all'),
     restartAllServices: () => ipcRenderer.invoke('local:restart-all'),

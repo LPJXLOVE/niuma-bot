@@ -1,6 +1,7 @@
 // 把 server 和 web 的生产构建产物打包进 apps/desktop/bundle，供 electron-builder 作为 extraResources 带进安装包。
 // 目录结构刻意和仓库保持一致（apps/server/dist、sandbox/daemon.mjs），这样 server 里按相对路径找文件的代码不用改。
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,5 +38,73 @@ const web = path.join(out, 'web');
 copy(standalone, web);
 copy(path.join(root, 'apps/web/.next/static'), path.join(web, 'apps/web/.next/static'));
 if (fs.existsSync(path.join(root, 'apps/web/public'))) copy(path.join(root, 'apps/web/public'), path.join(web, 'apps/web/public'));
+
+// 3. 内置 Postgres / Redis：桌面端自己托管，用户不需要 Docker
+// 缓存放 apps/desktop/.cache，只在第一次（或版本变化时）下载 / 编译
+const cache = path.resolve(here, '../.cache');
+fs.mkdirSync(cache, { recursive: true });
+const PG_VERSION = '17.12.0-beta.19';
+const REDIS_VERSION = '7.2.4'; // 7.2.x 是最后一个 BSD 许可的版本
+
+/** 内容完全相同的文件换成软链接（Postgres 的 lib 里同一个 dylib 有多个版本名，不去重会多出 100MB+） */
+function dedupe(dir) {
+  const seen = new Map();
+  let saved = 0;
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (e.isFile() && fs.statSync(f).size > 1024 * 1024) {
+        const h = createHash('sha1').update(fs.readFileSync(f)).digest('hex');
+        const first = seen.get(h);
+        if (!first) seen.set(h, f);
+        else {
+          saved += fs.statSync(f).size;
+          fs.rmSync(f);
+          fs.symlinkSync(path.relative(path.dirname(f), first), f);
+        }
+      }
+    }
+  };
+  walk(dir);
+  return saved;
+}
+
+const platform = process.platform === 'win32' ? 'windows' : process.platform;
+const pgPkg = `@embedded-postgres/${platform}-${process.arch}`;
+console.log(`==> embedded postgres (${pgPkg}@${PG_VERSION})`);
+const pgCache = path.join(cache, `pg-${platform}-${process.arch}-${PG_VERSION}`);
+if (!fs.existsSync(path.join(pgCache, 'native'))) {
+  fs.rmSync(pgCache, { recursive: true, force: true });
+  fs.mkdirSync(pgCache, { recursive: true });
+  run('npm', ['pack', `${pgPkg}@${PG_VERSION}`, '--silent'], pgCache);
+  const tgz = fs.readdirSync(pgCache).find((f) => f.endsWith('.tgz'));
+  run('tar', ['xzf', tgz, '--strip-components=1', 'package/native'], pgCache);
+  fs.rmSync(path.join(pgCache, tgz));
+}
+copy(path.join(pgCache, 'native'), path.join(out, 'postgres'));
+for (const junk of ['pg-symlinks.json']) fs.rmSync(path.join(out, 'postgres', junk), { force: true });
+console.log(`    deduped ${(dedupe(path.join(out, 'postgres')) / 1048576).toFixed(0)} MB`);
+
+if (process.platform === 'win32') {
+  console.warn('!! Windows 没有官方 Redis，跳过内置 Redis（Windows 版需要用户自备 Redis 兼容服务）');
+} else {
+  console.log(`==> embedded redis ${REDIS_VERSION}`);
+  const bin = path.join(cache, `redis-${REDIS_VERSION}-${process.platform}-${process.arch}`, 'redis-server');
+  if (!fs.existsSync(bin)) {
+    const work = path.join(cache, 'redis-src');
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.mkdirSync(work, { recursive: true });
+    run('curl', ['-fsSL', '-o', 'redis.tgz', `https://download.redis.io/releases/redis-${REDIS_VERSION}.tar.gz`], work);
+    run('tar', ['xzf', 'redis.tgz'], work);
+    run('make', ['-j4', 'BUILD_TLS=no', 'MALLOC=libc'], path.join(work, `redis-${REDIS_VERSION}`));
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.copyFileSync(path.join(work, `redis-${REDIS_VERSION}`, 'src', 'redis-server'), bin);
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+  fs.mkdirSync(path.join(out, 'redis'), { recursive: true });
+  fs.copyFileSync(bin, path.join(out, 'redis', 'redis-server'));
+  fs.chmodSync(path.join(out, 'redis', 'redis-server'), 0o755);
+}
 
 console.log('==> bundle ready:', out);

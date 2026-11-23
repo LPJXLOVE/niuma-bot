@@ -1,10 +1,16 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-export type ServiceName = 'api' | 'worker' | 'web';
+export type ServiceName = 'postgres' | 'redis' | 'api' | 'worker' | 'web';
+/** 内置依赖（只在使用安装包自带服务时由桌面端托管） */
+const DEP_SERVICES: ServiceName[] = ['postgres', 'redis'];
+const APP_SERVICES: ServiceName[] = ['api', 'worker', 'web'];
+/** 内置 Postgres / Redis 用专用端口，避免和开发用的 docker compose（5433 / 6380）冲突 */
+export const EMBEDDED_PG_PORT = 54329;
+export const EMBEDDED_REDIS_PORT = 63799;
 export type ServiceStatus = 'stopped' | 'starting' | 'running' | 'error';
 
 export interface ServiceState {
@@ -32,6 +38,8 @@ export interface LocalDepsStatus {
 }
 
 const SERVICE_META: Record<ServiceName, { label: string; devArgs: string[]; prodArgs: string[]; healthUrl?: string }> = {
+  postgres: { label: `Postgres (:${EMBEDDED_PG_PORT})`, devArgs: [], prodArgs: [] },
+  redis: { label: `Redis (:${EMBEDDED_REDIS_PORT})`, devArgs: [], prodArgs: [] },
   api: {
     label: 'API (:4000)',
     devArgs: ['run', 'dev:api', '-w', '@openbot/server'],
@@ -51,7 +59,7 @@ const SERVICE_META: Record<ServiceName, { label: string; devArgs: string[]; prod
   },
 };
 
-export const ALL_SERVICES: ServiceName[] = ['api', 'worker', 'web'];
+export const ALL_SERVICES: ServiceName[] = [...DEP_SERVICES, ...APP_SERVICES];
 const MAX_LOGS = 400;
 
 /** TCP 端口可达性探测 */
@@ -156,30 +164,57 @@ export function setUserDataDir(dir: string) {
   userDataDir = dir;
 }
 
-export function findBundle(): { server: string; web: string } | null {
+export interface BundleInfo {
+  server: string;
+  web: string;
+  /** 内置 Postgres 目录（含 bin/ lib/ share/）；当前平台没有打包则为 null */
+  postgres: string | null;
+  /** 内置 redis-server 可执行文件；当前平台没有打包则为 null */
+  redis: string | null;
+}
+
+export function findBundle(): BundleInfo | null {
   const res = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   const candidates = [res && path.join(res, 'bundle'), path.resolve(__dirname, '..', 'bundle')].filter(Boolean) as string[];
+  const exe = process.platform === 'win32' ? '.exe' : '';
   for (const base of candidates) {
     const server = path.join(base, 'server', 'apps', 'server', 'dist', 'api.js');
     const web = path.join(base, 'web', 'apps', 'web', 'server.js');
-    if (fs.existsSync(server) && fs.existsSync(web)) return { server: path.dirname(path.dirname(server)), web: path.dirname(web) };
+    if (!fs.existsSync(server) || !fs.existsSync(web)) continue;
+    const pg = path.join(base, 'postgres');
+    const redis = path.join(base, 'redis', `redis-server${exe}`);
+    return {
+      server: path.dirname(path.dirname(server)),
+      web: path.dirname(web),
+      postgres: fs.existsSync(path.join(pg, 'bin', `postgres${exe}`)) ? pg : null,
+      redis: fs.existsSync(redis) ? redis : null,
+    };
   }
   return null;
 }
 
-/** 首次启动生成并保存 SECRET_KEY（用来加密保存的 API Key，生成后不能改） */
-function ensureSecretKey(): string {
-  const file = path.join(userDataDir, 'secret.key');
+/** 读取或生成一个保存在用户目录的随机密钥（权限 0600）；生成后不要改 */
+function persistedSecret(name: string, bytes: number): string {
+  const file = path.join(userDataDir, name);
   try {
     const existing = fs.readFileSync(file, 'utf8').trim();
     if (existing) return existing;
   } catch {
     // 首次启动
   }
-  const key = randomBytes(32).toString('hex');
+  const key = randomBytes(bytes).toString('hex');
   fs.mkdirSync(userDataDir, { recursive: true });
   fs.writeFileSync(file, key, { mode: 0o600 });
   return key;
+}
+
+export function embeddedDatabaseUrl(): string {
+  return `postgres://openbot:${persistedSecret('pg.pass', 16)}@127.0.0.1:${EMBEDDED_PG_PORT}/postgres`;
+}
+
+/** SECRET_KEY 用来加密保存的 API Key，生成后不能改 */
+function ensureSecretKey(): string {
+  return persistedSecret('secret.key', 32);
 }
 
 /** 使用自带 server 时：不需要用户选仓库目录 */
@@ -210,6 +245,8 @@ export class LocalServiceManager {
   private children = new Map<ServiceName, ChildProcess>();
   private healthTimers = new Map<ServiceName, NodeJS.Timeout>();
   private stopping = new Set<ServiceName>();
+  /** 正在等内置数据库就绪、还没真正启动的服务 */
+  private depsWait = new Set<ServiceName>();
   private states = new Map<ServiceName, ServiceState>();
   private logs: ServiceLogEntry[] = [];
   private onStateChange: (states: ServiceState[]) => void;
@@ -284,6 +321,24 @@ export class LocalServiceManager {
   private watchReadiness(name: ServiceName) {
     this.clearHealthTimer(name);
     const healthUrl = SERVICE_META[name].healthUrl;
+    if (DEP_SERVICES.includes(name)) {
+      const port = name === 'postgres' ? EMBEDDED_PG_PORT : EMBEDDED_REDIS_PORT;
+      const timer = setInterval(async () => {
+        if (!this.children.has(name)) {
+          this.clearHealthTimer(name);
+          return;
+        }
+        if (await probeTcp('127.0.0.1', port)) {
+          this.clearHealthTimer(name);
+          if (this.states.get(name)?.status !== 'running') {
+            this.setState(name, { status: 'running' });
+            this.pushLog(name, 'system', `${SERVICE_META[name].label} 已就绪`);
+          }
+        }
+      }, 400);
+      this.healthTimers.set(name, timer);
+      return;
+    }
     if (!healthUrl) {
       // Worker 无 HTTP 端口：存活 1.8 秒未崩溃即视为就绪
       const timer = setTimeout(() => {
@@ -314,11 +369,56 @@ export class LocalServiceManager {
     this.healthTimers.set(name, timer);
   }
 
-  start(name: ServiceName, projectDir: string, mode: 'dev' | 'prod' = 'dev'): { ok: boolean; error?: string } {
+  /** 等内置 Postgres / Redis 的端口真正可连 */
+  async waitForDeps(timeoutMs = 60000): Promise<{ ok: boolean; error?: string }> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const [pg, redis] = await Promise.all([probeTcp('127.0.0.1', EMBEDDED_PG_PORT), probeTcp('127.0.0.1', EMBEDDED_REDIS_PORT)]);
+      if (pg && redis) return { ok: true };
+      for (const dep of DEP_SERVICES) {
+        const st = this.states.get(dep);
+        if (st?.status === 'error') return { ok: false, error: `${SERVICE_META[dep].label} 启动失败：${st.lastError ?? '请查看日志'}` };
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return { ok: false, error: '等待内置数据库就绪超时（60 秒）' };
+  }
+
+  start(name: ServiceName, projectDir: string, mode: 'dev' | 'prod' = 'dev', depsReady = false): { ok: boolean; error?: string } {
     if (this.children.has(name)) {
       return { ok: true };
     }
     const bundle = shouldUseBundle(projectDir, mode) ? findBundle() : null;
+    const embedded = !!(bundle && bundle.postgres && bundle.redis);
+
+    if (DEP_SERVICES.includes(name)) {
+      // 内置依赖只在使用安装包自带服务时才托管；开发模式用 docker compose
+      if (!bundle) return { ok: true };
+      const bin = name === 'postgres' ? bundle.postgres : bundle.redis;
+      if (!bin) {
+        this.setState(name, { status: 'error', lastError: `当前平台的安装包没有内置 ${name === 'postgres' ? 'Postgres' : 'Redis'}，请自行安装并启动` });
+        return { ok: false, error: this.states.get(name)?.lastError ?? '' };
+      }
+    } else if (embedded && (name === 'api' || name === 'worker') && !depsReady) {
+      // API / Worker 先拉起内置数据库和队列，等端口可连后再启动
+      if (this.depsWait.has(name)) return { ok: true };
+      this.depsWait.add(name);
+      this.stopping.delete(name);
+      this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
+      this.pushLog(name, 'system', '等待内置 Postgres / Redis 就绪…');
+      this.start('postgres', projectDir, mode);
+      this.start('redis', projectDir, mode);
+      void this.waitForDeps().then((res) => {
+        if (!this.depsWait.delete(name)) return; // 等待期间被用户停止
+        if (!res.ok) {
+          this.pushLog(name, 'system', res.error ?? '依赖未就绪');
+          this.setState(name, { status: 'error', lastError: res.error ?? '依赖未就绪' });
+          return;
+        }
+        this.start(name, projectDir, mode, true);
+      });
+      return { ok: true };
+    }
     if (!bundle) {
       const check = validateProjectDir(projectDir);
       if (!check.ok) {
@@ -334,12 +434,80 @@ export class LocalServiceManager {
     this.stopping.delete(name);
     this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
     let child: ChildProcess;
-    if (bundle) {
+    const detached = process.platform !== 'win32';
+    if (bundle && DEP_SERVICES.includes(name)) {
+      const dataRoot = path.join(userDataDir, 'data');
+      if (name === 'postgres') {
+        const pgDir = bundle.postgres!;
+        const exe = process.platform === 'win32' ? '.exe' : '';
+        const dir = path.join(dataRoot, 'pgdata');
+        const initialized = (() => {
+          try {
+            return fs.existsSync(path.join(dir, 'PG_VERSION'));
+          } catch {
+            return false;
+          }
+        })();
+        if (!initialized) {
+          // 只在目录不存在或确认是空目录时才初始化；目录里有东西但认不出来（损坏 / 无权限）时绝不自动删除，避免误删用户数据
+          let empty: boolean;
+          try {
+            empty = !fs.existsSync(dir) || fs.readdirSync(dir).length === 0;
+          } catch {
+            empty = false;
+          }
+          if (!empty) {
+            const msg = `数据库目录无法使用（无法读取或不是有效的数据库）：${dir}。为避免误删数据没有自动处理；确认不需要旧数据后可选择「重置本机数据」`;
+            this.pushLog(name, 'system', msg);
+            this.setState(name, { status: 'error', lastError: msg });
+            return { ok: false, error: msg };
+          }
+          this.pushLog(name, 'system', '首次启动：初始化数据库…');
+          fs.mkdirSync(dir, { recursive: true });
+          const pwfile = path.join(userDataDir, 'pg.pwfile');
+          fs.writeFileSync(pwfile, persistedSecret('pg.pass', 16), { mode: 0o600 });
+          const init = spawnSync(path.join(pgDir, 'bin', `initdb${exe}`), ['-D', dir, '-U', 'openbot', '--pwfile', pwfile, '-A', 'scram-sha-256', '-E', 'UTF8', '--locale=C'], { encoding: 'utf8' });
+          fs.rmSync(pwfile, { force: true });
+          if (init.status !== 0) {
+            const msg = `initdb 失败：${(init.stderr || init.stdout || String(init.error ?? '')).slice(-300)}`;
+            try {
+              fs.rmSync(dir, { recursive: true, force: true }); // 这个目录是本次刚建的空目录，清掉半成品
+            } catch {
+              // 清不掉就留着，下次启动会因为目录非空而给出明确提示
+            }
+            this.pushLog(name, 'system', msg);
+            this.setState(name, { status: 'error', lastError: msg });
+            return { ok: false, error: msg };
+          }
+        }
+        this.stopping.delete(name);
+        this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
+        this.pushLog(name, 'system', `启动 ${meta.label}（内置）`);
+        child = spawn(path.join(pgDir, 'bin', `postgres${exe}`), ['-D', dir, '-p', String(EMBEDDED_PG_PORT), '-c', 'listen_addresses=127.0.0.1', '-c', 'unix_socket_directories='], {
+          env: { ...buildSpawnEnv(), LC_ALL: 'C' },
+          detached,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } else {
+        const dir = path.join(dataRoot, 'redis');
+        fs.mkdirSync(dir, { recursive: true });
+        this.stopping.delete(name);
+        this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
+        this.pushLog(name, 'system', `启动 ${meta.label}（内置）`);
+        child = spawn(bundle.redis!, ['--port', String(EMBEDDED_REDIS_PORT), '--bind', '127.0.0.1', '--dir', dir, '--appendonly', 'yes', '--save', '60 1'], {
+          env: buildSpawnEnv(),
+          detached,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      }
+    } else if (bundle) {
       // 用 Electron 自带的 Node 运行打包好的产物：用户不需要安装 Node / npm，也不需要源码仓库
       const dataDir = path.join(userDataDir, 'data');
       fs.mkdirSync(dataDir, { recursive: true });
       const isWeb = name === 'web';
       const entry = isWeb ? path.join(bundle.web, 'server.js') : path.join(bundle.server, 'dist', name === 'api' ? 'api.js' : 'worker.js');
+      this.stopping.delete(name);
+      this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
       this.pushLog(name, 'system', `启动 ${meta.label}（内置运行时）: ${entry}`);
       child = spawn(process.execPath, [entry], {
         cwd: isWeb ? bundle.web : bundle.server,
@@ -350,17 +518,20 @@ export class LocalServiceManager {
           DATA_DIR: dataDir,
           SECRET_KEY: process.env.SECRET_KEY || ensureSecretKey(),
           RUN_MIGRATIONS: '1',
+          ...(embedded && !isWeb ? { DATABASE_URL: embeddedDatabaseUrl(), REDIS_URL: `redis://127.0.0.1:${EMBEDDED_REDIS_PORT}` } : {}),
           ...(isWeb ? { PORT: '3000', HOSTNAME: '127.0.0.1' } : {}),
         },
-        detached: process.platform !== 'win32',
+        detached,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } else {
+      this.stopping.delete(name);
+      this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
       this.pushLog(name, 'system', `启动 ${meta.label}: ${npmCmd} ${args.join(' ')}`);
       child = spawn(npmCmd, args, {
         cwd: projectDir,
         env: buildSpawnEnv(),
-        detached: process.platform !== 'win32',
+        detached,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     }
@@ -401,6 +572,7 @@ export class LocalServiceManager {
 
   async stop(name: ServiceName): Promise<void> {
     this.clearHealthTimer(name);
+    this.depsWait.delete(name);
     const child = this.children.get(name);
     if (!child) {
       this.setState(name, { status: 'stopped', pid: null });
@@ -418,13 +590,14 @@ export class LocalServiceManager {
         resolve();
       };
       child.once('exit', done);
-      killProcessTree(child, 'SIGTERM');
+      // Postgres 收到 SIGTERM 会等所有连接断开；SIGINT 是快速关闭，并给它时间写完检查点，避免下次启动做崩溃恢复
+      killProcessTree(child, name === 'postgres' ? 'SIGINT' : 'SIGTERM');
       const forceTimer = setTimeout(() => {
         if (this.children.has(name)) {
           killProcessTree(child, 'SIGKILL');
         }
         done();
-      }, 3000);
+      }, name === 'postgres' ? 10000 : 3000);
     });
   }
 
@@ -433,7 +606,7 @@ export class LocalServiceManager {
       const check = validateProjectDir(projectDir);
       if (!check.ok) return check;
     }
-    for (const name of ALL_SERVICES) {
+    for (const name of [...DEP_SERVICES, ...APP_SERVICES]) {
       const res = this.start(name, projectDir, mode);
       if (!res.ok) return res;
     }
@@ -461,7 +634,9 @@ export class LocalServiceManager {
   }
 
   async stopAll(): Promise<void> {
-    await Promise.all(ALL_SERVICES.map((n) => this.stop(n)));
+    // 先停应用，再停它们依赖的数据库和队列
+    await Promise.all(APP_SERVICES.map((n) => this.stop(n)));
+    await Promise.all(DEP_SERVICES.map((n) => this.stop(n)));
   }
 
   async restartAll(projectDir: string, mode: 'dev' | 'prod' = 'dev'): Promise<{ ok: boolean; error?: string }> {
