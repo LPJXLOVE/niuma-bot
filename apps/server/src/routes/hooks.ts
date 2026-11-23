@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { db, schema } from '../db/index.js';
 import { checkWebhookKey, claimDelivery, finishDelivery, fireRoutine, releaseDelivery } from '../lib/routines.js';
 import { deliveryKey } from '../lib/webhook-dedup-rules.js';
+import { alertRoutine } from '../lib/routine-alerts.js';
 
 /**
  * 定时任务的 Webhook 触发：外部系统 POST 到 /api/hooks/routines/<id>，带上 Authorization: Bearer <key>。
@@ -33,6 +34,8 @@ export async function hookRoutes(app: FastifyInstance) {
       return { ok: true, runId: res.runId };
     } catch (e: any) {
       if (dk) await releaseDelivery(dk).catch(() => {});
+      // 每小时次数已满：发送方会收到 429，但用户自己不知道有 Webhook 被挡掉了
+      if (e.statusCode === 429) await alertRoutine(r, 'webhook-limit', `Webhook 被拒绝：${e.message}`);
       return reply.code(e.statusCode ?? 500).send({ error: e.message });
     }
   });

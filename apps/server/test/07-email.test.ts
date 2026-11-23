@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import { Redis } from 'ioredis';
 import { before, describe, it } from 'node:test';
 import { T } from './env.js';
 import { Client, mockBot, newTeam, sleep } from './helpers.js';
@@ -96,5 +97,45 @@ describe('邮件触发', () => {
     const teamId = (await c.ok('GET', '/api/auth/state')).team.id;
     const m = await addMember(c, teamId, 'mail-member@test.local');
     assert.equal((await m.del('/api/settings/mailbox')).status, 403);
+  });
+
+  it('每小时次数已满时邮件不丢：先提醒用户，次数恢复后补上，不重复', async () => {
+    const redis = new Redis('redis://localhost:6380/1');
+    try {
+      const { c: c2 } = await newTeam('邮件限额');
+      const bot2 = (await mockBot(c2)).id;
+      await c2.ok('PUT', '/api/settings/mailbox', { host: '127.0.0.1', port: T.imapPort, secure: false, user: 'bot', password: 'botpass', folder: 'INBOX' });
+      const rt = await c2.ok<any>('POST', `/api/bots/${bot2}/routines`, { name: '限额邮件', triggerType: 'email', emailFilter: { subject: '限额测试' }, prompt: '处理' });
+      await c2.ok('POST', '/api/settings/mailbox/check');
+      await sleep(2500); // 记下起点
+
+      const hour = Math.floor(Date.now() / 3_600_000);
+      const keys = [hour, hour + 1].map((h) => `routine-rate:${rt.id}:${h}`);
+      for (const k of keys) await redis.set(k, '999', 'EX', 600);
+      await sendMail('限额测试 A', '第一封');
+      const convs = async () => (await c2.ok<any[]>('GET', `/api/conversations?botId=${bot2}`)).filter((x: any) => x.title.startsWith('📧'));
+      for (let i = 0; i < 4; i++) {
+        await c2.ok('POST', '/api/settings/mailbox/check');
+        await sleep(1000);
+      }
+      assert.equal((await convs()).length, 0, '次数已满，没有触发');
+      const notes = await c2.ok<any[]>('GET', '/api/notifications');
+      const alerts = notes.filter((n) => /限额邮件/.test(n.title) && /没有执行/.test(n.title));
+      assert.equal(alerts.length, 1, '提醒了用户，而且一小时内不重复提醒：' + JSON.stringify(notes.map((n) => n.title)));
+      assert.equal(alerts[0].kind, 'failed');
+      assert.match(alerts[0].body, /每小时运行次数已满/);
+      assert.match(alerts[0].body, /自动重试/);
+
+      await redis.del(...keys); // 次数恢复
+      const list = await waitConvs(c2, bot2, 1);
+      assert.equal(list.length, 1, '之前被挡住的邮件补上了');
+      assert.equal(list[0].title, '📧 限额测试 A');
+      await c2.ok('POST', '/api/settings/mailbox/check');
+      await sleep(2500);
+      assert.equal((await convs()).length, 1, '补上之后不会重复');
+      assert.equal((await c2.ok<any>('GET', '/api/settings/mailbox')).lastError, null);
+    } finally {
+      await redis.quit();
+    }
   });
 });

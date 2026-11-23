@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
 import { decide } from '../src/lib/policy.js';
 import { checkCron, nextRuns } from '../src/lib/cron.js';
+import { Redis } from 'ioredis';
 import { deliveryKey } from '../src/lib/webhook-dedup-rules.js';
 import { API } from './env.js';
 import { Client, chat, lastToolOutput, mockBot, newTeam, sleep, waitRun } from './helpers.js';
@@ -139,6 +140,30 @@ describe('定时任务：接口、Webhook、运行记录', () => {
     const other = await res.json();
     assert.ok(other.runId && other.runId !== first.runId, `换了编号就是新的一次：${res.status} ${JSON.stringify(other)}`);
     assert.equal((await c.ok<any[]>('GET', `/api/routines/${rt.id}/runs`)).length, 2);
+  });
+
+  it('到点却没能运行（每小时次数已满）：以前只在日志里一行，现在提醒用户', async () => {
+    const redis = new Redis('redis://localhost:6380/1');
+    try {
+      const b2 = (await mockBot(c, { approvalMode: 'auto' })).id; // 独立的 Bot：不影响别的用例对定时任务个数的统计
+      const at = new Date(Date.now() + 33_000).toISOString(); // 系统要求提醒时间至少在 30 秒以后
+      const rt = await c.ok<any>('POST', `/api/bots/${b2}/routines`, { name: '到点提醒', triggerType: 'once', runAt: at, prompt: '提醒我' });
+      const hour = Math.floor(Date.now() / 3_600_000);
+      for (const h of [hour, hour + 1]) await redis.set(`routine-rate:${rt.id}:${h}`, '999', 'EX', 600);
+
+      let alerts: any[] = [];
+      for (let i = 0; i < 80 && !alerts.length; i++) {
+        await sleep(1000);
+        alerts = (await c.ok<any[]>('GET', '/api/notifications')).filter((n) => /到点提醒/.test(n.title));
+      }
+      assert.equal(alerts.length, 1, '到点没能运行，要有一条提醒');
+      assert.equal(alerts[0].kind, 'failed');
+      assert.match(alerts[0].title, /没有执行/);
+      assert.match(alerts[0].body, /每小时最多/);
+      assert.equal((await c.ok<any[]>('GET', `/api/routines/${rt.id}/runs`)).length, 0, '确实没有运行');
+    } finally {
+      await redis.quit();
+    }
   });
 
   it('复制 Bot：带设置、技能和定时任务（默认暂停），不带记忆', async () => {

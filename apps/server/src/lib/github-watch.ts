@@ -177,10 +177,12 @@ async function pollOne(r: Routine) {
 /** 检查所有开着的 GitHub 触发（worker 每分钟一次） */
 export async function pollGithubRoutines() {
   const rs = await db.select().from(schema.routines).where(and(eq(schema.routines.triggerType, 'github'), eq(schema.routines.enabled, true)));
+  const { pollFailed, pollOk } = await import('./routine-alerts.js');
   for (const r of rs) {
-    await pollOne(r).catch(async (e) => {
+    await pollOne(r).then(() => pollOk(r, 'github')).catch(async (e) => {
       console.error('[github]', r.id, e?.message ?? e);
       await redis.set(`ghw:${r.id}:error`, String(e?.message ?? e).slice(0, 300), 'EX', 3600);
+      await pollFailed(r, 'github', String(e?.message ?? e).slice(0, 200));
     });
   }
 }

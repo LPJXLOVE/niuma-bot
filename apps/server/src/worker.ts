@@ -48,8 +48,17 @@ const routineWorker = new Worker<{ routineId: string }>(
         await routineQueue.add('routine', { routineId: r.id, attempt: attempt + 1 } as any, { jobId: `once-${r.id}-${attempt + 1}`, delay: 120_000, removeOnComplete: true });
         return;
       }
-      // 上一次还没跑完、超过次数限制：跳过本次
-      console.warn(`[routine ${r.name}] skipped: ${e.message}`);
+      const { alertRoutine } = await import('./lib/routine-alerts.js');
+      if (e?.statusCode === 409 && r.triggerType !== 'once') {
+        // 上一次还没跑完：到点重叠时跳过本次是正常的，不打扰用户
+        console.warn(`[routine ${r.name}] skipped: ${e.message}`);
+      } else if (r.triggerType === 'once') {
+        await alertRoutine(r, 'once-drop', `约定的一次性提醒没能执行：${e.message}${e?.statusCode === 409 ? '（对话里一直有任务在执行，等了 1 小时）' : ''}`);
+      } else {
+        // 超过次数限制、Bot 或任务有问题：到点却没跑，要让用户知道
+        console.warn(`[routine ${r.name}] skipped: ${e.message}`);
+        await alertRoutine(r, 'cron-skip', `到点了但没能运行：${e.message}`);
+      }
     }
   },
   { connection: createRedis() },

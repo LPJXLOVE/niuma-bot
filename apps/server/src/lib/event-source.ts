@@ -15,6 +15,7 @@ import { describeFires, extractItems, matchesFilter, parseToolText, selectFires,
 export { eventSourceSchema, MIN_EVENT_INTERVAL } from './event-source-rules.js';
 import { redis } from './redis.js';
 import { fireRoutine } from './routines.js';
+import { pollFailed, pollOk } from './routine-alerts.js';
 
 const bad = (msg: string) => Object.assign(new Error(msg), { statusCode: 400 });
 const stateKey = (routineId: string) => `evs:${routineId}`;
@@ -154,10 +155,12 @@ export async function pollEventSource(r: typeof schema.routines.$inferSelect, op
       }
     }
     next.last = { at: now, items: items.length, matched: sel.fires.length, fired, error: null, note };
+    await pollOk(r, 'event');
   } catch (e: any) {
     // 出错时这次看到的不算已处理（比如叫醒 Bot 失败），下次还会再报
     next.seen = state.seen;
     next.last = { at: now, items: 0, matched: 0, fired: 0, error: String(e?.message ?? e).slice(0, 300) };
+    await pollFailed(r, 'event', String(e?.message ?? e).slice(0, 200));
     // 出错就拉长一点再试，免得一直刷
     next.nextAt = now + Math.max(cfg.everyMinutes, 5) * 60_000;
   }

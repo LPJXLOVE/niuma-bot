@@ -5,6 +5,8 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import { db, schema } from '../db/index.js';
 import { fireRoutine } from './routines.js';
+import { alertRoutine } from './routine-alerts.js';
+import { redis } from './redis.js';
 import { aliasOf, deliverToBot } from './bot-email.js';
 import { decrypt, encrypt } from './crypto.js';
 import { newId } from './id.js';
@@ -14,7 +16,10 @@ import { getSetting, setSetting } from './settings.js';
 
 /** smtp*：发信用（不填按收信服务器推断：imap.x → smtp.x:465） */
 export interface MailboxConfig { host: string; port: number; secure: boolean; user: string; passwordEnc: string; folder: string; address?: string; smtpHost?: string; smtpPort?: number; smtpSecure?: boolean }
-export interface MailboxState { uidValidity?: string; lastUid?: number; lastCheckedAt?: string; lastError?: string | null; processed?: number }
+export interface MailboxState { uidValidity?: string; lastUid?: number; lastCheckedAt?: string; lastError?: string | null; processed?: number; /** 这封邮件因为「每小时次数已满」没能触发，正在等次数恢复后重试；超过 MAIL_RETRY_MINUTES 就放弃 */ stuck?: { uid: number; since: string } }
+
+/** 邮件触发因为每小时次数已满失败时，最多等这么久（次数每小时恢复）再放弃 */
+export const MAIL_RETRY_MINUTES = 75
 
 /** 每个团队一个邮箱 */
 export const MAILBOX_KEY = (teamId: string) => `mailbox:${teamId}`;
@@ -101,9 +106,11 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
         return { checked: 0, triggered: 0 };
       }
       let lastUid = state.lastUid;
-      // 有新邮件就检查：可能是定时任务要的，也可能是发给某个 Bot 专属地址的
+      // 有一封邮件因为次数已满卡住了：这一轮卡在它这里，后面的先不处理（次数恢复后按顺序补上）
+      let stuck: MailboxState['stuck'];
       if (mb.uidNext - 1 > lastUid) {
         for await (const msg of c.fetch(`${lastUid + 1}:*`, { uid: true, source: true }, { uid: true })) {
+          if (stuck) continue; // 不中途 break：ImapFlow 的 fetch 在遍历时不能插别的命令
           if (msg.uid <= lastUid || !msg.source) continue;
           checked++;
           const mail = await simpleParser(msg.source);
@@ -118,10 +125,14 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
               console.warn(`[mail → bot ${alias}] skipped: ${e.message}`);
             }
           }
+          let retry = false; // 这封邮件有任务因为次数已满没触发，要等一等再试
           if (matched.length) {
             const body = (mail.text || (typeof mail.html === 'string' ? mail.html.replace(/<[^>]+>/g, ' ') : '') || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
             const attachments = await saveAttachments(mail, teamId);
             for (const r of matched) {
+              // 重试时已经触发过的任务不再触发一次
+              const firedKey = `mail-fired:${teamId}:${validity}:${msg.uid}:${r.id}`;
+              if (await redis.exists(firedKey)) continue;
               try {
                 await fireRoutine(r, {
                   source: 'email',
@@ -130,11 +141,31 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
                   attachments,
                 });
               } catch (e: any) {
-                console.warn(`[mail routine ${r.name}] skipped: ${e.message}`);
+                if (e?.statusCode === 429) {
+                  retry = true; // 次数每小时恢复：等一等再试，不要把这封邮件丢掉
+                } else {
+                  // 别的错误等也没用（Bot 被删了、任务被改坏了……）：跳过这个任务，但要让用户知道，且不能堵住后面的邮件
+                  console.warn(`[mail routine ${r.name}] skipped: ${e.message}`);
+                  await alertRoutine(r, 'mail-skip', `收到邮件「${subject.slice(0, 30)}」，但没能触发：${e.message}`);
+                }
                 continue;
               }
+              await redis.set(firedKey, '1', 'EX', 2 * 86400);
               triggered++;
             }
+          }
+          if (retry) {
+            const since = state.stuck?.uid === msg.uid ? state.stuck.since : new Date().toISOString();
+            const waited = Date.now() - new Date(since).getTime();
+            const names = matched.map((r) => `「${r.name}」`).join('');
+            if (waited < MAIL_RETRY_MINUTES * 60_000) {
+              stuck = { uid: msg.uid, since };
+              checked--; // 这封还没处理完，不算进「已处理」
+              for (const r of matched) await alertRoutine(r, 'mail-limit', `收到邮件「${subject.slice(0, 30)}」，但每小时运行次数已满，暂时没能触发。会在次数恢复后自动重试（最多等 ${MAIL_RETRY_MINUTES} 分钟）。`);
+              continue;
+            }
+            // 等够了还是不行：放弃这封（后面的邮件不能一直被它堵住），并告诉用户
+            for (const r of matched) await alertRoutine(r, 'mail-drop', `收到邮件「${subject.slice(0, 30)}」，等了 ${MAIL_RETRY_MINUTES} 分钟仍因每小时运行次数已满没能触发，已跳过这封邮件（任务${names}）。`);
           }
           lastUid = msg.uid;
         }
@@ -148,6 +179,7 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
         lastCheckedAt: new Date().toISOString(),
         lastError: null,
         processed: (state.processed ?? 0) + checked,
+        stuck,
       });
     } finally {
       lock.release();

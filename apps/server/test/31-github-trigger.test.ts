@@ -6,7 +6,7 @@ import { API } from './env.js';
 import { Client, mockBot, newTeam, sleep } from './helpers.js';
 
 /** 假 GitHub：仓库动态（支持 ETag）、Actions 运行记录、/user */
-const gh = { events: [] as any[], runs: [] as any[], notModified: 0, auth: '' };
+const gh = { events: [] as any[], runs: [] as any[], notModified: 0, auth: '', fail: false };
 const etagOf = () => `"e${gh.events.length}"`;
 const server = http.createServer((req, res) => {
   gh.auth = String(req.headers.authorization ?? '');
@@ -15,6 +15,7 @@ const server = http.createServer((req, res) => {
     res.end(body === undefined ? '' : JSON.stringify(body));
   };
   if (req.url === '/user') return send(200, { login: 'bot-owner' });
+  if (gh.fail && req.url?.startsWith('/repos/')) return send(500, { message: 'boom' });
   if (req.url?.startsWith('/repos/acme/app/events')) {
     if (req.headers['if-none-match'] === etagOf()) {
       gh.notModified++;
@@ -172,6 +173,31 @@ describe('GitHub 事件触发', () => {
       } finally {
         await redis.quit();
       }
+    });
+    it('检查连续失败 5 次才提醒，之后一小时内不重复；中间成功一次就从头算', async () => {
+      const r = await create('连续失败提醒');
+      await poll(); // 第一次：只记下位置
+      const mine = async () => (await c.ok<any[]>('GET', '/api/notifications')).filter((n) => /连续失败提醒/.test(n.title));
+      try {
+        gh.fail = true;
+        for (let i = 0; i < 4; i++) await poll();
+        assert.equal((await mine()).length, 0, '偶尔失败几次不打扰');
+        gh.fail = false;
+        await poll(); // 成功一次：连续失败的计数清零
+        gh.fail = true;
+        for (let i = 0; i < 4; i++) await poll();
+        assert.equal((await mine()).length, 0, '中间成功过，要重新数');
+        await poll(); // 连续第 5 次
+        const alerts = await mine();
+        assert.equal(alerts.length, 1);
+        assert.equal(alerts[0].kind, 'failed');
+        assert.match(alerts[0].body, /连续 5 次检查失败/);
+        for (let i = 0; i < 3; i++) await poll();
+        assert.equal((await mine()).length, 1, '一小时内不重复提醒');
+      } finally {
+        gh.fail = false;
+      }
+      assert.ok(r.id);
     });
   });
 });
