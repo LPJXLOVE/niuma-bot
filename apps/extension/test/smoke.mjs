@@ -32,6 +32,9 @@ const page = http.createServer((req, res) => {
   <button id=b onclick="document.title='点了:'+document.getElementById('q').value+':'+document.getElementById('s').value">提交按钮</button>
   <button id=t onclick="document.getElementById('tr').textContent='click-trusted='+event.isTrusted">信任检测</button><div id=tr></div>
   <button id=src onmousedown="window.dn=1">拖我</button><button id=dst onmouseup="if(window.dn){document.getElementById('tr').textContent+=' dropped'}">放这里</button>
+  <button id=c onclick="document.getElementById('tr').textContent+=' confirm='+confirm('删除全部？')">确认框</button>
+  <button id=f onclick="document.getElementById('tr').textContent+=' focus='+document.hasFocus()">焦点检测</button>
+  <input id=otp autocomplete="one-time-code" value="987654" placeholder="验证码">
   <input id=k placeholder="按键" onkeydown="document.getElementById('tr').textContent+=' key:'+event.key+'='+event.isTrusted">
   <table><tr><th>名</th><th>值</th></tr><tr><td>a</td><td>1</td></tr></table>
   <div style="height:3000px">长页面</div>`);
@@ -98,6 +101,15 @@ if (strict) {
   } else {
     const d = await call({ action: 'drag', from: '1', to: '2' });
     check(!d.ok && /允许真实/.test(d.error), '没有调试权限时拖拽明确报错');
+  }
+  check(!JSON.stringify(s).includes('987654'), '一次性验证码输入框的内容不会进快照');
+  const ind = await sw.evaluate(async () => { const [t] = await chrome.tabs.query({ url: 'http://127.0.0.1/*' }); const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => document.getElementById('__niuma_indicator')?.textContent ?? null }); return r.result; });
+  check(/正在操作/.test(ind ?? ''), `页面里显示「正在操作」指示器：${ind}`);
+  if (!nodebug) {
+    s = ok(await call({ action: 'click', ref: ref(/确认框/) }), 'confirm click');
+    check(/confirm=false/.test(s.text) && /已取消/.test(s.dialog ?? ''), `confirm 被取消（没替用户点确定），并告诉了模型：${s.dialog}`);
+    s = ok(await call({ action: 'click', ref: ref(/焦点检测/) }), 'focus click');
+    check(/focus=true/.test(s.text), '焦点模拟没有出错（无头模式下页面本来就认为有焦点，所以这项只能证明没出错，证明不了有效；要验证效果得用有头 Chrome）');
   }
   const ex = ok(await call({ action: 'extract' }), 'extract');
   check(/\| a \| 1 \|/.test(ex.tables[0]), '表格提取');

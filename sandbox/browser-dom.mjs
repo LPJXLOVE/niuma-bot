@@ -42,8 +42,11 @@ export function collect({ prefix, max }) {
     if (hidden && !fileInput) continue;
     const ref = prefix + String(++n);
     el.setAttribute('data-ob-ref', ref);
-    // 密码框永远不读取内容
-    const value = el.type === 'password' ? (el.value ? '••••••' : '') : el.value;
+    // 密码框、一次性验证码、银行卡号这类敏感输入永远不读取内容（含用 CSS 把文字遮成圆点的伪密码框）
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    const masked = style.webkitTextSecurity && style.webkitTextSecurity !== 'none';
+    const sensitive = el.type === 'password' || masked || /current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp/.test(ac);
+    const value = sensitive ? (el.value ? '••••••' : '') : el.value;
     const label = (el.getAttribute('aria-label') || el.innerText || value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || (fileInput ? [...(el.labels ?? [])].map((label) => label.innerText).join(' ') || el.parentElement?.innerText || el.id || '文件' : ''))
       .trim()
       .replace(/\s+/g, ' ')

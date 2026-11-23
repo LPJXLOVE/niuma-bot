@@ -284,6 +284,7 @@ const pExtract = (ref) => {
 // 这样严格的网站（只认真实点击）、拖拽、悬停菜单都能工作。没授权调试权限时退回到页面内模拟事件（见下面的 p* 函数）。
 // 调试期间浏览器会在窗口顶部显示「正在调试此浏览器」提示条：用户点「取消」就是急停，我们把整个扩展暂停。
 const attached = new Map(); // tabId -> 空闲后自动断开的计时器
+const dialogNotes = new Map(); // tabId -> 最近一次页面弹窗的处理结果
 const IDLE_DETACH_MS = 20_000;
 
 const hasDebugger = () => chrome.permissions.contains({ permissions: ['debugger'] });
@@ -293,19 +294,26 @@ async function cdp(tabId, method, params = {}) {
   if (!origin) throw new Error('当前标签页还不是网页');
   await ensureGranted(origin); // 调试权限不能绕过网站授权
   listenDebugger();
-  if (!attached.has(tabId)) {
+  const fresh = !attached.has(tabId);
+  if (fresh) {
     try { await chrome.debugger.attach({ tabId }, '1.3'); } catch (e) {
       throw new Error(`无法控制这个标签页（可能已被开发者工具占用）：${String(e.message ?? e).slice(0, 100)}`);
     }
-  }
-  clearTimeout(attached.get(tabId));
+  } else clearTimeout(attached.get(tabId));
   attached.set(tabId, setTimeout(() => detach(tabId), IDLE_DETACH_MS));
+  if (fresh) {
+    // 参考 Claude in Chrome：让不在前台的标签页也认为自己有焦点，否则页面会被节流、暂停渲染，截图和悬停都可能失效；
+    // Page.enable 用来收到弹窗事件，否则 confirm() 会让整个标签页卡住
+    await chrome.debugger.sendCommand({ tabId }, 'Page.enable').catch(() => {});
+    await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  }
   return chrome.debugger.sendCommand({ tabId }, method, params);
 }
 async function detach(tabId) {
   if (!attached.has(tabId)) return;
   clearTimeout(attached.get(tabId));
   attached.delete(tabId);
+  await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
   await chrome.debugger.detach({ tabId }).catch(() => {});
 }
 // chrome.debugger 是可选权限：没授权时这个对象不存在，授权后才出现。所以监听器要在能用时再注册（后台重启后也会重新注册）
@@ -313,6 +321,15 @@ let debuggerListening = false;
 function listenDebugger() {
   if (debuggerListening || !chrome.debugger) return;
   debuggerListening = true;
+  // 页面弹窗：alert 只是通知，点掉；confirm / prompt / beforeunload 是在问用户要不要做某件事，一律取消，
+  // 不能替用户点「确定」。把发生了什么记下来，下次快照告诉模型。
+  chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+    if (method !== 'Page.javascriptDialogOpening') return;
+    const accept = params.type === 'alert';
+    chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept }).catch(() => {});
+    const what = params.type === 'beforeunload' ? '页面提示有未保存的内容，已留在原页面' : `${params.type}「${String(params.message ?? '').slice(0, 80)}」${accept ? '已关闭' : '已取消（没有替用户点确定）'}`;
+    dialogNotes.set(tabId, what);
+  });
   chrome.debugger.onDetach.addListener(async ({ tabId }, reason) => {
     const mine = attached.has(tabId);
     attached.delete(tabId);
@@ -384,10 +401,39 @@ const pFocusSelect = (ref) => {
   return { ok: true };
 };
 
+// 页内指示器（参考 Claude in Chrome 的 agent-visual-indicator）：操作期间页面右下角显示「Niuma Bot 正在操作」，
+// 带「停止」按钮，用户一眼就知道这个页面正被 Bot 控制，也能立刻叫停。每次操作重新注入，25 秒没有新操作就自己消失。
+const pIndicator = () => {
+  const id = '__niuma_indicator';
+  document.getElementById(id)?.remove();
+  const box = document.createElement('div');
+  box.id = id;
+  box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-radius:999px;background:#6d28d9;color:#fff;font:13px system-ui,sans-serif;box-shadow:0 0 0 2px rgba(255,255,255,.7),0 4px 14px rgba(0,0,0,.3)';
+  const label = document.createElement('span');
+  label.textContent = 'Niuma Bot 正在操作此页';
+  const stop = document.createElement('button');
+  stop.textContent = '停止';
+  stop.style.cssText = 'all:unset;cursor:pointer;padding:2px 10px;border-radius:999px;background:#fff;color:#6d28d9;font-weight:600';
+  stop.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'stop' }));
+  box.append(label, stop);
+  (document.body || document.documentElement).append(box);
+  setTimeout(() => box.remove(), 25_000);
+  return true;
+};
+async function showIndicator(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const origin = originOf(tab.url ?? '');
+    if (origin && (await chrome.permissions.contains({ origins: [`${origin}/*`] }))) await chrome.scripting.executeScript({ target: { tabId }, func: pIndicator });
+  } catch { /* 指示器只是提示，失败不影响操作 */ }
+}
+
 // ---------------- 动作 ----------------
 async function snapshot(tabId) {
   const tab = await chrome.tabs.get(tabId);
-  const base = { url: tab.url ?? '', title: tab.title ?? '' };
+  const note = dialogNotes.get(tabId);
+  dialogNotes.delete(tabId);
+  const base = { url: tab.url ?? '', title: tab.title ?? '', ...(note ? { dialog: `页面弹窗：${note}` } : {}) };
   if (!originOf(tab.url ?? '')) return { ...base, interactiveElements: '', text: '' };
   const d = await inPage(tabId, collect, [{ prefix: '', max: 300 }]);
   const o = await ownerState(await ownerOfTab(tabId), false);
@@ -443,6 +489,7 @@ async function runAction(b) {
   }
 
   const tabId = await currentTab(owner);
+  if (a !== 'snapshot') await showIndicator(tabId);
   switch (a) {
     case 'navigate': {
       const origin = originOf(b.url);
@@ -540,6 +587,11 @@ async function tabsAction(owner, b) {
 chrome.runtime.onMessage.addListener((msg, _sender, send) => {
   if (msg?.type === 'status') {
     send({ state, error: lastError });
+  } else if (msg?.type === 'stop' && _sender.id === chrome.runtime.id) {
+    // 页面里的「停止」按钮：和点调试提示条的「取消」一样，整个扩展暂停
+    store.set({ paused: true });
+    for (const id of [...attached.keys()]) detach(id);
+    chrome.notifications.create('stopped', { type: 'basic', iconUrl: 'icon.png', title: 'Niuma Bot 已暂停', message: '你点了「停止」，Bot 对浏览器的操作已全部停止。要继续，请在扩展弹窗里点「继续」。' }, () => void chrome.runtime.lastError);
   } else if (msg?.type === 'reconnect') {
     backoff = 1000;
     connect().then(() => send({ ok: true }));
