@@ -94,7 +94,7 @@ export async function callNode(
 ): Promise<NodeRpcResponse> {
   const nodes = (await listOnlineNodes(teamId)).filter((n) => (n.kind ?? 'desktop') === kind);
   if (!nodes.length) {
-    return { ok: false, error: kind === 'browser' ? '没有在线的浏览器扩展，请在 Chrome 里打开 Niuma Bot 扩展并确认已连接' : '当前团队没有在线的 Niuma Bot 桌面端本机节点' };
+    return { ok: false, error: kind === 'browser' ? 'Chrome 扩展不在线。请告诉用户打开 Chrome，并确认 Niuma Bot 扩展显示「已连接」。' : '当前团队没有在线的 Niuma Bot 桌面端本机节点' };
   }
   const target = nodeId ? nodes.find((n) => n.id === nodeId) : nodes[0];
   if (!target) {

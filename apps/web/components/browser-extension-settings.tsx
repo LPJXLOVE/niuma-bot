@@ -48,27 +48,32 @@ export function BrowserExtensionSettings() {
           <span className="flex items-center gap-1.5 text-xs font-normal text-muted"><span className={`size-2 rounded-full ${online ? 'bg-ok' : 'bg-muted/40'}`} />{online ? '已连接' : '未连接'}</span>
         </div>
         <p className="mt-1 text-xs text-muted">
-          没有云电脑时，Bot 可以在你自己的 Chrome 里上网，用你已经登录的账号和你自己的网络。
-          扩展默认没有任何网站的访问权限，要访问哪个网站，会请你在扩展里逐个点「允许」；Bot 只在「Niuma Bot」标签组里操作，不会碰你正在看的其他标签页。
-          有云电脑时仍然优先用云电脑。
+          没有云电脑时，Bot 可以用你自己的 Chrome 上网，沿用你已经登录的账号和你自己的网络。
+          Bot 只能访问你在扩展里点了「允许」的网站（嫌麻烦可以在扩展里打开「自动允许所有网站」，但要知道这样网页里的恶意内容更容易影响 Bot），而且只在「Niuma Bot」标签组里操作，不会碰你正在看的其他标签页。
+          团队有云电脑时，Bot 仍然优先用云电脑。
         </p>
       </div>
 
       <ol className="list-decimal space-y-1 pl-5 text-xs text-muted">
-        <li>在 Chrome 打开 <code>chrome://extensions</code>，开启「开发者模式」，点「加载已解压的扩展程序」，选择仓库里的 <code>apps/extension</code> 文件夹。</li>
-        <li>点下面的「生成配对码」，点开扩展图标，填入本服务器地址 <code>{typeof window === 'undefined' ? '' : window.location.origin}</code> 和配对码。</li>
+        <li>安装扩展：在 Chrome 打开 <code>chrome://extensions</code>，打开右上角的「开发者模式」，点「加载已解压的扩展程序」，选择项目里的 <code>apps/extension</code> 文件夹。</li>
+        <li>连接：在这个 Chrome 里保持登录本网页（管理员账号），点开浏览器工具栏里的 Niuma Bot 图标，服务器地址 <code>{typeof window === 'undefined' ? '' : window.location.origin}</code>，点「连接」。不需要配对码。</li>
       </ol>
 
-      {code ? (
-        <div className="flex items-center gap-3 rounded-xl bg-accent-soft px-4 py-3">
-          <code className="text-lg font-semibold tracking-widest text-accent">{code.value}</code>
-          <CopyButton text={code.value} />
-          <span className="text-xs text-muted">10 分钟内有效，只能用一次</span>
+      <details className="text-xs text-muted">
+        <summary className="cursor-pointer">这个浏览器登录不了？改用配对码</summary>
+        <div className="mt-2 space-y-2">
+          {code ? (
+            <div className="flex items-center gap-3 rounded-xl bg-accent-soft px-4 py-3">
+              <code className="text-lg font-semibold tracking-widest text-accent">{code.value}</code>
+              <CopyButton text={code.value} />
+              <span className="text-xs text-muted">10 分钟内有效，只能用一次，填到扩展的「配对码」里</span>
+            </div>
+          ) : (
+            <button type="button" className="btn h-8 px-3 text-xs" onClick={pair}>生成配对码</button>
+          )}
+          {error && <div className="rounded-xl bg-err/10 px-3.5 py-2 text-xs text-err">{error}</div>}
         </div>
-      ) : (
-        <button type="button" className="btn-primary h-8 px-3 text-xs" onClick={pair}>生成配对码</button>
-      )}
-      {error && <div className="rounded-xl bg-err/10 px-3.5 py-2 text-xs text-err">{error}</div>}
+      </details>
 
       {exts.length > 0 && (
         <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">

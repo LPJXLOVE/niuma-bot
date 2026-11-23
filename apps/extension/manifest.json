@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Niuma Bot",
   "version": "0.1.0",
-  "description": "让 Niuma Bot 在你授权的网站上，用你自己的 Chrome 和登录状态上网。",
+  "description": "让 Niuma Bot 用你自己的 Chrome 上网：只访问你允许的网站，沿用你已经登录的账号。",
   "minimum_chrome_version": "116",
   "permissions": [
     "tabs",

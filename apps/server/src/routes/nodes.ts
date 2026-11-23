@@ -14,6 +14,7 @@ import {
   type LocalAgentCli,
   type NodeInfo,
 } from '../lib/nodes.js';
+import { auditReq } from '../lib/audit.js';
 import { createRedis, redis } from '../lib/redis.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 
@@ -24,6 +25,15 @@ const pairKey = (code: string) => `nodes:pair:${code}`;
 const extKey = (hash: string) => `nodes:ext:${hash}`;
 const extTeamKey = (teamId: string) => `nodes:ext-team:${teamId}`;
 interface ExtGrant { teamId: string; userId: string | null }
+/** 给一个扩展发长期令牌：只存哈希，登记到团队名下，管理员可随时撤销 */
+async function mintExtensionToken(grant: ExtGrant, name?: string) {
+  const token = randomBytes(32).toString('hex');
+  const id = sha(token);
+  await redis.set(extKey(id), JSON.stringify(grant));
+  await redis.hset(extTeamKey(grant.teamId), id, JSON.stringify({ name: String(name || 'Chrome 扩展').slice(0, 60), createdAt: Date.now() }));
+  return { token, teamId: grant.teamId };
+}
+
 const VALID_AGENTS = new Set<LocalAgentCli>(['codex', 'claude-code', 'antigravity']);
 
 function sanitizeAgents(list: unknown): LocalAgentCli[] {
@@ -52,6 +62,17 @@ export async function nodeRoutes(app: FastifyInstance) {
     await redis.set(pairKey(code), JSON.stringify({ teamId: t.teamId, userId: t.userId } satisfies ExtGrant), 'EX', PAIR_TTL_SEC);
     return { code, expiresInSec: PAIR_TTL_SEC };
   });
+  // 免配对码：扩展带着用户在这个 Chrome 里的登录状态来换令牌（需要先申请服务器的主机权限，否则浏览器不会带 cookie）。
+  // 防护有三层：只有管理员能做；登录 cookie 是 SameSite=Lax，别的网站发起的 POST 带不上；
+  // 再要求 Origin 是 chrome-extension://（网页里的脚本没法伪造这个头），所以网页没法冒充扩展来换令牌。
+  app.post<{ Body: { name?: string } | null }>('/api/nodes/extension-token', async (req, reply) => {
+    requireTeamAdmin(req);
+    if (!String(req.headers.origin ?? '').startsWith('chrome-extension://')) return reply.code(403).send({ error: '这个接口只给 Chrome 扩展用' });
+    const t = tenant(req);
+    const r = await mintExtensionToken({ teamId: t.teamId, userId: t.userId }, req.body?.name);
+    await auditReq(req, { action: 'node.pair', summary: '连接了一个 Chrome 扩展（凭登录状态）' });
+    return r;
+  });
   app.get('/api/nodes/extensions', async (req) => {
     requireTeamAdmin(req);
     const raw = await redis.hgetall(extTeamKey(tenant(req).teamId));
@@ -74,11 +95,7 @@ export async function nodeRoutes(app: FastifyInstance) {
     const grantRaw = code ? await redis.getdel(pairKey(code)) : null;
     if (!grantRaw) return reply.code(400).send({ error: '配对码无效或已过期，请回到网页重新生成' });
     const grant = JSON.parse(grantRaw) as ExtGrant;
-    const token = randomBytes(32).toString('hex');
-    const id = sha(token);
-    await redis.set(extKey(id), JSON.stringify(grant));
-    await redis.hset(extTeamKey(grant.teamId), id, JSON.stringify({ name: String(req.body?.name || 'Chrome 扩展').slice(0, 60), createdAt: Date.now() }));
-    return { token, teamId: grant.teamId };
+    return mintExtensionToken(grant, req.body?.name);
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 5 * 1024 * 1024 });

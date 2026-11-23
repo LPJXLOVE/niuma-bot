@@ -23,7 +23,7 @@ export async function browserBackend(teamId: string): Promise<BrowserBackend> {
 }
 
 /** 云电脑不可用、也没有扩展在线时，给模型一个能照着做的说明 */
-const NO_BROWSER = '没有可用的浏览器：团队没有可用的云电脑，也没有在线的 Chrome 扩展。请告诉用户：在「设置 → 浏览器扩展」里安装并配对 Niuma Bot 扩展，或启动云电脑。';
+const NO_BROWSER = '现在没有可用的浏览器：团队的云电脑用不了，也没有在线的 Chrome 扩展。请告诉用户：要么启动云电脑，要么在网页「团队 → 浏览器扩展」里安装并配对 Niuma Bot 扩展。';
 
 export async function browserCall<T = any>(teamId: string, body: Record<string, unknown>, timeoutMs = 90_000): Promise<T> {
   if ((await browserBackend(teamId)) === 'local') {

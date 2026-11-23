@@ -89,7 +89,7 @@ function fail(err) {
 
 async function serve(sock, { callId, method, params }) {
   const reply = (m) => sock.readyState === 1 && sock.send(JSON.stringify({ type: 'res', callId, ...m }));
-  if (method !== 'browser') return reply({ ok: false, error: `浏览器扩展不支持 ${method}` });
+  if (method !== 'browser') return reply({ ok: false, error: `Chrome 扩展只处理浏览器操作，不支持「${method}」。` });
   const t0 = Date.now();
   try {
     const result = await runAction(params ?? {});
@@ -119,8 +119,8 @@ async function ensureGranted(origin) {
   const { pending = [] } = await store.get('pending');
   if (!pending.includes(origin)) await store.set({ pending: [...pending, origin] });
   refreshBadge();
-  chrome.notifications.create(`need-${origin}`, { type: 'basic', iconUrl: 'icon.png', title: 'Niuma Bot 需要你的授权', message: `Bot 想访问 ${origin}，点工具栏里的扩展图标允许。` }, () => void chrome.runtime.lastError);
-  throw new Error(`需要用户授权访问 ${origin}：请告诉用户点击浏览器工具栏里的 Niuma Bot 图标，在列表里点「允许」，然后你再重试。`);
+  chrome.notifications.create(`need-${origin}`, { type: 'basic', iconUrl: 'icon.png', title: 'Bot 想访问一个新网站', message: `${origin}\n点工具栏里的 Niuma Bot 图标，选择「允许」。` }, () => void chrome.runtime.lastError);
+  throw new Error(`还没有获得 ${origin} 的访问授权。请告诉用户：点浏览器工具栏里的 Niuma Bot 图标，在「Bot 想访问这些网站」里点「允许」。用户允许后你再重试。`);
 }
 
 // ---------------- 标签页（每个 Bot 自己的）----------------
@@ -177,7 +177,7 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId,
 async function inPage(tabId, func, args = []) {
   const tab = await chrome.tabs.get(tabId);
   const origin = originOf(tab.url ?? tab.pendingUrl ?? '');
-  if (!origin) throw new Error('当前标签页还不是网页，请先用 browser_navigate 打开一个网址');
+  if (!origin) throw new Error('当前标签页还没有打开网页，请先用 browser_navigate 打开一个网址。');
   await ensureGranted(origin);
   let res;
   try {
@@ -186,7 +186,7 @@ async function inPage(tabId, func, args = []) {
     // 点击后跳到了没授权的网站：浏览器会拒绝注入
     const now = originOf((await chrome.tabs.get(tabId)).url ?? '');
     if (now) await ensureGranted(now);
-    throw new Error(`无法在这个页面操作：${String(e.message ?? e).slice(0, 120)}`);
+    throw new Error(`没法在这个页面上操作（${String(e.message ?? e).slice(0, 120)}）。可能是浏览器内置页面或应用商店页面，换一个普通网页试试。`);
   }
   const r = res?.result;
   if (r && typeof r === 'object' && r.__error) throw new Error(r.__error);
@@ -194,12 +194,12 @@ async function inPage(tabId, func, args = []) {
 }
 
 const REF = /^\d+$/;
-const badRef = (ref) => { if (!REF.test(String(ref ?? ''))) throw new Error(`元素编号格式不对：${ref}（本机浏览器目前只支持主页面里的元素）`); };
+const badRef = (ref) => { if (!REF.test(String(ref ?? ''))) throw new Error(`编号「${ref}」不对。请用快照里方括号中的数字编号（Chrome 扩展目前不支持 iframe 里的元素）。`); };
 
 // 下面这些函数会被序列化后注入页面，必须自包含，不能引用外面的变量
 const pClick = (ref) => {
   const el = window.__obResolve?.(ref);
-  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
+  if (!el) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
   const o = { bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
@@ -210,7 +210,7 @@ const pClick = (ref) => {
 };
 const pClickXY = (x, y, double) => {
   const el = document.elementFromPoint(x, y);
-  if (!el) return { __error: `坐标 (${x}, ${y}) 处没有元素` };
+  if (!el) return { __error: `坐标 (${x}, ${y}) 在页面之外或没有元素。请先 browser_snapshot 确认页面当前的样子。` };
   const o = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
   for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) el.dispatchEvent(new MouseEvent(t, o));
   el.click();
@@ -219,14 +219,14 @@ const pClickXY = (x, y, double) => {
 };
 const pHover = (ref) => {
   const el = window.__obResolve?.(ref);
-  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
+  if (!el) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   const o = { bubbles: true, view: window };
   for (const t of ['pointerover', 'mouseover', 'mouseenter', 'mousemove']) el.dispatchEvent(new MouseEvent(t, o));
   return { ok: true };
 };
 const pType = (ref, text, submit) => {
   const el = window.__obResolve?.(ref);
-  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
+  if (!el) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   el.scrollIntoView({ block: 'center' });
   el.focus();
   if (el.isContentEditable) {
@@ -237,7 +237,7 @@ const pType = (ref, text, submit) => {
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-  } else return { __error: '这个元素不能输入文字' };
+  } else return { __error: '这个元素不能输入文字。请换成输入框或文本区（快照里标着 input、textarea 的元素）。' };
   if (submit) {
     const k = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
     const go = el.dispatchEvent(new KeyboardEvent('keydown', k));
@@ -249,14 +249,14 @@ const pType = (ref, text, submit) => {
 };
 const pSelect = (ref, values) => {
   const el = window.__obResolve?.(ref);
-  if (!el || el.tagName !== 'SELECT') return { __error: '这个元素不是下拉框' };
+  if (!el || el.tagName !== 'SELECT') return { __error: '这个元素不是下拉框，请改用 browser_click。' };
   const want = new Set(values);
   let hit = 0;
   for (const o of el.options) {
     o.selected = want.has(o.label) || want.has(o.value) || want.has(o.text.trim());
     if (o.selected) hit++;
   }
-  if (!hit) return { __error: `下拉框里没有这些选项：${values.join('、')}` };
+  if (!hit) return { __error: `下拉框里没有这些选项：${values.join('、')}。可选项在快照里该元素的「选项」后面。` };
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
   return { ok: true };
@@ -273,7 +273,7 @@ const pPress = (key) => {
 const pHasText = (text) => document.body?.innerText?.includes(text) ?? false;
 const pExtract = (ref) => {
   const root = ref ? window.__obResolve?.(ref) : document;
-  if (!root) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
+  if (!root) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   const list = [...(root.matches?.('table') ? [root] : []), ...root.querySelectorAll('table')].slice(0, 10);
   const tables = list.map((t) => [...t.rows].slice(0, 200).map((r) => `| ${[...r.cells].map((c) => c.innerText.trim().replace(/\s+/g, ' ').replace(/\|/g, '/')).join(' | ')} |`).join('\n'));
   return { url: location.href, ...(ref ? { text: root.innerText.slice(0, 20000) } : {}), tables };
@@ -291,13 +291,13 @@ const hasDebugger = () => chrome.permissions.contains({ permissions: ['debugger'
 
 async function cdp(tabId, method, params = {}) {
   const origin = originOf((await chrome.tabs.get(tabId)).url ?? '');
-  if (!origin) throw new Error('当前标签页还不是网页');
+  if (!origin) throw new Error('当前标签页还没有打开网页。');
   await ensureGranted(origin); // 调试权限不能绕过网站授权
   listenDebugger();
   const fresh = !attached.has(tabId);
   if (fresh) {
     try { await chrome.debugger.attach({ tabId }, '1.3'); } catch (e) {
-      throw new Error(`无法控制这个标签页（可能已被开发者工具占用）：${String(e.message ?? e).slice(0, 100)}`);
+      throw new Error(`没法控制这个标签页（${String(e.message ?? e).slice(0, 100)}）。如果这个页面开着开发者工具，请让用户先关掉再重试。`);
     }
   } else clearTimeout(attached.get(tabId));
   attached.set(tabId, setTimeout(() => detach(tabId), IDLE_DETACH_MS));
@@ -336,7 +336,7 @@ function listenDebugger() {
     // 用户点了提示条上的「取消」：这是明确的叫停，整个扩展暂停，要在弹窗里手动继续
     if (mine && reason === 'canceled_by_user') {
       await store.set({ paused: true });
-      chrome.notifications.create('stopped', { type: 'basic', iconUrl: 'icon.png', title: 'Niuma Bot 已暂停', message: '你关闭了调试提示条，Bot 对浏览器的操作已全部停止。要继续，请在扩展弹窗里点「继续」。' }, () => void chrome.runtime.lastError);
+      chrome.notifications.create('stopped', { type: 'basic', iconUrl: 'icon.png', title: 'Bot 已停止操作你的浏览器', message: '因为你关闭了顶部的「正在调试」提示条。要让 Bot 继续，请打开 Niuma Bot 扩展，点「继续」。' }, () => void chrome.runtime.lastError);
     }
   });
 }
@@ -373,7 +373,7 @@ async function pressKey(tabId, spec) {
   const k = KEYS[norm];
   const ch = name.length === 1 ? name : '';
   const vk = k ? k[0] : ch ? ch.toUpperCase().charCodeAt(0) : 0;
-  if (!vk) throw new Error(`不认识的按键：${spec}`);
+  if (!vk) throw new Error(`不认识的按键「${spec}」。可用：单个字符、Enter、Tab、Escape、Backspace、方向键等，组合键写成 Control+a。`);
   const code = k ? k[1] : /[a-z]/i.test(ch) ? `Key${ch.toUpperCase()}` : /\d/.test(ch) ? `Digit${ch}` : '';
   const text = modifiers & ~8 ? undefined : k ? k[2] : ch || undefined; // 带 Ctrl/Alt/Meta 的组合不产生文字
   const base = { key: k ? (norm === 'Space' ? ' ' : norm) : ch, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
@@ -384,7 +384,7 @@ async function pressKey(tabId, spec) {
 // 取元素中心（视口坐标），顺便滚到可见处；注入页面执行，必须自包含
 const pCenter = (ref) => {
   const el = window.__obResolve?.(ref);
-  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
+  if (!el) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
   return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
@@ -392,12 +392,12 @@ const pCenter = (ref) => {
 // 聚焦并选中已有内容，接下来输入会替换它
 const pFocusSelect = (ref) => {
   const el = window.__obResolve?.(ref);
-  if (!el) return { __error: '找不到这个元素：页面刷新、跳转或元素被移除后编号会失效，请重新获取快照' };
+  if (!el) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   el.scrollIntoView({ block: 'center' });
   el.focus();
   if (el.isContentEditable) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
   else if (typeof el.select === 'function') el.select();
-  else return { __error: '这个元素不能输入文字' };
+  else return { __error: '这个元素不能输入文字。请换成输入框或文本区（快照里标着 input、textarea 的元素）。' };
   return { ok: true };
 };
 
@@ -481,7 +481,7 @@ async function settle(owner) {
 async function screenshot(tabId) {
   // chrome.tabs.captureVisibleTab 只认 <all_urls> 或 activeTab，按网站授权不够用，所以走调试接口；
   // 好处是不用把标签页切到前台，也就不会打断用户。
-  if (!(await hasDebugger())) throw new Error('截图需要用户在扩展弹窗里开启「允许真实点击输入与截图」。请告诉用户，或者改用 browser_snapshot 读取页面文字。');
+  if (!(await hasDebugger())) throw new Error('截图需要用户先在 Niuma Bot 扩展里打开「完整操作」。请告诉用户；在那之前可以用 browser_snapshot 读页面文字。');
   const r = await cdp(tabId, 'Page.captureScreenshot', { format: 'png' });
   return { url: (await chrome.tabs.get(tabId)).url, base64: r.data };
 }
@@ -493,7 +493,7 @@ const UNSUPPORTED = {
 async function runAction(b) {
   const owner = String(b.owner ?? 'default');
   const a = String(b.action ?? '');
-  if (UNSUPPORTED[a]) throw new Error(`本机浏览器（扩展）暂不支持「${UNSUPPORTED[a]}」。可以请用户自己操作，或改用云电脑。`);
+  if (UNSUPPORTED[a]) throw new Error(`用户的 Chrome 扩展暂不支持「${UNSUPPORTED[a]}」。请用户自己完成这一步，或者换用云电脑。`);
 
   if (a === 'tabs') return tabsAction(owner, b);
   if (a === 'wake') {
@@ -508,7 +508,7 @@ async function runAction(b) {
   switch (a) {
     case 'navigate': {
       const origin = originOf(b.url);
-      if (!origin) throw new Error('只能打开 http 或 https 网址');
+      if (!origin) throw new Error('只能打开 http 或 https 开头的网址（不支持 file://、chrome:// 等）。');
       await ensureGranted(origin);
       const loaded = waitLoaded(tabId, 45_000);
       await chrome.tabs.update(tabId, { url: b.url });
@@ -536,7 +536,7 @@ async function runAction(b) {
       return snapshot(tabId);
     }
     case 'drag': {
-      if (!(await hasDebugger())) throw new Error('拖拽需要用户在扩展弹窗里开启「允许真实点击输入与截图」。');
+      if (!(await hasDebugger())) throw new Error('拖拽需要用户先在 Niuma Bot 扩展里打开「完整操作」。请告诉用户，或者换一种不用拖拽的做法。');
       badRef(b.from); badRef(b.to);
       const from = await inPage(tabId, pCenter, [String(b.from)]);
       const to = await inPage(tabId, pCenter, [String(b.to)]);
@@ -567,13 +567,13 @@ async function runAction(b) {
       if (b.text) {
         const end = Date.now() + ms;
         while (Date.now() < end && !(await inPage(tabId, pHasText, [String(b.text)]))) await sleep(500);
-        if (!(await inPage(tabId, pHasText, [String(b.text)]))) throw new Error(`等了 ${Math.round(ms / 1000)} 秒，页面上还是没有出现「${b.text}」`);
+        if (!(await inPage(tabId, pHasText, [String(b.text)]))) throw new Error(`等了 ${Math.round(ms / 1000)} 秒，页面上还是没有出现「${b.text}」。可以 browser_snapshot 看看页面现在是什么状态。`);
       } else await sleep(Math.min(ms, 30_000));
       return snapshot(tabId);
     }
     case 'extract': { if (b.ref !== undefined) badRef(b.ref); return inPage(tabId, pExtract, [b.ref !== undefined ? String(b.ref) : null]); }
     case 'screenshot': return screenshot(tabId);
-    default: throw new Error(`未知的浏览器操作: ${a}`);
+    default: throw new Error(`不支持的浏览器操作「${a}」。`);
   }
 }
 
@@ -590,7 +590,7 @@ async function tabsAction(owner, b) {
     if (b.url) await runAction({ action: 'navigate', url: b.url, owner });
   } else if (b.op === 'switch' || b.op === 'close') {
     const id = o.tabs[Number(b.index)];
-    if (id == null) throw new Error(`没有第 ${b.index} 个标签页`);
+    if (id == null) throw new Error(`没有第 ${b.index} 个标签页，可以先用 browser_tabs 查看现有的标签页。`);
     if (b.op === 'close') await chrome.tabs.remove(id);
     else { all[owner].cur = Number(b.index); await saveOwners(all); }
   }
@@ -606,7 +606,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
     // 页面里的「停止」按钮：和点调试提示条的「取消」一样，整个扩展暂停
     store.set({ paused: true });
     for (const id of [...attached.keys()]) detach(id);
-    chrome.notifications.create('stopped', { type: 'basic', iconUrl: 'icon.png', title: 'Niuma Bot 已暂停', message: '你点了「停止」，Bot 对浏览器的操作已全部停止。要继续，请在扩展弹窗里点「继续」。' }, () => void chrome.runtime.lastError);
+    chrome.notifications.create('stopped', { type: 'basic', iconUrl: 'icon.png', title: 'Bot 已停止操作你的浏览器', message: '因为你点了页面上的「停止」。要让 Bot 继续，请打开 Niuma Bot 扩展，点「继续」。' }, () => void chrome.runtime.lastError);
   } else if (msg?.type === 'reconnect') {
     backoff = 1000;
     connect().then(() => send({ ok: true }));

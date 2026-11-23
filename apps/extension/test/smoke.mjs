@@ -2,6 +2,7 @@
 //   node test/smoke.mjs strict   原始 manifest：验证没授权的网站被拦
 //   node test/smoke.mjs          预授权 127.0.0.1 与调试权限：验证真实点击/输入/拖拽/截图、多标签页等动作
 //   node test/smoke.mjs nodebug  只授权网站、不给调试权限：验证退回到页面内模拟事件
+//   node test/smoke.mjs wildcard 授予 http/https 通配权限（即弹窗里的「自动允许所有网站」）：验证不用逐个允许，也不产生待允许项
 // 需要装好 Playwright 的 Chromium；用别的 Chromium 就设置 CHROME_EXE。
 import { createRequire } from 'node:module';
 import http from 'node:http';
@@ -14,13 +15,14 @@ const { chromium } = require('playwright');
 const { WebSocketServer } = require('ws');
 
 const strict = process.argv[2] === 'strict';
-const nodebug = process.argv[2] === 'nodebug'; // strict: 原始 manifest（没授权）；否则预授权版本
+const nodebug = process.argv[2] === 'nodebug';
+const wildcard = process.argv[2] === 'wildcard'; // strict: 原始 manifest（没授权）；否则预授权版本
 const EXT_SRC = new URL('..', import.meta.url).pathname;
 const ext = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-'));
 fs.cpSync(EXT_SRC, ext, { recursive: true });
 if (!strict) {
   const m = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
-  m.host_permissions = ['http://127.0.0.1/*', 'http://localhost/*']; if (!nodebug) m.permissions.push('debugger');
+  m.host_permissions = wildcard ? ['http://*/*', 'https://*/*'] : ['http://127.0.0.1/*', 'http://localhost/*']; if (!nodebug) m.permissions.push('debugger');
   fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(m));
 }
 
@@ -73,9 +75,16 @@ for (let i = 0; i < 40 && !sock; i++) await new Promise((r) => setTimeout(r, 250
 check(!!sock, '扩展连上了假服务端');
 
 const url = `http://127.0.0.1:${pagePort}/`;
-if (strict) {
+if (wildcard) {
   const r = await call({ action: 'navigate', url });
-  check(!r.ok && /需要用户授权访问 http:\/\/127\.0\.0\.1/.test(r.error), `没授权的网站被拦：${r.error}`);
+  check(r.ok && r.result.title === '表单', '自动允许所有网站：没点过任何「允许」，也能直接打开并读取页面');
+  const pending = await sw.evaluate(() => chrome.storage.local.get('pending'));
+  check(!(pending.pending ?? []).length, '自动允许所有网站：不产生待允许项');
+  const other = await call({ action: 'navigate', url: `http://localhost:${pagePort}/` });
+  check(other.ok, '自动允许所有网站：换一个主机名（localhost）同样直接放行');
+} else if (strict) {
+  const r = await call({ action: 'navigate', url });
+  check(!r.ok && /还没有获得 http:\/\/127\.0\.0\.1.*的访问授权/.test(r.error), `没授权的网站被拦：${r.error}`);
   const pending = await sw.evaluate(() => chrome.storage.local.get('pending'));
   check(pending.pending?.length === 1, '待授权列表里有这个网站');
   const bad = await call({ action: 'navigate', url: 'file:///etc/passwd' });
@@ -122,7 +131,7 @@ if (strict) {
     check(/key:Tab=true/.test(s.text) && /key:a=true/.test(s.text), `按键是真实事件：${s.text.match(/key:[^ ]+/g)}`);
   } else {
     const d = await call({ action: 'drag', from: '1', to: '2' });
-    check(!d.ok && /允许真实/.test(d.error), '没有调试权限时拖拽明确报错');
+    check(!d.ok && /完整操作/.test(d.error), '没有打开「完整操作」时拖拽明确报错，并告诉模型怎么办');
   }
   check(!JSON.stringify(s).includes('987654'), '一次性验证码输入框的内容不会进快照');
   const ind = await sw.evaluate(async () => { const [t] = await chrome.tabs.query({ url: 'http://127.0.0.1/*' }); const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => document.getElementById('__niuma_indicator')?.textContent ?? null }); return r.result; });
@@ -137,7 +146,7 @@ if (strict) {
   check(/\| a \| 1 \|/.test(ex.tables[0]), '表格提取');
   s = ok(await call({ action: 'scroll', direction: 'down' }), 'scroll');
   const shotR = await call({ action: 'screenshot' });
-  if (nodebug) check(!shotR.ok && /调试|允许/.test(shotR.error), '没有调试权限时截图明确报错');
+  if (nodebug) check(!shotR.ok && /完整操作/.test(shotR.error), '没有打开「完整操作」时截图明确报错');
   else check(shotR.ok && shotR.result.base64.length > 1000, `截图 ${shotR.result?.base64.length} 字符`);
   s = ok(await call({ action: 'snapshot' }), 'snapshot');
   const before = ctx.pages().length;

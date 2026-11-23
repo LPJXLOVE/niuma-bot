@@ -277,7 +277,7 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
       if (tool === 'browser_press' && !/^(Enter|Return)$/i.test(String(input?.key ?? ''))) return { action: 'allow', reason: '普通按键' };
       return RISKY_LABEL.test(arg) ? { action: 'ask', reason: `「${arg.slice(0, 30)}」可能提交表单、付款或删除内容` } : { action: 'allow', reason: '普通的页面操作' };
     case 'browser_type':
-      if (opts.localBrowser && input?.submit) return { action: 'ask', reason: '在你自己的浏览器里输入并提交，会以你的真实账号操作' };
+      if (opts.localBrowser && input?.submit) return { action: 'ask', reason: '这一步会在你自己的 Chrome 里输入并提交，用的是你已经登录的真实账号' };
       return input?.submit && RISKY_LABEL.test(arg) ? { action: 'ask', reason: '输入后会提交' } : { action: 'allow', reason: '只是输入文字' };
     case 'browser_download':
       return { action: 'allow', reason: '下载到云电脑' };

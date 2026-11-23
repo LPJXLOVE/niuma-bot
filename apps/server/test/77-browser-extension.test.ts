@@ -96,7 +96,50 @@ describe('浏览器扩展：配对与节点通道', () => {
   });
 });
 
-describe('浏览器扩展：本机浏览器的审批更严', () => {
+describe('浏览器扩展：免配对码（凭登录状态）', () => {
+  let c: Client, teamId: string;
+  const sockets: WebSocket[] = [];
+  const EXT = { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' };
+  before(async () => { ({ c, teamId } = await newTeam('扩展免码')); });
+  after(() => sockets.forEach((s) => s.close()));
+
+  it('没登录：被拒绝（不会发出令牌）', async () => {
+    const res = await fetch(`${API}/api/nodes/extension-token`, { method: 'POST', headers: { 'content-type': 'application/json', ...EXT }, body: '{}' });
+    assert.equal(res.status, 401);
+  });
+
+  it('登录了但请求不是从扩展来的（没有 chrome-extension:// 的 Origin）：被拒绝', async () => {
+    const noOrigin = await c.req('POST', '/api/nodes/extension-token', {});
+    assert.equal(noOrigin.status, 403);
+    const fromWeb = await c.req('POST', '/api/nodes/extension-token', {}, { headers: { origin: 'https://evil.example' } });
+    assert.equal(fromWeb.status, 403);
+    assert.equal((await c.ok('GET', '/api/nodes/extensions')).extensions.length, 0, '被拒绝时没有留下任何令牌');
+  });
+
+  it('管理员登录状态 + 扩展的 Origin：发出令牌，令牌能连上，在列表里能看到并能撤销', async () => {
+    const r = await c.req('POST', '/api/nodes/extension-token', { name: '我的 Chrome' }, { headers: EXT });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.teamId, teamId);
+    const ext = fakeExtension(r.json.token, () => ({}));
+    sockets.push(ext.ws);
+    await ext.ready;
+    await sleep(200);
+    assert.equal((await c.ok('GET', '/api/nodes')).nodes.some((n: any) => n.kind === 'browser'), true);
+    const { extensions } = await c.ok('GET', '/api/nodes/extensions');
+    assert.equal(extensions.length, 1);
+    assert.equal(extensions[0].name, '我的 Chrome');
+    await c.ok('DELETE', `/api/nodes/extensions/${extensions[0].id}`);
+    await assert.rejects(fakeExtension(r.json.token, () => ({})).ready, /401/);
+  });
+
+  it('审计日志里有一条「连接了 Chrome 扩展」', async () => {
+    const logs = await c.ok<any>('GET', '/api/audit?limit=50');
+    const list = Array.isArray(logs) ? logs : logs.items ?? logs.logs ?? [];
+    assert.ok(list.some((l: any) => l.action === 'node.pair'), JSON.stringify(list.slice(0, 3)));
+  });
+});
+
+describe('浏览器扩展：在用户自己的 Chrome 里审批更严', () => {
   it('输入并提交：云电脑里直接做，在用户自己的 Chrome 里先问', async () => {
     await import('./unit-env.js');
     const { decide } = await import('../src/lib/policy.js');

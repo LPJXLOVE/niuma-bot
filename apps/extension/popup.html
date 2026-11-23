@@ -29,11 +29,18 @@
   <div id="err" class="bad" hidden></div>
 
   <section id="pair" hidden>
-    <h2>连接到你的 Niuma Bot</h2>
-    <input id="server" placeholder="服务器地址，如 https://bot.example.com" autocomplete="off">
-    <input id="code" placeholder="配对码（网页里「设置 → 浏览器扩展」生成）" autocomplete="off">
+    <h2>连接你的 Niuma Bot</h2>
+    <p class="muted" style="margin:0 0 8px">先在这个 Chrome 里登录 Niuma Bot 网页（管理员账号），再回来点「连接」，不用配对码。</p>
+    <input id="server" placeholder="服务器地址，例如 https://bot.example.com" autocomplete="off">
     <button id="connect" class="primary">连接</button>
-    <p class="muted">Bot 只能访问你在下面点了「允许」的网站，并且只在「Niuma Bot」标签组里操作，不会碰你正在看的其他标签页。</p>
+    <button id="openLogin" hidden>打开登录页</button>
+    <details style="margin-top:10px">
+      <summary class="muted" style="cursor:pointer">这个浏览器登录不了？改用配对码</summary>
+      <p class="muted" style="margin:6px 0">在网页「团队 → 浏览器扩展」里点「生成配对码」，填到这里。</p>
+      <input id="code" placeholder="配对码" autocomplete="off">
+      <button id="connectCode">用配对码连接</button>
+    </details>
+    <p class="muted">Bot 只能访问你点了「允许」的网站，而且只在紫色的「Niuma Bot」标签组里操作，不会碰你正在看的其他标签页。</p>
   </section>
 
   <section id="pendingBox" class="alert" hidden>
@@ -46,19 +53,24 @@
     <div id="sites"></div>
   </section>
 
+  <section id="autoBox" hidden>
+    <label style="display:flex;gap:8px;align-items:flex-start"><input id="auto" type="checkbox" style="width:auto;margin:3px 0 0">
+      <span>自动允许所有网站<br><span class="muted">打开后，Bot 访问任何网站都不用再等你点「允许」，Chrome 会让你确认一次。Bot 仍然只在「Niuma Bot」标签组里操作；提交、付款、删除这类操作要不要先问你，取决于这个 Bot 的审批模式。注意：网页里的恶意内容更容易影响 Bot。关掉后恢复成逐个允许。</span></span></label>
+  </section>
+
   <section id="logBox" hidden>
-    <h2>最近的操作（不含你输入的内容）</h2>
+    <h2>最近的操作（不记录你输入的内容）</h2>
     <div id="log"></div>
   </section>
 
   <section id="shotBox" hidden>
     <label style="display:flex;gap:8px;align-items:flex-start"><input id="shot" type="checkbox" style="width:auto;margin:3px 0 0">
-      <span>允许真实点击输入与截图（推荐）<br><span class="muted">需要浏览器的「调试」权限。Bot 操作期间窗口顶部会显示「正在调试」提示条，点提示条上的「取消」会立刻停止 Bot。不开也能用，但拖拽、截图不可用，部分网站可能不认模拟点击。</span></span></label>
+      <span>完整操作（推荐）<br><span class="muted">打开后，Bot 能拖拽、截图，点击和输入更接近真人操作，少数挑剔的网站也能用。Bot 操作时，浏览器顶部会显示「正在调试」提示条，点提示条上的「取消」就能立刻叫停 Bot。不打开也能用，只是没有拖拽和截图。</span></span></label>
   </section>
 
   <section id="ctl" hidden>
     <button id="pause"></button>
-    <button id="unpair">断开并清除配对</button>
+    <button id="unpair">断开连接并清除配对</button>
   </section>
 </main>
 <script src="popup.js" type="module"></script>
