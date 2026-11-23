@@ -1,3 +1,4 @@
+import { browserCall } from './browser-backend.js';
 import { ALL_ENGINES } from '../adapters/types.js';
 import { tool, type ToolSet } from 'ai';
 import { cleanMemory, looksSensitive, redactSecrets, searchMemories, titleOf, trustFor } from '../../lib/memory.js';
@@ -44,7 +45,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     return sandboxCall(ctx.userId, route, route === '/browser' ? body : { ...(body as object), as: ctx.bot.id }, timeoutMs);
   };
   // owner：每个 Bot 用自己的标签页，几个 Bot 同时上网互不干扰
-  const browser = (body: Record<string, unknown>) => call('/browser', { ...body, owner: ctx.bot.id }, 90_000);
+  const browser = (body: Record<string, unknown>) => browserCall(ctx.userId, { ...body, owner: ctx.bot.id });
 
   return {
     bash: tool({
@@ -292,7 +293,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
         if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
         // 安全边界：配置了适用网站（domain）时，服务端强制校验当前页面域名，防止钓鱼页或提示词注入跨站窃密
         if (s.row.domain?.trim()) {
-          const snap = await sandboxCall<{ url?: string }>(ctx.userId, '/browser', { action: 'snapshot', owner: ctx.bot.id }, 30_000).catch(() => null);
+          const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: ctx.bot.id }, 30_000).catch(() => null);
           const currentUrl = typeof snap?.url === 'string' ? snap.url : '';
           if (!currentUrl || !domainMatches(s.row.domain, currentUrl)) {
             let currentHost = currentUrl || '未知页面';
@@ -309,7 +310,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
           }
         }
         await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `把凭据 ${name} 的 ${field} 填入网页`, detail: { runId: ctx.runId } });
-        return sandboxCall(ctx.userId, '/browser', { action: 'type', ref, text, submit, owner: ctx.bot.id }, 90_000);
+        return browserCall(ctx.userId, { action: 'type', ref, text, submit, owner: ctx.bot.id });
       },
     }),
   };

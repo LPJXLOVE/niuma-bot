@@ -6,6 +6,7 @@ import { audit } from '../lib/audit.js';
 import { redis } from '../lib/redis.js';
 import { scrub } from '../lib/vault.js';
 import { cancelKey } from '../queue/index.js';
+import type { SandboxOpts } from '../lib/policy.js';
 import { getSandbox, sandboxCall, sandboxCaps, sandboxEgressEnforced } from '../sandbox/index.js';
 import { newId } from '../lib/id.js';
 import { UNDO_TTL_SECONDS, undoKey } from '../lib/undo.js';
@@ -86,7 +87,8 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         if ((input as any)?.ref !== undefined) await loadLabels();
         // 云电脑的 bash：先拿到云电脑的能力——出口是否强制执行、Bot 之间是否隔离、能否删除前备份
         //（云电脑还没起来就先拉起来，命令本来也要在上面跑）
-        let caps = { egressEnforced: false, isolated: false, undoable: false };
+        let caps: SandboxOpts = { egressEnforced: false, isolated: false, undoable: false };
+        if (name.startsWith('browser_') && (await (await import('./tools/browser-backend.js')).browserBackend(ctx.userId)) === 'local') caps = { ...caps, localBrowser: true };
         if (name === 'bash') {
           if (!sandboxEgressEnforced(ctx.userId)) await getSandbox(ctx.userId).catch(() => {});
           const c = sandboxCaps(ctx.userId);
@@ -183,7 +185,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         }
         if (decision.action === 'ask') {
           // 请用户接管：先把实时画面切到这个 Bot 的页面
-          if (name === 'request_human_takeover') await sandboxCall(ctx.userId, '/browser', { action: 'wake', owner: ctx.bot.id }, 30_000).catch(() => {});
+          if (name === 'request_human_takeover') await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', owner: ctx.bot.id }, 30_000).catch(() => {});
           const status = await requestApproval(ctx, name, input, decision.reason, proposal);
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {

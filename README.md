@@ -10,6 +10,7 @@
 | 🧠 自定义模型 | 在「模型」页添加服务商（选预设或自定义 Base URL + API Key），保存前就能「检测连接并拉取模型」，模型用标签增删；卡片显示有几个 Bot 在用、测试连接。API Key 用 AES-256-GCM 加密存储，不会返回给前端 |
 | 🤖 多 Bot 团队 | 每个 Bot 有自己的名字、角色、模型、温度、步数上限；一个主 Bot 可以把任务委派给其他 Bot |
 | 💻 云电脑 | 每个团队一个 Docker 容器（Ubuntu + Chromium + git/python/node），`/workspace` 持久化，所有 Bot 共享；每个 Bot 有自己的浏览器标签页，几个 Bot 同时上网互不干扰，登录状态共享并会保留 |
+| 🧩 浏览器扩展 | 没有云电脑时，Bot 可以在你自己的 Chrome 里上网（你的登录状态和网络）；扩展默认没有任何网站的访问权限，逐个网站点「允许」，Bot 只在自己的标签组里操作；输入并提交一律先问你；有云电脑时仍优先用云电脑。见 [apps/extension](apps/extension/README.md) |
 | 🛠️ 工具 | bash、读写文件、浏览器（打开/读取/点击/输入/滚动/截图）、长期记忆、技能、团队委派 |
 | 🔌 MCP | 每个 Bot 可以接入任意 MCP 服务（stdio 或 HTTP） |
 | 📚 技能 | Markdown 写的可复用流程，Bot 自动按需加载，也可以在对话中输入 `/技能名` 调用 |
@@ -166,6 +167,7 @@ apps/server/src
   queue/index.ts            任务队列、定时任务
   routes/                   REST API
 apps/web                    Next.js 前端
+apps/extension              Chrome 扩展（让 Bot 用你自己的浏览器）
 sandbox/                    云电脑镜像（Dockerfile + daemon）
 ```
 

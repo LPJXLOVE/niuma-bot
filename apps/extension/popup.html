@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Niuma Bot</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #111827; --muted: #6b7280; --line: #e5e7eb; --accent: #7c3aed; --ok: #16a34a; --bad: #dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #18181b; --fg: #f4f4f5; --muted: #a1a1aa; --line: #3f3f46; } }
+  body { margin: 0; width: 340px; background: var(--bg); color: var(--fg); font: 13px/1.5 system-ui, sans-serif; }
+  main { padding: 14px; display: grid; gap: 14px; }
+  h1 { font-size: 14px; margin: 0; display: flex; align-items: center; gap: 8px; }
+  h2 { font-size: 12px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.connected { background: var(--ok); } .dot.error { background: var(--bad); }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; margin-bottom: 6px; }
+  button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+  .row:first-of-type { border-top: 0; }
+  .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .muted { color: var(--muted); } .bad { color: var(--bad); }
+  .alert { border: 1px solid var(--bad); border-radius: 8px; padding: 8px 10px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span id="dot" class="dot"></span><span>Niuma Bot</span><span id="state" class="muted"></span></h1>
+  <div id="err" class="bad" hidden></div>
+
+  <section id="pair" hidden>
+    <h2>连接到你的 Niuma Bot</h2>
+    <input id="server" placeholder="服务器地址，如 https://bot.example.com" autocomplete="off">
+    <input id="code" placeholder="配对码（网页里「设置 → 浏览器扩展」生成）" autocomplete="off">
+    <button id="connect" class="primary">连接</button>
+    <p class="muted">Bot 只能访问你在下面点了「允许」的网站，并且只在「Niuma Bot」标签组里操作，不会碰你正在看的其他标签页。</p>
+  </section>
+
+  <section id="pendingBox" class="alert" hidden>
+    <h2 style="color:var(--bad)">Bot 想访问这些网站</h2>
+    <div id="pending"></div>
+  </section>
+
+  <section id="sitesBox" hidden>
+    <h2>已允许的网站</h2>
+    <div id="sites"></div>
+  </section>
+
+  <section id="logBox" hidden>
+    <h2>最近的操作（不含你输入的内容）</h2>
+    <div id="log"></div>
+  </section>
+
+  <section id="shotBox" hidden>
+    <label style="display:flex;gap:8px;align-items:flex-start"><input id="shot" type="checkbox" style="width:auto;margin:3px 0 0">
+      <span>允许截图<br><span class="muted">需要浏览器的「调试」权限；截图瞬间浏览器会显示提示条。不开也能用，只是 Bot 看不到截图。</span></span></label>
+  </section>
+
+  <section id="ctl" hidden>
+    <button id="pause"></button>
+    <button id="unpair">断开并清除配对</button>
+  </section>
+</main>
+<script src="popup.js" type="module"></script>
+</body>
+</html>

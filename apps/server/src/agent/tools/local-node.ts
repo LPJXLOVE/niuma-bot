@@ -9,7 +9,8 @@ import type { RunContext } from '../approval.js';
  * 所有写操作、命令与 Agent 调用都会经过 Niuma Bot 审批策略拦截确认。
  */
 export async function localNodeTools(ctx: RunContext): Promise<ToolSet> {
-  const nodes = await listOnlineNodes(ctx.bot.teamId);
+  const desktopOnly = async () => (await listOnlineNodes(ctx.bot.teamId)).filter((n) => (n.kind ?? 'desktop') === 'desktop');
+  const nodes = await desktopOnly();
   if (!nodes.length) return {};
 
   const summary = nodes
@@ -21,8 +22,7 @@ export async function localNodeTools(ctx: RunContext): Promise<ToolSet> {
       description: `查看当前在线的用户本机桌面节点、授权目录和可用的本机 Agent CLI。当前在线：${summary}`,
       inputSchema: z.object({}),
       execute: async () => {
-        const list = await listOnlineNodes(ctx.bot.teamId);
-        return { nodes: list };
+        return { nodes: await desktopOnly() };
       },
     }),
 

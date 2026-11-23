@@ -22,7 +22,7 @@ export interface Decision {
   undo?: { paths: string[]; cwd: string };
 }
 /** 云电脑报告的能力（sandboxCaps）：决定哪些操作可以改成「直接做、可撤销」 */
-export interface SandboxOpts { egressEnforced?: boolean; isolated?: boolean; undoable?: boolean }
+export interface SandboxOpts { egressEnforced?: boolean; isolated?: boolean; undoable?: boolean; /** 浏览器工具跑在用户自己的 Chrome 里（扩展），碰的是真实账号 */ localBrowser?: boolean }
 
 export const MAX_RULES_PER_EFFECT = 20;
 
@@ -277,6 +277,7 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
       if (tool === 'browser_press' && !/^(Enter|Return)$/i.test(String(input?.key ?? ''))) return { action: 'allow', reason: '普通按键' };
       return RISKY_LABEL.test(arg) ? { action: 'ask', reason: `「${arg.slice(0, 30)}」可能提交表单、付款或删除内容` } : { action: 'allow', reason: '普通的页面操作' };
     case 'browser_type':
+      if (opts.localBrowser && input?.submit) return { action: 'ask', reason: '在你自己的浏览器里输入并提交，会以你的真实账号操作' };
       return input?.submit && RISKY_LABEL.test(arg) ? { action: 'ask', reason: '输入后会提交' } : { action: 'allow', reason: '只是输入文字' };
     case 'browser_download':
       return { action: 'allow', reason: '下载到云电脑' };

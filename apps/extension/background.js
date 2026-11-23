@@ -1,0 +1,437 @@
+// Niuma Bot 扩展的后台：连上服务端的「节点」通道，执行 Bot 发来的浏览器操作。
+//
+// 安全边界（和云电脑的出口白名单是同一个思路，只是落在浏览器自己的权限系统上）：
+// - 扩展本身没有任何网站的访问权限（manifest 里只有 optional_host_permissions）。
+//   用户在弹窗里逐个网站点「允许」，浏览器才会真正放行；没授权的网站，脚本注入会被浏览器直接拒绝。
+// - Bot 只在自己的标签页里操作（归入「Niuma Bot」标签组），不碰你正在看的其他标签页。
+// - 操作记录只保存「做了什么、哪个网站」，不保存输入的文字、页面内容。
+import { collect } from './dom.js';
+
+const HEARTBEAT_MS = 20_000;
+const MAX_LOG = 40;
+
+let ws = null;
+let state = 'idle'; // idle | connecting | connected | error | paused
+let lastError = '';
+let backoff = 1000;
+let reconnectTimer = null;
+let heartbeat = null;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const store = chrome.storage.local;
+const session = chrome.storage.session;
+
+// ---------------- 连接 ----------------
+async function config() {
+  return store.get({ server: '', token: '', paused: false });
+}
+
+function setState(s, err = '') {
+  state = s;
+  lastError = err;
+  chrome.action.setBadgeBackgroundColor({ color: s === 'connected' ? '#16a34a' : '#9ca3af' }).catch(() => {});
+  refreshBadge();
+}
+
+async function refreshBadge() {
+  const { pending = [] } = await store.get('pending');
+  if (pending.length) {
+    chrome.action.setBadgeBackgroundColor({ color: '#dc2626' }).catch(() => {});
+    chrome.action.setBadgeText({ text: String(pending.length) }).catch(() => {});
+  } else chrome.action.setBadgeText({ text: '' }).catch(() => {});
+}
+
+function wsUrl(server, token) {
+  const u = new URL('/api/nodes/ws', server);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  u.searchParams.set('ext', token);
+  return u.toString();
+}
+
+async function connect() {
+  clearTimeout(reconnectTimer);
+  const { server, token, paused } = await config();
+  if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
+  clearInterval(heartbeat);
+  if (paused) return setState('paused');
+  if (!server || !token) return setState('idle');
+  setState('connecting');
+  let sock;
+  try {
+    sock = new WebSocket(wsUrl(server, token));
+  } catch (e) {
+    return fail(String(e.message ?? e));
+  }
+  ws = sock;
+  sock.onopen = () => {
+    sock.send(JSON.stringify({ type: 'hello', name: 'Chrome 扩展', platform: 'chrome', hostname: '' }));
+    heartbeat = setInterval(() => sock.readyState === 1 && sock.send(JSON.stringify({ type: 'heartbeat' })), HEARTBEAT_MS);
+  };
+  sock.onmessage = async (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'welcome') { backoff = 1000; setState('connected'); }
+    else if (msg.type === 'req') await serve(sock, msg.payload);
+  };
+  sock.onerror = () => {};
+  sock.onclose = (ev) => {
+    clearInterval(heartbeat);
+    // 令牌被撤销时服务端在握手阶段就拒绝了（没有 close 码），一直重连没意义但也无害，退避到 1 分钟
+    fail(ev.code === 1006 ? '连不上服务器，或配对已被撤销' : `连接已断开（${ev.code}）`);
+  };
+}
+
+function fail(err) {
+  setState('error', err);
+  reconnectTimer = setTimeout(connect, backoff);
+  backoff = Math.min(backoff * 2, 60_000);
+}
+
+async function serve(sock, { callId, method, params }) {
+  const reply = (m) => sock.readyState === 1 && sock.send(JSON.stringify({ type: 'res', callId, ...m }));
+  if (method !== 'browser') return reply({ ok: false, error: `浏览器扩展不支持 ${method}` });
+  const t0 = Date.now();
+  try {
+    const result = await runAction(params ?? {});
+    await logAction(params, true, Date.now() - t0);
+    reply({ ok: true, result });
+  } catch (e) {
+    await logAction(params, false, Date.now() - t0, String(e.message ?? e));
+    reply({ ok: false, error: String(e.message ?? e) });
+  }
+}
+
+async function logAction(p, ok, ms, error) {
+  const { log = [] } = await store.get('log');
+  let site = '';
+  try { site = p?.url ? new URL(p.url).hostname : ''; } catch {}
+  log.unshift({ ts: Date.now(), action: String(p?.action ?? ''), site, ok, ms, ...(error ? { error: error.slice(0, 120) } : {}) });
+  await store.set({ log: log.slice(0, MAX_LOG) });
+}
+
+// ---------------- 授权 ----------------
+const originOf = (u) => {
+  try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.origin : null; } catch { return null; }
+};
+
+async function ensureGranted(origin) {
+  if (await chrome.permissions.contains({ origins: [`${origin}/*`] })) return;
+  const { pending = [] } = await store.get('pending');
+  if (!pending.includes(origin)) await store.set({ pending: [...pending, origin] });
+  refreshBadge();
+  chrome.notifications.create(`need-${origin}`, { type: 'basic', iconUrl: 'icon.png', title: 'Niuma Bot 需要你的授权', message: `Bot 想访问 ${origin}，点工具栏里的扩展图标允许。` }, () => void chrome.runtime.lastError);
+  throw new Error(`需要用户授权访问 ${origin}：请告诉用户点击浏览器工具栏里的 Niuma Bot 图标，在列表里点「允许」，然后你再重试。`);
+}
+
+// ---------------- 标签页（每个 Bot 自己的）----------------
+async function owners() { return (await session.get({ owners: {} })).owners; }
+async function saveOwners(o) { await session.set({ owners: o }); }
+
+async function groupTab(tabId) {
+  const { groupId } = await session.get('groupId');
+  try {
+    if (groupId != null) { await chrome.tabs.group({ tabIds: [tabId], groupId }); return; }
+  } catch {}
+  const gid = await chrome.tabs.group({ tabIds: [tabId] });
+  await chrome.tabGroups.update(gid, { title: 'Niuma Bot', color: 'purple' });
+  await session.set({ groupId: gid });
+}
+
+async function ownerState(owner, create) {
+  const all = await owners();
+  const o = all[owner] ?? { tabs: [], cur: 0 };
+  const alive = [];
+  for (const id of o.tabs) { try { await chrome.tabs.get(id); alive.push(id); } catch {} }
+  if (!alive.length && create) {
+    const t = await chrome.tabs.create({ url: 'about:blank', active: false });
+    await groupTab(t.id);
+    alive.push(t.id);
+  }
+  o.tabs = alive;
+  o.cur = Math.max(0, Math.min(o.cur, alive.length - 1));
+  all[owner] = o;
+  await saveOwners(all);
+  return o;
+}
+
+async function currentTab(owner) {
+  const o = await ownerState(owner, true);
+  return o.tabs[o.cur];
+}
+
+// 点击后页面可能用 target=_blank 打开新标签：归给同一个 Bot 并切过去。
+// 不用 tabs.onCreated 的 openerTabId：发起的标签页在后台时，它会指向用户正在看的前台标签页。
+chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId, tabId }) => {
+  const all = await owners();
+  for (const o of Object.values(all)) {
+    if (!o.tabs.includes(sourceTabId)) continue;
+    if (!o.tabs.includes(tabId)) o.tabs.push(tabId);
+    o.cur = o.tabs.indexOf(tabId);
+    await saveOwners(all);
+    await groupTab(tabId).catch(() => {});
+    return;
+  }
+});
+
+// ---------------- 在页面里执行 ----------------
+async function inPage(tabId, func, args = []) {
+  const tab = await chrome.tabs.get(tabId);
+  const origin = originOf(tab.url ?? tab.pendingUrl ?? '');
+  if (!origin) throw new Error('当前标签页还不是网页，请先用 browser_navigate 打开一个网址');
+  await ensureGranted(origin);
+  let res;
+  try {
+    [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+  } catch (e) {
+    // 点击后跳到了没授权的网站：浏览器会拒绝注入
+    const now = originOf((await chrome.tabs.get(tabId)).url ?? '');
+    if (now) await ensureGranted(now);
+    throw new Error(`无法在这个页面操作：${String(e.message ?? e).slice(0, 120)}`);
+  }
+  const r = res?.result;
+  if (r && typeof r === 'object' && r.__error) throw new Error(r.__error);
+  return r;
+}
+
+const REF = /^\d+$/;
+const badRef = (ref) => { if (!REF.test(String(ref ?? ''))) throw new Error(`元素编号格式不对：${ref}（本机浏览器目前只支持主页面里的元素）`); };
+
+// 下面这些函数会被序列化后注入页面，必须自包含，不能引用外面的变量
+const pClick = (ref) => {
+  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
+  if (!el) return { __error: '找不到这个元素，页面可能变了，请重新获取快照' };
+  el.scrollIntoView({ block: 'center', inline: 'center' });
+  const r = el.getBoundingClientRect();
+  const o = { bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+  el.focus?.();
+  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) el.dispatchEvent(new MouseEvent(t, o));
+  el.click();
+  return { ok: true };
+};
+const pClickXY = (x, y, double) => {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return { __error: `坐标 (${x}, ${y}) 处没有元素` };
+  const o = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
+  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) el.dispatchEvent(new MouseEvent(t, o));
+  el.click();
+  if (double) el.dispatchEvent(new MouseEvent('dblclick', o));
+  return { ok: true };
+};
+const pHover = (ref) => {
+  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
+  if (!el) return { __error: '找不到这个元素，请重新获取快照' };
+  const o = { bubbles: true, view: window };
+  for (const t of ['pointerover', 'mouseover', 'mouseenter', 'mousemove']) el.dispatchEvent(new MouseEvent(t, o));
+  return { ok: true };
+};
+const pType = (ref, text, submit) => {
+  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
+  if (!el) return { __error: '找不到这个输入框，页面可能变了，请重新获取快照' };
+  el.scrollIntoView({ block: 'center' });
+  el.focus();
+  if (el.isContentEditable) {
+    el.textContent = text;
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+  } else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  } else return { __error: '这个元素不能输入文字' };
+  if (submit) {
+    const k = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+    const go = el.dispatchEvent(new KeyboardEvent('keydown', k));
+    el.dispatchEvent(new KeyboardEvent('keypress', k));
+    el.dispatchEvent(new KeyboardEvent('keyup', k));
+    if (go && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
+  }
+  return { ok: true };
+};
+const pSelect = (ref, values) => {
+  const el = document.querySelector(`[data-ob-ref="${ref}"]`);
+  if (!el || el.tagName !== 'SELECT') return { __error: '这个元素不是下拉框' };
+  const want = new Set(values);
+  let hit = 0;
+  for (const o of el.options) {
+    o.selected = want.has(o.label) || want.has(o.value) || want.has(o.text.trim());
+    if (o.selected) hit++;
+  }
+  if (!hit) return { __error: `下拉框里没有这些选项：${values.join('、')}` };
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return { ok: true };
+};
+const pScroll = (dy) => { window.scrollBy({ top: dy, behavior: 'instant' }); return { ok: true }; };
+const pPress = (key) => {
+  const el = document.activeElement || document.body;
+  const k = { key, bubbles: true, cancelable: true };
+  el.dispatchEvent(new KeyboardEvent('keydown', k));
+  el.dispatchEvent(new KeyboardEvent('keyup', k));
+  if (key === 'Enter' && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
+  return { ok: true };
+};
+const pHasText = (text) => document.body?.innerText?.includes(text) ?? false;
+const pExtract = (ref) => {
+  const root = ref ? document.querySelector(`[data-ob-ref="${ref}"]`) : document;
+  if (!root) return { __error: '找不到这个元素，请重新获取快照' };
+  const list = [...(root.matches?.('table') ? [root] : []), ...root.querySelectorAll('table')].slice(0, 10);
+  const tables = list.map((t) => [...t.rows].slice(0, 200).map((r) => `| ${[...r.cells].map((c) => c.innerText.trim().replace(/\s+/g, ' ').replace(/\|/g, '/')).join(' | ')} |`).join('\n'));
+  return { url: location.href, ...(ref ? { text: root.innerText.slice(0, 20000) } : {}), tables };
+};
+
+// ---------------- 动作 ----------------
+async function snapshot(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  const base = { url: tab.url ?? '', title: tab.title ?? '' };
+  if (!originOf(tab.url ?? '')) return { ...base, interactiveElements: '', text: '' };
+  const d = await inPage(tabId, collect, [{ prefix: '', max: 300 }]);
+  const o = await ownerState(await ownerOfTab(tabId), false);
+  const tabs = o.tabs.length > 1 ? await Promise.all(o.tabs.map(async (id, i) => { const t = await chrome.tabs.get(id); return `${i === o.cur ? '▶' : ' '} [${i}] ${(t.title ?? '').slice(0, 40)} ${(t.url ?? '').slice(0, 80)}`; })) : undefined;
+  return { ...base, ...(tabs ? { tabs } : {}), interactiveElements: d.elements.join('\n'), text: d.text.slice(0, 15000) };
+}
+async function ownerOfTab(tabId) {
+  for (const [name, o] of Object.entries(await owners())) if (o.tabs.includes(tabId)) return name;
+  return '';
+}
+
+function waitLoaded(tabId, ms) {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(on); resolve(); };
+    const timer = setTimeout(done, ms);
+    const on = (id, info) => { if (id === tabId && info.status === 'complete') done(); };
+    chrome.tabs.onUpdated.addListener(on);
+  });
+}
+// 操作之后：等页面稳定，返回现在该看的标签页（点开 target=_blank 的链接后，是新开的那个）
+async function settle(owner) {
+  await sleep(700);
+  const tabId = await currentTab(owner);
+  const t = await chrome.tabs.get(tabId);
+  if (t.status === 'loading') await waitLoaded(tabId, 15_000);
+  await sleep(200);
+  return tabId;
+}
+
+async function screenshot(tabId) {
+  // chrome.tabs.captureVisibleTab 只认 <all_urls> 或 activeTab，按网站授权不够用。
+  // 改用调试接口截图：权限是可选的，由用户在弹窗里主动开启；截图时浏览器会短暂显示「正在调试」提示条。
+  // 好处是不用把标签页切到前台，也就不会打断用户。
+  const tab = await chrome.tabs.get(tabId);
+  const origin = originOf(tab.url ?? '');
+  if (!origin) throw new Error('当前标签页还不是网页，请先用 browser_navigate 打开一个网址');
+  await ensureGranted(origin);
+  if (!(await chrome.permissions.contains({ permissions: ['debugger'] }))) {
+    throw new Error('截图需要用户在扩展弹窗里开启「允许截图」。请告诉用户，或者改用 browser_snapshot 读取页面文字。');
+  }
+  const target = { tabId };
+  await chrome.debugger.attach(target, '1.3');
+  try {
+    const r = await chrome.debugger.sendCommand(target, 'Page.captureScreenshot', { format: 'png' });
+    return { url: tab.url, base64: r.data };
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+}
+
+const UNSUPPORTED = {
+  drag: '拖拽', upload: '上传文件', download: '下载文件', record_start: '录制', record_stop: '录制', record_status: '录制',
+};
+
+async function runAction(b) {
+  const owner = String(b.owner ?? 'default');
+  const a = String(b.action ?? '');
+  if (UNSUPPORTED[a]) throw new Error(`本机浏览器（扩展）暂不支持「${UNSUPPORTED[a]}」。可以请用户自己操作，或改用云电脑。`);
+
+  if (a === 'tabs') return tabsAction(owner, b);
+  if (a === 'wake') {
+    const id = await currentTab(owner);
+    const t = await chrome.tabs.update(id, { active: true });
+    await chrome.windows.update(t.windowId, { focused: true });
+    return { url: t.url ?? '', title: t.title ?? '' };
+  }
+
+  const tabId = await currentTab(owner);
+  switch (a) {
+    case 'navigate': {
+      const origin = originOf(b.url);
+      if (!origin) throw new Error('只能打开 http 或 https 网址');
+      await ensureGranted(origin);
+      const loaded = waitLoaded(tabId, 45_000);
+      await chrome.tabs.update(tabId, { url: b.url });
+      await sleep(300);
+      await loaded;
+      await sleep(500);
+      return snapshot(tabId);
+    }
+    case 'snapshot': return snapshot(tabId);
+    case 'click': badRef(b.ref); await inPage(tabId, pClick, [String(b.ref)]); return snapshot(await settle(owner));
+    case 'click_xy': await inPage(tabId, pClickXY, [Number(b.x), Number(b.y), !!b.double]); return snapshot(await settle(owner));
+    case 'hover': badRef(b.ref); await inPage(tabId, pHover, [String(b.ref)]); await sleep(500); return snapshot(tabId);
+    case 'type': badRef(b.ref); await inPage(tabId, pType, [String(b.ref), String(b.text ?? ''), !!b.submit]); return snapshot(await settle(owner));
+    case 'select': badRef(b.ref); await inPage(tabId, pSelect, [String(b.ref), [].concat(b.values ?? b.value ?? []).map(String)]); await sleep(400); return snapshot(tabId);
+    case 'scroll': await inPage(tabId, pScroll, [b.direction === 'up' ? -700 : 700]); await sleep(400); return snapshot(tabId);
+    case 'press': await inPage(tabId, pPress, [String(b.key ?? '')]); return snapshot(await settle(owner));
+    case 'back': await chrome.tabs.goBack(tabId); return snapshot(await settle(owner));
+    case 'wait': {
+      const ms = Math.min(Number(b.ms) || 15_000, 60_000);
+      if (b.text) {
+        const end = Date.now() + ms;
+        while (Date.now() < end && !(await inPage(tabId, pHasText, [String(b.text)]))) await sleep(500);
+        if (!(await inPage(tabId, pHasText, [String(b.text)]))) throw new Error(`等了 ${Math.round(ms / 1000)} 秒，页面上还是没有出现「${b.text}」`);
+      } else await sleep(Math.min(ms, 30_000));
+      return snapshot(tabId);
+    }
+    case 'extract': { if (b.ref !== undefined) badRef(b.ref); return inPage(tabId, pExtract, [b.ref !== undefined ? String(b.ref) : null]); }
+    case 'screenshot': return screenshot(tabId);
+    default: throw new Error(`未知的浏览器操作: ${a}`);
+  }
+}
+
+async function tabsAction(owner, b) {
+  const all = await owners();
+  let o = await ownerState(owner, true);
+  if (b.op === 'new') {
+    const t = await chrome.tabs.create({ url: 'about:blank', active: false });
+    await groupTab(t.id);
+    const fresh = await owners();
+    fresh[owner].tabs.push(t.id);
+    fresh[owner].cur = fresh[owner].tabs.length - 1;
+    await saveOwners(fresh);
+    if (b.url) await runAction({ action: 'navigate', url: b.url, owner });
+  } else if (b.op === 'switch' || b.op === 'close') {
+    const id = o.tabs[Number(b.index)];
+    if (id == null) throw new Error(`没有第 ${b.index} 个标签页`);
+    if (b.op === 'close') await chrome.tabs.remove(id);
+    else { all[owner].cur = Number(b.index); await saveOwners(all); }
+  }
+  const tabId = await currentTab(owner);
+  return snapshot(tabId);
+}
+
+// ---------------- 启动与弹窗通信 ----------------
+chrome.runtime.onMessage.addListener((msg, _sender, send) => {
+  if (msg?.type === 'status') {
+    send({ state, error: lastError });
+  } else if (msg?.type === 'reconnect') {
+    backoff = 1000;
+    connect().then(() => send({ ok: true }));
+    return true;
+  }
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.server || changes.token || changes.paused)) { backoff = 1000; connect(); }
+  if (area === 'local' && changes.pending) refreshBadge();
+});
+// 授权后把它从待处理里去掉（在弹窗里点「允许」、或用户在 chrome://extensions 里手动授权都会走到这里）
+chrome.permissions.onAdded.addListener(async () => {
+  const { pending = [] } = await store.get('pending');
+  const left = [];
+  for (const o of pending) if (!(await chrome.permissions.contains({ origins: [`${o}/*`] }))) left.push(o);
+  await store.set({ pending: left });
+});
+// 浏览器会让休眠的后台醒来；闹钟保证断线后一定会重连
+chrome.alarms.create('keepalive', { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(() => { if (!ws || ws.readyState > 1) connect(); });
+chrome.runtime.onStartup.addListener(connect);
+chrome.runtime.onInstalled.addListener(connect);
+connect();

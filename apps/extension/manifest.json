@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Niuma Bot",
+  "version": "0.1.0",
+  "description": "让 Niuma Bot 在你授权的网站上，用你自己的 Chrome 和登录状态上网。",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "scripting",
+    "storage",
+    "alarms",
+    "notifications",
+    "webNavigation"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Niuma Bot",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "optional_permissions": [
+    "debugger"
+  ]
+}

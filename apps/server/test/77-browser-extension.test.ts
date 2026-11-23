@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import WebSocket from 'ws';
+import { API } from './env.js';
+import { Client, newTeam, sleep } from './helpers.js';
+
+process.env.SECRET_KEY ??= 'test-secret-key-0123456789abcdef';
+process.env.REDIS_URL ??= 'redis://localhost:6380/1';
+process.env.DATABASE_URL ??= 'postgres://openbot:openbot@localhost:5433/openbot_test';
+
+const exchange = (code: string) =>
+  fetch(`${API}/api/nodes/pair/exchange`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: '测试扩展' }) });
+
+/** 模拟扩展：连上后按请求回答 browser 调用 */
+function fakeExtension(token: string, answer: (params: any) => any) {
+  const ws = new WebSocket(`${API.replace(/^http/, 'ws')}/api/nodes/ws?ext=${token}`);
+  const seen: any[] = [];
+  ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', name: 'Chrome 扩展', platform: 'chrome', allowShell: true, allowWrite: true, allowedRoots: ['/'] })));
+  ws.on('message', (raw) => {
+    const m = JSON.parse(String(raw));
+    if (m.type !== 'req') return;
+    seen.push(m.payload);
+    const out = answer(m.payload.params);
+    ws.send(JSON.stringify({ type: 'res', callId: m.payload.callId, ...(out.error ? { ok: false, error: out.error } : { ok: true, result: out }) }));
+  });
+  return { ws, seen, ready: new Promise<void>((res, rej) => { ws.on('message', (r) => JSON.parse(String(r)).type === 'welcome' && res()); ws.on('error', rej); ws.on('unexpected-response', (_q, r) => rej(new Error(`HTTP ${r.statusCode}`))); }) };
+}
+
+describe('浏览器扩展：配对与节点通道', () => {
+  let c: Client, teamId: string, token: string;
+  const sockets: WebSocket[] = [];
+  before(async () => { ({ c, teamId } = await newTeam('扩展配对')); });
+  after(async () => {
+    sockets.forEach((s) => s.close());
+    // 直接导入了 lib/nodes，它连着 Redis；不断开的话测试进程不会退出
+    (await import('../src/lib/redis.js')).redis.disconnect();
+  });
+
+  it('配对码一次性，换到的令牌能连上；错误的码和令牌被拒绝', async () => {
+    const { code } = await c.ok('POST', '/api/nodes/pair-code');
+    assert.match(code, /^[0-9A-F]{10}$/);
+    const ok = await exchange(code);
+    assert.equal(ok.status, 200);
+    const body = await ok.json();
+    token = body.token;
+    assert.equal(body.teamId, teamId);
+    assert.equal((await exchange(code)).status, 400, '配对码用过一次就作废');
+    assert.equal((await exchange('NOPE')).status, 400);
+    await assert.rejects(fakeExtension('0'.repeat(64), () => ({})).ready, /401/);
+  });
+
+  it('扩展作为 browser 节点上线，能收到并回答浏览器调用；桌面端的文件/命令调用不会发给它', async () => {
+    const ext = fakeExtension(token, (p) => (p.action === 'navigate' ? { url: p.url, title: 'T', interactiveElements: '[1] a "x"', text: 'hi' } : { error: '不支持' }));
+    sockets.push(ext.ws);
+    await ext.ready;
+    await sleep(200);
+    const { nodes } = await c.ok('GET', '/api/nodes');
+    assert.equal(nodes.length, 1);
+    assert.equal(nodes[0].kind, 'browser');
+
+    await import('./unit-env.js');
+    const { callNode, hasBrowserNode } = await import('../src/lib/nodes.js');
+    assert.equal(await hasBrowserNode(teamId), true);
+    const good = await callNode(teamId, undefined, 'browser', { action: 'navigate', url: 'https://example.com' }, 10_000);
+    assert.deepEqual(good, { ok: true, result: { url: 'https://example.com', title: 'T', interactiveElements: '[1] a "x"', text: 'hi' } });
+    const bad = await callNode(teamId, undefined, 'browser', { action: 'upload' }, 10_000);
+    assert.equal(bad.ok, false);
+    assert.match(String(bad.error), /不支持/);
+    // 桌面端的方法不能落到扩展上
+    const shell = await callNode(teamId, undefined, 'bash', { command: 'id' }, 3_000);
+    assert.equal(shell.ok, false);
+    assert.match(String(shell.error), /桌面端/);
+    assert.equal(ext.seen.every((r) => r.method === 'browser'), true);
+  });
+
+  it('撤销后令牌立刻失效', async () => {
+    const { extensions } = await c.ok('GET', '/api/nodes/extensions');
+    assert.equal(extensions.length, 1);
+    await c.ok('DELETE', `/api/nodes/extensions/${extensions[0].id}`);
+    assert.equal((await c.ok('GET', '/api/nodes/extensions')).extensions.length, 0);
+    await assert.rejects(fakeExtension(token, () => ({})).ready, /401/);
+  });
+
+  it('别的团队看不到、也撤销不了这个扩展', async () => {
+    const { c: other } = await newTeam('扩展另一队');
+    const { code } = await c.ok('POST', '/api/nodes/pair-code');
+    const t2 = (await (await exchange(code)).json()).token;
+    const ext = fakeExtension(t2, () => ({}));
+    sockets.push(ext.ws);
+    await ext.ready;
+    await sleep(200);
+    assert.equal((await other.ok('GET', '/api/nodes')).nodes.length, 0);
+    const { extensions } = await c.ok('GET', '/api/nodes/extensions');
+    await other.del(`/api/nodes/extensions/${extensions[0].id}`);
+    assert.equal((await c.ok('GET', '/api/nodes/extensions')).extensions.length, 1, '别的团队删不掉');
+  });
+});
+
+describe('浏览器扩展：本机浏览器的审批更严', () => {
+  it('输入并提交：云电脑里直接做，在用户自己的 Chrome 里先问', async () => {
+    await import('./unit-env.js');
+    const { decide } = await import('../src/lib/policy.js');
+    const bot = { approvalMode: 'smart', alwaysAllow: [] as string[] };
+    const labels = new Map([['3', '搜索框']]);
+    const input = { ref: '3', text: 'hello', submit: true };
+    assert.equal(decide(bot, 'browser_type', input, labels).action, 'allow');
+    const local = decide(bot, 'browser_type', input, labels, undefined, { localBrowser: true });
+    assert.equal(local.action, 'ask');
+    assert.match(local.reason, /真实账号/);
+    // 只输入不提交、读页面都不受影响
+    assert.equal(decide(bot, 'browser_type', { ref: '3', text: 'x' }, labels, undefined, { localBrowser: true }).action, 'allow');
+    assert.equal(decide(bot, 'browser_snapshot', {}, labels, undefined, { localBrowser: true }).action, 'allow');
+  });
+});

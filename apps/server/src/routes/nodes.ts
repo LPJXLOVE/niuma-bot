@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from '../config.js';
@@ -14,9 +15,15 @@ import {
   type NodeInfo,
 } from '../lib/nodes.js';
 import { createRedis, redis } from '../lib/redis.js';
-import { tenant } from '../lib/tenant.js';
+import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 
 const WS_PATH = '/api/nodes/ws';
+const PAIR_TTL_SEC = 600;
+const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+const pairKey = (code: string) => `nodes:pair:${code}`;
+const extKey = (hash: string) => `nodes:ext:${hash}`;
+const extTeamKey = (teamId: string) => `nodes:ext-team:${teamId}`;
+interface ExtGrant { teamId: string; userId: string | null }
 const VALID_AGENTS = new Set<LocalAgentCli>(['codex', 'claude-code', 'antigravity']);
 
 function sanitizeAgents(list: unknown): LocalAgentCli[] {
@@ -36,6 +43,44 @@ export async function nodeRoutes(app: FastifyInstance) {
     return { nodes };
   });
 
+  // 浏览器扩展配对：网页里生成一次性配对码（10 分钟有效），扩展用它换一个长期令牌；令牌只存哈希，可随时撤销
+  // 扩展一旦上线，团队里所有 Bot 的浏览器操作都会落到它所在的 Chrome 上，所以只有管理员能配对和撤销
+  app.post('/api/nodes/pair-code', async (req) => {
+    requireTeamAdmin(req);
+    const t = tenant(req);
+    const code = randomBytes(5).toString('hex').toUpperCase();
+    await redis.set(pairKey(code), JSON.stringify({ teamId: t.teamId, userId: t.userId } satisfies ExtGrant), 'EX', PAIR_TTL_SEC);
+    return { code, expiresInSec: PAIR_TTL_SEC };
+  });
+  app.get('/api/nodes/extensions', async (req) => {
+    requireTeamAdmin(req);
+    const raw = await redis.hgetall(extTeamKey(tenant(req).teamId));
+    return { extensions: Object.entries(raw).map(([id, v]) => ({ id, ...JSON.parse(v) })) };
+  });
+  app.delete<{ Params: { id: string } }>('/api/nodes/extensions/:id', async (req) => {
+    requireTeamAdmin(req);
+    const t = tenant(req);
+    if (!(await redis.hexists(extTeamKey(t.teamId), req.params.id))) return { ok: true };
+    await redis.del(extKey(req.params.id));
+    await redis.hdel(extTeamKey(t.teamId), req.params.id);
+    return { ok: true };
+  });
+  // 公开接口（见 api.ts 的 PUBLIC）：凭配对码换令牌。配对码一次性，且按 IP 限制尝试次数
+  app.post<{ Body: { code?: string; name?: string } }>('/api/nodes/pair/exchange', async (req, reply) => {
+    const tries = await redis.incr(`nodes:pair-tries:${req.ip}`);
+    if (tries === 1) await redis.expire(`nodes:pair-tries:${req.ip}`, 600);
+    if (tries > 10) return reply.code(429).send({ error: '尝试次数过多，请稍后再试' });
+    const code = String(req.body?.code ?? '').trim().toUpperCase();
+    const grantRaw = code ? await redis.getdel(pairKey(code)) : null;
+    if (!grantRaw) return reply.code(400).send({ error: '配对码无效或已过期，请回到网页重新生成' });
+    const grant = JSON.parse(grantRaw) as ExtGrant;
+    const token = randomBytes(32).toString('hex');
+    const id = sha(token);
+    await redis.set(extKey(id), JSON.stringify(grant));
+    await redis.hset(extTeamKey(grant.teamId), id, JSON.stringify({ name: String(req.body?.name || 'Chrome 扩展').slice(0, 60), createdAt: Date.now() }));
+    return { token, teamId: grant.teamId };
+  });
+
   const wss = new WebSocketServer({ noServer: true, maxPayload: 5 * 1024 * 1024 });
 
   app.server.on('upgrade', async (req, socket, head) => {
@@ -47,15 +92,20 @@ export async function nodeRoutes(app: FastifyInstance) {
       socket.destroy();
     };
 
-    const user = await userFromSession(tokenFromCookieHeader(req.headers.cookie)).catch(() => null);
+    // 浏览器扩展：?ext=<配对时拿到的令牌>，只能注册 browser 类型的节点
+    const extToken = url.searchParams.get('ext');
+    const extRaw = extToken ? await redis.get(extKey(sha(extToken))).catch(() => null) : null;
+    const ext = extRaw ? (JSON.parse(extRaw) as ExtGrant) : null;
+    if (extToken && !ext) return fail(401, 'Unauthorized');
+    const user = ext ? null : await userFromSession(tokenFromCookieHeader(req.headers.cookie)).catch(() => null);
     const tokenOk = !!config.adminToken && (
       req.headers.authorization === `Bearer ${config.adminToken}` ||
       url.searchParams.get('token') === config.adminToken
     );
-    if (!user && !tokenOk) return fail(401, 'Unauthorized');
+    if (!ext && !user && !tokenOk) return fail(401, 'Unauthorized');
 
-    const teamId = user?.teamId ?? ((req.headers['x-openbot-team'] as string) || 'default');
-    const userId = user?.id ?? null;
+    const teamId = ext?.teamId ?? user?.teamId ?? ((req.headers['x-openbot-team'] as string) || 'default');
+    const userId = ext?.userId ?? user?.id ?? null;
 
     wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
       const nodeId = newId('node');
@@ -88,6 +138,7 @@ export async function nodeRoutes(app: FastifyInstance) {
           const now = Date.now();
           info = {
             id: nodeId,
+            kind: ext ? 'browser' : 'desktop',
             teamId,
             userId,
             name: String(msg.name || msg.hostname || '我的电脑').slice(0, 80),

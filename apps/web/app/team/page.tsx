@@ -5,6 +5,7 @@ import { PlusIcon } from '@/components/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { TeamAvatar } from '@/components/avatar';
 import { BrandIcon } from '@/components/brand-icons';
+import { BrowserExtensionSettings } from '@/components/browser-extension-settings';
 import { MailboxSettings } from '@/components/mailbox-settings';
 import { TelegramSettings } from '@/components/telegram-settings';
 import { FeishuSettings } from '@/components/feishu-settings';
@@ -17,7 +18,7 @@ import { api, MEMORY_KIND_LABEL, TEAM_ROLE_LABEL, type AuthState, type MemoryKin
 interface Member { userId: string; email: string; role: TeamRole; joinedAt: string }
 interface TeamMemory { id: string; content: string; kind: MemoryKind | null; title: string | null; createdAt: string; updatedAt: string }
 
-const TEAM_TABS = ['成员', '共享记忆', '消息渠道', '邮箱', '每日简报', '团队'] as const;
+const TEAM_TABS = ['成员', '共享记忆', '消息渠道', '浏览器扩展', '邮箱', '每日简报', '团队'] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 
 export default function TeamPage() {
@@ -152,6 +153,7 @@ export default function TeamPage() {
 
           {tab === '共享记忆' && <TeamMemoriesPanel />}
           {tab === '消息渠道' && <Channels isAdmin={isAdmin} />}
+          {tab === '浏览器扩展' && (isAdmin ? <BrowserExtensionSettings /> : <div className="card p-4 text-sm text-muted">只有团队管理员可以配对浏览器扩展。</div>)}
           {tab === '邮箱' && (
             isAdmin ? (
               <div className="card space-y-3 p-4 sm:p-5">

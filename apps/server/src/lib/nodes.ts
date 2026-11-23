@@ -5,6 +5,8 @@ export type LocalAgentCli = 'codex' | 'claude-code' | 'antigravity';
 
 export interface NodeInfo {
   id: string;
+  /** desktop = 桌面端本机节点；browser = 浏览器扩展（只提供 browser 方法） */
+  kind?: 'desktop' | 'browser';
   teamId: string;
   userId: string | null;
   name: string;
@@ -21,7 +23,7 @@ export interface NodeInfo {
 
 export interface NodeRpcRequest {
   callId: string;
-  method: 'list_files' | 'read_file' | 'write_file' | 'bash' | 'agent_task';
+  method: 'list_files' | 'read_file' | 'write_file' | 'bash' | 'agent_task' | 'browser';
   params: Record<string, unknown>;
 }
 
@@ -88,10 +90,11 @@ export async function callNode(
   method: NodeRpcRequest['method'],
   params: Record<string, unknown>,
   timeoutMs = 60_000,
+  kind: 'desktop' | 'browser' = method === 'browser' ? 'browser' : 'desktop',
 ): Promise<NodeRpcResponse> {
-  const nodes = await listOnlineNodes(teamId);
+  const nodes = (await listOnlineNodes(teamId)).filter((n) => (n.kind ?? 'desktop') === kind);
   if (!nodes.length) {
-    return { ok: false, error: '当前团队没有在线的 Niuma Bot 桌面端本机节点' };
+    return { ok: false, error: kind === 'browser' ? '没有在线的浏览器扩展，请在 Chrome 里打开 Niuma Bot 扩展并确认已连接' : '当前团队没有在线的 Niuma Bot 桌面端本机节点' };
   }
   const target = nodeId ? nodes.find((n) => n.id === nodeId) : nodes[0];
   if (!target) {
@@ -116,4 +119,9 @@ export async function callNode(
   } finally {
     sub.disconnect();
   }
+}
+
+/** 团队里是否有在线的浏览器扩展 */
+export async function hasBrowserNode(teamId: string): Promise<boolean> {
+  return (await listOnlineNodes(teamId)).some((n) => n.kind === 'browser');
 }
