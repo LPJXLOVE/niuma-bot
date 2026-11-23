@@ -108,4 +108,24 @@ describe('Bot 专属邮箱', () => {
     });
     assert.equal((await convs(bot)).length, before, '没有新开对话');
   });
+
+  it('团队每月额度用完时，发到专属地址的邮件没能处理：提醒用户并说明原因，不堵后面的邮件；额度恢复后新邮件照常', async () => {
+    await c.ok('PUT', '/api/settings/limits', { monthlyTokens: 1 });
+    try {
+      const before = (await convs(bot)).length;
+      await sendMail({ to: `Bot <${address}>`, subject: '额度期间的邮件', text: '这封会没法处理', messageId: '<limit1@client.test>' });
+      const alert = await waitFor(async () => (await c.ok<any[]>('GET', '/api/notifications')).find((n) => /专属邮箱/.test(n.title)));
+      assert.equal(alert.kind, 'failed');
+      assert.match(alert.body, /额度期间的邮件/);
+      assert.match(alert.body, /本月 token 用量已达团队上限/);
+      assert.doesNotMatch(alert.body, /自动重试/);
+      assert.equal((await convs(bot)).length, before, '没有开新对话');
+    } finally {
+      await c.ok('PUT', '/api/settings/limits', { monthlyTokens: null });
+    }
+    await sendMail({ to: `Bot <${address}>`, subject: '额度恢复后的邮件', text: '这封能处理', messageId: '<limit2@client.test>' });
+    const conv = await waitFor(async () => (await convs(bot)).find((x) => x.title === '📧 额度恢复后的邮件'));
+    assert.ok(conv, '后面的邮件没有被堵住');
+    assert.ok(!(await convs(bot)).some((x) => x.title === '📧 额度期间的邮件'), '额度期间的那封已跳过，不会补发');
+  });
 });

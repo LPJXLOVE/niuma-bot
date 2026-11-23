@@ -185,7 +185,7 @@ async function takeQuota(r: Routine, teamId: string) {
   await Promise.all(keys.map((k) => redis.expire(k, 3700)));
   if (a > PER_ROUTINE_HOURLY || b > PER_TEAM_HOURLY) {
     await Promise.all(keys.map((k) => redis.decr(k)));
-    throw Object.assign(new Error(`Automation run rate limit exceeded（每个定时任务每小时最多 ${PER_ROUTINE_HOURLY} 次，每个团队最多 ${PER_TEAM_HOURLY} 次）`), { statusCode: 429 });
+    throw Object.assign(new Error(`Automation run rate limit exceeded（每个定时任务每小时最多 ${PER_ROUTINE_HOURLY} 次，每个团队最多 ${PER_TEAM_HOURLY} 次）`), { statusCode: 429, retryable: true }); // 一小时内就恢复，和「团队每月额度用完」（同样是 429，但不会很快恢复）要分开
   }
 }
 

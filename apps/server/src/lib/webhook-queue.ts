@@ -6,7 +6,7 @@
  * 现在对话忙时先收下，放进队列，隔一会儿再试，直到对话空闲：事件一个接一个处理，也不会同时涌进来。
  *
  * - 存在 BullMQ（Redis）里，worker 重启不丢
- * - 对话忙（409）、每小时次数已满（429）都等一等再试；别的错误（任务被改坏了……）不重试
+ * - 对话忙（409）、每小时次数已满、临时故障都等一等再试；别的错误（任务被改坏了、团队每月额度用完……）等也没用，不重试
  * - 等了一个多小时（默认 240 次 × 15 秒）还是不行就放弃，并提醒用户，不静默丢
  * - 每个定时任务最多排 100 个，免得发送方狂发把队列撑爆；超过时仍按原来的方式把错误回给发送方
  */
@@ -16,6 +16,7 @@ import { db, schema } from '../db/index.js';
 import { routineQueue } from '../queue/index.js';
 import { redis } from './redis.js';
 import { alertRoutine } from './routine-alerts.js';
+import { isRetryableTrigger } from './trigger-errors.js';
 import { fireRoutine } from './routines.js';
 
 export const WEBHOOK_RETRY_MS = Number(process.env.WEBHOOK_RETRY_MS ?? 15_000);
@@ -51,11 +52,11 @@ export async function processWebhookJob(job: Job<WebhookJob>) {
   try {
     await fireRoutine(r, { source: 'webhook', extra });
   } catch (e: any) {
-    const retryable = e?.statusCode === 409 || e?.statusCode === 429;
+    const retryable = e?.statusCode === 409 || isRetryableTrigger(e); // 对话忙、每小时次数已满、临时故障都等一等；团队每月额度用完这类等也没用的不等
     const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     if (retryable && !lastAttempt) throw e;
     await finish();
-    await alertRoutine(r, 'webhook-drop', `Webhook 收到的一个事件没能运行${retryable ? '（排队等了很久，对话一直在忙或每小时次数一直已满）' : ''}：${e?.message ?? e}`);
+    await alertRoutine(r, 'webhook-drop', `Webhook 收到的一个事件没能运行${retryable ? '（排队等了很久，对话一直在忙或次数一直已满）' : ''}：${e?.message ?? e}`);
     return;
   }
   await finish();

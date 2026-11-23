@@ -4,6 +4,7 @@ import { decide } from '../src/lib/policy.js';
 import { checkCron, nextRuns } from '../src/lib/cron.js';
 import { Redis } from 'ioredis';
 import { deliveryKey } from '../src/lib/webhook-dedup-rules.js';
+import { isRetryableTrigger, retryable } from '../src/lib/trigger-errors.js';
 import { API } from './env.js';
 import { Client, chat, lastToolOutput, mockBot, newTeam, sleep, waitRun } from './helpers.js';
 
@@ -27,6 +28,17 @@ describe('定时任务：规则', () => {
     assert.equal(decide(smart, 'delete_routine', { id: 'r' }).action, 'ask');
     assert.equal(decide(smart, 'list_routines', {}).action, 'allow');
     assert.equal(decide(smart, 'save_skill', { name: 'x' }).action, 'allow');
+  });
+});
+
+describe('触发出错：哪些值得等一等', () => {
+  it('每小时次数已满（带标记）和临时故障（没有状态码、5xx）值得等；团队每月额度用完、任务有问题这类等也没用', () => {
+    assert.equal(isRetryableTrigger(retryable(Object.assign(new Error('rate'), { statusCode: 429 }))), true, '每小时次数：一小时内恢复');
+    assert.equal(isRetryableTrigger(Object.assign(new Error('month'), { statusCode: 429 })), false, '同样是 429，但每月额度要等很久');
+    assert.equal(isRetryableTrigger(new Error('connection reset')), true, '没有状态码：数据库、Redis、网络这类临时故障');
+    assert.equal(isRetryableTrigger(Object.assign(new Error('x'), { statusCode: 503 })), true);
+    assert.equal(isRetryableTrigger(Object.assign(new Error('Bot 不存在'), { statusCode: 400 })), false);
+    assert.equal(isRetryableTrigger(Object.assign(new Error('busy'), { statusCode: 409 })), false, '对话忙另有处理（Webhook 排队），不算在这里');
   });
 });
 

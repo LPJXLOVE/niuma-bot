@@ -14,13 +14,17 @@ export const POLL_FAIL_THRESHOLD = 5;
 
 interface RoutineRef { id: string; botId: string; name: string }
 
-/** 提醒用户这个任务没执行。同一个任务、同一类原因（reasonKey）一小时内只提醒一次；返回这次有没有真的发出 */
-export async function alertRoutine(r: RoutineRef, reasonKey: string, reason: string): Promise<boolean> {
-  const first = await redis.set(`routine-alert:${r.id}:${reasonKey}`, '1', 'EX', ALERT_EVERY_SECONDS, 'NX').catch(() => null);
+/** 给用户发一条「失败」类通知。同一个 Bot、同一类原因（key）一小时内只提醒一次；返回这次有没有真的发出 */
+export async function alertBot(botId: string, key: string, title: string, body: string): Promise<boolean> {
+  const first = await redis.set(`routine-alert:${key}`, '1', 'EX', ALERT_EVERY_SECONDS, 'NX').catch(() => null);
   if (!first) return false;
-  await notify({ botId: r.botId, kind: 'failed', title: `定时任务「${r.name}」没有执行`, body: reason.slice(0, 300) }).catch((e) => console.error('[routine-alert]', e?.message ?? e));
+  await notify({ botId, kind: 'failed', title, body: body.slice(0, 300) }).catch((e) => console.error('[routine-alert]', e?.message ?? e));
   return true;
 }
+
+/** 提醒用户这个任务没执行。同一个任务、同一类原因（reasonKey）一小时内只提醒一次 */
+export const alertRoutine = (r: RoutineRef, reasonKey: string, reason: string) =>
+  alertBot(r.botId, `${r.id}:${reasonKey}`, `定时任务「${r.name}」没有执行`, reason);
 
 const failsKey = (id: string, source: string) => `routine-fails:${id}:${source}`;
 

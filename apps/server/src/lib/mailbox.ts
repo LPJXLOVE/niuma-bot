@@ -5,9 +5,10 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import { db, schema } from '../db/index.js';
 import { fireRoutine } from './routines.js';
-import { alertRoutine } from './routine-alerts.js';
+import { alertBot, alertRoutine } from './routine-alerts.js';
+import { isRetryableTrigger } from './trigger-errors.js';
 import { redis } from './redis.js';
-import { aliasOf, deliverToBot } from './bot-email.js';
+import { aliasOf, botAlias, deliverToBot } from './bot-email.js';
 import { decrypt, encrypt } from './crypto.js';
 import { newId } from './id.js';
 import type { Attachment } from './media.js';
@@ -118,14 +119,31 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
           const subject = mail.subject ?? '（无主题）';
           const matched = routines.filter((r) => includes(from, r.emailFilter?.from) && includes(subject, r.emailFilter?.subject));
           const alias = aliasOf(mail);
+          // 这封邮件有哪些投递因为「等一等还有希望」的错误没成功：等一等再试，不要把邮件丢掉
+          const pending: { botId: string; id: string; title: string; why: string; routine?: (typeof routines)[number] }[] = [];
+          const subjectShort = subject.slice(0, 30);
           if (alias) {
-            try {
-              if (await deliverToBot(teamId, alias, mail, await saveAttachments(mail, teamId))) triggered++;
-            } catch (e: any) {
-              console.warn(`[mail → bot ${alias}] skipped: ${e.message}`);
+            // 重试时已经交给 Bot 的不再交一次
+            const firedKey = `mail-fired:${teamId}:${validity}:${msg.uid}:alias:${alias}`;
+            if (!(await redis.exists(firedKey))) {
+              try {
+                const res = await deliverToBot(teamId, alias, mail, await saveAttachments(mail, teamId));
+                if (res) {
+                  await redis.set(firedKey, '1', 'EX', 2 * 86400);
+                  triggered++;
+                }
+              } catch (e: any) {
+                const [bot] = await db.select({ id: schema.bots.id, name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.teamId, teamId)).then((bs) => bs.filter((b) => botAlias(b.id) === alias));
+                const title = 'Bot 专属邮箱：有邮件没能处理';
+                if (!bot) console.warn(`[mail → bot ${alias}] skipped: ${e.message}`);
+                else if (isRetryableTrigger(e)) pending.push({ botId: bot.id, id: `alias:${bot.id}`, title, why: e.message });
+                else {
+                  console.warn(`[mail → bot ${alias}] skipped: ${e.message}`);
+                  await alertBot(bot.id, `alias:${bot.id}:mail-skip`, title, `${bot.name} 收到邮件「${subjectShort}」，但没能交给它处理：${e.message}`);
+                }
+              }
             }
           }
-          let retry = false; // 这封邮件有任务因为次数已满没触发，要等一等再试
           if (matched.length) {
             const body = (mail.text || (typeof mail.html === 'string' ? mail.html.replace(/<[^>]+>/g, ' ') : '') || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
             const attachments = await saveAttachments(mail, teamId);
@@ -141,12 +159,12 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
                   attachments,
                 });
               } catch (e: any) {
-                if (e?.statusCode === 429) {
-                  retry = true; // 次数每小时恢复：等一等再试，不要把这封邮件丢掉
+                if (isRetryableTrigger(e)) {
+                  pending.push({ botId: r.botId, id: r.id, title: `定时任务「${r.name}」没有执行`, why: e.message, routine: r });
                 } else {
-                  // 别的错误等也没用（Bot 被删了、任务被改坏了……）：跳过这个任务，但要让用户知道，且不能堵住后面的邮件
+                  // 等也没用的错误（Bot 被删了、任务被改坏了、团队每月额度用完……）：跳过这个任务，但要让用户知道，且不能堵住后面的邮件
                   console.warn(`[mail routine ${r.name}] skipped: ${e.message}`);
-                  await alertRoutine(r, 'mail-skip', `收到邮件「${subject.slice(0, 30)}」，但没能触发：${e.message}`);
+                  await alertRoutine(r, 'mail-skip', `收到邮件「${subjectShort}」，但没能触发：${e.message}`);
                 }
                 continue;
               }
@@ -154,18 +172,23 @@ export async function pollMailbox(teamId: string): Promise<{ checked: number; tr
               triggered++;
             }
           }
-          if (retry) {
+          if (pending.length) {
             const since = state.stuck?.uid === msg.uid ? state.stuck.since : new Date().toISOString();
             const waited = Date.now() - new Date(since).getTime();
-            const names = matched.map((r) => `「${r.name}」`).join('');
-            if (waited < MAIL_RETRY_MINUTES * 60_000) {
+            const keep = waited < MAIL_RETRY_MINUTES * 60_000;
+            // 提醒用户：先说暂时没成功会自动重试；等够了就说已经放弃
+            for (const p of pending) {
+              const text = keep
+                ? `收到邮件「${subjectShort}」，暂时没能处理（${p.why}），会自动重试（最多等 ${MAIL_RETRY_MINUTES} 分钟）。`
+                : `收到邮件「${subjectShort}」，等了 ${MAIL_RETRY_MINUTES} 分钟仍没能处理（${p.why}），已跳过这封邮件。`;
+              await alertBot(p.botId, `${p.id}:${keep ? 'mail-limit' : 'mail-drop'}`, p.title, text);
+            }
+            if (keep) {
               stuck = { uid: msg.uid, since };
               checked--; // 这封还没处理完，不算进「已处理」
-              for (const r of matched) await alertRoutine(r, 'mail-limit', `收到邮件「${subject.slice(0, 30)}」，但每小时运行次数已满，暂时没能触发。会在次数恢复后自动重试（最多等 ${MAIL_RETRY_MINUTES} 分钟）。`);
               continue;
             }
-            // 等够了还是不行：放弃这封（后面的邮件不能一直被它堵住），并告诉用户
-            for (const r of matched) await alertRoutine(r, 'mail-drop', `收到邮件「${subject.slice(0, 30)}」，等了 ${MAIL_RETRY_MINUTES} 分钟仍因每小时运行次数已满没能触发，已跳过这封邮件（任务${names}）。`);
+            // 等够了还是不行：放弃这封（后面的邮件不能一直被它堵住）
           }
           lastUid = msg.uid;
         }
