@@ -59,7 +59,7 @@ export function splitFinal(steps: Step[]): { process: Step[]; final: Step[] } {
 }
 
 /** 这些工具的产出（网页报告、审阅、委派）折叠时也要看得到 */
-const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot']);
+const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot', 'create_group']);
 
 function summary(process: Step[]) {
   const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');

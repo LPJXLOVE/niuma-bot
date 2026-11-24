@@ -9,8 +9,9 @@ import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
-import { BackIcon, FolderIcon, GearIcon, ListIcon } from '@/components/icons';
+import { BackIcon, ClockIcon, FolderIcon, GearIcon, ListIcon, XIcon } from '@/components/icons';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
+import { RoutinesTab } from '@/components/routines';
 import { RunLine, type RunInfo } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
@@ -35,9 +36,10 @@ function GroupChat({ id }: { id: string }) {
   // 初次进入时只在拥有足够空间的宽屏展开看板。
   const [boardOpen, setBoardOpen] = useState<boolean | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [routinesOpen, setRoutinesOpen] = useState(false);
   // 群聊里任何成员发布的 Canvas 都在右侧打开（和单聊一样）
   const [canvasId, setCanvasId] = useState<string | null>(null);
-  const openCanvas = useCallback((cid: string) => { setCanvasId(cid); setLibraryOpen(false); }, []);
+  const openCanvas = useCallback((cid: string) => { setCanvasId(cid); setLibraryOpen(false); setRoutinesOpen(false); }, []);
   const canvasCtx = useMemo(() => ({ openId: canvasId, open: openCanvas }), [canvasId, openCanvas]);
   const [boardKey, setBoardKey] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -117,14 +119,17 @@ function GroupChat({ id }: { id: string }) {
           </button>
         )}
         <div className="pointer-events-auto flex gap-0.5">
+          {d && <button type="button" className={`icon-btn max-md:size-11 ${routinesOpen ? 'bg-active' : ''}`} title="群聊定时任务" aria-label="群聊定时任务" aria-expanded={routinesOpen}
+            onClick={() => { setRoutinesOpen((open) => !open); setLibraryOpen(false); setSettings(false); }}><ClockIcon /></button>}
           {d && <button type="button" className={`icon-btn max-md:size-11 ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
-            onClick={() => { setLibraryOpen((open) => !open); setSettings(false); }}><FolderIcon /></button>}
-          {d && <button className={`icon-btn max-md:size-11 ${libraryOpen ? '' : boardOpen === null ? 'lg:bg-active' : boardOpen ? 'bg-active' : ''}`}
-            title="群聊看板" aria-label="群聊看板" aria-expanded={libraryOpen ? false : boardOpen ?? undefined}
+            onClick={() => { setLibraryOpen((open) => !open); setRoutinesOpen(false); setSettings(false); }}><FolderIcon /></button>}
+          {d && <button className={`icon-btn max-md:size-11 ${libraryOpen || routinesOpen ? '' : boardOpen === null ? 'lg:bg-active' : boardOpen ? 'bg-active' : ''}`}
+            title="群聊看板" aria-label="群聊看板" aria-expanded={libraryOpen || routinesOpen ? false : boardOpen ?? undefined}
             onClick={() => {
               const expanded = boardOpen ?? window.matchMedia('(min-width: 64rem)').matches;
-              setBoardOpen(libraryOpen || !expanded);
+              setBoardOpen(libraryOpen || routinesOpen || !expanded);
               setLibraryOpen(false);
+              setRoutinesOpen(false);
               setSettings(false);
             }}><ListIcon /></button>}
           <button className="icon-btn max-md:size-11" title="群聊设置" aria-label="群聊设置" onClick={() => setSettings(!settings)}><GearIcon /></button>
@@ -175,8 +180,23 @@ function GroupChat({ id }: { id: string }) {
         queueWhileRunning
       />
     </div>
+    {routinesOpen && d && !canvasId && (
+      <>
+        <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={() => setRoutinesOpen(false)} aria-label="关闭定时任务" />
+        <aside aria-label="群聊定时任务" className="mobile-panel fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[380px] lg:shrink-0 lg:shadow-none xl:w-[420px]">
+          <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+            <ClockIcon className="size-4 text-accent" />
+            <h2 className="text-base font-semibold">群聊定时任务</h2>
+            <button type="button" className="icon-btn ml-auto" onClick={() => setRoutinesOpen(false)} aria-label="关闭定时任务"><XIcon /></button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <RoutinesTab groupId={id} onRun={() => { load().catch(() => {}); }} />
+          </div>
+        </aside>
+      </>
+    )}
     {libraryOpen && d && !canvasId && <ConversationLibrary conversationId={id} onClose={() => setLibraryOpen(false)} />}
-    {boardOpen !== false && !libraryOpen && !canvasId && d && (
+    {boardOpen !== false && !libraryOpen && !routinesOpen && !canvasId && d && (
       <div className={`mobile-panel z-40 lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:border-l lg:border-line ${boardOpen === null ? 'hidden lg:block' : ''}`}>
         <GroupBoard groupId={id} members={members} refreshKey={boardKey} onClose={() => setBoardOpen(false)} />
       </div>

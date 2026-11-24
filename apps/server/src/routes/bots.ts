@@ -16,7 +16,7 @@ import { adaptGrokBot } from '../lib/grok-bot-import.js';
 import { fetchGrokSharePreview, parseGrokShareLink } from '../lib/grok-share-link.js';
 import { readLocalGrokBots, requireLocalRosterAccess } from '../lib/grok-local-roster.js';
 import { eventSourceSchema, eventSourceStatus, pollEventSource, previewEventSource } from '../lib/event-source.js';
-import { createRoutine, deleteRoutine, fireRoutine, rotateWebhookKey, routineBody, routineHistory, routinePatch, updateRoutine, webhookKeyOf, type Routine } from '../lib/routines.js';
+import { createRoutine, deleteRoutine, fireRoutine, listBotRoutines, rotateWebhookKey, routineBody, routineHistory, routinePatch, serializeRoutine, updateRoutine, webhookKeyOf } from '../lib/routines.js';
 import { botOf, childOf, providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { setRoutineGrants } from '../lib/routine-grants.js';
 import { describeGrant, GRANT_KINDS } from '../lib/task-grants.js';
@@ -461,13 +461,7 @@ export async function botRoutes(app: FastifyInstance) {
   });
 
   // ---------- 定时任务 ----------
-  const withWebhook = (r: Routine) => ({
-    ...r,
-    webhookKey: undefined,
-    webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null,
-    // 下次运行时间：列表里直接显示
-    nextRunAt: r.enabled ? (r.triggerType === 'cron' ? (nextRunTimes(r.cron, r.timezone, 1)[0] ?? null) : r.triggerType === 'once' ? (r.runAt?.toISOString() ?? null) : null) : null,
-  });
+  const withWebhook = serializeRoutine;
   /** 条件触发：试跑一次（不触发、不改状态），看看查到什么、哪些符合条件 */
   app.post('/api/routines/event-source/preview', async (req, reply) => {
     const { eventSource } = z.object({ eventSource: eventSourceSchema }).parse(req.body);
@@ -501,7 +495,7 @@ export async function botRoutes(app: FastifyInstance) {
   });
   app.get<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
-    const rows = await db.select().from(schema.routines).where(eq(schema.routines.botId, req.params.id)).orderBy(schema.routines.createdAt);
+    const rows = await listBotRoutines(req.params.id);
     return rows.map(withWebhook);
   });
   app.post<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {

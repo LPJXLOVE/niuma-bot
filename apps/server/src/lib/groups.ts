@@ -15,16 +15,105 @@ import { newId } from './id.js';
 import { redis } from './redis.js';
 
 export const MAX_GROUP_TURNS = 8;
+export const MIN_GROUP_MEMBERS = 2;
+export const MAX_GROUP_MEMBERS = 6;
 type Conv = typeof schema.conversations.$inferSelect;
 type Row = typeof schema.messages.$inferSelect;
 type Bot = typeof schema.bots.$inferSelect;
 type StartRun = (o: any) => Promise<{ conversationId: string; runId: string }>;
+
+/**
+ * 为团队创建群聊：支持传 Bot ID 或团队内唯一的完整名称；第一位成员作为协调者。
+ * 可选传入 selfBot（主 Bot 调用时若只指定 1 位队友，自动将主 Bot 加入并排在第一位作为协调者）。
+ */
+export async function createGroup(
+  teamId: string,
+  input: { title: string; botIds: string[]; includeSelf?: boolean; goal?: string },
+  opts?: { selfBot?: Pick<Bot, 'id' | 'name'> },
+) {
+  const title = input.title.trim();
+  if (!title) throw Object.assign(new Error('群聊名称不能为空'), { statusCode: 400 });
+  if (title.length > 60) throw Object.assign(new Error('群聊名称最多 60 字'), { statusCode: 400 });
+
+  const allBots = await db
+    .select({
+      id: schema.bots.id,
+      name: schema.bots.name,
+      engine: schema.bots.engine,
+      providerId: schema.bots.providerId,
+      modelId: schema.bots.modelId,
+    })
+    .from(schema.bots)
+    .where(eq(schema.bots.teamId, teamId));
+
+  const byId = new Map(allBots.map((b) => [b.id, b]));
+  const resolved: typeof allBots = [];
+  const seen = new Set<string>();
+
+  for (const raw of input.botIds) {
+    const key = raw.trim();
+    if (!key) continue;
+    let hit = byId.get(key);
+    if (!hit) {
+      const named = allBots.filter((b) => b.name === key);
+      if (named.length > 1) {
+        throw Object.assign(new Error(`团队里有多个同名 Bot「${key}」，请改用 Bot ID（先用 list_bots 查看）`), { statusCode: 400 });
+      }
+      hit = named[0];
+    }
+    if (!hit) throw Object.assign(new Error(`找不到 Bot「${key}」，请先用 list_bots 查看当前团队成员`), { statusCode: 404 });
+    if (!seen.has(hit.id)) {
+      seen.add(hit.id);
+      resolved.push(hit);
+    }
+  }
+
+  const self = opts?.selfBot ? byId.get(opts.selfBot.id) : undefined;
+  const shouldIncludeSelf =
+    self &&
+    !seen.has(self.id) &&
+    (input.includeSelf === true || (input.includeSelf !== false && resolved.length === 1));
+  if (shouldIncludeSelf) {
+    seen.add(self.id);
+    resolved.unshift(self);
+  }
+
+  if (resolved.length < MIN_GROUP_MEMBERS) {
+    throw Object.assign(new Error(`群聊至少需要 ${MIN_GROUP_MEMBERS} 个不同的 Bot`), { statusCode: 400 });
+  }
+  if (resolved.length > MAX_GROUP_MEMBERS) {
+    throw Object.assign(new Error(`群聊最多包含 ${MAX_GROUP_MEMBERS} 个 Bot`), { statusCode: 400 });
+  }
+
+  const ids = resolved.map((b) => b.id);
+  const goal = input.goal?.trim();
+  const [conv] = await db
+    .insert(schema.conversations)
+    .values({
+      id: newId('conv'),
+      botId: ids[0],
+      kind: 'group',
+      members: ids,
+      title,
+      ...(goal ? { board: { goal, tasks: [], notes: '' } } : {}),
+    })
+    .returning();
+
+  const members = resolved.map((b) => ({
+    id: b.id,
+    name: b.name,
+    ready: b.engine !== 'model' || !!(b.providerId && b.modelId),
+  }));
+  return { conv, members };
+}
 /**
  * inbox：群聊空闲时才处理的事项。
  * - user：Bot 发言期间用户发的消息（已经显示，轮到时挪到当前发言之后）
  * - wake：唤醒某个成员，可附带一条说明（例如并行任务的汇总结果，轮到时才写入，保证顺序正确）
  */
-export type InboxItem = { kind: 'user'; text: string; messageId?: string } | { kind: 'wake'; botId: string; note?: string };
+export type InboxItem =
+  | { kind: 'user'; text: string; messageId?: string }
+  | { kind: 'wake'; botId: string; note?: string; routineId?: string; trigger?: 'group' | 'routine' };
 
 const QUEUE = (convId: string) => `group:queue:${convId}`;
 const INBOX = (convId: string) => `group:inbox:${convId}`;
@@ -113,7 +202,13 @@ export async function drain(conv: Conv, startRun: StartRun): Promise<boolean> {
     await redis.lpop(INBOX(conv.id));
     await startRun(
       wake.note
-        ? { botId: wake.botId, conversationId: conv.id, text: wake.note, trigger: 'group' }
+        ? {
+            botId: wake.botId,
+            conversationId: conv.id,
+            text: wake.note,
+            trigger: wake.trigger ?? 'group',
+            ...(wake.routineId ? { routineId: wake.routineId } : {}),
+          }
         : { botId: wake.botId, conversationId: conv.id, text: '', trigger: 'group', noMessage: true },
     );
     return true;
@@ -144,8 +239,14 @@ export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSe
     return;
   }
   const runs = await db.select().from(schema.runs).where(eq(schema.runs.conversationId, conv.id)).orderBy(asc(schema.runs.createdAt));
-  const lastUser = runs.map((r) => r.trigger).lastIndexOf('user');
-  const turns = runs.slice(lastUser + 1).filter((r) => r.trigger === 'group').length;
+  let lastOrigin = -1;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    if (runs[i].trigger === 'user' || runs[i].trigger === 'routine') {
+      lastOrigin = i;
+      break;
+    }
+  }
+  const turns = runs.slice(lastOrigin + 1).filter((r) => r.trigger === 'group').length;
   const members = await groupMembers(conv);
   const coordinator = members[0];
 

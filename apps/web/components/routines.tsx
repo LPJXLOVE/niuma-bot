@@ -191,7 +191,7 @@ const GH_EVENTS: [GithubEvent, string][] = [['pull_request', 'PR'], ['issues', '
 type Trigger = Routine['triggerType'];
 type Draft = Partial<Routine>;
 
-function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft: Draft; mailboxReady: boolean | null; onCancel: () => void; onSaved: () => void; botId: string }) {
+function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGroup }: { draft: Draft; mailboxReady: boolean | null; onCancel: () => void; onSaved: () => void; createUrl: string; isGroup?: boolean }) {
   const [e, setE] = useState<Draft>(draft);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -222,7 +222,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
         timezone: e.timezone ?? 'Asia/Shanghai',
         enabled: e.enabled ?? true,
       };
-      await api(e.id ? `/api/routines/${e.id}` : `/api/bots/${botId}/routines`, { method: e.id ? 'PATCH' : 'POST', body });
+      await api(e.id ? `/api/routines/${e.id}` : createUrl, { method: e.id ? 'PATCH' : 'POST', body });
       onSaved();
     } catch (err: any) {
       setError(err.message);
@@ -250,7 +250,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, botId }: { draft:
             data-dialog-focus
             className="input"
             rows={3}
-            placeholder="例如：汇总 Hacker News 和 36氪 今日科技要闻，精选 5 条输出摘要"
+            placeholder={isGroup ? '例如：每天 09:00 同步项目进展、更新群看板并安排今日分工（可用 @成员名 指定先发言）' : '例如：汇总 Hacker News 和 36氪 今日科技要闻，精选 5 条输出摘要'}
             value={e.prompt ?? ''}
             onChange={(x) => setE({ ...e, prompt: x.target.value })}
           />
@@ -380,13 +380,15 @@ function EventStatus({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean,
   );
 }
 
-export function RoutinesTab({ botId }: { botId: string }) {
+export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId?: string; onRun?: () => void }) {
   const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Routine[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [mailboxReady, setMailboxReady] = useState<boolean | null>(null);
-  const load = useCallback(() => api<Routine[]>(`/api/bots/${botId}/routines`).then(setList), [botId]);
+  const isGroup = !!groupId;
+  const endpoint = groupId ? `/api/groups/${groupId}/routines` : `/api/bots/${botId}/routines`;
+  const load = useCallback(() => api<Routine[]>(endpoint).then(setList), [endpoint]);
   useEffect(() => { api<{ configured: boolean }>('/api/settings/mailbox').then((m) => setMailboxReady(m.configured)).catch(() => {}); }, []);
   useEffect(() => { load(); }, [load]);
   const flash = (ok: boolean, text: string) => {
@@ -404,11 +406,13 @@ export function RoutinesTab({ botId }: { botId: string }) {
   return (
     <div className="space-y-3" data-tab="routines">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-muted">到点或收到事件时自动运行，也可在对话中让 Bot 创建。</p>
+        <p className="text-xs text-muted">
+          {isGroup ? '到点或收到事件时自动在本群发起协作，支持 @ 指定成员。' : '到点或收到事件时自动运行，也可在对话中让 Bot 创建。'}
+        </p>
         <button className="btn-primary h-8 shrink-0 px-2.5 text-xs" onClick={() => setEditing('new')}>＋ 新任务</button>
       </div>
       {notice && <div className={`rounded-lg px-3 py-2 text-xs ${notice.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{notice.text}</div>}
-      {editDraft && <RoutineForm botId={botId} draft={editDraft} mailboxReady={mailboxReady} onCancel={() => setEditing(null)} onSaved={saved} />}
+      {editDraft && <RoutineForm createUrl={endpoint} isGroup={isGroup} draft={editDraft} mailboxReady={mailboxReady} onCancel={() => setEditing(null)} onSaved={saved} />}
 
       {list.length > 0 ? (
         <div className="card divide-y divide-line">
@@ -416,7 +420,9 @@ export function RoutinesTab({ botId }: { botId: string }) {
             <RoutineItem
               key={r.id}
               r={r}
+              groupId={groupId}
               flash={flash}
+              onRun={onRun}
               onChanged={load}
               onEdit={() => setEditing(r.id)}
               onRemove={async () => {
@@ -431,7 +437,9 @@ export function RoutinesTab({ botId }: { botId: string }) {
       ) : (
         <div className="card p-5 text-center text-sm text-muted">
           暂无定时任务
-          <div className="mt-1 text-xs">例如「工作日 09:00 汇总科技新闻」「每周五下午整理本周进展」</div>
+          <div className="mt-1 text-xs">
+            {isGroup ? '例如「工作日 09:30 站会同步进度」「每周五整理本周产出并更新看板」' : '例如「工作日 09:00 汇总科技新闻」「每周五下午整理本周进展」'}
+          </div>
         </div>
       )}
     </div>
@@ -524,7 +532,7 @@ const RUN_STATUS: Record<string, [string, string]> = {
   succeeded: ['成功', 'text-ok'], failed: ['失败', 'text-err'], cancelled: ['已停止', 'text-muted'],
 };
 
-function RoutineItem({ r, flash, onChanged, onEdit, onRemove }: { r: Routine; flash: (ok: boolean, text: string) => void; onChanged: () => void; onEdit: () => void; onRemove: () => void }) {
+function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: { r: Routine; groupId?: string; flash: (ok: boolean, text: string) => void; onRun?: () => void; onChanged: () => void; onEdit: () => void; onRemove: () => void }) {
   const [runs, setRuns] = useState<RoutineRun[] | null>(null);
   const [hook, setHook] = useState<{ path: string; key: string } | null>(null);
   const [showGrants, setShowGrants] = useState(false);
@@ -571,7 +579,7 @@ function RoutineItem({ r, flash, onChanged, onEdit, onRemove }: { r: Routine; fl
           <button
             className="hover:text-fg"
             title="立即执行一次"
-            onClick={() => api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => flash(true, `「${r.name}」已开始运行，结果将在对话中呈现`)).catch((x) => flash(false, x.message)).finally(onChanged)}
+            onClick={() => api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => { flash(true, `「${r.name}」已开始运行，结果将在${groupId ? '群聊' : '对话'}中呈现`); onRun?.(); }).catch((x) => flash(false, x.message)).finally(onChanged)}
           >
             立即运行
           </button>
@@ -598,7 +606,7 @@ function RoutineItem({ r, flash, onChanged, onEdit, onRemove }: { r: Routine; fl
             const [label, cls] = RUN_STATUS[x.status] ?? [x.status, ''];
             const secs = x.finishedAt ? Math.round((+new Date(x.finishedAt) - +new Date(x.createdAt)) / 1000) : null;
             return (
-              <Link key={x.id} href={`/b/${r.botId}?c=${x.conversationId}`} className="flex items-center gap-3 p-2.5 hover:bg-code">
+              <Link key={x.id} href={groupId ? `/g/${groupId}` : `/b/${r.botId}?c=${x.conversationId}`} className="flex items-center gap-3 p-2.5 hover:bg-code">
                 <span className="w-32 shrink-0">{fmt(x.createdAt)}</span>
                 <span className={`w-14 shrink-0 ${cls}`}>{label}</span>
                 <span className="w-12 shrink-0">{secs !== null ? `${secs}s` : ''}</span>

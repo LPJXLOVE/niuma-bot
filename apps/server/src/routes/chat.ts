@@ -172,8 +172,14 @@ export async function chatRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { id: string } }>('/api/conversations/:id', async (req) => {
-    await conversationOf(req, req.params.id);
+    const conv = await conversationOf(req, req.params.id);
+    const { cleanupConversationRoutines } = await import('../lib/routines.js');
+    await cleanupConversationRoutines(conv.id, conv.kind === 'group');
     await db.delete(schema.conversations).where(eq(schema.conversations.id, req.params.id));
+    if (conv.kind === 'group') {
+      const { publishTeam } = await import('../lib/notify.js');
+      await publishTeam(tenant(req).teamId, { type: 'groups-changed' }).catch(() => {});
+    }
     return { ok: true };
   });
 

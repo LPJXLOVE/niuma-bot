@@ -70,7 +70,7 @@ export function buildTaskContext(opts: {
 }
 
 /** 每次运行重新读取，团队里改名和新增的角色会立即生效。仅在需要分派或群聊协作时附带队友技能（最多 6 个），避免普通单兵任务浪费 Token。 */
-export function teamContext(roster: { id: string; name: string; role: string; ready: boolean; skills?: string[] }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false) {
+export function teamContext(roster: { id: string; name: string; role: string; ready: boolean; skills?: string[] }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false, canCreateGroup = false) {
   const showSkills = group || canDelegate;
   const cleanRole = (r: string) => r.replace(/^(?:你是(?:一位|一名|个)?|你负责|作为|You are (?:a |an )?)\s*/i, '');
   const list = roster.map(({ id, name, role, ready, skills }) => `- ${name}（${id}）｜队友职责：${cleanRole(role) || '未填写职责'}${showSkills && skills?.length ? `｜技能：${skills.slice(0, 6).map((s) => `/${s}`).join('、')}` : ''}${ready ? '' : '｜待配置'}`).join('\n');
@@ -83,6 +83,7 @@ export function teamContext(roster: { id: string; name: string; role: string; re
     canDelegate ? '分派和转交要分清：delegate_task 是你仍然负责，对方只做一部分，结果回到你这里由你整合汇报；transfer_task 是把用户的整件事交给对方，你不再处理，ta 的结果直接显示给用户（只用于用户直接发起的任务，转交后立刻结束本轮）。几个任务会用到同一个东西（云电脑浏览器、同一个目录）时，用 resources 声明（browser、workspace:/workspace/目录），声明了冲突资源的任务会排队，一个做完再做下一个。' : '',
     canCreate ? '用户明确请你新增团队成员（或改配已有同名成员的模型/职责）时，用 create_bot（可传 engine / provider / model 指定本机引擎、服务商或模型），并告诉用户名称、所用模型和入口。普通任务优先用已有成员。' : '',
     canCreate && canDelegate ? '用户明确要求建好后就派活时，等创建成功，再用返回的 Bot ID 调用 delegate_task。' : '',
+    canCreateGroup ? '用户请你拉群或创建群聊让多个 Bot 共同协作时，先确认团队成员（必要时调用 list_bots），再用 create_group 创建群聊（2～6 位成员，第一位为协调者；若只指定 1 位队友会自动把你自己加为协调者；可写初始看板 goal；如用户要求定期在群里执行任务可附带 routine；仅在用户明确要求建群后立刻开始讨论/执行时传 openingMessage），并把群名称、成员和入口告诉用户。' : '',
     trigger === 'delegate' ? '你已接到一项任务，请直接执行所属部分，完成后用最终回复交回可核对的结果。' : '',
     trigger === 'callback' ? '请接着前文处理返回的结果。等待同一批任务的其余结果时，说明当前进度；已收到的任务不要重复分派。' : '',
   ].filter(Boolean).join('\n');

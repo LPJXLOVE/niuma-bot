@@ -95,8 +95,12 @@ export async function createRoutine(botId: string, raw: RoutineInput): Promise<R
   validate(input);
   if (input.triggerType === 'github') await checkGithubSecret(botId, input.githubFilter?.secret);
   if (input.triggerType === 'event_source') await checkEventSource(botId, input.eventSource!);
-  const count = (await db.select({ id: schema.routines.id }).from(schema.routines).where(eq(schema.routines.botId, botId))).length;
-  if (count >= MAX_ROUTINES_PER_BOT) throw bad(`每个 Bot 最多 ${MAX_ROUTINES_PER_BOT} 个定时任务`);
+  const [targetConv] = input.conversationId
+    ? await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, input.conversationId))
+    : [];
+  const isGroup = targetConv?.kind === 'group';
+  const count = isGroup ? (await listGroupRoutines(input.conversationId!)).length : (await listBotRoutines(botId)).length;
+  if (count >= MAX_ROUTINES_PER_BOT) throw bad(`每个${isGroup ? '群聊' : 'Bot'}最多 ${MAX_ROUTINES_PER_BOT} 个定时任务`);
   const [r] = await db
     .insert(schema.routines)
     .values({ id: newId('rtn'), botId, ...input, cron: input.triggerType === 'cron' ? input.cron.trim() : '', eventSource: input.triggerType === 'event_source' ? input.eventSource : null, webhookKey: input.triggerType === 'webhook' ? encrypt(newWebhookKey()) : null })
@@ -189,17 +193,102 @@ async function takeQuota(r: Routine, teamId: string) {
   }
 }
 
-/** 运行一次定时任务（定时、测试、Webhook、邮件都走这里），结果进入它自己的对话 */
+export function serializeRoutine(r: Routine) {
+  return {
+    ...r,
+    webhookKey: undefined,
+    webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null,
+    nextRunAt: r.enabled
+      ? (r.triggerType === 'cron' ? (nextRuns(r.cron, r.timezone, 1)[0] ?? null) : r.triggerType === 'once' ? (r.runAt?.toISOString() ?? null) : null)
+      : null,
+  };
+}
+
+/** 查询单个 Bot 自己的定时任务（排除绑定到群聊的定时任务） */
+export async function listBotRoutines(botId: string): Promise<Routine[]> {
+  const rows = await db
+    .select({ routine: schema.routines, convKind: schema.conversations.kind })
+    .from(schema.routines)
+    .leftJoin(schema.conversations, eq(schema.routines.conversationId, schema.conversations.id))
+    .where(eq(schema.routines.botId, botId))
+    .orderBy(schema.routines.createdAt);
+  return rows.filter((x) => x.convKind !== 'group').map((x) => x.routine);
+}
+
+/** 查询某个群聊的定时任务 */
+export async function listGroupRoutines(groupId: string): Promise<Routine[]> {
+  return db
+    .select()
+    .from(schema.routines)
+    .where(eq(schema.routines.conversationId, groupId))
+    .orderBy(schema.routines.createdAt);
+}
+
+/** 删除群聊时一并移除所有绑定到该群的定时任务与调度；普通对话删除时仅解绑历史 conversationId */
+export async function cleanupConversationRoutines(conversationId: string, isGroup: boolean) {
+  if (isGroup) {
+    const rows = await listGroupRoutines(conversationId);
+    for (const r of rows) await deleteRoutine(r.id);
+  } else {
+    await db.update(schema.routines).set({ conversationId: null }).where(eq(schema.routines.conversationId, conversationId));
+  }
+}
+
+/** 运行一次定时任务（定时、测试、Webhook、邮件都走这里），结果进入它自己的对话或群聊 */
 export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 'webhook' | 'email' | 'github' | 'event'; extra?: string; title?: string; attachments?: any[] }) {
+  const [conv] = r.conversationId
+    ? await db.select().from(schema.conversations).where(eq(schema.conversations.id, r.conversationId))
+    : [];
+  const isGroup = conv?.kind === 'group';
+
+  const label = { cron: r.triggerType === 'once' ? '（到了你约定的时间）' : '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）', github: '（GitHub 事件）', event: '（条件触发）' }[opts.source];
+  const text = `【定时任务：${r.name}】${label}\n${r.prompt}${opts.extra ? `\n\n---\n${opts.extra}` : ''}`;
+
+  if (isGroup && conv) {
+    const { enqueueInbox, groupMembers, planSpeakers } = await import('./groups.js');
+    const members = await groupMembers(conv);
+    if (!members.length) throw bad('群聊没有可用成员');
+    await takeQuota(r, members[0].teamId);
+    const speakerId = (await planSpeakers(conv, r.prompt)) || members[0].id;
+    let res: { conversationId: string; runId: string; queued?: boolean };
+    try {
+      res = await startRun({
+        botId: speakerId,
+        conversationId: conv.id,
+        text,
+        trigger: 'routine',
+        routineId: r.id,
+        attachments: opts.attachments,
+      });
+    } catch (e: any) {
+      if (e?.statusCode === 409) {
+        // 群聊正在发言：排进群聊 inbox，等当前轮结束后自动运行，不丢任务
+        await enqueueInbox(conv, { kind: 'wake', botId: speakerId, note: text, routineId: r.id, trigger: 'routine' }, startRun);
+        res = { conversationId: conv.id, runId: '', queued: true };
+      } else {
+        throw e;
+      }
+    }
+    await db
+      .update(schema.routines)
+      .set({
+        lastRunAt: new Date(),
+        ...(r.botId !== members[0].id ? { botId: members[0].id } : {}),
+        ...(r.triggerType === 'once' && opts.source === 'cron' ? { enabled: false } : {}),
+      })
+      .where(eq(schema.routines.id, r.id));
+    await pruneHistory(r.id);
+    return res;
+  }
+
   const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, r.botId));
   if (!bot) throw bad('Bot 不存在');
   await takeQuota(r, bot.teamId);
-  const label = { cron: r.triggerType === 'once' ? '（到了你约定的时间）' : '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）', github: '（GitHub 事件）', event: '（条件触发）' }[opts.source];
   const res = await startRun({
     botId: r.botId,
     // 邮件、GitHub 触发每个事件一个对话（可能接连到来）；其他都进同一个对话，方便看历史
     conversationId: opts.source === 'email' || opts.source === 'github' ? null : r.conversationId,
-    text: `【定时任务：${r.name}】${label}\n${r.prompt}${opts.extra ? `\n\n---\n${opts.extra}` : ''}`,
+    text,
     trigger: 'routine',
     routineId: r.id,
     title: opts.title ?? `⏰ ${r.name}`,

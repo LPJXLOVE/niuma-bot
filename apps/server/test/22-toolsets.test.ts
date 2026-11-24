@@ -18,6 +18,7 @@ describe('按任务加载工具', () => {
     assert.deepEqual(g('用保存的账号登录后台'), ['browser', 'vault']);
     assert.deepEqual(g('把这个任务委派给研究员'), ['team']);
     assert.deepEqual(g('帮我新建一位科技助理'), ['team']);
+    assert.deepEqual(g('帮我拉个群讨论首页改版'), ['team']);
     assert.deepEqual(g('Create a research agent'), ['team']);
     assert.deepEqual(g('继续', { trigger: 'callback' }), ['team']);
     assert.deepEqual(g('整理竞品动态', { isPrimary: true }), ['team'], '主 Bot 不依赖显式委派关键词');

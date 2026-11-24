@@ -6,7 +6,7 @@ import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
 import { BotContext, BotFile, MediaGallery, useBotId } from './media';
 import { PageCard } from './page-card';
 import { CanvasChip } from './canvas-panel';
-import { CheckIcon, ChevronIcon, CopyIcon, XIcon } from './icons';
+import { CheckIcon, ChevronIcon, CopyIcon, GroupChatIcon, XIcon } from './icons';
 import { ReviewCard } from './review-card';
 import { Markdown } from './markdown';
 import type { ReturnedDelegation } from './delegation-result';
@@ -25,7 +25,7 @@ export function summarize(name: string, input: any): string {
   if (input.description) return input.description;
   if (name === 'remember') return input.content;
   if (name === 'use_skill' || name === 'save_skill' || name === 'install_skill' || name === 'create_routine' || name === 'create_bot') return input.name;
-  if (name === 'publish_page' || name === 'canvas_write') return input.title;
+  if (name === 'publish_page' || name === 'canvas_write' || name === 'create_group') return input.title;
   if (name === 'canvas_edit') return `${input.edits?.length ?? 0} 处修改`;
   if (name === 'ask_bot') return input.question;
   return '';
@@ -240,6 +240,15 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
   if (typeof newBot === 'string') {
     try { newBot = JSON.parse(newBot); } catch { newBot = null; }
   }
+  let newGroup: { groupId?: string; title?: string; members?: { id: string; name: string; ready?: boolean }[]; started?: boolean; routine?: { name?: string; trigger?: string }; unreadyMembers?: string[] } | null = null;
+  if (name === 'create_group') {
+    let raw: any = output;
+    if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
+    if (typeof raw === 'string') {
+      try { raw = JSON.parse(raw); } catch { raw = null; }
+    }
+    if (raw && typeof raw === 'object') newGroup = raw;
+  }
   const failure = pending ? null : failureOf(output, isError);
   const summary = shortenPaths(summarize(name, input) ?? '');
   const media = pending ? [] : producedMedia(name, input as any, output, !failure);
@@ -291,6 +300,25 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
               {newBot.ready ? '设置' : '去设置'}
             </Link>
           </span>
+        </div>
+      )}
+      {!failure && newGroup?.groupId && /^conv_[a-z0-9]+$/.test(newGroup.groupId) && (
+        <div className="my-1 flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-panel px-3 py-2 text-[13px]">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <GroupChatIcon className="size-4 shrink-0 text-accent" />
+            <span className="truncate font-medium" title={newGroup.title}>{newGroup.title ?? '群聊'}</span>
+          </span>
+          {Array.isArray(newGroup.members) && newGroup.members.length > 0 && (
+            <span className="min-w-0 truncate text-xs text-muted" title={newGroup.members.map((m) => m.name).join('、')}>
+              {newGroup.members.map((m) => m.name).join('、')}
+            </span>
+          )}
+          {newGroup.routine && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent" title={newGroup.routine.trigger}>已设定时</span>}
+          {newGroup.started && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent">已启动讨论</span>}
+          {!!newGroup.unreadyMembers?.length && <span className="shrink-0 text-xs text-warn">部分成员待配置模型</span>}
+          <Link href={`/g/${newGroup.groupId}`} className="ml-auto shrink-0 rounded-sm text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+            进入群聊 →
+          </Link>
         </div>
       )}
       {delegation?.botId && delegation.conversationId && (

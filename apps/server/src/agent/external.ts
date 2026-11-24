@@ -502,7 +502,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
         'cloud_task',
         'copy_from_cloud',
         'copy_to_cloud',
-        ...(bot.isPrimary ? ['list_bots', 'delegate_task'] : []),
+        ...(bot.isPrimary ? ['list_bots', 'delegate_task', 'create_group'] : []),
       ].map((n) => [n, { eager: true }]),
     );
     mcpServers.openbot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange'), timeoutSeconds: 3600, tools: eagerTools };

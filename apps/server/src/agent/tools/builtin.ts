@@ -865,6 +865,121 @@ export function teamTools(ctx: RunContext): ToolSet {
         },
       }),
     } : {}),
+    ...(ctx.bot.isPrimary && ctx.trigger === 'user' ? {
+      create_group: tool({
+        description:
+          '【主 Bot 专属】在当前团队创建一个群聊，让 2～6 个 Bot 和用户在同一个对话里协作。'
+          + '传入群聊名称和成员列表（Bot ID 或团队内唯一的完整名称；第一位成员是协调者，没有 @ 点名时由它回答和分派）。'
+          + '如果只传了 1 位队友，默认会自动把你自己加入并排在第一位作为协调者（也可显式传 includeSelf: true 把自己设为协调者）。'
+          + '可附带 goal 写入群聊看板的初始目标。只有在用户明确要求建好后立刻开始讨论或启动任务时，才传 openingMessage 在群里发出首条消息并启动协作。'
+          + '创建前如不确定团队成员，请先调用 list_bots。',
+        inputSchema: z.object({
+          title: z.string().trim().min(1).max(60).describe('群聊名称，例如「产品调研小组」「首页改版讨论」'),
+          botIds: z.array(z.string().trim().min(1)).min(1).max(6).describe('群成员的 Bot ID 或团队内唯一的完整名称（2～6 个；第一位为协调者；若只传 1 个队友会自动把你自己加为协调者）'),
+          includeSelf: z.boolean().optional().describe('可选：是否把自己加入群聊并排在第一位作为协调者（仅传 1 位队友时默认自动加入）'),
+          goal: z.string().trim().max(500).optional().describe('可选：写入群聊看板的初始目标'),
+          openingMessage: z.string().trim().max(4000).optional().describe('可选：建群后立即在群里发出的首条消息并启动群聊协作（仅在用户明确要求建群后立刻开干时填写）'),
+          routine: z.object({
+            name: z.string().trim().min(1).max(80).optional().describe('定时任务名称，留空自动取任务内容开头'),
+            trigger: z.enum(['cron', 'once']).default('cron').describe('重复 cron 或一次性 once'),
+            cron: z.string().optional().describe('标准 5 位 cron，例如每天 9 点 "0 9 * * *"'),
+            at: z.string().optional().describe('一次性执行时间，本地时间 "YYYY-MM-DD HH:mm"'),
+            timezone: z.string().optional().describe('IANA 时区，默认 Asia/Shanghai'),
+            prompt: z.string().trim().min(1).describe('到点时发到群里的任务说明（可 @ 指定成员）'),
+          }).optional().describe('可选：建群时顺便为这个群配置一个定时任务（仅在用户要求定期或定时在群里运行任务时填写）'),
+        }),
+        execute: async ({ title, botIds, includeSelf, goal, openingMessage, routine }) => {
+          try {
+            const { createGroup, planSpeakers } = await import('../../lib/groups.js');
+            const { conv, members } = await createGroup(
+              ctx.bot.teamId,
+              { title, botIds, includeSelf, goal },
+              { selfBot: ctx.bot },
+            );
+            await audit({
+              teamId: ctx.bot.teamId,
+              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+              action: 'group.create',
+              target: { type: 'conversation', id: conv.id },
+              summary: `在对话中创建群聊「${conv.title}」（${members.length} 个 Bot）`,
+              detail: { runId: ctx.runId, conversationId: ctx.conversationId, members: members.map((m) => m.id), goal: goal || undefined, started: !!openingMessage, hasRoutine: !!routine },
+            });
+            await publishTeam(ctx.bot.teamId, { type: 'groups-changed' }).catch(() => {});
+
+            let createdRoutine: Record<string, unknown> | undefined;
+            let routineError: string | undefined;
+            if (routine) {
+              try {
+                const { createRoutine, describeRoutine, routineBody } = await import('../../lib/routines.js');
+                const r = await createRoutine(
+                  members[0].id,
+                  routineBody.parse({
+                    name: routine.name || routine.prompt.replace(/\s+/g, ' ').slice(0, 20),
+                    triggerType: routine.trigger,
+                    cron: routine.trigger === 'cron' ? (routine.cron ?? '') : '',
+                    runAt: routine.trigger === 'once' ? (routine.at ?? null) : null,
+                    conversationId: conv.id,
+                    timezone: routine.timezone || 'Asia/Shanghai',
+                    prompt: routine.prompt,
+                  }),
+                );
+                await audit({
+                  teamId: ctx.bot.teamId,
+                  actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+                  action: 'group.routine.create',
+                  target: { type: 'routine', id: r.id },
+                  summary: `为群聊「${conv.title}」创建定时任务「${r.name}」`,
+                  detail: { runId: ctx.runId, groupId: conv.id },
+                });
+                createdRoutine = describeRoutine(r);
+              } catch (e: any) {
+                routineError = String(e?.message ?? e);
+              }
+            }
+
+            let started = false;
+            let runId: string | undefined;
+            let startError: string | undefined;
+            if (openingMessage) {
+              try {
+                const speakerId = await planSpeakers(conv, openingMessage);
+                const speaker = members.find((m) => m.id === speakerId);
+                if (speaker && !speaker.ready) {
+                  startError = `首位发言者「${speaker.name}」尚未配置模型，群聊已建好但未自动启动`;
+                } else {
+                  const { startRun } = await import('../../queue/index.js');
+                  const res = await startRun({ botId: speakerId, conversationId: conv.id, text: openingMessage, trigger: 'user' });
+                  started = true;
+                  runId = res.runId;
+                }
+              } catch (e: any) {
+                startError = String(e?.message ?? e);
+              }
+            }
+
+            const unready = members.filter((m) => !m.ready).map((m) => m.name);
+            return {
+              ok: true,
+              groupId: conv.id,
+              title: conv.title,
+              chatUrl: `/g/${conv.id}`,
+              coordinator: { id: members[0].id, name: members[0].name },
+              members,
+              ...(goal ? { goal } : {}),
+              ...(createdRoutine ? { routine: createdRoutine } : {}),
+              ...(routineError ? { routineError } : {}),
+              ...(openingMessage ? { started, ...(runId ? { runId } : {}), ...(startError ? { startError } : {}) } : {}),
+              ...(unready.length ? { unreadyMembers: unready, note: `群聊已创建，但以下成员尚未配置模型：${unready.join('、')}` } : {}),
+            };
+          } catch (e: any) {
+            if (e?.statusCode && e.statusCode >= 400 && e.statusCode < 500) {
+              return { error: String(e.message ?? e) };
+            }
+            throw e;
+          }
+        },
+      }),
+    } : {}),
     delegate_task: tool({
       description:
         '【分派】将一项具体任务交给同团队其他 Bot，你仍是这件事的负责人。对方会立即排队执行，完成后自动把结果送回当前对话，由你整合后向用户汇报。'
@@ -1099,9 +1214,25 @@ export function imageTools(ctx: RunContext): ToolSet {
 export function routineTools(ctx: RunContext): ToolSet {
   // 按需加载：定时任务模块会连接任务队列，直接 import 会让只用到纯函数的地方（单元测试）也连上 Redis
   const R = () => import('../../lib/routines.js');
+  const currentGroup = async () => {
+    const [conv] = await db
+      .select({ id: schema.conversations.id, kind: schema.conversations.kind, members: schema.conversations.members, botId: schema.conversations.botId })
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, ctx.conversationId));
+    return conv?.kind === 'group' ? conv : null;
+  };
   const mine = async (id: string) => {
-    const [r] = await db.select().from(schema.routines).where(and(eq(schema.routines.id, id), eq(schema.routines.botId, ctx.bot.id)));
-    return r;
+    const g = await currentGroup();
+    if (g) {
+      const [r] = await db.select().from(schema.routines).where(and(eq(schema.routines.id, id), eq(schema.routines.conversationId, g.id)));
+      return r;
+    }
+    const [row] = await db
+      .select({ routine: schema.routines, convKind: schema.conversations.kind })
+      .from(schema.routines)
+      .leftJoin(schema.conversations, eq(schema.routines.conversationId, schema.conversations.id))
+      .where(and(eq(schema.routines.id, id), eq(schema.routines.botId, ctx.bot.id)));
+    return row && row.convKind !== 'group' ? row.routine : undefined;
   };
   const who = { type: 'bot' as const, id: ctx.bot.id, name: ctx.bot.name };
   /** 条件触发只能用这个 Bot 被允许使用的连接器 */
@@ -1135,22 +1266,23 @@ export function routineTools(ctx: RunContext): ToolSet {
       },
     }),
     list_routines: tool({
-      description: '列出你自己的定时任务（触发方式、下次执行时间、是否暂停）',
+      description: '列出当前对话所属的定时任务（私聊里列出你的定时任务；群聊里列出这个群的定时任务）',
       inputSchema: z.object({}),
       execute: async () => {
-        const { describeRoutine } = await R();
-        const rows = await db.select().from(schema.routines).where(eq(schema.routines.botId, ctx.bot.id)).orderBy(schema.routines.createdAt);
+        const { describeRoutine, listBotRoutines, listGroupRoutines } = await R();
+        const g = await currentGroup();
+        const rows = g ? await listGroupRoutines(g.id) : await listBotRoutines(ctx.bot.id);
         return rows.map(describeRoutine);
       },
     }),
     create_routine: tool({
       description:
-        '创建定时任务或一次性提醒，到时间由你自动执行（用户不在线也会执行）。\n' +
+        '创建定时任务或一次性提醒，到时间自动执行（用户不在线也会执行；在群聊里调用时会绑定到当前群聊，到点在群里触发协作，可在 prompt 中用 @成员名 指定先由谁发言）。\n' +
         '- 一次性（trigger=once）：用户说“明天 10 点提醒我…”“下周一跟进一下…”，或者你需要过一段时间回来检查某件事时用。at 写本地时间 "YYYY-MM-DD HH:mm"（先用 get_current_time 确认今天的日期），到时会回到当前这个对话里执行，能看到前面的上下文。\n' +
         '- 按时间重复（trigger=cron）：标准 5 位 cron（分 时 日 月 周），例如每个工作日 9 点 "0 9 * * 1-5"；间隔不能少于 5 分钟。创建前先和用户确认时间、时区、要做什么、数据从哪里来、产出什么、哪些操作要先征求同意。\n' +
-        '- Webhook（trigger=webhook）：外部系统调用专属地址时执行（地址和密钥在 Bot 设置里查看）。\n' +
+        '- Webhook（trigger=webhook）：外部系统调用专属地址时执行（地址和密钥在设置或群聊「定时任务」面板查看）。\n' +
         '- 条件触发（trigger=event_source）：每隔一段时间自动调用连接器里的只读工具查数据，只有出现符合条件的新内容才叫醒你；没有就什么都不发生（不花模型额度）。用户说“盯着 Sentry 有没有新的严重报错”“有人给我指派 Linear 任务就告诉我”这类话时用。步骤：先 list_pollable_tools 看有哪些连接器和只读工具（拿到 connectorId 和工具名），再 preview_event_source 试查一次确认字段名和条件对得上，和用户确认后再创建。event_source 里写：everyMinutes（≥5）、connectorId、tool、args、fireOn（new：新出现的符合条件的；changed：新的或内容变了）、filter（字段条件，全部满足才算）、可选 classify（条件说不清时让模型判断）、cooldownMinutes。prompt 写成“出现符合条件的新内容时你要做什么”，触发时会把符合条件的数据一并交给你。\n' +
-        'prompt 写成到时候给你自己的完整任务说明（提醒类就写清楚要提醒用户什么）。',
+        'prompt 写成到时候给执行者的完整任务说明（提醒类就写清楚要提醒用户什么）。',
       inputSchema: z.object({
         name: z.string().min(1).max(80),
         trigger: z.enum(['once', 'cron', 'webhook', 'event_source']).default('cron'),
@@ -1164,15 +1296,27 @@ export function routineTools(ctx: RunContext): ToolSet {
         const { createRoutine, describeRoutine, routineBody } = await R();
         try {
           if (trigger === 'event_source') await assertConnectorAllowed(event_source?.connectorId);
+          const g = await currentGroup();
+          const ownerBotId = g ? (g.members?.[0] ?? g.botId) : ctx.bot.id;
+          const convId = g ? g.id : trigger === 'once' ? ctx.conversationId : null;
           const r = await createRoutine(
-            ctx.bot.id,
-            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: trigger === 'once' ? ctx.conversationId : null, timezone: timezone || 'Asia/Shanghai', prompt }),
+            ownerBotId,
+            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: convId, timezone: timezone || 'Asia/Shanghai', prompt }),
           );
-          await audit({ teamId: ctx.bot.teamId, actor: who, action: 'routine.create', target: { type: 'routine', id: r.id }, summary: `创建${trigger === 'once' ? '一次性提醒' : '定时任务'}「${name}」`, detail: { runId: ctx.runId } });
+          await audit({ teamId: ctx.bot.teamId, actor: who, action: g ? 'group.routine.create' : 'routine.create', target: { type: 'routine', id: r.id }, summary: `${g ? '为群聊' : ''}创建${trigger === 'once' ? '一次性提醒' : '定时任务'}「${name}」`, detail: { runId: ctx.runId, ...(g ? { groupId: g.id } : {}) } });
           return {
             ok: true,
+            ...(g ? { scope: 'group', groupId: g.id } : {}),
             ...describeRoutine(r),
-            note: trigger === 'event_source' ? '已创建。第一次检查（一分钟内）只记下现有的内容，之后只有新的符合条件的才会叫醒你；想马上看结果可以让用户在设置里点「立即检查」。' : trigger === 'once' ? '到时会回到这个对话里执行。' : trigger === 'webhook' ? 'Webhook 地址和密钥在 Bot 设置的「定时任务」里查看。' : '第一次会在下次到点时执行；想马上验证可以用 run_routine 测试一次。',
+            note: trigger === 'event_source'
+              ? '已创建。第一次检查（一分钟内）只记下现有的内容，之后只有新的符合条件的才会触发；想马上看结果可以点「立即检查」。'
+              : g
+              ? '已创建群聊定时任务，到点后会在本群自动触发协作；也可以在群聊右上角「定时任务」面板查看、编辑或立即运行。'
+              : trigger === 'once'
+              ? '到时会回到这个对话里执行。'
+              : trigger === 'webhook'
+              ? 'Webhook 地址和密钥在 Bot 设置的「定时任务」里查看。'
+              : '第一次会在下次到点时执行；想马上验证可以用 run_routine 测试一次。',
           };
         } catch (e: any) {
           return { error: e.message };

@@ -413,7 +413,7 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
             <span className="text-[11px] text-muted/80">{[f.isPrimary ? '主 Bot' : null, ac.notifyOnUpdates === false ? '已静音' : null, email ? '已开邮箱' : null].filter(Boolean).join(' · ') || '默认'}</span>
           </summary>
           <div className="space-y-3">
-            <Toggle checked={f.isPrimary} onChange={(isPrimary) => setF({ ...f, isPrimary })} title="设为主 Bot" desc="作为默认入口，可把任务分派给其他 Bot" />
+            <Toggle checked={f.isPrimary} onChange={(isPrimary) => setF({ ...f, isPrimary })} title="设为主 Bot" desc="作为默认入口，可分派任务给其他 Bot 并创建群聊" />
             <Toggle checked={ac.notifyOnUpdates !== false} onChange={(v) => setAc({ notifyOnUpdates: v })} title="任务完成通知" desc="关闭后不再推送完成与建议；审批、接管和失败仍会提醒" />
             <div>
               <span className="label">专属邮箱</span>

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
+import { publishTeam } from '../lib/notify.js';
 import { conversationOf, tenant } from '../lib/tenant.js';
 
 const members = z.array(z.string()).min(2, '群聊至少需要 2 个 Bot').max(6, '群聊最多 6 个 Bot');
@@ -50,6 +51,7 @@ export async function groupRoutes(app: FastifyInstance) {
     if (ids.length < 2) throw Object.assign(new Error('群聊至少需要 2 个不同的 Bot'), { statusCode: 400 });
     const [c] = await db.insert(schema.conversations).values({ id: newId('conv'), botId: ids[0], kind: 'group', members: ids, title: b.title }).returning();
     await auditReq(req, { action: 'group.create', target: { type: 'conversation', id: c.id }, summary: `创建群聊「${b.title}」（${ids.length} 个 Bot）` });
+    await publishTeam(teamId, { type: 'groups-changed' }).catch(() => {});
     return c;
   });
 
@@ -67,7 +69,31 @@ export async function groupRoutes(app: FastifyInstance) {
       patch.botId = ids[0];
     }
     const [u] = await db.update(schema.conversations).set(patch).where(eq(schema.conversations.id, c.id)).returning();
+    // 群协调者变更时，同步该群定时任务的归属 botId（保持权限校验与展示一致）
+    if (patch.botId && patch.botId !== c.botId) {
+      await db.update(schema.routines).set({ botId: patch.botId }).where(eq(schema.routines.conversationId, c.id));
+    }
     return u;
+  });
+
+  /** 群聊定时任务列表 */
+  app.get<{ Params: { id: string } }>('/api/groups/:id/routines', async (req) => {
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const { listGroupRoutines, serializeRoutine } = await import('../lib/routines.js');
+    return (await listGroupRoutines(c.id)).map(serializeRoutine);
+  });
+
+  /** 新建群聊定时任务（归属当前协调者，始终在该群聊中触发执行） */
+  app.post<{ Params: { id: string } }>('/api/groups/:id/routines', async (req) => {
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const coordinatorId = c.members?.[0] ?? c.botId;
+    const { createRoutine, routineBody, serializeRoutine } = await import('../lib/routines.js');
+    const body = routineBody.parse(req.body);
+    const r = await createRoutine(coordinatorId, { ...body, conversationId: c.id });
+    await auditReq(req, { action: 'group.routine.create', target: { type: 'routine', id: r.id }, summary: `为群聊「${c.title}」创建定时任务「${r.name}」` });
+    return serializeRoutine(r);
   });
 }
 

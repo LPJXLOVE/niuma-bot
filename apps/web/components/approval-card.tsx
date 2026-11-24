@@ -148,6 +148,21 @@ export function approvalBody(name: string, input: any): ReactNode {
           <Row k="职责"><span className="whitespace-pre-wrap">{i.role}</span></Row>
         </div>
       );
+    case 'create_group':
+      return (
+        <div className="space-y-1">
+          <Row k="群名称">{i.title}</Row>
+          {Array.isArray(i.botIds) && <Row k="成员">{i.botIds.join('、')}{i.includeSelf ? '（含自己）' : ''}</Row>}
+          {i.goal && <Row k="看板目标">{i.goal}</Row>}
+          {i.routine && (
+            <Row k="定时任务">
+              {i.routine.cron ? `${describeCron(i.routine.cron)} · ` : i.routine.at ? `${i.routine.at} · ` : ''}
+              {i.routine.prompt}
+            </Row>
+          )}
+          {i.openingMessage && <Row k="开场消息"><span className="whitespace-pre-wrap">{i.openingMessage}</span></Row>}
+        </div>
+      );
     case 'create_routine':
     case 'update_routine':
       return (
