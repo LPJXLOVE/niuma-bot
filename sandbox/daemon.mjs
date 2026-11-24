@@ -6,7 +6,7 @@ import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as stat
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
-import { collect, uploadToElement } from './browser-dom.mjs';
+import { collect, locateRef, uploadToElement } from './browser-dom.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -515,9 +515,11 @@ async function snapshot(p, opts = {}) {
   const frames = p.frames();
   const lists = [];
   let text = '';
+  let canvases = 0;
   for (let i = 0; i < frames.length; i++) {
     try {
       const d = await frames[i].evaluate(collect, { prefix: i === 0 ? '' : `${i}.`, max: i === 0 ? 300 : 80 });
+      canvases += d.canvases ?? 0;
       if (d.elements.length) lists.push(i === 0 ? d.elements.join('\n') : `—— iframe ${i}（${frames[i].url().slice(0, 80)}）——\n${d.elements.join('\n')}`);
       if (i === 0) text = d.text;
       else if (d.text.trim()) text += `\n\n[iframe ${i}]\n${d.text.slice(0, 3000)}`;
@@ -532,6 +534,7 @@ async function snapshot(p, opts = {}) {
     ...(pages.length > 1 ? { tabs: await Promise.all(pages.map(async (pg, i) => `${pg === p ? '▶' : ' '} [${i}] ${(await pg.title().catch(() => '')).slice(0, 40)} ${pg.url().slice(0, 80)}`)) } : {}),
     ...(lastDialog ? { dialog: `页面弹窗已自动确认 —— ${lastDialog}` } : {}),
     interactiveElements: lists.join('\n'),
+    ...(canvases > 0 && lists.join('\n').split('\n').length < 8 ? { hint: '页面上有大块画布（canvas）或脚本进不去的区域，里面的内容没有元素编号：用 browser_screenshot 看画面，再用 browser_click_xy 按坐标点击。' } : {}),
     text: text.slice(0, 15000),
   };
   lastDialog = null;
@@ -548,15 +551,6 @@ async function snapshot(p, opts = {}) {
     }
   }
   return out;
-}
-
-/** ref → 元素（支持 iframe 里的 “2.5” 形式） */
-function locate(p, ref) {
-  const m = String(ref ?? '').match(/^(?:(\d+)\.)?(\d+)$/);
-  if (!m) throw new Error(`元素编号格式不对：${ref}`);
-  const frame = m[1] ? p.frames()[Number(m[1])] : p.mainFrame();
-  if (!frame) throw new Error('页面结构已经变化，请重新获取快照');
-  return frame.locator(`[data-ob-ref="${ref}"]`).first();
 }
 
 /** 点击等操作后：如果打开了新标签页，切过去 */
@@ -636,7 +630,7 @@ async function browser(body) {
       return { url: p.url(), title: await p.title() };
     case 'click': {
       const before = count();
-      await locate(p, body.ref).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
+      await (await locateRef(p, body.ref)).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
       return snapshot(await settle(p, before, owner));
     }
     case 'click_xy': {
@@ -645,20 +639,20 @@ async function browser(body) {
       return snapshot(await settle(p, before, owner));
     }
     case 'hover':
-      await locate(p, body.ref).hover({ timeout: 10_000 });
+      await (await locateRef(p, body.ref)).hover({ timeout: 10_000 });
       await p.waitForTimeout(500);
       return snapshot(p);
     case 'type':
-      await locate(p, body.ref).fill(body.text ?? '', { timeout: 10_000 });
+      await (await locateRef(p, body.ref)).fill(body.text ?? '', { timeout: 10_000 });
       if (body.submit) {
         const before = count();
-        await locate(p, body.ref).press('Enter');
+        await (await locateRef(p, body.ref)).press('Enter');
         return snapshot(await settle(p, before, owner));
       }
       await p.waitForTimeout(500);
       return snapshot(p);
     case 'select': {
-      const loc = locate(p, body.ref);
+      const loc = await locateRef(p, body.ref);
       const values = [].concat(body.values ?? body.value ?? []);
       // 先按显示文字匹配，不行再按 value
       await loc.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => loc.selectOption(values, { timeout: 10_000 }));
@@ -666,13 +660,13 @@ async function browser(body) {
       return snapshot(p);
     }
     case 'drag':
-      await locate(p, body.from).dragTo(locate(p, body.to), { timeout: 15_000 });
+      await (await locateRef(p, body.from)).dragTo((await locateRef(p, body.to)), { timeout: 15_000 });
       await p.waitForTimeout(500);
       return snapshot(p);
     case 'upload': {
       const files = [].concat(body.paths).map((x) => resolvePath(x));
       for (const f of files) await assertNotOthersPrivate(f, owner);
-      await uploadToElement(p, locate(p, body.ref), files);
+      await uploadToElement(p, (await locateRef(p, body.ref)), files);
       await p.waitForTimeout(500);
       return snapshot(p);
     }
@@ -681,7 +675,7 @@ async function browser(body) {
       await mkdir(dir, { recursive: true });
       const [dl] = await Promise.all([
         p.waitForEvent('download', { timeout: 30_000 }),
-        body.ref ? locate(p, body.ref).click({ timeout: 10_000 }) : p.goto(body.url).catch(() => {}),
+        body.ref ? (await locateRef(p, body.ref)).click({ timeout: 10_000 }) : p.goto(body.url).catch(() => {}),
       ]);
       const name = (dl.suggestedFilename() || `download-${Date.now()}`).replace(/[\\/\0]/g, '_');
       const file = path.join(dir, name);
@@ -715,7 +709,7 @@ async function browser(body) {
     }
     case 'extract': {
       if (body.ref) {
-        const loc = locate(p, body.ref);
+        const loc = await locateRef(p, body.ref);
         const tables = await tableMarkdown(p, await loc.elementHandle());
         return { text: (await loc.innerText({ timeout: 10_000 })).slice(0, 20000), tables };
       }

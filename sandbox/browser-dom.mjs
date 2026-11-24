@@ -1,4 +1,22 @@
 /** Browser snapshot collection; evaluated in each page/frame. */
+/**
+ * ref → 元素（支持 iframe 里的 “2.5” 形式）。
+ * 微前端（wujie，比如微信视频号后台）的子应用跑在一个隐藏 iframe 里，但界面渲染在主页面的 Shadow DOM 中，iframe 里的 document 被改写成读那份 Shadow DOM：
+ * 在 iframe 里给元素编号能成功，可元素实际在主页面里，只在 iframe 自己的文档里找会一直找不到。所以两处都查，哪边有用哪边。
+ */
+export async function locateRef(p, ref) {
+  const m = String(ref ?? '').match(/^(?:(\d+)\.)?(\d+)$/);
+  if (!m) throw new Error(`元素编号格式不对：${ref}`);
+  const frame = m[1] ? p.frames()[Number(m[1])] : p.mainFrame();
+  if (!frame) throw new Error('页面结构已经变化，请重新获取快照');
+  const selector = `[data-ob-ref="${ref}"]`;
+  const own = frame.locator(selector).first();
+  if (!m[1] || (await own.count().catch(() => 0)) > 0) return own;
+  // Playwright 的 CSS 定位会穿透开放的 Shadow DOM；带 iframe 前缀的编号在主页面里不会和别的元素重名
+  const inMain = p.mainFrame().locator(selector).first();
+  return (await inMain.count().catch(() => 0)) > 0 ? inMain : own;
+}
+
 /** Accept file inputs (including hidden ones), wrappers, or buttons that open a file chooser. */
 export async function uploadToElement(page, target, files) {
   if (await target.evaluate((el) => el.tagName === 'INPUT' && el.type === 'file', undefined, { timeout: 5000 })) {
@@ -52,8 +70,19 @@ export function collect({ prefix, max, stable, base }) {
       return el && el.isConnected ? el : null;
     };
     for (const [id, wr] of reg.byId) if (!wr.deref()) reg.byId.delete(id);
-  } else document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
-  for (const el of document.querySelectorAll(sel)) {
+  }
+  // 递归进入开放的 Shadow DOM（Web Components、微前端）。闭合的 Shadow DOM 脚本进不去，只能靠截图和坐标
+  const deep = (query, root = document, acc = [], depth = 0) => {
+    for (const el of root.querySelectorAll(query)) acc.push(el);
+    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) deep(query, host.shadowRoot, acc, depth + 1);
+    return acc;
+  };
+  // 每个 frame 只清理、编号自己那一段：主页面是纯数字，iframe 是“序号.”开头。
+  // 微前端的 iframe 里读到的其实是主页面的元素，主页面已经编过号的，iframe 不再重复列出
+  const mine = (v) => (prefix ? v.startsWith(prefix) : /^\d+$/.test(v));
+  if (!stable) for (const el of deep('[data-ob-ref]')) if (mine(el.getAttribute('data-ob-ref') ?? '')) el.removeAttribute('data-ob-ref');
+  for (const el of deep(sel)) {
+    if (!stable && el.hasAttribute?.('data-ob-ref')) continue;
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     const fileInput = el.tagName === 'INPUT' && el.type === 'file';
@@ -89,6 +118,7 @@ export function collect({ prefix, max, stable, base }) {
     out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${extra}`);
     if (n >= max) break;
   }
-  return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '', ...(stable ? { epoch: reg.epoch, fresh } : {}) };
+  const canvases = [...document.querySelectorAll('canvas')].filter((c) => c.clientWidth >= 300 && c.clientHeight >= 200).length;
+  return { elements: out, canvases, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '', ...(stable ? { epoch: reg.epoch, fresh } : {}) };
 }
 
