@@ -225,7 +225,7 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
       {a.proposedRule && <ProposedRule rule={a.proposedRule} replaces={a.proposedReplaces} />}
       <button className="mt-2 text-xs text-muted hover:text-fg" onClick={() => setRaw(!raw)}>{raw ? '收起原始参数' : '查看原始参数'}</button>
       {raw && <pre className="mt-1 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>}
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap gap-2 max-md:[&>button]:min-h-11">
         <button className="btn-primary" onClick={() => onDecide('approve')}>允许</button>
         {a.toolName !== 'request_task_permissions' && <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? '以后都允许' : '始终允许'}</button>}
         <button className="btn-danger" onClick={() => onDecide('deny')}>拒绝</button>

@@ -13,7 +13,7 @@ import { ContextMenu, type MenuState } from './context-menu';
 import { DeleteConfirmationProvider, useDeleteConfirmation } from './delete-confirmation';
 import { BotRow, botMenu, GroupRow, groupMenu, type SidebarPrefs } from './sidebar-rows';
 import { AppMenu } from './app-menu';
-import { GroupChatIcon, PlusIcon, SearchIcon, XIcon } from './icons';
+import { BackIcon, GridIcon, GroupChatIcon, ListIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
@@ -67,6 +67,25 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   const [showArchived, setShowArchived] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [inboxCount, setInboxCount] = useState(0);
+  const shellRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const shell = shellRef.current;
+    const viewport = window.visualViewport;
+    if (!shell || !viewport) return;
+    // Safari 的软键盘只会缩小可见视口，聊天输入框要跟随它。
+    const resize = () => {
+      if (viewport.scale !== 1) return;
+      shell.style.setProperty('--app-visible-height', `${viewport.height}px`);
+      shell.style.setProperty('--app-visible-top', `${viewport.offsetTop}px`);
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    viewport.addEventListener('scroll', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      viewport.removeEventListener('scroll', resize);
+    };
+  }, []);
   useEffect(() => { api<SidebarPrefs>('/api/sidebar-prefs').then(setPrefs).catch(() => {}); }, []);
   const notice = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(null), 2500); }, []);
 
@@ -152,19 +171,20 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   }, [filtered, path, router]);
   // 手机上：首页只显示侧栏，其他页面只显示内容
   const isHome = path === '/';
+  const isChat = /^\/(b|g)\/[^/]+$/.test(path);
 
   return (
-    <div className="flex h-dvh">
-      <aside className={`${isHome ? 'flex' : 'hidden'} w-full shrink-0 flex-col border-r border-line bg-sidebar md:flex md:w-[300px]`}>
-        <div className="flex h-14 items-center gap-1 px-3">
+    <div ref={shellRef} className={`app-shell flex min-h-0 flex-col md:flex-row ${isHome ? 'bg-sidebar' : ''}`}>
+      <aside className={`${isHome ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col bg-sidebar md:flex md:w-[300px] md:shrink-0 md:flex-none md:border-r md:border-line`}>
+        <div className="flex h-14 shrink-0 items-center gap-1 px-3">
           {query === null ? (
             <>
               <TeamSwitcher auth={auth} />
               <div className="ml-auto flex gap-0.5">
                 <Suspense><Inbox incoming={incoming} pendingCount={inboxCount} /></Suspense>
-                <button className="icon-btn" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>
+                <button className="icon-btn max-md:size-11" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>
                 <div className="relative">
-                  <button className="icon-btn" onClick={() => setNewMenu(!newMenu)} title="新建" aria-label="新建" aria-expanded={newMenu}><PlusIcon /></button>
+                  <button className="icon-btn max-md:size-11" onClick={() => setNewMenu(!newMenu)} title="新建" aria-label="新建" aria-expanded={newMenu}><PlusIcon /></button>
                   {newMenu && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setNewMenu(false)} />
@@ -190,8 +210,11 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
           {offline && <div className="m-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">无法连接后端服务，请确认 API 已启动。</div>}
+          {isHome && filtered?.length === 0 && shownGroups.length === 0 && (
+            <p className="px-3 py-8 text-center text-sm text-muted md:hidden">{q ? '没有匹配的对话' : '还没有对话。点右上角的新建按钮开始。'}</p>
+          )}
           {!q && inboxCount > 0 && !path.startsWith('/inbox') && (
             <Link
               href="/inbox"
@@ -232,14 +255,22 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
           )}
         </div>
 
-        <AppMenu me={me} auth={auth} />
+        <div className="hidden md:contents"><AppMenu me={me} auth={auth} /></div>
       </aside>
 
-      <main className={`${isHome ? 'hidden md:flex' : 'flex'} min-w-0 flex-1 flex-col`}>
+      <main className={`${isHome ? 'hidden md:flex' : 'flex'} relative min-h-0 min-w-0 flex-1 flex-col bg-bg`}>
         <MeContext.Provider value={me.id}>
           <TeamIdContext.Provider value={auth.team?.id ?? 'openbot'}>{children}</TeamIdContext.Provider>
         </MeContext.Provider>
       </main>
+      {!isChat && (
+        <nav aria-label="主导航" className="app-bottom-inset relative z-20 grid shrink-0 grid-cols-4 border-t border-line bg-panel px-2 md:hidden">
+          <MobileTab href="/" active={isHome} icon={<GroupChatIcon className="size-5" />}>对话</MobileTab>
+          <MobileTab href="/inbox" active={path === '/inbox'} icon={<ListIcon className="size-5" />} count={inboxCount}>待处理</MobileTab>
+          <MobileTab href="/results" active={path === '/results' || path.startsWith('/pages/')} icon={<GridIcon className="size-5" />}>成果</MobileTab>
+          <AppMenu me={me} auth={auth} mobile />
+        </nav>
+      )}
       <QuickChat bots={bots} />
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
       {toast && <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-fg px-4 py-2 text-sm text-bg shadow-soft">{toast}</div>}
@@ -247,11 +278,23 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   );
 }
 
+function MobileTab({ href, active, icon, count = 0, children }: { href: string; active: boolean; icon: React.ReactNode; count?: number; children: React.ReactNode }) {
+  return (
+    <Link href={href} aria-current={active ? 'page' : undefined} className={`mobile-tab ${active ? 'text-accent' : 'text-muted'}`}>
+      <span className="relative">
+        {icon}
+        {count > 0 && <span className="absolute -top-1 -right-3 rounded-full bg-warn-soft px-1 text-[10px] font-semibold text-warn">{count > 99 ? '99+' : count}</span>}
+      </span>
+      {children}
+    </Link>
+  );
+}
+
 /** 子页面通用的顶部栏（模型、文件、设置等） */
 export function PageHeader({ title, back = '/', right }: { title: React.ReactNode; back?: string; right?: React.ReactNode }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
-      <Link href={back} className="icon-btn md:hidden" aria-label="返回">‹</Link>
+      <Link href={back} className="icon-btn size-11 md:hidden" aria-label="返回"><BackIcon /></Link>
       <div className="min-w-0 flex-1 truncate font-semibold">{title}</div>
       {right}
     </header>

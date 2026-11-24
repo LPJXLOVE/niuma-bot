@@ -105,6 +105,39 @@ body {
 @utility label {
   @apply mb-1 block text-xs font-medium text-muted;
 }
+@utility mobile-tab {
+  @apply flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium;
+}
+
+.app-shell {
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.app-bottom-inset {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (width < 48rem) {
+  .app-shell {
+    height: var(--app-visible-height, 100dvh);
+    margin-top: var(--app-visible-top, 0px);
+  }
+  .chat-composer {
+    padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+  }
+  :is(input, textarea, select):not([type='checkbox'], [type='radio'], [type='file']) {
+    font-size: 16px;
+  }
+}
+@media (width < 64rem) {
+  .mobile-panel {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--panel);
+  }
+}
 
 .dialog-panel {
   @apply m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-hidden rounded-2xl border border-line bg-panel text-fg;

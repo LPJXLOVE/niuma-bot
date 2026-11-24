@@ -9,7 +9,7 @@ import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
-import { BackIcon, FolderIcon, GearIcon } from '@/components/icons';
+import { BackIcon, FolderIcon, GearIcon, ListIcon } from '@/components/icons';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
@@ -32,7 +32,8 @@ function GroupChat({ id }: { id: string }) {
   const [pending, setPending] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
-  const [boardOpen, setBoardOpen] = useState(true);
+  // 初次进入时只在拥有足够空间的宽屏展开看板。
+  const [boardOpen, setBoardOpen] = useState<boolean | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   // 群聊里任何成员发布的 Canvas 都在右侧打开（和单聊一样）
   const [canvasId, setCanvasId] = useState<string | null>(null);
@@ -92,7 +93,12 @@ function GroupChat({ id }: { id: string }) {
     dismissApproval(a.id);
   }
 
-  if (error && !d) return <div className="p-6 text-err">{error}</div>;
+  if (error && !d) return (
+    <div className="p-4">
+      <Link href="/" className="icon-btn size-11 md:hidden" aria-label="返回"><BackIcon /></Link>
+      <p className="p-2 text-err">{error}</p>
+    </div>
+  );
   return (
     <PreviewConversationContext.Provider value={id}>
     <CloudCopiesProvider conversationId={id}>
@@ -100,10 +106,10 @@ function GroupChat({ id }: { id: string }) {
     <div className="flex h-full min-h-0">
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
-        <Link href="/" className="icon-btn pointer-events-auto md:invisible" aria-label="返回"><BackIcon /></Link>
+        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:invisible" aria-label="返回"><BackIcon /></Link>
         {d && (
-          <button onClick={() => setSettings(!settings)} className="pointer-events-auto absolute left-1/2 flex max-w-[60%] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel py-1 pr-3.5 pl-1.5 shadow-soft transition hover:bg-hover">
-            <span className="flex -space-x-2">
+          <button onClick={() => setSettings(!settings)} className="pointer-events-auto mx-1 flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-panel py-1 pr-2 pl-1.5 shadow-soft transition hover:bg-hover md:absolute md:left-1/2 md:min-h-0 md:max-w-[60%] md:-translate-x-1/2 md:pr-3.5">
+            <span className="hidden shrink-0 -space-x-2 min-[360px]:flex [&>span:nth-child(n+3)]:hidden md:[&>span:nth-child(n+3)]:block">
               {members.slice(0, 4).map((m) => <span key={m.id} className="rounded-full ring-2 ring-panel"><Avatar id={m.id} emoji={m.avatar} size={24} /></span>)}
             </span>
             <span className="truncate font-medium">{d.title}</span>
@@ -111,11 +117,17 @@ function GroupChat({ id }: { id: string }) {
           </button>
         )}
         <div className="pointer-events-auto flex gap-0.5">
-          {d && <button type="button" className={`icon-btn ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
+          {d && <button type="button" className={`icon-btn max-md:size-11 ${libraryOpen ? 'bg-active' : ''}`} title="资料库" aria-label="资料库" aria-expanded={libraryOpen}
             onClick={() => { setLibraryOpen((open) => !open); setSettings(false); }}><FolderIcon /></button>}
-          <button className={`icon-btn hidden md:inline-flex ${boardOpen && !libraryOpen ? 'bg-active' : ''}`} title="群聊看板"
-            onClick={() => { setBoardOpen(libraryOpen || !boardOpen); setLibraryOpen(false); }}>📋</button>
-          <button className="icon-btn" title="群聊设置" onClick={() => setSettings(!settings)}><GearIcon /></button>
+          {d && <button className={`icon-btn max-md:size-11 ${libraryOpen ? '' : boardOpen === null ? 'lg:bg-active' : boardOpen ? 'bg-active' : ''}`}
+            title="群聊看板" aria-label="群聊看板" aria-expanded={libraryOpen ? false : boardOpen ?? undefined}
+            onClick={() => {
+              const expanded = boardOpen ?? window.matchMedia('(min-width: 64rem)').matches;
+              setBoardOpen(libraryOpen || !expanded);
+              setLibraryOpen(false);
+              setSettings(false);
+            }}><ListIcon /></button>}
+          <button className="icon-btn max-md:size-11" title="群聊设置" aria-label="群聊设置" onClick={() => setSettings(!settings)}><GearIcon /></button>
         </div>
         {settings && d && <GroupSettings detail={d} onClose={() => setSettings(false)} onChanged={() => { load(); refreshSidebar(); }} onDeleted={() => { refreshSidebar(); router.push('/'); }} />}
       </header>
@@ -164,13 +176,13 @@ function GroupChat({ id }: { id: string }) {
       />
     </div>
     {libraryOpen && d && !canvasId && <ConversationLibrary conversationId={id} onClose={() => setLibraryOpen(false)} />}
-    {boardOpen && !libraryOpen && !canvasId && d && (
-      <div className="hidden w-[340px] shrink-0 border-l border-line md:block">
+    {boardOpen !== false && !libraryOpen && !canvasId && d && (
+      <div className={`mobile-panel z-40 lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:border-l lg:border-line ${boardOpen === null ? 'hidden lg:block' : ''}`}>
         <GroupBoard groupId={id} members={members} refreshKey={boardKey} onClose={() => setBoardOpen(false)} />
       </div>
     )}
     {canvasId && (
-      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(50vw,780px)] md:shrink-0 md:border-l md:border-line">
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(50vw,780px)] lg:shrink-0 lg:border-l lg:border-line">
         <CanvasPanel id={canvasId} onClose={() => setCanvasId(null)} busy={!!runId} onSend={(text) => { send(text); }} />
       </div>
     )}

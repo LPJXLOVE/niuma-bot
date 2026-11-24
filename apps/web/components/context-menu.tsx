@@ -47,18 +47,21 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState | null; onClose
       }
     };
     const onDown = (e: MouseEvent | TouchEvent) => ref.current && !ref.current.contains(e.target as Node) && onClose();
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node) || !ref.current?.contains(e.target)) onClose();
+    };
     const close = () => onClose();
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onDown);
     window.addEventListener('touchstart', onDown);
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close);
     window.addEventListener('blur', close);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('touchstart', onDown);
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', close);
       window.removeEventListener('blur', close);
     };
@@ -69,7 +72,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState | null; onClose
     <div
       ref={ref}
       role="menu"
-      className="fixed z-50 min-w-52 rounded-xl border border-line bg-panel p-1 shadow-soft"
+      className="fixed z-50 max-h-[calc(100dvh-1rem)] min-w-52 overflow-y-auto overscroll-contain rounded-xl border border-line bg-panel p-1 shadow-soft"
       style={{ left: pos?.left ?? menu.x, top: pos?.top ?? menu.y, visibility: pos ? 'visible' : 'hidden' }}
       onContextMenu={(e) => e.preventDefault()}
     >

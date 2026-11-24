@@ -321,7 +321,7 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
   return (
     <>
       <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={onClose} aria-label="关闭资料库" />
-      <aside aria-label="对话资料库" className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[380px] lg:shrink-0 lg:shadow-none xl:w-[420px]">
+      <aside aria-label="对话资料库" className="mobile-panel fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[380px] lg:shrink-0 lg:shadow-none xl:w-[420px]">
         <div className="flex items-center gap-2 px-4 pt-3 pb-2">
           <h2 className="text-base font-semibold">资料库</h2>
           <button type="button" className="ml-auto text-xs text-muted hover:text-fg disabled:opacity-60" onClick={() => void reconcile()} disabled={reconciling}>

@@ -87,6 +87,52 @@ async function mockBaseApi(page: Page, detail: Record<string, any>) {
   });
 }
 
+test.describe('手机端', () => {
+  test.use({
+    viewport: { width: 320, height: 720 },
+    hasTouch: true,
+    isMobile: true,
+    serviceWorkers: 'block',
+  });
+
+  test('从手机导航进入群聊并打开看板', async ({ page }) => {
+    const group = {
+      id: 'group_e2e',
+      title: '移动端测试群聊',
+      members: [{ id: BOT_ID, name: MOCK_BOT.name, avatar: MOCK_BOT.avatar }],
+      updatedAt: new Date().toISOString(),
+      busy: false,
+      preview: '',
+    };
+    await mockBaseApi(page, {});
+    await page.route('**/api/groups', (route) => route.fulfill({ headers: CORS, json: [group] }));
+    await page.route(`**/api/conversations/${group.id}`, (route) => route.fulfill({
+      headers: CORS,
+      json: { id: group.id, title: group.title, groupMembers: group.members, messages: [], activeRun: null },
+    }));
+    await page.route(`**/api/groups/${group.id}/board`, (route) => route.fulfill({
+      headers: CORS,
+      json: { board: { goal: '验证工作区', tasks: [] }, fanouts: [], outputs: [] },
+    }));
+
+    await page.goto('/');
+    const nav = page.getByRole('navigation', { name: '主导航' });
+    await expect(nav.getByRole('link', { name: '对话' })).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('button', { name: '更多' }).tap();
+    await expect(page.getByRole('menuitem', { name: '账号设置' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: new RegExp(group.title) }).tap();
+    await expect(nav).toBeHidden();
+    await expect(page.getByRole('button', { name: '关闭看板' })).toBeHidden();
+    await page.getByRole('button', { name: '群聊看板' }).tap();
+    await expect(page.getByPlaceholder('这个群要完成什么？Bot 也会帮你写')).toHaveValue('验证工作区');
+    await page.getByRole('button', { name: '关闭看板' }).tap();
+    await expect(page.getByRole('textbox', { name: '消息' })).toBeVisible();
+    await page.getByRole('link', { name: '返回' }).tap();
+    await expect(nav).toBeVisible();
+  });
+});
+
 test('交付物单一事实源：file:/// 链接自动规范化、零重复视频/图片、无冗余本机上传条栏', async ({ page }) => {
   await mockBaseApi(page, {
     id: CONV_ID,

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, TEAM_ROLE_LABEL, type AuthState, type SessionUser } from '@/lib/api';
-import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, FolderIcon, GridIcon, KeyIcon, ListIcon, LogoutIcon, PlugIcon, UserIcon, UsersIcon, FlowIcon } from './icons';
+import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, FolderIcon, GridIcon, KeyIcon, ListIcon, LogoutIcon, MoreIcon, PlugIcon, UserIcon, UsersIcon, FlowIcon } from './icons';
 
 interface Item { href: string; label: string; icon: ReactNode; match?: string[]; adminOnly?: boolean }
 const GROUPS: { title: string; items: Item[] }[] = [
@@ -26,7 +26,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
 ];
 
 /** 侧栏左下角：账号入口，点开是分组的功能菜单（向上弹出） */
-export function AppMenu({ me, auth }: { me: SessionUser; auth: AuthState }) {
+export function AppMenu({ me, auth, mobile = false }: { me: SessionUser; auth: AuthState; mobile?: boolean }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -45,15 +45,16 @@ export function AppMenu({ me, auth }: { me: SessionUser; auth: AuthState }) {
     };
   }, [open]);
   const active = (it: Item) => (it.match ?? [it.href]).some((m) => path.startsWith(m));
-  const inMenu = GROUPS.some((g) => g.items.some(active)) || path.startsWith('/account');
+  const visible = (it: Item) => (!it.adminOnly || isAdmin) && (!mobile || (it.href !== '/inbox' && it.href !== '/results'));
+  const inMenu = GROUPS.some((g) => g.items.some((it) => visible(it) && active(it))) || path.startsWith('/account');
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
   return (
-    <div ref={ref} className="relative border-t border-line px-2 py-2">
+    <div ref={ref} className={mobile ? 'min-w-0' : 'relative border-t border-line px-2 py-2'}>
       {open && (
-        <div role="menu" className="absolute right-2 bottom-full left-2 z-30 mb-1 max-h-[70vh] overflow-y-auto rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
+        <div role="menu" className="absolute right-2 bottom-full left-2 z-30 mb-1 max-h-[min(70dvh,calc(var(--app-visible-height,100dvh)-4rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
           {GROUPS.map((g) => {
-            const items = g.items.filter((it) => !it.adminOnly || isAdmin);
+            const items = g.items.filter(visible);
             return (
               <div key={g.title} className="border-b border-line pb-1 mb-1 last:mb-0 last:border-0 last:pb-0">
                 <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-medium text-muted">{g.title}</div>
@@ -82,7 +83,7 @@ export function AppMenu({ me, auth }: { me: SessionUser; auth: AuthState }) {
             >
               <span className="text-muted"><CommandIcon className="size-4" /></span>
               <span className="flex-1">快捷对话</span>
-              <kbd className="rounded bg-code px-1.5 font-mono text-[11px] text-muted">{mac ? '⌘K' : 'Ctrl K'}</kbd>
+              {!mobile && <kbd className="rounded bg-code px-1.5 font-mono text-[11px] text-muted">{mac ? '⌘K' : 'Ctrl K'}</kbd>}
             </button>
             <button
               role="menuitem"
@@ -98,7 +99,17 @@ export function AppMenu({ me, auth }: { me: SessionUser; auth: AuthState }) {
           </div>
         </div>
       )}
-      <button
+      {mobile ? (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className={`mobile-tab w-full ${open || inMenu ? 'text-accent' : 'text-muted'}`}
+        >
+          <MoreIcon className="size-5" /> 更多
+        </button>
+      ) : <button
         onClick={() => setOpen(!open)}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -110,7 +121,7 @@ export function AppMenu({ me, auth }: { me: SessionUser; auth: AuthState }) {
           <div className="truncate text-xs text-muted">{auth.team?.name ?? '我的团队'} · {TEAM_ROLE_LABEL[me.teamRole]}</div>
         </div>
         <ChevronDownIcon className={`size-4 shrink-0 text-muted transition ${open ? '' : 'rotate-180'}`} />
-      </button>
+      </button>}
     </div>
   );
 }

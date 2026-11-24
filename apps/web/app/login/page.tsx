@@ -49,7 +49,7 @@ function Login() {
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-sidebar p-4">
+    <div className="flex min-h-dvh items-center justify-center bg-sidebar p-4 pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]">
       <form onSubmit={submit} className="w-full max-w-sm rounded-3xl border border-line bg-panel p-7 shadow-soft">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.png" alt="" className="mx-auto size-14 rounded-2xl" />

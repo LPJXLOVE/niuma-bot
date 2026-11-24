@@ -26,6 +26,7 @@ export function Markdown({ text, deliveredPaths, streaming }: { text: string; de
         remarkPlugins={[remarkGfm]}
         urlTransform={(url) => url}
         components={{
+          table: ({ children }) => <div className="max-w-full overflow-x-auto"><table>{children}</table></div>,
           img: ({ src, alt }) => {
             const s = typeof src === 'string' && isLocalRef(src) ? decodeRef(src) : typeof src === 'string' ? src : '';
             if (!s) return null;

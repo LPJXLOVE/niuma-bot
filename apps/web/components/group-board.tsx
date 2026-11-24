@@ -16,12 +16,18 @@ const ORDER: BoardTask['status'][] = ['todo', 'doing', 'done', 'blocked'];
 /** 群聊看板：目标、任务、并行任务进度、共享产出 */
 export function GroupBoard({ groupId, members, refreshKey, onClose }: { groupId: string; members: { id: string; name: string; avatar: string }[]; refreshKey: number; onClose: () => void }) {
   const [s, setS] = useState<BoardState | null>(null);
+  const [error, setError] = useState(false);
   const [goal, setGoal] = useState('');
   const [newTask, setNewTask] = useState('');
   const load = useCallback(async () => {
-    const x = await api<BoardState>(`/api/groups/${groupId}/board`);
-    setS(x);
-    setGoal(x.board.goal ?? '');
+    try {
+      const x = await api<BoardState>(`/api/groups/${groupId}/board`);
+      setS(x);
+      setGoal(x.board.goal ?? '');
+      setError(false);
+    } catch {
+      setError(true);
+    }
   }, [groupId]);
   useEffect(() => { load(); }, [load, refreshKey]);
   const who = (id?: string | null) => members.find((m) => m.id === id);
@@ -31,17 +37,19 @@ export function GroupBoard({ groupId, members, refreshKey, onClose }: { groupId:
     load();
   }
 
-  if (!s) return null;
-  const tasks = s.board.tasks;
-  const running = s.fanouts.filter((f) => !f.completedAt);
+  const tasks = s?.board.tasks ?? [];
+  const running = s?.fanouts.filter((f) => !f.completedAt) ?? [];
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-sidebar">
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4">
         <span className="font-semibold">群聊看板</span>
         <span className="text-xs text-muted">大家共享的工作区</span>
-        <button className="icon-btn ml-auto" onClick={onClose} aria-label="关闭"><XIcon /></button>
+        <button className="icon-btn ml-auto max-md:size-11" onClick={onClose} aria-label="关闭看板"><XIcon /></button>
       </div>
+      {error && <p role="status" className="px-4 py-3 text-sm text-err">无法加载看板。<button className="ml-2 text-accent" onClick={load}>重试</button></p>}
+      {!s && !error && <p role="status" className="p-4 text-sm text-muted">加载中…</p>}
+      {s && (
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-sm">
         <section>
           <div className="label">目标</div>
@@ -130,6 +138,7 @@ export function GroupBoard({ groupId, members, refreshKey, onClose }: { groupId:
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 }

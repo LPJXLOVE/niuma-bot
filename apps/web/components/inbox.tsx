@@ -160,14 +160,14 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
   return (
     <>
       <div className="relative">
-        <button className="icon-btn" onClick={() => { setOpen(!open); if (!open) load(); }} aria-label="通知">
+        <button className="icon-btn max-md:size-11" onClick={() => { setOpen(!open); if (!open) load(); }} aria-label="通知" aria-expanded={open}>
           <BellIcon />
           {unread > 0 && <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-err px-1 text-[10px] font-semibold text-white">{unread > 99 ? '99+' : unread}</span>}
         </button>
         {open && (
           <>
             <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-            <div className="absolute top-10 left-0 z-40 flex max-h-[70vh] w-[340px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-soft">
+            <div className="fixed inset-x-[max(0.75rem,env(safe-area-inset-left),env(safe-area-inset-right))] top-[calc(3.5rem+env(safe-area-inset-top))] z-40 flex max-h-[70dvh] flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-soft md:absolute md:inset-x-auto md:top-10 md:left-0 md:w-[340px]">
               <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
                 <span className="font-semibold">通知</span>
                 <div className="ml-auto flex items-center gap-3">
@@ -190,7 +190,7 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
                   className="mx-3 mt-2 rounded-xl bg-accent-soft px-3 py-2 text-left text-sm text-accent"
                   onClick={async () => setPerm(await Notification.requestPermission())}
                 >
-                  开启桌面通知，页面在后台时也能收到完成与审批提醒
+                  开启系统通知，接收任务完成与审批提醒
                 </button>
               )}
               <div className="min-h-0 flex-1 overflow-y-auto p-1.5">

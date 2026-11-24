@@ -73,6 +73,14 @@ Next.js（apps/web）──REST + SSE──▶ Fastify API（apps/server/src/api
 
 一条命令拉起整套服务（含自动 HTTPS、登录、云电脑）：见 **[deploy/README.md](deploy/README.md)**。
 
+### 手机使用
+
+在手机浏览器打开已部署实例的 HTTPS 地址，用同一个账号登录。底部导航可打开「对话」「待处理」「成果」，团队和账号设置在「更多」。
+
+- iPhone：在 Safari 的分享菜单里选择「添加到主屏幕」。
+- Android：在 Chrome 菜单里选择「安装应用」或「添加到主屏幕」。
+- 从主屏幕打开后，可在「更多 → 账号设置 → 系统通知」开启本机推送。
+
 ## 快速开始（本机开发）
 
 依赖：Node.js ≥ 22、Docker。

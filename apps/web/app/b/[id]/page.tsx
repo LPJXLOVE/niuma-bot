@@ -36,6 +36,10 @@ function BotChatRoute() {
   return <BotChatPage key={botId} botId={botId} />;
 }
 
+function focusHistorySearch(input: HTMLInputElement | null) {
+  if (input && window.matchMedia('(pointer: fine)').matches) input.focus();
+}
+
 /** 搜索结果里把关键词标出来 */
 function HitText({ text, q }: { text: string; q: string }) {
   const i = text.toLowerCase().indexOf(q.toLowerCase());
@@ -428,19 +432,19 @@ function BotChatPage({ botId }: { botId: string }) {
         </div>
       )}
       {/* 顶部：绝对居中的 Bot 名片（点击打开设置）+ 右上角精简胶囊工具组 */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
-        <Link href="/" className="icon-btn pointer-events-auto md:invisible" aria-label="返回"><BackIcon /></Link>
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-2 md:px-3">
+        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:invisible" aria-label="返回"><BackIcon /></Link>
         {bot && (
           <button
             type="button"
             aria-label="Bot 设置"
             onClick={() => (settings.open ? closeSettings() : openSettings())}
-            className={`group pointer-events-auto relative mx-auto flex min-w-0 max-w-[52%] items-center gap-2 rounded-full border bg-panel/95 py-1 pr-3 pl-1 shadow-soft backdrop-blur-md transition hover:bg-hover md:absolute md:left-1/2 md:mx-0 md:max-w-[40%] md:-translate-x-1/2 ${settings.open ? 'border-accent/50' : 'border-line'}`}
+            className={`group pointer-events-auto relative mx-1 flex min-h-11 min-w-0 flex-1 items-center gap-1.5 md:min-h-0 md:flex-none md:gap-2 rounded-full border bg-panel/95 py-1 pr-3 pl-1 shadow-soft backdrop-blur-md transition hover:bg-hover md:absolute md:left-1/2 md:mx-0 md:max-w-[40%] md:-translate-x-1/2 ${settings.open ? 'border-accent/50' : 'border-line'}`}
             aria-expanded={settings.open}
           >
-            <Avatar id={bot.id} emoji={bot.avatar} size={28} />
+            <span className="hidden shrink-0 min-[360px]:block"><Avatar id={bot.id} emoji={bot.avatar} size={28} /></span>
             <span className="truncate text-sm font-medium">{bot.name}</span>
-            {bot.engine !== 'model' && <span className="shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{ENGINE_LABEL[bot.engine]}</span>}
+            {bot.engine !== 'model' && <span className="hidden shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted md:inline">{ENGINE_LABEL[bot.engine]}</span>}
             <GearIcon className={`size-3.5 shrink-0 transition ${settings.open ? 'text-accent' : 'text-muted/60 group-hover:text-fg'}`} />
             <span className="pointer-events-none absolute top-full left-1/2 z-30 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-fg px-2 py-1 text-[11px] font-normal text-bg opacity-0 shadow-soft transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
               Bot 设置
@@ -465,11 +469,11 @@ function BotChatPage({ botId }: { botId: string }) {
           {showHistory && (
             <>
               <div className="fixed inset-0 z-10" onClick={() => setShowHistory(false)} />
-              <div className="absolute top-11 right-0 z-20 flex max-h-[65vh] w-80 flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-lg">
+              <div className="absolute top-11 right-0 z-20 flex max-h-[calc(var(--app-visible-height,100dvh)*0.65)] w-80 max-w-[calc(100vw-1rem-env(safe-area-inset-left)-env(safe-area-inset-right))] flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-lg">
                 <label className="flex shrink-0 items-center gap-2 border-b border-line/70 px-3 py-2.5">
                   <SearchIcon className="size-3.5 shrink-0 text-muted" />
                   <input
-                    autoFocus
+                    ref={focusHistorySearch}
                     className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted"
                     placeholder="搜索对话…"
                     value={historyQuery}
@@ -531,7 +535,7 @@ function BotChatPage({ botId }: { botId: string }) {
                                 </button>
                                 <button
                                   type="button"
-                                  className="icon-btn mr-1 size-6 shrink-0 opacity-0 transition hover:text-err group-hover/conv:opacity-100"
+                                  className="icon-btn mr-1 size-6 shrink-0 transition hover:text-err md:opacity-0 md:group-hover/conv:opacity-100 md:focus-visible:opacity-100"
                                   onClick={() => removeConv(c.id)}
                                   aria-label="删除对话"
                                   title="删除"
@@ -684,7 +688,7 @@ function BotChatPage({ botId }: { botId: string }) {
     </div>
     {libraryOpen && currentDetail && !screen.open && !canvasId && !settings.open && <ConversationLibrary key={currentDetail.id} conversationId={currentDetail.id} onClose={() => setLibraryOpen(false)} />}
     {screen.open && (
-      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,720px)] md:shrink-0 md:border-l md:border-line">
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(46vw,720px)] lg:shrink-0 lg:border-l lg:border-line">
         <LiveView
           onClose={() => setScreen({ open: false, control: false })}
           control={screen.control}
@@ -703,12 +707,12 @@ function BotChatPage({ botId }: { botId: string }) {
       </div>
     )}
     {settings.open && !screen.open && !canvasId && (
-      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(46vw,640px)] md:shrink-0 md:border-l md:border-line">
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(46vw,640px)] lg:shrink-0 lg:border-l lg:border-line">
         <BotSettings key={botId} id={botId} initialTab={settings.tab} onClose={closeSettings} />
       </div>
     )}
     {canvasId && (
-      <div className="fixed inset-0 z-40 md:static md:z-auto md:w-[min(50vw,780px)] md:shrink-0 md:border-l md:border-line">
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(50vw,780px)] lg:shrink-0 lg:border-l lg:border-line">
         <CanvasPanel id={canvasId} onClose={() => setCanvasId(null)} busy={!!runId} onSend={(text) => { send(text); }} />
       </div>
     )}
@@ -741,7 +745,7 @@ function HeaderIconBtn({
       aria-label={label}
       aria-expanded={expanded}
       onClick={onClick}
-      className={`group/tip icon-btn relative size-8 ${active ? 'bg-active text-fg' : ''}`}
+      className={`group/tip icon-btn relative size-8 max-md:size-10 ${active ? 'bg-active text-fg' : ''}`}
     >
       {children}
       <span

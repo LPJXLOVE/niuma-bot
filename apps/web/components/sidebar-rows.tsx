@@ -112,7 +112,7 @@ function MoreButton({ onOpen }: { onOpen: (x: number, y: number) => void }) {
     <button
       type="button"
       aria-label="更多操作"
-      className="absolute top-1/2 right-1.5 hidden size-7 -translate-y-1/2 items-center justify-center rounded-full bg-panel text-muted shadow-sm group-hover:flex hover:text-fg"
+      className="absolute top-1/2 right-1.5 flex size-11 md:hidden md:size-7 -translate-y-1/2 items-center justify-center rounded-full bg-panel text-muted shadow-sm md:group-hover:flex md:group-focus-within:flex hover:text-fg"
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -134,7 +134,7 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
       <Link
         href={`/b/${b.id}`}
         aria-current={active ? 'page' : undefined}
-        className={`sidebar-bot-row flex items-center gap-3 rounded-xl px-2.5 py-2 transition select-none ${active ? 'bg-active' : 'hover:bg-hover'}`}
+        className={`sidebar-bot-row flex items-center gap-3 rounded-xl px-2.5 py-2 pr-14 transition select-none md:pr-2.5 ${active ? 'bg-active' : 'hover:bg-hover'}`}
         onPointerMove={(event) => {
           if (event.pointerType !== 'mouse') return;
           const row = event.currentTarget;
@@ -158,7 +158,7 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
             {b.isPrimary && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 text-[10px] font-medium text-accent">主</span>}
             {pinned && <PinIcon className="size-3 shrink-0 self-center text-muted" />}
             {muted && <BellOffIcon className="size-3 shrink-0 self-center text-muted" />}
-            <span className="ml-auto shrink-0 text-[11px] text-muted group-hover:invisible">{b.lastConversationId ? relTime(b.lastActivityAt) : ''}</span>
+            <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{b.lastConversationId ? relTime(b.lastActivityAt) : ''}</span>
           </div>
           <div className="flex items-center gap-2">
             <span className={`min-w-0 flex-1 truncate text-[13px] ${b.waiting ? 'font-medium text-warn' : 'text-muted'}`}>
@@ -181,7 +181,7 @@ export function GroupRow({ g, active, prefs, openMenu }: { g: GroupInfo; active:
   const pinned = prefs.pinned.includes(g.id);
   return (
     <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
-      <Link href={`/g/${g.id}`} className={`flex items-center gap-3 rounded-xl px-2.5 py-2 transition select-none ${active ? 'bg-active' : 'hover:bg-hover'}`}>
+      <Link href={`/g/${g.id}`} className={`flex items-center gap-3 rounded-xl px-2.5 py-2 pr-14 transition select-none md:pr-2.5 ${active ? 'bg-active' : 'hover:bg-hover'}`}>
         <span className="relative size-11 shrink-0">
           {g.members.slice(0, 3).map((m, i) => (
             <span key={m.id} className="absolute rounded-full ring-2 ring-sidebar" style={{ left: [0, 18, 9][i], top: [0, 4, 20][i] }}>
@@ -194,7 +194,7 @@ export function GroupRow({ g, active, prefs, openMenu }: { g: GroupInfo; active:
             <span className="truncate font-medium">{g.title}</span>
             {pinned && <PinIcon className="size-3 shrink-0 self-center text-muted" />}
             {muted && <BellOffIcon className="size-3 shrink-0 self-center text-muted" />}
-            <span className="ml-auto shrink-0 text-[11px] text-muted group-hover:invisible">{relTime(g.updatedAt)}</span>
+            <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{relTime(g.updatedAt)}</span>
           </span>
           <span className="block truncate text-[13px] text-muted">{g.busy ? '正在讨论…' : g.preview || `${g.members.length} 个 Bot`}</span>
         </span>

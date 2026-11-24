@@ -102,7 +102,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   };
 
   return (
-    <div className="px-4 pb-4">
+    <div className="chat-composer shrink-0 px-2.5 pb-4 md:px-4">
       <div className="relative mx-auto max-w-3xl">
         {atList.length > 0 && (
           <div className="absolute bottom-full z-20 mb-2 w-full max-w-xs overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
@@ -118,7 +118,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
         {(menu || slash.length > 0) && (
           <>
             {menu && <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />}
-            <div className="absolute bottom-full z-20 mb-2 w-full max-w-sm overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
+            <div className="absolute bottom-full z-20 mb-2 max-h-[calc(var(--app-visible-height,100dvh)*0.45)] w-full max-w-sm overflow-y-auto rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
               {menu && (
                 <>
                   <button
@@ -188,12 +188,13 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
             </div>
           )}
           <div className="flex items-end gap-1.5">
-            <button className="icon-btn size-9" title="添加附件或技能" disabled={disabled} onClick={() => setMenu(!menu)}><PlusIcon /></button>
+            <button className="icon-btn size-9 max-md:size-11" title="添加附件或技能" aria-label="添加附件或技能" aria-expanded={menu} disabled={disabled} onClick={() => setMenu(!menu)}><PlusIcon /></button>
             <textarea
               ref={ref}
-              className="max-h-[200px] min-h-9 flex-1 resize-none bg-transparent py-2 leading-5 outline-none placeholder:text-muted"
+              className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-2 leading-5 outline-none placeholder:text-muted"
               rows={1}
               placeholder={disabled ? '' : `给 ${name} 发消息`}
+              aria-label="消息"
               value={text}
               disabled={disabled}
               onChange={(e) => setText(e.target.value)}
@@ -213,7 +214,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                   setText('');
                   return;
                 }
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) {
                   e.preventDefault();
                   submit(false);
                 }
@@ -221,15 +222,15 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
             />
             {running && queueWhileRunning && text.trim() ? (
               <>
-                <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover disabled:cursor-default disabled:opacity-50" disabled={!canSend} onClick={() => submit(true)} title="停下当前任务，马上处理这条消息">打断</button>
-                <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" disabled={!canSend} onClick={() => submit(false)} title="不打断当前任务">{queueLabel} <SendIcon className="size-4" /></button>
+                <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover disabled:cursor-default disabled:opacity-50 max-md:min-h-11" disabled={!canSend} onClick={() => submit(true)} title="停下当前任务，马上处理这条消息">打断</button>
+                <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted max-md:h-11" disabled={!canSend} onClick={() => submit(false)} title="不打断当前任务">{queueLabel} <SendIcon className="size-4" /></button>
               </>
             ) : running ? (
-              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80 disabled:cursor-default disabled:opacity-60" onClick={onStop} disabled={stopping} title={stopping ? '正在停止…' : '停止'} aria-label={stopping ? '正在停止' : '停止'}>
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80 disabled:cursor-default disabled:opacity-60 max-md:size-11" onClick={onStop} disabled={stopping} title={stopping ? '正在停止…' : '停止'} aria-label={stopping ? '正在停止' : '停止'}>
                 {stopping ? <span className="size-4 animate-spin rounded-full border-2 border-bg/40 border-t-bg" /> : <StopIcon />}
               </button>
             ) : (
-              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted" onClick={() => submit()} disabled={!canSend} title={uploading ? '附件上传中…' : '发送'}><SendIcon /></button>
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted max-md:size-11" onClick={() => submit()} disabled={!canSend} aria-label="发送" title={uploading ? '附件上传中…' : '发送'}><SendIcon /></button>
             )}
           </div>
         </div>
