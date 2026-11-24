@@ -43,22 +43,56 @@ export async function groupRoutes(app: FastifyInstance) {
       where b.team_id = ${teamId} and c.kind = 'group' and c.parent_conversation_id is null
       order by updated_at desc`);
     const ids = [...new Set((rows.rows as any[]).flatMap((r) => r.members ?? []))];
-    const bots = ids.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, ids)) : [];
+    const rootIds = (rows.rows as any[]).map((r) => r.id as string);
+    const [bots, topicRows] = await Promise.all([
+      ids.length ? db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, ids)) : Promise.resolve([]),
+      rootIds.length
+        ? db.execute(sql`
+            select c.id, c.title, c.parent_conversation_id, c.board, c.updated_at,
+              exists(select 1 from runs r where r.conversation_id = c.id and r.status in ('queued','running','waiting_approval')) as busy
+            from conversations c
+            where c.kind = 'group' and (c.id in (${sql.join(rootIds.map((id) => sql`${id}`), sql`, `)}) or c.parent_conversation_id in (${sql.join(rootIds.map((id) => sql`${id}`), sql`, `)}))
+            order by c.updated_at desc, (c.parent_conversation_id is null) desc, c.created_at desc
+          `).then((res) => res.rows as any[])
+        : Promise.resolve([] as any[]),
+    ]);
     const byId = new Map(bots.map((b) => [b.id, b]));
+    const topicsByRoot = new Map<string, { id: string; title: string; isRoot: boolean; busy: boolean; taskDone: number; taskTotal: number; updatedAt: string }[]>();
+    for (const tr of topicRows) {
+      const rootId = (tr.parent_conversation_id ?? tr.id) as string;
+      const list = topicsByRoot.get(rootId) ?? [];
+      if (list.length >= 12) continue;
+      const tasks = Array.isArray((tr.board as schema.GroupBoard | null)?.tasks) ? ((tr.board as schema.GroupBoard).tasks) : [];
+      list.push({
+        id: tr.id as string,
+        title: tr.title as string,
+        isRoot: !tr.parent_conversation_id,
+        busy: !!tr.busy,
+        taskDone: tasks.filter((t) => t.status === 'done').length,
+        taskTotal: tasks.length,
+        updatedAt: tr.updated_at,
+      });
+      topicsByRoot.set(rootId, list);
+    }
     const preview = (c: any) => {
       const x = c?.content;
       const t = typeof x === 'string' ? x : Array.isArray(x) ? x.filter((p: any) => p.type === 'text').map((p: any) => p.text).join(' ') : '';
       return t.replace(/<!--[\s\S]*?-->/g, '').replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
     };
-    return (rows.rows as any[]).map((r) => ({
-      id: r.id,
-      title: r.title,
-      members: (r.members ?? []).map((id: string) => byId.get(id)).filter(Boolean),
-      updatedAt: r.updated_at,
-      busy: r.busy,
-      topicCount: Number(r.topic_count ?? 1),
-      preview: preview(r.last_content),
-    }));
+    return (rows.rows as any[]).map((r) => {
+      const groupTopics = topicsByRoot.get(r.id) ?? [];
+      return {
+        id: r.id,
+        title: r.title,
+        members: (r.members ?? []).map((id: string) => byId.get(id)).filter(Boolean),
+        updatedAt: r.updated_at,
+        busy: r.busy,
+        topicCount: Number(r.topic_count ?? 1),
+        latestTopicId: groupTopics[0]?.id ?? r.id,
+        topics: groupTopics,
+        preview: preview(r.last_content),
+      };
+    });
   });
 
   app.post('/api/groups', async (req) => {
@@ -169,8 +203,8 @@ export async function groupRoutes(app: FastifyInstance) {
     const c = await conversationOf(req, req.params.id);
     if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
     const root = await rootGroupOf(c);
-    const { listGroupRoutines, serializeRoutine } = await import('../lib/routines.js');
-    return (await listGroupRoutines(root.id)).map(serializeRoutine);
+    const { listGroupRoutines, serializeRoutineWithOpts } = await import('../lib/routines.js');
+    return Promise.all((await listGroupRoutines(root.id)).map(serializeRoutineWithOpts));
   });
 
   /** 新建群聊定时任务（归属根群聊当前协调者） */
@@ -179,11 +213,11 @@ export async function groupRoutes(app: FastifyInstance) {
     if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
     const root = await rootGroupOf(c);
     const coordinatorId = root.members?.[0] ?? root.botId;
-    const { createRoutine, routineBody, serializeRoutine } = await import('../lib/routines.js');
+    const { createRoutine, routineBody, serializeRoutineWithOpts } = await import('../lib/routines.js');
     const body = routineBody.parse(req.body);
     const r = await createRoutine(coordinatorId, { ...body, conversationId: root.id });
     await auditReq(req, { action: 'group.routine.create', target: { type: 'routine', id: r.id }, summary: `为群聊「${root.title}」创建定时任务「${r.name}」` });
-    return serializeRoutine(r);
+    return serializeRoutineWithOpts(r);
   });
 }
 

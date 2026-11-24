@@ -605,7 +605,7 @@ export async function renderBoard(conv: Conv, names: Map<string, string>, opts?:
   return [projectBlock, liveBlock, lines.join('\n')].filter(Boolean).join('\n\n');
 }
 
-/** 列出群聊空间下的所有期次/话题（包含根群聊本身与全部子话题） */
+/** 列出群聊空间下的所有期次/话题（包含根群聊本身与全部子话题，按最近活跃排序） */
 export async function listGroupTopics(rootGroupId: string) {
   const rows = await db.execute(sql`
     select c.id, c.title, c.parent_conversation_id, c.board, c.created_at, c.updated_at,
@@ -614,7 +614,7 @@ export async function listGroupTopics(rootGroupId: string) {
       exists(select 1 from runs r where r.conversation_id = c.id and r.status in ('queued','running','waiting_approval')) as busy
     from conversations c
     where c.kind = 'group' and (c.id = ${rootGroupId} or c.parent_conversation_id = ${rootGroupId})
-    order by (c.id = ${rootGroupId}) desc, c.created_at desc
+    order by c.updated_at desc, (c.id = ${rootGroupId}) desc, c.created_at desc
   `);
   const preview = (c: any) => {
     const x = c?.content;

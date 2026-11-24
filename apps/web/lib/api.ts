@@ -112,7 +112,28 @@ export interface ConversationOverride {
   handoffFromSeq?: number;
   handoffFromLabel?: string;
 }
-export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string; topicCount?: number }
+export interface GroupTopicSummary {
+  id: string;
+  title: string;
+  isRoot: boolean;
+  busy: boolean;
+  taskDone: number;
+  taskTotal: number;
+  updatedAt: string;
+}
+export interface GroupInfo {
+  id: string;
+  title: string;
+  members: { id: string; name: string; avatar: string }[];
+  updatedAt: string;
+  busy: boolean;
+  preview: string;
+  topicCount?: number;
+  latestTopicId?: string;
+  topics?: GroupTopicSummary[];
+}
+export const groupTopicHref = (rootGroupId: string, topicId?: string | null) =>
+  topicId && topicId !== rootGroupId ? `/g/${rootGroupId}?t=${topicId}` : `/g/${rootGroupId}`;
 
 export interface Followup { id: string; text: string; attachments: { id: string; name: string; mediaType: string; size: number }[]; status: 'queued' | 'sending' | 'delivered'; step: number | null; createdAt: string }
 
@@ -172,7 +193,7 @@ export interface SkillImportPreview { token: string; name: string; description: 
 export type GithubEvent = 'pull_request' | 'issues' | 'comment' | 'review' | 'push' | 'ci';
 export interface EventFilter { field: string; op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'in' | 'exists' | 'older_than'; value?: string | number | boolean | (string | number)[] }
 export interface EventSourceConfig { everyMinutes: number; connectorId: string; tool: string; args?: Record<string, unknown>; itemsPath?: string; idField?: string; fireOn: 'new' | 'changed'; filter?: EventFilter[]; classify?: { fire: string; minConfidence?: number }; cooldownMinutes?: number }
-export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once' | 'github' | 'event_source'; eventSource?: EventSourceConfig | null; githubFilter?: { repo: string; events: GithubEvent[]; secret: string; includeSelf?: boolean } | null; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null; grants?: { kind: string; where: string; detail?: string }[] | null }
+export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once' | 'github' | 'event_source'; eventSource?: EventSourceConfig | null; githubFilter?: { repo: string; events: GithubEvent[]; secret: string; includeSelf?: boolean } | null; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; newTopic?: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null; grants?: { kind: string; where: string; detail?: string }[] | null }
 
 export const TOOL_LABELS: Record<string, string> = {
   bash: '执行命令', read_file: '读取文件', write_file: '写入文件', list_files: '列出文件',
@@ -288,9 +309,16 @@ export interface AppNotification {
   id: string; botId: string; conversationId: string | null; runId: string | null;
   kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion'; title: string; body: string; read: boolean; createdAt: string;
   botName: string; botAvatar: string;
+  conversationKind?: string | null;
+  rootGroupId?: string | null;
 }
 export const globalEventsUrl = () => withToken(`${API_URL}/api/events`);
-export const notificationLink = (n: Pick<AppNotification, 'botId' | 'conversationId'>) => `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
+export const notificationLink = (n: Pick<AppNotification, 'botId' | 'conversationId' | 'conversationKind' | 'rootGroupId'>) => {
+  if (n.conversationKind === 'group' && n.conversationId) {
+    return groupTopicHref(n.rootGroupId || n.conversationId, n.conversationId);
+  }
+  return `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
+};
 
 // ---------- 成果 ----------
 export interface Artifact {

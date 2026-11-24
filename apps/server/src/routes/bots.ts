@@ -16,7 +16,7 @@ import { adaptGrokBot } from '../lib/grok-bot-import.js';
 import { fetchGrokSharePreview, parseGrokShareLink } from '../lib/grok-share-link.js';
 import { readLocalGrokBots, requireLocalRosterAccess } from '../lib/grok-local-roster.js';
 import { eventSourceSchema, eventSourceStatus, pollEventSource, previewEventSource } from '../lib/event-source.js';
-import { createRoutine, deleteRoutine, fireRoutine, listBotRoutines, rotateWebhookKey, routineBody, routineHistory, routinePatch, serializeRoutine, updateRoutine, webhookKeyOf } from '../lib/routines.js';
+import { createRoutine, deleteRoutine, fireRoutine, listBotRoutines, rotateWebhookKey, routineBody, routineHistory, routinePatch, serializeRoutine, serializeRoutineWithOpts, updateRoutine, webhookKeyOf } from '../lib/routines.js';
 import { botOf, childOf, providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { setRoutineGrants } from '../lib/routine-grants.js';
 import { describeGrant, GRANT_KINDS } from '../lib/task-grants.js';
@@ -500,7 +500,7 @@ export async function botRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
     const rows = await listBotRoutines(req.params.id);
-    return rows.map(withWebhook);
+    return rows.map((r) => withWebhook(r));
   });
   app.post<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
@@ -508,7 +508,7 @@ export async function botRoutes(app: FastifyInstance) {
   });
   app.patch<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
-    return withWebhook(await updateRoutine(r, routinePatch.parse(req.body)));
+    return serializeRoutineWithOpts(await updateRoutine(r, routinePatch.parse(req.body)));
   });
   /** 常驻授权：定时任务没人在场时，用户事先批准的范围（见 lib/routine-grants.ts）。只有团队管理员能改，Bot 改不了 */
   app.get<{ Params: { rid: string } }>('/api/routines/:rid/grants', async (req) => {

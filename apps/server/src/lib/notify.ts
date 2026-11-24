@@ -8,7 +8,15 @@ import { redis } from './redis.js';
 export const teamChannel = (teamId: string) => `events:team:${teamId}`;
 
 export type GlobalEvent =
-  | { type: 'notification'; notification: typeof schema.notifications.$inferSelect & { botName: string; botAvatar: string } }
+  | {
+      type: 'notification';
+      notification: typeof schema.notifications.$inferSelect & {
+        botName: string;
+        botAvatar: string;
+        conversationKind?: string | null;
+        rootGroupId?: string | null;
+      };
+    }
   | { type: 'bots-changed' }
   | { type: 'groups-changed' }
   /** 有通知被标为已读：各个页面刷新红点 */
@@ -22,11 +30,22 @@ export async function notify(n: { botId: string; conversationId?: string | null;
   if (!bot) return;
   // 静音的 Bot：完成、建议类不通知；要你处理的（审批、接管、失败）照常
   if (bot.agentConfig?.notifyOnUpdates === false && (n.kind === 'done' || n.kind === 'suggestion')) return;
+  const [conv] = n.conversationId
+    ? await db
+        .select({ id: schema.conversations.id, kind: schema.conversations.kind, parentConversationId: schema.conversations.parentConversationId })
+        .from(schema.conversations)
+        .where(eq(schema.conversations.id, n.conversationId))
+    : [undefined];
+  const conversationKind = conv?.kind ?? null;
+  const rootGroupId = conv?.kind === 'group' ? (conv.parentConversationId ?? conv.id) : null;
   const [row] = await db
     .insert(schema.notifications)
     .values({ id: newId('ntf'), teamId: bot.teamId, botId: n.botId, conversationId: n.conversationId ?? null, runId: n.runId ?? null, kind: n.kind, title: n.title, body: (n.body ?? '').slice(0, 500) })
     .returning();
-  await publishTeam(bot.teamId, { type: 'notification', notification: { ...row, botName: bot.name, botAvatar: bot.avatar } });
+  await publishTeam(bot.teamId, {
+    type: 'notification',
+    notification: { ...row, botName: bot.name, botAvatar: bot.avatar, conversationKind, rootGroupId },
+  });
   const { telegramNotify } = await import('./telegram/service.js');
   await telegramNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
     console.error('[telegram]', e),
@@ -41,10 +60,15 @@ export async function notify(n: { botId: string; conversationId?: string | null;
   );
 
   const { pushToTeam } = await import('./push.js');
-  const path = `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
+  const path =
+    conversationKind === 'group' && n.conversationId
+      ? rootGroupId && rootGroupId !== n.conversationId
+        ? `/g/${rootGroupId}?t=${n.conversationId}`
+        : `/g/${n.conversationId}`
+      : `/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
   await pushToTeam(bot.teamId, { title: `${bot.name}：${n.title}`, body: (n.body ?? '').slice(0, 180), url: path, tag: n.approvalId ?? n.runId ?? row.id }, { botId: n.botId, conversationId: n.conversationId }).catch((e) => console.error('[push]', e));
 
-  const link = `${config.webUrl}/b/${n.botId}${n.conversationId ? `?c=${n.conversationId}` : ''}`;
+  const link = `${config.webUrl}${path}`;
   const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' }[n.kind];
   const text = `${icon} ${bot.name}：${n.title}${n.body ? `\n\n${n.body.slice(0, 500)}` : ''}\n\n${link}`;
   await Promise.allSettled([

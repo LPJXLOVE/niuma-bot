@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from '@/lib/push';
 import { MeContext, TeamIdContext } from './me';
@@ -14,6 +14,40 @@ import { DeleteConfirmationProvider, useDeleteConfirmation } from './delete-conf
 import { BotRow, botMenu, GroupRow, groupMenu, type SidebarPrefs } from './sidebar-rows';
 import { AppMenu } from './app-menu';
 import { BackIcon, GridIcon, GroupChatIcon, ListIcon, PlusIcon, SearchIcon, XIcon } from './icons';
+
+function SidebarGroupList({
+  groups,
+  activeGroupPath,
+  prefs,
+  openMenu,
+}: {
+  groups: GroupInfo[];
+  activeGroupPath?: string;
+  prefs: SidebarPrefs;
+  openMenu: (g: GroupInfo, x: number, y: number) => void;
+}) {
+  const sp = useSearchParams();
+  const topicParam = sp.get('t');
+  return (
+    <>
+      {groups.map((g) => {
+        const isDirectTopicRoute = !!(activeGroupPath && g.topics?.some((t) => t.id === activeGroupPath));
+        const active = g.id === activeGroupPath || isDirectTopicRoute;
+        const activeTopicId = active ? (topicParam || activeGroupPath || g.id) : null;
+        return (
+          <GroupRow
+            key={g.id}
+            g={g}
+            active={active}
+            activeTopicId={activeTopicId}
+            prefs={prefs}
+            openMenu={(x, y) => openMenu(g, x, y)}
+          />
+        );
+      })}
+    </>
+  );
+}
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
@@ -230,9 +264,18 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
           {shownGroups.length > 0 && (
             <>
               <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted">群聊</div>
-              {shownGroups.map((g) => (
-                <GroupRow key={g.id} g={g} active={g.id === activeGroup} prefs={prefs} openMenu={(x, y) => setMenu({ x, y, items: groupMenu(g, ctx) })} />
-              ))}
+              <Suspense
+                fallback={shownGroups.map((g) => (
+                  <GroupRow key={g.id} g={g} active={g.id === activeGroup} prefs={prefs} openMenu={(x, y) => setMenu({ x, y, items: groupMenu(g, ctx) })} />
+                ))}
+              >
+                <SidebarGroupList
+                  groups={shownGroups}
+                  activeGroupPath={activeGroup}
+                  prefs={prefs}
+                  openMenu={(g, x, y) => setMenu({ x, y, items: groupMenu(g, ctx) })}
+                />
+              </Suspense>
               <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted">Bot</div>
             </>
           )}

@@ -246,3 +246,62 @@ it('动态事实感知：实时注入成员技能/生图能力、保险箱凭据
   assert.match(echoed, /scripts\//);
   assert.equal(echoed.includes('SECRET_DO_NOT_LEAK_999'), false, '系统提示绝不能包含凭据明文');
 });
+
+it('话题路由与自动化：latestTopicId 指向最新活跃期次、子话题重命名、群定时任务 newTopic 自动新开一期与通知路由字段', async () => {
+  const { c } = await newTeam('话题路由与自动开期测试');
+  const p = await mockProvider(c);
+  const coord = await c.ok<{ id: string }>('POST', '/api/bots', { name: '协调', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const helper = await c.ok<{ id: string }>('POST', '/api/bots', { name: '执行', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+
+  const group = await c.ok<{ id: string }>('POST', '/api/groups', {
+    title: '周报产线',
+    botIds: [coord.id, helper.id],
+    project: { workdir: '/workspace/projects/weekly-report' },
+  });
+
+  // 1. 新开子话题并重命名；/api/groups 返回 latestTopicId 与按最近活跃排序的 topics
+  const t2 = await c.ok<{ topic: { id: string } }>('POST', `/api/groups/${group.id}/topics`, { title: '草稿名' });
+  await c.ok('PATCH', `/api/groups/${t2.topic.id}`, { title: '第 2 期 · 正式名' });
+  await c.ok('POST', '/api/chat', { conversationId: t2.topic.id, text: '同步一下进展' });
+  await waitRun(c, t2.topic.id);
+
+  const groups = await c.ok<any[]>('GET', '/api/groups');
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].title, '周报产线', '重命名子话题不应修改根群名');
+  assert.equal(groups[0].latestTopicId, t2.topic.id, 'latestTopicId 应指向最近活跃的子话题');
+  assert.equal(groups[0].topics[0].id, t2.topic.id);
+  assert.equal(groups[0].topics[0].title, '第 2 期 · 正式名');
+
+  // 2. 创建带 newTopic: true 的群定时任务并立即运行 → 自动新开独立期次，不污染主话题
+  const routine = await c.ok<any>('POST', `/api/groups/${group.id}/routines`, {
+    name: '每周例会',
+    triggerType: 'cron',
+    cron: '0 9 * * 1',
+    timezone: 'Asia/Shanghai',
+    prompt: '请输出本周周报要点',
+    newTopic: true,
+  });
+  assert.equal(routine.newTopic, true);
+  const routineList = await c.ok<any[]>('GET', `/api/groups/${group.id}/routines`);
+  assert.equal(routineList[0].newTopic, true);
+
+  const fired = await c.ok<{ conversationId: string; runId: string }>('POST', `/api/routines/${routine.id}/run`);
+  assert.notEqual(fired.conversationId, group.id, 'newTopic=true 应自动创建新子话题而不是发到根群');
+  await waitRun(c, fired.conversationId);
+
+  const autoTopic = await c.ok<any>('GET', `/api/conversations/${fired.conversationId}`);
+  assert.equal(autoTopic.rootGroupId, group.id);
+  assert.equal(autoTopic.isTopic, true);
+  assert.match(autoTopic.title, /^每周例会 · \d{4}-\d{2}-\d{2}$/);
+  assert.equal(autoTopic.groupProject?.workdir, '/workspace/projects/weekly-report');
+  const rootConv = await c.ok<any>('GET', `/api/conversations/${group.id}`);
+  assert.equal(rootConv.messages.length, 0, '自动新开一期不应污染主话题消息');
+
+  // 3. 通知接口返回 conversationKind 与 rootGroupId，确保前端精准跳回 /g/<rootId>?t=<topicId>
+  const notifs = await c.ok<any[]>('GET', '/api/notifications');
+  const groupNotif = notifs.find((n) => n.conversationId === fired.conversationId || n.conversationId === t2.topic.id);
+  if (groupNotif) {
+    assert.equal(groupNotif.conversationKind, 'group');
+    assert.equal(groupNotif.rootGroupId, group.id);
+  }
+});

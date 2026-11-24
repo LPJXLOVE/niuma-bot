@@ -14,6 +14,14 @@ import { redis } from './redis.js';
 import { decrypt, encrypt } from './crypto.js';
 import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
 import { eventSourceSchema } from './event-source-rules.js';
+import { deleteSetting, getSetting, setSetting } from './settings.js';
+
+const NEW_TOPIC_KEY = (routineId: string) => `routine-new-topic:${routineId}`;
+export const getRoutineNewTopic = async (routineId: string) => Boolean(await getSetting<boolean>(NEW_TOPIC_KEY(routineId)));
+export async function setRoutineNewTopic(routineId: string, enabled: boolean) {
+  if (enabled) await setSetting(NEW_TOPIC_KEY(routineId), true);
+  else await deleteSetting(NEW_TOPIC_KEY(routineId));
+}
 
 export type Routine = typeof schema.routines.$inferSelect;
 
@@ -36,6 +44,8 @@ export const routineBody = z.object({
   timezone: z.string().default('Asia/Shanghai'),
   prompt: z.string().trim().min(1),
   enabled: z.boolean().default(true),
+  /** 群聊定时任务：每次触发自动在群内新开一个独立期次/话题（不污染主话题历史） */
+  newTopic: z.boolean().optional(),
 });
 export type RoutineInput = z.infer<typeof routineBody>;
 /** 修改用：不能带默认值，否则只改 enabled 时也会把触发方式重置成 cron */
@@ -50,6 +60,7 @@ export const routinePatch = z.object({
   timezone: z.string(),
   prompt: z.string().trim().min(1),
   enabled: z.boolean(),
+  newTopic: z.boolean(),
 }).partial();
 
 export { checkCron, nextRuns };
@@ -91,7 +102,8 @@ async function checkGithubSecret(botId: string, name?: string) {
 }
 
 export async function createRoutine(botId: string, raw: RoutineInput): Promise<Routine> {
-  const input = { ...raw, runAt: raw.triggerType === 'once' ? toDate(raw.runAt, raw.timezone) : null };
+  const { newTopic, ...restRaw } = raw;
+  const input = { ...restRaw, runAt: restRaw.triggerType === 'once' ? toDate(restRaw.runAt, restRaw.timezone) : null };
   validate(input);
   if (input.triggerType === 'github') await checkGithubSecret(botId, input.githubFilter?.secret);
   if (input.triggerType === 'event_source') await checkEventSource(botId, input.eventSource!);
@@ -105,9 +117,11 @@ export async function createRoutine(botId: string, raw: RoutineInput): Promise<R
     .insert(schema.routines)
     .values({ id: newId('rtn'), botId, ...input, cron: input.triggerType === 'cron' ? input.cron.trim() : '', eventSource: input.triggerType === 'event_source' ? input.eventSource : null, webhookKey: input.triggerType === 'webhook' ? encrypt(newWebhookKey()) : null })
     .returning();
+  if (isGroup && newTopic) await setRoutineNewTopic(r.id, true);
   try {
     await syncRoutine(r);
   } catch (e: any) {
+    await deleteSetting(NEW_TOPIC_KEY(r.id)).catch(() => {});
     await db.delete(schema.routines).where(eq(schema.routines.id, r.id));
     throw bad(`定时任务保存失败：${e.message}`);
   }
@@ -115,28 +129,31 @@ export async function createRoutine(botId: string, raw: RoutineInput): Promise<R
 }
 
 export async function updateRoutine(r: Routine, raw: Partial<RoutineInput>): Promise<Routine> {
-  const tz = raw.timezone ?? r.timezone;
-  const patch = { ...raw, ...(raw.runAt !== undefined ? { runAt: toDate(raw.runAt, tz) } : {}) } as Omit<Partial<RoutineInput>, 'runAt'> & { runAt?: Date | null };
+  const { newTopic, ...restRaw } = raw;
+  const tz = restRaw.timezone ?? r.timezone;
+  const patch = { ...restRaw, ...(restRaw.runAt !== undefined ? { runAt: toDate(restRaw.runAt, tz) } : {}) } as Omit<Partial<RoutineInput>, 'runAt' | 'newTopic'> & { runAt?: Date | null };
   const next = { ...r, ...patch };
   // 已经执行过（自动关闭）的一次性提醒，只改别的字段时不再检查时间
-  if (!(next.triggerType === 'once' && raw.runAt === undefined && !raw.enabled)) validate(next);
-  if (next.triggerType === 'github' && raw.githubFilter) await checkGithubSecret(r.botId, raw.githubFilter.secret);
-  const esChanged = raw.eventSource !== undefined || (raw.triggerType !== undefined && raw.triggerType !== r.triggerType);
+  if (!(next.triggerType === 'once' && restRaw.runAt === undefined && !restRaw.enabled)) validate(next);
+  if (next.triggerType === 'github' && restRaw.githubFilter) await checkGithubSecret(r.botId, restRaw.githubFilter.secret);
+  const esChanged = restRaw.eventSource !== undefined || (restRaw.triggerType !== undefined && restRaw.triggerType !== r.triggerType);
   if (next.triggerType === 'event_source' && esChanged && next.eventSource) await checkEventSource(r.botId, next.eventSource as NonNullable<RoutineInput['eventSource']>);
   const set: Partial<Routine> = { ...patch } as Partial<Routine>;
   if (next.triggerType === 'webhook' && !r.webhookKey) set.webhookKey = encrypt(newWebhookKey());
   if (patch.cron !== undefined) set.cron = patch.cron.trim();
   // 常驻授权是针对「这件事」批准的：说明或触发方式变了，就不再适用，要用户重新批准
   if (r.grants?.length && ((patch.prompt !== undefined && patch.prompt !== r.prompt) || (patch.triggerType !== undefined && patch.triggerType !== r.triggerType))) set.grants = null;
-  const [u] = await db.update(schema.routines).set(set).where(eq(schema.routines.id, r.id)).returning();
+  const [u] = Object.keys(set).length ? await db.update(schema.routines).set(set).where(eq(schema.routines.id, r.id)).returning() : [r];
+  if (newTopic !== undefined) await setRoutineNewTopic(r.id, newTopic);
   await syncRoutine(u);
   // 条件触发改了设置：重新建立基线
-  if (esChanged || raw.enabled === true) await (await import('./event-source.js')).resetEventState(r.id);
+  if (esChanged || restRaw.enabled === true) await (await import('./event-source.js')).resetEventState(r.id);
   return u;
 }
 
 export async function deleteRoutine(id: string) {
   await removeRoutineSchedule(id);
+  await deleteSetting(NEW_TOPIC_KEY(id)).catch(() => {});
   await (await import('./event-source.js')).resetEventState(id).catch(() => {});
   await db.delete(schema.routines).where(eq(schema.routines.id, id));
 }
@@ -193,15 +210,20 @@ async function takeQuota(r: Routine, teamId: string) {
   }
 }
 
-export function serializeRoutine(r: Routine) {
+export function serializeRoutine(r: Routine, newTopic?: boolean) {
   return {
     ...r,
+    ...(newTopic !== undefined ? { newTopic } : {}),
     webhookKey: undefined,
     webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null,
     nextRunAt: r.enabled
       ? (r.triggerType === 'cron' ? (nextRuns(r.cron, r.timezone, 1)[0] ?? null) : r.triggerType === 'once' ? (r.runAt?.toISOString() ?? null) : null)
       : null,
   };
+}
+
+export async function serializeRoutineWithOpts(r: Routine) {
+  return serializeRoutine(r, await getRoutineNewTopic(r.id));
 }
 
 /** 查询单个 Bot 自己的定时任务（排除绑定到群聊的定时任务） */
@@ -245,16 +267,25 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   const text = `【定时任务：${r.name}】${label}\n${r.prompt}${opts.extra ? `\n\n---\n${opts.extra}` : ''}`;
 
   if (isGroup && conv) {
-    const { enqueueInbox, groupMembers, planSpeakers } = await import('./groups.js');
-    const members = await groupMembers(conv);
+    const { createGroupTopic, enqueueInbox, groupMembers, planSpeakers, rootGroupOf } = await import('./groups.js');
+    const root = await rootGroupOf(conv);
+    const members = await groupMembers(root);
     if (!members.length) throw bad('群聊没有可用成员');
     await takeQuota(r, members[0].teamId);
-    const speakerId = (await planSpeakers(conv, r.prompt)) || members[0].id;
+    let targetConv = conv;
+    if (await getRoutineNewTopic(r.id)) {
+      const stamp = new Date().toLocaleDateString('sv-SE', { timeZone: r.timezone || 'Asia/Shanghai' });
+      const topicTitle = `${r.name} · ${stamp}`.slice(0, 60);
+      targetConv = await createGroupTopic(root, { title: topicTitle, goal: r.prompt.replace(/\s+/g, ' ').slice(0, 140) });
+      const { publishTeam } = await import('./notify.js');
+      await publishTeam(members[0].teamId, { type: 'groups-changed' }).catch(() => {});
+    }
+    const speakerId = (await planSpeakers(targetConv, r.prompt)) || members[0].id;
     let res: { conversationId: string; runId: string; queued?: boolean };
     try {
       res = await startRun({
         botId: speakerId,
-        conversationId: conv.id,
+        conversationId: targetConv.id,
         text,
         trigger: 'routine',
         routineId: r.id,
@@ -263,8 +294,8 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
     } catch (e: any) {
       if (e?.statusCode === 409) {
         // 群聊正在发言：排进群聊 inbox，等当前轮结束后自动运行，不丢任务
-        await enqueueInbox(conv, { kind: 'wake', botId: speakerId, note: text, routineId: r.id, trigger: 'routine' }, startRun);
-        res = { conversationId: conv.id, runId: '', queued: true };
+        await enqueueInbox(targetConv, { kind: 'wake', botId: speakerId, note: text, routineId: r.id, trigger: 'routine' }, startRun);
+        res = { conversationId: targetConv.id, runId: '', queued: true };
       } else {
         throw e;
       }

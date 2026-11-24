@@ -56,13 +56,15 @@ function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) =>
   );
 }
 
-/** 当前正在看的对话（用于判断是否需要弹通知） */
+/** 当前正在看的对话（用于判断是否需要弹通知；兼容群聊 ?t=<topicId> 子话题） */
 function useViewing() {
   const path = usePathname();
   const params = useSearchParams();
-  // 正在看的对话：Bot 单聊（?c=）或群聊页
   const group = path.match(/^\/g\/([^/]+)$/)?.[1] ?? null;
-  return { botId: path.match(/^\/b\/([^/]+)$/)?.[1] ?? null, conversationId: group ?? params.get('c') };
+  return {
+    botId: path.match(/^\/b\/([^/]+)$/)?.[1] ?? null,
+    conversationId: group ? (params.get('t') || group) : params.get('c'),
+  };
 }
 
 /** 侧栏的 🔔：未读角标 + 收件箱 + 实时提醒 */

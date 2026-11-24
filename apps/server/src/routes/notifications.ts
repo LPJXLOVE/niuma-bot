@@ -26,6 +26,7 @@ export async function notificationRoutes(app: FastifyInstance) {
           botAvatar: schema.bots.avatar,
           conversationTitle: schema.conversations.title,
           conversationKind: schema.conversations.kind,
+          conversationParentId: schema.conversations.parentConversationId,
         })
         .from(schema.approvals)
         .innerJoin(schema.runs, eq(schema.runs.id, schema.approvals.runId))
@@ -47,6 +48,7 @@ export async function notificationRoutes(app: FastifyInstance) {
           botAvatar: schema.bots.avatar,
           conversationTitle: schema.conversations.title,
           conversationKind: schema.conversations.kind,
+          conversationParentId: schema.conversations.parentConversationId,
         })
         .from(schema.reviews)
         .innerJoin(schema.bots, eq(schema.bots.id, schema.reviews.botId))
@@ -86,6 +88,7 @@ export async function notificationRoutes(app: FastifyInstance) {
           botAvatar: schema.bots.avatar,
           conversationTitle: schema.conversations.title,
           conversationKind: schema.conversations.kind,
+          conversationParentId: schema.conversations.parentConversationId,
         })
         .from(schema.artifacts)
         .innerJoin(schema.bots, eq(schema.bots.id, schema.artifacts.botId))
@@ -167,6 +170,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         conversationId: x.art.conversationId!,
         conversationTitle: x.conversationTitle,
         conversationKind: x.conversationKind,
+        rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.art.conversationId) : null,
       }));
 
     const now = Date.now();
@@ -182,6 +186,7 @@ export async function notificationRoutes(app: FastifyInstance) {
           conversationId: x.a.conversationId,
           conversationTitle: x.conversationTitle,
           conversationKind: x.conversationKind,
+          rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.a.conversationId) : null,
         };
       })
       .filter((f) => Date.parse(f.expiresAt) > now);
@@ -195,6 +200,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         botAvatar: x.botAvatar,
         conversationTitle: x.conversationTitle,
         conversationKind: x.conversationKind,
+        rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.a.conversationId) : null,
       }));
 
     return {
@@ -206,6 +212,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         botAvatar: x.botAvatar,
         conversationTitle: x.conversationTitle,
         conversationKind: x.conversationKind,
+        rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.r.conversationId) : null,
       })),
       memories: pendingMemories.map((x) => ({
         id: x.m.id,
@@ -236,13 +243,26 @@ export async function notificationRoutes(app: FastifyInstance) {
 
   app.get<{ Querystring: { unread?: string } }>('/api/notifications', async (req) => {
     const rows = await db
-      .select({ n: schema.notifications, botName: schema.bots.name, botAvatar: schema.bots.avatar })
+      .select({
+        n: schema.notifications,
+        botName: schema.bots.name,
+        botAvatar: schema.bots.avatar,
+        conversationKind: schema.conversations.kind,
+        conversationParentId: schema.conversations.parentConversationId,
+      })
       .from(schema.notifications)
       .innerJoin(schema.bots, eq(schema.bots.id, schema.notifications.botId))
+      .leftJoin(schema.conversations, eq(schema.conversations.id, schema.notifications.conversationId))
       .where(and(eq(schema.notifications.teamId, tenant(req).teamId), req.query.unread ? eq(schema.notifications.read, false) : undefined))
       .orderBy(desc(schema.notifications.createdAt))
       .limit(60);
-    return rows.map((r) => ({ ...r.n, botName: r.botName, botAvatar: r.botAvatar }));
+    return rows.map((r) => ({
+      ...r.n,
+      botName: r.botName,
+      botAvatar: r.botAvatar,
+      conversationKind: r.conversationKind ?? null,
+      rootGroupId: r.conversationKind === 'group' ? (r.conversationParentId ?? r.n.conversationId) : null,
+    }));
   });
 
   // ---------- 侧栏偏好：置顶、免打扰、归档（按人保存） ----------

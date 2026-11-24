@@ -1,11 +1,12 @@
 'use client';
 import Link from 'next/link';
+import { useState } from 'react';
 import type { useRouter } from 'next/navigation';
-import { api, botReady, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
+import { api, botReady, groupTopicHref, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
 import { Avatar } from './avatar';
 import type { useDeleteConfirmation } from './delete-confirmation';
 import { useLongPress, type MenuItem } from './context-menu';
-import { ArchiveIcon, BellIcon, BellOffIcon, CheckIcon, ClockIcon, CopyIcon, GearIcon, ListIcon, MonitorIcon, MoreIcon, PinIcon, PlusIcon, ShareIcon, StarIcon, StopIcon, TrashIcon } from './icons';
+import { ArchiveIcon, BellIcon, BellOffIcon, CheckIcon, ChevronDownIcon, ClockIcon, CopyIcon, GearIcon, ListIcon, MonitorIcon, MoreIcon, PinIcon, PlusIcon, ShareIcon, StarIcon, StopIcon, TrashIcon } from './icons';
 import { copyText } from './tool-card';
 
 export interface SidebarPrefs { pinned: string[]; muted: string[]; archived: string[] }
@@ -87,6 +88,8 @@ export function groupMenu(g: GroupInfo, x: Ctx): MenuItem[] {
   const muted = x.prefs.muted.includes(g.id);
   const archived = x.prefs.archived.includes(g.id);
   return [
+    { label: '新开一期话题', icon: ic(<PlusIcon className="size-4" />), onClick: () => x.router.push(`/g/${g.id}?newTopic=1`) },
+    'sep',
     { label: pinned ? '取消置顶' : '置顶', icon: ic(<PinIcon className="size-4" />), onClick: () => x.setPref(g.id, { pinned: !pinned }) },
     { label: muted ? '取消免打扰' : '免打扰', icon: ic(muted ? <BellIcon className="size-4" /> : <BellOffIcon className="size-4" />), onClick: () => x.setPref(g.id, { muted: !muted }) },
     { label: '标为已读', icon: ic(<CheckIcon className="size-4" />), onClick: () => api('/api/notifications/read', { method: 'POST', body: { conversationId: g.id } }).then(x.reload) },
@@ -97,7 +100,7 @@ export function groupMenu(g: GroupInfo, x: Ctx): MenuItem[] {
       icon: ic(<TrashIcon className="size-4" />),
       danger: true,
       onClick: async () => {
-        if (!await x.confirmDelete({ title: `删除群聊「${g.title}」？`, description: '聊天记录会一起删除。' })) return;
+        if (!await x.confirmDelete({ title: `删除群聊「${g.title}」？`, description: '全部话题聊天记录、看板和群聊定时任务都会一起删除。' })) return;
         await api(`/api/conversations/${g.id}`, { method: 'DELETE' });
         x.reload();
         if (window.location.pathname.startsWith(`/g/${g.id}`)) x.router.push('/');
@@ -175,31 +178,109 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
   );
 }
 
-export function GroupRow({ g, active, prefs, openMenu }: { g: GroupInfo; active: boolean; prefs: SidebarPrefs; openMenu: (x: number, y: number) => void }) {
+export function GroupRow({
+  g,
+  active,
+  activeTopicId,
+  prefs,
+  openMenu,
+}: {
+  g: GroupInfo;
+  active: boolean;
+  activeTopicId?: string | null;
+  prefs: SidebarPrefs;
+  openMenu: (x: number, y: number) => void;
+}) {
   const press = useLongPress(openMenu);
   const muted = prefs.muted.includes(g.id);
   const pinned = prefs.pinned.includes(g.id);
+  const topics = Array.isArray(g.topics) ? g.topics : [];
+  const hasMultipleTopics = topics.length > 1;
+  // 默认折叠保持侧栏清爽；点击期次计数胶囊按需展开/收起
+  const [expanded, setExpanded] = useState(false);
+  const showTree = expanded && hasMultipleTopics;
+  const targetHref = groupTopicHref(g.id, g.latestTopicId);
+  const visibleTopics = topics.slice(0, 6);
+
   return (
-    <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
-      <Link href={`/g/${g.id}`} className={`flex items-center gap-3 rounded-xl px-2.5 py-2 pr-14 transition select-none md:pr-2.5 ${active ? 'bg-active' : 'hover:bg-hover'}`}>
-        <span className="relative size-11 shrink-0">
-          {g.members.slice(0, 3).map((m, i) => (
-            <span key={m.id} className="absolute rounded-full ring-2 ring-sidebar" style={{ left: [0, 18, 9][i], top: [0, 4, 20][i] }}>
-              <Avatar id={m.id} emoji={m.avatar} size={24} />
-            </span>
-          ))}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-1.5">
-            <span className="truncate font-medium">{g.title}</span>
-            {pinned && <PinIcon className="size-3 shrink-0 self-center text-muted" />}
-            {muted && <BellOffIcon className="size-3 shrink-0 self-center text-muted" />}
-            <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{relTime(g.updatedAt)}</span>
+    <div className="space-y-0.5">
+      <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
+        <Link
+          href={targetHref}
+          className={`flex items-center gap-3 rounded-xl px-2.5 py-2 pr-14 transition select-none md:pr-2.5 ${active && !showTree ? 'bg-active' : active ? 'bg-active/60' : 'hover:bg-hover'}`}
+        >
+          <span className="relative size-11 shrink-0">
+            {g.members.slice(0, 3).map((m, i) => (
+              <span key={m.id} className="absolute rounded-full ring-2 ring-sidebar" style={{ left: [0, 18, 9][i], top: [0, 4, 20][i] }}>
+                <Avatar id={m.id} emoji={m.avatar} size={24} />
+              </span>
+            ))}
           </span>
-          <span className="block truncate text-[13px] text-muted">{g.busy ? '正在讨论…' : g.preview || `${g.members.length} 个 Bot`}</span>
-        </span>
-      </Link>
-      <MoreButton onOpen={openMenu} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span className="truncate font-medium">{g.title}</span>
+              {hasMultipleTopics && (
+                <button
+                  type="button"
+                  aria-label={expanded ? '收起期次列表' : '展开期次列表'}
+                  aria-expanded={expanded}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setExpanded((v) => !v);
+                  }}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full bg-hover px-1.5 py-0.2 text-[10px] font-normal text-muted hover:text-fg"
+                >
+                  <span className="tabular-nums">{g.topicCount ?? topics.length}</span>
+                  <ChevronDownIcon className={`size-2.5 transition ${expanded ? 'rotate-180' : ''}`} />
+                </button>
+              )}
+              {pinned && <PinIcon className="size-3 shrink-0 self-center text-muted" />}
+              {muted && <BellOffIcon className="size-3 shrink-0 self-center text-muted" />}
+              <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{relTime(g.updatedAt)}</span>
+            </span>
+            <span className="block truncate text-[13px] text-muted">{g.busy ? '正在讨论…' : g.preview || `${g.members.length} 个 Bot`}</span>
+          </span>
+        </Link>
+        <MoreButton onOpen={openMenu} />
+      </div>
+
+      {showTree && (
+        <div className="ml-5 space-y-0.5 border-l border-line/80 pl-2.5 pb-1">
+          {visibleTopics.map((t) => {
+            const isCur = active && (activeTopicId ? activeTopicId === t.id : t.isRoot);
+            return (
+              <Link
+                key={t.id}
+                href={groupTopicHref(g.id, t.id)}
+                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition ${
+                  isCur ? 'bg-active font-medium text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+                }`}
+              >
+                <span className={`size-1.5 shrink-0 rounded-full ${t.busy ? 'animate-pulse bg-accent' : isCur ? 'bg-accent/70' : 'bg-line'}`} />
+                <span className="min-w-0 flex-1 truncate">{t.isRoot ? '综合（主话题）' : t.title}</span>
+                {t.taskTotal > 0 && (
+                  <span className="shrink-0 rounded-full bg-panel px-1.5 text-[10px] tabular-nums text-muted">
+                    {t.taskDone}/{t.taskTotal}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
+          {topics.length > visibleTopics.length && (
+            <Link href={targetHref} className="block rounded-lg px-2 py-1 text-[11px] text-muted hover:bg-hover hover:text-fg">
+              还有 {topics.length - visibleTopics.length} 期，点击顶栏切换…
+            </Link>
+          )}
+          <Link
+            href={`/g/${g.id}?newTopic=1`}
+            className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-accent/90 transition hover:bg-accent-soft/60 hover:text-accent"
+          >
+            <PlusIcon className="size-3 shrink-0" />
+            <span>新开一期</span>
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

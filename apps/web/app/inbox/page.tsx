@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { api, kindOf, mediaUrl, relTime, type Approval, type UserForm } from '@/lib/api';
+import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type UserForm } from '@/lib/api';
 import { ApprovalCard } from '@/components/approval-card';
 import { Avatar } from '@/components/avatar';
 import { CheckIcon, RefreshIcon } from '@/components/icons';
@@ -15,6 +15,7 @@ interface InboxApproval extends Approval {
   conversationId: string;
   conversationTitle: string;
   conversationKind?: string;
+  rootGroupId?: string | null;
   createdAt?: string;
 }
 
@@ -25,6 +26,7 @@ interface InboxForm extends UserForm {
   conversationId: string;
   conversationTitle: string;
   conversationKind?: string;
+  rootGroupId?: string | null;
 }
 
 interface InboxReview {
@@ -35,6 +37,7 @@ interface InboxReview {
   conversationId: string;
   conversationTitle: string;
   conversationKind?: string;
+  rootGroupId?: string | null;
   title: string;
   summary: string;
   pageId: string | null;
@@ -58,6 +61,7 @@ interface InboxDelivery {
   conversationId: string;
   conversationTitle: string;
   conversationKind?: string;
+  rootGroupId?: string | null;
 }
 
 interface InboxMemory {
@@ -109,7 +113,8 @@ interface InboxData {
   counts: { approvals: number; forms?: number; reviews: number; memories?: number; failedRoutines?: number; failedFactories?: number; total: number };
 }
 
-const convHref = (botId: string, convId: string, kind?: string) => (kind === 'group' ? `/g/${convId}` : `/b/${botId}?c=${convId}`);
+const convHref = (botId: string, convId: string, kind?: string, rootGroupId?: string | null) =>
+  kind === 'group' ? groupTopicHref(rootGroupId || convId, convId) : `/b/${botId}?c=${convId}`;
 
 function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
   const [askChanges, setAskChanges] = useState(false);
@@ -143,7 +148,7 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
           <span className="truncate text-xs text-muted">· {r.conversationTitle}</span>
           <span className="shrink-0 text-xs text-muted">· {relTime(r.createdAt)}</span>
         </div>
-        <Link href={convHref(r.botId, r.conversationId, r.conversationKind)} className="shrink-0 text-xs text-accent hover:underline">
+        <Link href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)} className="shrink-0 text-xs text-accent hover:underline">
           查看对话 →
         </Link>
       </div>
@@ -309,12 +314,12 @@ export default function InboxPage() {
 
   // 近期交付按对话分组
   const deliveryGroups = (() => {
-    const map = new Map<string, { key: string; botId: string; botName: string; botAvatar: string; conversationId: string; conversationTitle: string; conversationKind?: string; updatedAt: string; items: InboxDelivery[] }>();
+    const map = new Map<string, { key: string; botId: string; botName: string; botAvatar: string; conversationId: string; conversationTitle: string; conversationKind?: string; rootGroupId?: string | null; updatedAt: string; items: InboxDelivery[] }>();
     for (const d of data?.deliveries ?? []) {
       const key = `${d.conversationId}:${d.botId}`;
       const existing = map.get(key);
       if (existing) existing.items.push(d);
-      else map.set(key, { key, botId: d.botId, botName: d.botName, botAvatar: d.botAvatar, conversationId: d.conversationId, conversationTitle: d.conversationTitle, conversationKind: d.conversationKind, updatedAt: d.updatedAt, items: [d] });
+      else map.set(key, { key, botId: d.botId, botName: d.botName, botAvatar: d.botAvatar, conversationId: d.conversationId, conversationTitle: d.conversationTitle, conversationKind: d.conversationKind, rootGroupId: d.rootGroupId, updatedAt: d.updatedAt, items: [d] });
     }
     return [...map.values()];
   })();
@@ -369,7 +374,7 @@ export default function InboxPage() {
                           <span className="truncate">· {f.conversationTitle}</span>
                           {f.createdAt && <span className="shrink-0">· {relTime(f.createdAt)}</span>}
                         </div>
-                        <Link href={convHref(f.botId, f.conversationId, f.conversationKind)} className="shrink-0 text-accent hover:underline">
+                        <Link href={convHref(f.botId, f.conversationId, f.conversationKind, f.rootGroupId)} className="shrink-0 text-accent hover:underline">
                           进入对话 →
                         </Link>
                       </div>
@@ -400,7 +405,7 @@ export default function InboxPage() {
                           <span className="truncate">· {a.conversationTitle}</span>
                           {a.createdAt && <span className="shrink-0">· {relTime(a.createdAt)}</span>}
                         </div>
-                        <Link href={convHref(a.botId, a.conversationId, a.conversationKind)} className="shrink-0 text-accent hover:underline">
+                        <Link href={convHref(a.botId, a.conversationId, a.conversationKind, a.rootGroupId)} className="shrink-0 text-accent hover:underline">
                           进入对话 →
                         </Link>
                       </div>
@@ -543,7 +548,7 @@ export default function InboxPage() {
                           <span className="truncate text-muted">· {g.conversationTitle}</span>
                           <span className="shrink-0 text-muted">· {relTime(g.updatedAt)}</span>
                         </div>
-                        <Link href={convHref(g.botId, g.conversationId, g.conversationKind)} className="shrink-0 text-accent hover:underline">
+                        <Link href={convHref(g.botId, g.conversationId, g.conversationKind, g.rootGroupId)} className="shrink-0 text-accent hover:underline">
                           进入对话 →
                         </Link>
                       </div>
