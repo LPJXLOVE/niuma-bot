@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Avatar } from '@/components/avatar';
-import { FileChip, fmtSize, MediaPreview } from '@/components/media';
+import { AudioPlayer, FileChip, fmtSize, ImageCard, MediaPreview, VideoCard } from '@/components/media';
 import { PageCard } from '@/components/page-card';
 import { PageHeader } from '@/components/shell';
 import { api, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
@@ -10,7 +10,7 @@ import { api, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
 const TABS = [
   { id: 'all', label: '全部' },
   { id: 'page', label: '网页报告' },
-  { id: 'image', label: '图片与视频' },
+  { id: 'image', label: '音视频与图片' },
   { id: 'file', label: '其他文件' },
 ] as const;
 
@@ -26,7 +26,7 @@ export default function ResultsPage() {
   const bots = useMemo(() => [...new Map(items.filter((i) => i.bot).map((i) => [i.bot!.id, i.bot!])).values()], [items]);
   const shown = items.filter((i) => {
     if (bot && i.botId !== bot) return false;
-    const media = i.kind === 'file' && ['image', 'video'].includes(kindOf(i.mediaType || i.path || ''));
+    const media = i.kind === 'file' && ['image', 'video', 'audio'].includes(kindOf(i.mediaType || i.path || ''));
     return tab === 'all' || (tab === 'page' && i.kind === 'page') || (tab === 'image' && media) || (tab === 'file' && i.kind === 'file' && !media);
   });
 
@@ -65,12 +65,30 @@ export default function ResultsPage() {
               <div key={a.id} className="space-y-1.5">
                 {a.kind === 'page' ? (
                   <PageCard id={a.id} title={a.title} version={a.version} />
-                ) : a.botId && a.path && ['image', 'video'].includes(kindOf(a.mediaType || a.path)) ? (
-                  <div className="overflow-hidden rounded-2xl border border-line bg-panel">
-                    <div className="flex h-44 items-center justify-center bg-hover [&_button]:border-0 [&_img]:max-h-44 [&_video]:max-h-44">
-                      <MediaPreview src={mediaUrl(a.botId, a.path)} name={a.title} compact />
-                    </div>
-                    <div className="truncate px-3 py-2.5 text-sm font-medium">{a.title}</div>
+                ) : a.botId && a.path && kindOf(a.mediaType || a.path) === 'image' ? (
+                  <ImageCard
+                    src={mediaUrl(a.botId, a.path)}
+                    downloadSrc={mediaUrl(a.botId, a.path, true)}
+                    name={a.title}
+                    fillGrid
+                    showFooter
+                  />
+                ) : a.botId && a.path && kindOf(a.mediaType || a.path) === 'video' ? (
+                  <VideoCard
+                    src={mediaUrl(a.botId, a.path)}
+                    downloadSrc={mediaUrl(a.botId, a.path, true)}
+                    name={a.title}
+                    compact
+                    maxHeightClass="max-h-48 w-full"
+                  />
+                ) : a.botId && a.path && kindOf(a.mediaType || a.path) === 'audio' ? (
+                  <div className="flex h-full items-center">
+                    <AudioPlayer
+                      src={mediaUrl(a.botId, a.path)}
+                      downloadSrc={mediaUrl(a.botId, a.path, true)}
+                      name={a.title}
+                      compact
+                    />
                   </div>
                 ) : (
                   <div className="flex h-full flex-col justify-between gap-2 rounded-2xl border border-line bg-panel p-3">

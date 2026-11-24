@@ -53,3 +53,13 @@ export const ArchiveIcon = base(<><rect x="3" y="4" width="18" height="4" rx="1"
 export const StarIcon = base(<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z" />);
 export const QuoteIcon = base(<><path d="M7 7h4v4c0 3-1.5 5-4 6" /><path d="M14 7h4v4c0 3-1.5 5-4 6" /></>);
 export const FlowIcon = base(<><rect x="3" y="4" width="6" height="6" rx="1.5" /><rect x="15" y="14" width="6" height="6" rx="1.5" /><path d="M9 7h4a2 2 0 0 1 2 2v5" /></>);
+export const DownloadIcon = base(<path d="M12 3v12m-4-4 4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />);
+export const PlayIcon = ({ className = 'size-4' }: P) => <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden><path d="M7.5 5.6c0-1.1 1.2-1.8 2.2-1.2l9.5 6.4c.8.5.8 1.9 0 2.4l-9.5 6.4c-1 .6-2.2-.1-2.2-1.2V5.6Z" /></svg>;
+export const PauseIcon = ({ className = 'size-4' }: P) => <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden><rect x="6" y="4.5" width="4.5" height="15" rx="1.5" /><rect x="13.5" y="4.5" width="4.5" height="15" rx="1.5" /></svg>;
+export const VolumeIcon = base(<><path d="M11 5 6 9H3v6h3l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></>);
+export const VolumeMuteIcon = base(<><path d="M11 5 6 9H3v6h3l5 4V5Z" /><path d="m22 9-6 6M16 9l6 6" /></>);
+export const ZoomInIcon = base(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5M11 8v6M8 11h6" /></>);
+export const ZoomOutIcon = base(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5M8 11h6" /></>);
+export const VideoIcon = base(<><rect x="2.5" y="5.5" width="14" height="13" rx="2" /><path d="m16.5 10 5-3v10l-5-3" /></>);
+export const AudioWaveIcon = base(<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" />);
+export const ImageIcon = base(<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19" /></>);

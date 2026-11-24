@@ -5,7 +5,7 @@ import { api, kindOf, mediaUrl, relTime, type Approval } from '@/lib/api';
 import { ApprovalCard } from '@/components/approval-card';
 import { Avatar } from '@/components/avatar';
 import { CheckIcon, RefreshIcon } from '@/components/icons';
-import { BotFile, Lightbox } from '@/components/media';
+import { AudioPlayer, BotFile, ImageCard, VideoCard } from '@/components/media';
 
 interface InboxApproval extends Approval {
   botId: string;
@@ -189,7 +189,6 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
 }
 
 function DeliveryThumb({ d }: { d: InboxDelivery }) {
-  const [zoom, setZoom] = useState(false);
   if (d.kind === 'page') {
     return (
       <Link href={`/pages/${d.id}`} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs hover:bg-hover">
@@ -204,29 +203,25 @@ function DeliveryThumb({ d }: { d: InboxDelivery }) {
   const dl = mediaUrl(d.botId, d.path, true);
   if (k === 'image') {
     return (
-      <>
-        <div className="w-fit space-y-0.5">
-          <button type="button" onClick={() => setZoom(true)} className="block overflow-hidden rounded-xl border border-line" title={d.title}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} alt={d.title} loading="lazy" className="block h-32 w-auto object-contain" />
-          </button>
-          <a href={dl} download className="block w-0 min-w-full truncate px-0.5 text-[11px] text-muted hover:text-fg" title={d.title}>
-            {d.title}
-          </a>
-        </div>
-        {zoom && <Lightbox src={src} onClose={() => setZoom(false)} />}
-      </>
+      <ImageCard
+        src={src}
+        name={d.title}
+        downloadSrc={dl}
+        compact
+        showFooter
+        imgClassName="block h-32 w-auto object-contain"
+      />
     );
   }
   if (k === 'video') {
     return (
-      <div className="w-fit max-w-xs space-y-0.5">
-        <video src={`${src}#t=0.001`} controls preload="metadata" className="max-h-48 max-w-full rounded-xl border border-line bg-black" />
-        <a href={dl} download className="block truncate px-0.5 text-[11px] text-muted hover:text-fg" title={d.title}>
-          下载 {d.title}
-        </a>
+      <div className="max-w-xs">
+        <VideoCard src={src} name={d.title} downloadSrc={dl} compact maxHeightClass="max-h-48" />
       </div>
     );
+  }
+  if (k === 'audio') {
+    return <AudioPlayer src={src} name={d.title} downloadSrc={dl} compact />;
   }
   return <BotFile path={d.path} ownerId={d.botId} compact />;
 }

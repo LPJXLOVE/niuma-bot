@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { kindOf, uploadFiles, type Attachment, type Skill } from '@/lib/api';
 import { Avatar } from './avatar';
-import { FolderIcon, PlusIcon, SendIcon, StopIcon, XIcon } from './icons';
+import { FolderIcon, PlayIcon, PlusIcon, SendIcon, StopIcon, XIcon } from './icons';
 import { FileChip } from './media';
 
 export interface Mentionable { id: string; name: string; avatar: string; description?: string }
@@ -176,7 +176,12 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={f.preview} alt="" className="size-16 rounded-xl border border-line object-cover" />
                   ) : f.preview && kindOf(f.file.type) === 'video' ? (
-                    <video src={f.preview} preload="metadata" className="size-16 rounded-xl border border-line bg-black object-cover" muted />
+                    <div className="relative size-16 overflow-hidden rounded-xl border border-line bg-black">
+                      <video src={f.preview} preload="metadata" className="size-full object-cover" muted playsInline />
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 text-white">
+                        <PlayIcon className="ml-0.5 size-4 drop-shadow" />
+                      </span>
+                    </div>
                   ) : (
                     <FileChip name={f.file.name} note={f.status === 'error' ? f.error : undefined} size={f.file.size} />
                   )}

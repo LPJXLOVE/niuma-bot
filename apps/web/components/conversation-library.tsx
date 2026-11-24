@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
-import { ChevronIcon, ExternalIcon, FileIcon, GridIcon, ListIcon, PinIcon, SearchIcon, XIcon } from './icons';
-import { fmtSize } from './media';
+import { AudioWaveIcon, ChevronIcon, ExternalIcon, FileIcon, GridIcon, ListIcon, PinIcon, PlayIcon, SearchIcon, XIcon } from './icons';
+import { AudioPlayer, fmtSize } from './media';
 import { MarkdownPreview } from './markdown-preview';
 
 type Entry = Artifact & { pinned: boolean; conversationKind: 'direct' | 'group' | 'thread'; conversationBotId: string };
@@ -77,9 +77,11 @@ function Thumbnail({ entry, cover = false, videoFrame = true }: { entry: Entry; 
           {videoFrame && visible && url && !failed && (
             <video src={`${url}#t=0.1`} preload="metadata" muted playsInline onError={() => setFailed(true)} className={`pointer-events-none absolute inset-0 size-full ${cover ? 'object-contain' : 'object-cover'}`} />
           )}
-          <span className={cover ? 'absolute bottom-1.5 left-1.5 rounded-md bg-black/65 px-1.5 py-1 text-[10px] leading-none text-white' : videoFrame ? 'absolute right-0.5 bottom-0.5 rounded-sm bg-black/65 px-1 py-0.5 text-[8px] leading-none text-white' : ''}>▶</span>
+          <span className={cover ? 'absolute bottom-2 left-2 flex size-6 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-xs' : videoFrame ? 'absolute right-0.5 bottom-0.5 flex size-4 items-center justify-center rounded-full bg-black/65 text-white' : ''}>
+            <PlayIcon className={cover ? 'ml-0.5 size-3' : 'ml-0.5 size-2.5'} />
+          </span>
         </>
-      ) : kind === 'page' ? <ExternalIcon className="size-4" /> : kind === 'audio' ? '♫' : <FileIcon className="size-4" />}
+      ) : kind === 'page' ? <ExternalIcon className="size-4" /> : kind === 'audio' ? <AudioWaveIcon className="size-4 text-accent" /> : <FileIcon className="size-4" />}
     </span>
   );
 }
@@ -134,7 +136,9 @@ function MediaViewer({ entries, selected, select, onClose }: { entries: Entry[];
             ) : kind === 'video' ? (
               <video key={src} src={src} aria-label={selected.title} controls controlsList="nodownload" playsInline preload="metadata" onError={() => setFailed(src)} className="max-h-full max-w-full rounded-lg bg-black" />
             ) : (
-              <audio key={src} src={src} aria-label={selected.title} controls controlsList="nodownload" preload="metadata" onError={() => setFailed(src)} className="max-w-full" />
+              <div className="w-full max-w-md">
+                <AudioPlayer key={src} src={src} name={selected.title} downloadSrc={download} onError={() => setFailed(src)} />
+              </div>
             )}
           </div>
           {entries.length > 1 && <button type="button" className="btn shrink-0" aria-label="下一个媒体" disabled={index + 1 >= entries.length} onClick={() => move(1)}><ChevronIcon className="size-4" /></button>}

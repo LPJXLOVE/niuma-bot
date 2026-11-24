@@ -1,7 +1,7 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
 import { kindOf, mediaUrl, toolLabel, type RunStat, type SecretRequest, type UserForm } from '@/lib/api';
-import { BotFile, FileChip, Lightbox, useBotId } from './media';
+import { AudioPlayer, BotFile, FileChip, ImageCard, Lightbox, useBotId, VideoCard, type LightboxItem } from './media';
 import type { ReturnedDelegation } from './delegation-result';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { UserFormCard } from './user-form';
@@ -321,74 +321,70 @@ function DeliveryMediaCard({
   file,
   localState,
   onUpload,
+  fillGrid,
+  onImageOpen,
 }: {
   file: DeliveryFile;
   localState?: { failure?: string };
   onUpload?: () => Promise<void>;
+  fillGrid?: boolean;
+  onImageOpen?: () => void;
 }) {
   const media = kindOf(file.path);
   const name = basename(file.path);
   const src = mediaUrl(file.botId, file.path);
   const dl = mediaUrl(file.botId, file.path, true);
-  const [zoom, setZoom] = useState(false);
   const [broken, setBroken] = useState(false);
+  const uploadBtn = localState && onUpload ? <InlineUploadButton failure={localState.failure} onUpload={onUpload} /> : undefined;
 
   if (media === 'video' && !broken) {
     return (
-      <div className="w-fit max-w-full space-y-0.5">
-        <video
-          src={`${src}#t=0.001`}
-          controls
-          preload="metadata"
-          onError={() => setBroken(true)}
-          className="max-h-80 max-w-full rounded-2xl border border-line bg-black"
-        />
-        <div className="flex items-center gap-2 px-0.5 text-xs">
-          <a href={dl} download className="min-w-0 flex-1 truncate text-muted hover:text-fg" title={name}>
-            下载 {name}
-          </a>
-          {file.meta?.summary && <span className="shrink-0 text-[11px] text-muted/75">{file.meta.summary}</span>}
-          {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
-        </div>
-      </div>
+      <VideoCard
+        src={src}
+        name={name}
+        downloadSrc={dl}
+        summary={file.meta?.summary}
+        extraActions={uploadBtn}
+        maxHeightClass="max-h-80"
+        onError={() => setBroken(true)}
+      />
     );
   }
 
   if (media === 'image' && !broken) {
     return (
-      <>
-        <div className="w-fit max-w-full space-y-0.5">
-          <button
-            type="button"
-            onClick={() => setZoom(true)}
-            className="block overflow-hidden rounded-2xl border border-line"
-            title={name}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} alt={name} loading="lazy" onError={() => setBroken(true)} className="block h-44 w-auto max-w-full object-contain" />
-          </button>
-          <div className="flex w-0 min-w-full items-center gap-2 px-0.5 text-xs">
-            <a href={dl} download className="min-w-0 flex-1 truncate text-muted hover:text-fg" title={name}>
-              下载 {name}
-            </a>
-            {file.meta?.summary && <span className="shrink-0 text-[11px] text-muted/75">{file.meta.summary}</span>}
-            {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
-          </div>
-        </div>
-        {zoom && <Lightbox src={src} onClose={() => setZoom(false)} />}
-      </>
+      <ImageCard
+        src={src}
+        name={name}
+        downloadSrc={dl}
+        summary={file.meta?.summary}
+        extraActions={uploadBtn}
+        showFooter
+        fillGrid={fillGrid}
+        imgClassName={fillGrid ? 'size-full object-cover' : 'block max-h-60 w-auto max-w-full object-contain'}
+        onOpen={onImageOpen}
+        onError={() => setBroken(true)}
+      />
+    );
+  }
+
+  if (media === 'audio' && !broken) {
+    return (
+      <AudioPlayer
+        src={src}
+        name={name}
+        downloadSrc={dl}
+        summary={file.meta?.summary}
+        extraActions={uploadBtn}
+        onError={() => setBroken(true)}
+      />
     );
   }
 
   return (
     <div className="min-w-0 max-w-full space-y-1">
       <BotFile path={file.path} ownerId={file.botId} compact />
-      {((media === 'audio') || (localState && onUpload)) && (
-        <div className="flex items-center gap-2 px-1 text-xs">
-          {localState && onUpload && <InlineUploadButton failure={localState.failure} onUpload={onUpload} />}
-          {media === 'audio' && <a className="truncate text-muted hover:text-fg" href={dl} download title={name}>下载</a>}
-        </div>
-      )}
+      {uploadBtn && <div className="flex items-center gap-2 px-1 text-xs">{uploadBtn}</div>}
     </div>
   );
 }
@@ -407,15 +403,26 @@ function DeliveryFiles({
   upload?: (path: string) => Promise<void>;
 }) {
   const [batchBusy, setBatchBusy] = useState(false);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const videos = files.filter((f) => kindOf(f.path) === 'video');
   const images = files.filter((f) => kindOf(f.path) === 'image');
-  const others = files.filter((f) => kindOf(f.path) !== 'video' && kindOf(f.path) !== 'image');
+  const audios = files.filter((f) => kindOf(f.path) === 'audio');
+  const others = files.filter((f) => {
+    const k = kindOf(f.path);
+    return k !== 'video' && k !== 'image' && k !== 'audio';
+  });
+  const imageItems: LightboxItem[] = images.map((f) => ({
+    src: mediaUrl(f.botId, f.path),
+    downloadSrc: mediaUrl(f.botId, f.path, true),
+    name: basename(f.path),
+    kind: 'image',
+  }));
   // 仅在云端同步失败时提示重试，正常本机/云端交付物对用户保持一致体验，不暴露存储位置细节
   const failedPaths = upload && local ? [...files, ...additional].map((f) => f.path).filter((p) => !!local.get(p)) : [];
   const failedStateOf = (p: string) => (local?.get(p) ? { failure: local.get(p) } : undefined);
 
   return (
-    <section aria-label="交付物" className="max-w-[min(680px,95%)] space-y-1.5 pb-1 pl-0.5">
+    <section aria-label="交付物" className="max-w-[min(680px,95%)] space-y-2 pb-1 pl-0.5">
       <div className="flex items-center justify-between gap-2">
         <div className="text-xs font-medium text-muted">交付物 · {files.length}</div>
         {upload && failedPaths.length > 1 && (
@@ -437,15 +444,29 @@ function DeliveryFiles({
         )}
       </div>
       {videos.length > 0 && (
-        <div className="flex flex-wrap items-start gap-2">
+        <div className="flex flex-wrap items-start gap-2.5">
           {videos.map((f) => (
             <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
           ))}
         </div>
       )}
       {images.length > 0 && (
-        <div className="flex flex-wrap items-start gap-2">
-          {images.map((f) => (
+        <div className={images.length >= 2 ? `grid gap-2 ${images.length === 2 ? 'grid-cols-2 max-w-lg' : 'grid-cols-2 sm:grid-cols-3'}` : 'flex flex-wrap items-start gap-2'}>
+          {images.map((f, idx) => (
+            <DeliveryMediaCard
+              key={deliveryKey(f)}
+              file={f}
+              fillGrid={images.length >= 2}
+              localState={failedStateOf(f.path)}
+              onUpload={upload ? () => upload(f.path) : undefined}
+              onImageOpen={imageItems.length > 1 ? () => setLightboxIdx(idx) : undefined}
+            />
+          ))}
+        </div>
+      )}
+      {audios.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {audios.map((f) => (
             <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
           ))}
         </div>
@@ -468,6 +489,14 @@ function DeliveryFiles({
         </details>
       )}
       {unavailable > 0 && <div className="text-xs text-err">{unavailable} 个文件无法读取</div>}
+      {lightboxIdx !== null && imageItems.length > 0 && (
+        <Lightbox
+          src={imageItems[lightboxIdx].src}
+          items={imageItems}
+          initialIndex={lightboxIdx}
+          onClose={() => setLightboxIdx(null)}
+        />
+      )}
     </section>
   );
 }

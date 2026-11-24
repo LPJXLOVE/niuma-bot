@@ -231,7 +231,7 @@ export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'file
 const EXT_KIND: Record<string, MediaKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', avif: 'image',
   mp4: 'video', webm: 'video', mov: 'video', m4v: 'video',
-  mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', flac: 'audio',
+  mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', flac: 'audio', aac: 'audio', opus: 'audio', weba: 'audio',
   pdf: 'pdf', md: 'markdown', markdown: 'markdown',
 };
 export const kindOf = (nameOrType: string): MediaKind => {
@@ -245,7 +245,7 @@ export const kindOf = (nameOrType: string): MediaKind => {
 };
 export const isLocalRef = (href: string) => !/^(https?:|mailto:|data:|blob:|#)/i.test(href);
 
-const MEDIA_EXT = 'png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|m4v|mp3|wav|m4a|ogg|flac|pdf|zip';
+const MEDIA_EXT = 'png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|m4v|mp3|wav|m4a|ogg|flac|aac|opus|weba|pdf|zip';
 /**
  * 从回复里找出可交付的本地文件。跟在 ZIP 路径后的表格通常列的是包内文件，
  * 只有写出路径或显式链接的条目才能单独打开。

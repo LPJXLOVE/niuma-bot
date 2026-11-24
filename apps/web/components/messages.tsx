@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useId, useState } from 'react';
 import { WorkdirRestore } from './workdir-restore';
 import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type SecretRequest, type StoredMessage, type UserForm } from '@/lib/api';
-import { BotContext, FileChip, MediaGallery, MediaPreview } from './media';
+import { BotContext, FileChip, Lightbox, MediaGallery, MediaPreview, type LightboxItem } from './media';
 import { Avatar } from './avatar';
 
 export interface Speaker { id: string; name: string; avatar: string }
@@ -476,6 +476,14 @@ function MsgAction({ title, onClick, children }: { title: string; onClick: () =>
 }
 
 export function UserBubble({ text, attachments = [], localPreviews }: { text: string; attachments?: Attachment[]; localPreviews?: Record<string, string> }) {
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const imageAtts = attachments.filter((a) => kindOf(a.name) !== 'markdown' && kindOf(a.mediaType || a.name) === 'image');
+  const lightboxItems: LightboxItem[] = imageAtts.map((a) => ({
+    src: localPreviews?.[a.id] ?? uploadUrl(a.id, a.name),
+    downloadSrc: uploadUrl(a.id, a.name, true),
+    name: a.name,
+    kind: 'image',
+  }));
   return (
     <div className="flex flex-col items-end gap-1.5">
       {attachments.length > 0 && (
@@ -483,11 +491,32 @@ export function UserBubble({ text, attachments = [], localPreviews }: { text: st
           {attachments.map((a) => {
             const src = localPreviews?.[a.id] ?? uploadUrl(a.id, a.name);
             const k = kindOf(a.name) === 'markdown' ? 'markdown' : kindOf(a.mediaType || a.name);
-            return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} size={a.size || undefined} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} downloadSrc={k === 'markdown' ? uploadUrl(a.id, a.name, true) : undefined} compact />;
+            const imgIdx = k === 'image' ? imageAtts.findIndex((x) => x.id === a.id) : -1;
+            return k === 'file' ? (
+              <FileChip key={a.id} name={a.name} href={src} size={a.size || undefined} />
+            ) : (
+              <MediaPreview
+                key={a.id}
+                src={src}
+                name={a.name}
+                kind={k}
+                downloadSrc={uploadUrl(a.id, a.name, true)}
+                compact
+                onImageOpen={imgIdx >= 0 && lightboxItems.length > 1 ? () => setLightboxIdx(imgIdx) : undefined}
+              />
+            );
           })}
         </div>
       )}
       {text.trim() && <div className="max-w-[min(560px,80%)] rounded-[20px] rounded-br-md bg-accent px-3.5 py-2 whitespace-pre-wrap text-white">{text}</div>}
+      {lightboxIdx !== null && lightboxItems.length > 0 && (
+        <Lightbox
+          src={lightboxItems[lightboxIdx].src}
+          items={lightboxItems}
+          initialIndex={lightboxIdx}
+          onClose={() => setLightboxIdx(null)}
+        />
+      )}
     </div>
   );
 }
