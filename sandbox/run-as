@@ -3,10 +3,29 @@
 #   run-as prepare <uid> <私有目录>      创建并交给这个 Bot（home、tmp、memory）
 #   run-as exec <uid> <工作目录> <命令…>  切换到 uid 后执行（组只有共享组 bots，没有 pwuser 的组）
 #   run-as killgroup <uid> <pgid>       结束这个 Bot 启动的一个进程组
+#   run-as share <uid> <共享目录>        确保共享区（不含 .bots / .browser-profile）对同团队 bots 组可读写
 set -euo pipefail
 SHARED_GID=2000
 PW_GID=$(id -g pwuser)
 mode="${1:-}"; uid="${2:-}"
+if [[ "$mode" == "share" ]]; then
+  [[ "$uid" == "0" || ( "$uid" =~ ^[0-9]+$ && uid -ge 20000 && uid -lt 60000 ) ]] || { echo "bad uid" >&2; exit 64; }
+  dir="${3:-}"
+  [[ "$dir" == "/workspace" || "$dir" =~ ^/workspace/[A-Za-z0-9_.-]+$ ]] || { echo "bad dir" >&2; exit 64; }
+  [[ "$dir" == "/workspace/.bots" || "$dir" == "/workspace/.browser-profile" ]] && { echo "forbidden dir" >&2; exit 64; }
+  [ ! -L "$dir" ] && [ -d "$dir" ] || exit 0
+  if [[ "$uid" == "0" ]]; then
+    owner_expr=( '(' -uid +19999 -o -user pwuser -o -user root ')' )
+  else
+    owner_expr=( -uid "$uid" )
+  fi
+  prune=( '(' -path '/workspace/.bots' -o -path '/workspace/.browser-profile' ')' -prune -o )
+  find -P "$dir" "${prune[@]}" "${owner_expr[@]}" ! -group "$SHARED_GID" -exec chgrp -h "$SHARED_GID" '{}' +
+  find -P "$dir" "${prune[@]}" "${owner_expr[@]}" -type d ! -perm -2070 -exec chmod g+rwxs '{}' +
+  find -P "$dir" "${prune[@]}" "${owner_expr[@]}" -type f ! -perm -0060 -exec chmod g+rw '{}' +
+  find -P "$dir" "${prune[@]}" "${owner_expr[@]}" -type f -perm /0100 ! -perm -0010 -exec chmod g+x '{}' +
+  exit 0
+fi
 [[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= 20000 && uid < 60000 )) || { echo "bad uid" >&2; exit 64; }
 case "$mode" in
   prepare)

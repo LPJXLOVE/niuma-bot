@@ -13,10 +13,12 @@ import { redis } from '../lib/redis.js';
 import { normalizeUsage, usageRecorder } from '../lib/usage.js';
 import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { buildModel, supportsImagesInToolResults } from '../models/registry.js';
-import { cancelKey } from '../queue/index.js';
+import { cancelKey, startRun } from '../queue/index.js';
 import type { RunContext } from './approval.js';
 import { pruneOldBrowserSnapshots } from './context.js';
+import { groupTools } from './group-tools.js';
 import { guardTools } from './guard.js';
+import { groupMembers } from '../lib/groups.js';
 import { deliveryTools, pageTools, sandboxTools, teamTools, vaultTools } from './tools/builtin.js';
 import { getEngineCapabilities } from './adapters/types.js';
 import { userFormTools } from '../lib/user-forms.js';
@@ -155,22 +157,37 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
   return { ...result, result: text || '（助手没有给出文字结果）' };
 }
 
-function bridgeTeamTools(ctx: RunContext) {
+async function bridgeTeamTools(ctx: RunContext) {
   // 没有原生提问工具的引擎（Codex、DeepSeek Harness、通用 ACP）：通过桥提供表单工具，靠指令引导模型在需要用户拿主意时使用
   const form: ToolSet = getEngineCapabilities(ctx.bot.engine).question.via === 'bridge' ? userFormTools(ctx, { notify: true }) : {};
-  return Object.fromEntries(Object.entries({ ...teamTools(ctx), ...deliveryTools(ctx), ...form } as ToolSet).filter(([name]) =>
-    name !== 'get_current_time' && (name === USER_FORM_TOOL || !ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))));
+  let groupSet: ToolSet = {};
+  if (ctx.trigger !== 'exchange') {
+    const [[conv], [run]] = await Promise.all([
+      db.select().from(schema.conversations).where(eq(schema.conversations.id, ctx.conversationId)),
+      db.select().from(schema.runs).where(eq(schema.runs.id, ctx.runId)),
+    ]);
+    if (conv?.kind === 'group' && run) {
+      const members = await groupMembers(conv);
+      groupSet = groupTools(ctx, conv, members, run, startRun);
+    }
+  }
+  const groupNames = new Set(Object.keys(groupSet));
+  return Object.fromEntries(
+    Object.entries({ ...teamTools(ctx), ...groupSet, ...deliveryTools(ctx), ...form } as ToolSet).filter(([name]) =>
+      name !== 'get_current_time' && (name === USER_FORM_TOOL || groupNames.has(name) || !ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))),
+  );
 }
 
-/** 本次运行可用的团队与云电脑工具，给本机 MCP 桥注册用。 */
+/** 本次运行可用的团队、群聊与云电脑工具，给本机 MCP 桥注册用。 */
 export async function listCloudTools(ctx: RunContext) {
   const cloud = ctx.bot.agentConfig?.cloudComputer !== false;
   const delegate = cloud && await cloudDelegate(ctx.bot);
-  const team = bridgeTeamTools(ctx);
+  const team = await bridgeTeamTools(ctx);
   const tools = { ...team, ...(cloud && !delegate ? rawTools(ctx) : {}) };
+  const GROUP_ONLY = new Set(['board_update', 'handoff', 'ask_members']);
   const definitions = await Promise.all(Object.entries(tools).map(async ([name, t]) => ({
     name: cloudToolName(name),
-    description: `${Object.hasOwn(team, name) ? '【团队】' : '【云电脑】'}${t.description ?? ''}`,
+    description: `${GROUP_ONLY.has(name) ? '【群聊】' : Object.hasOwn(team, name) ? '【团队】' : '【云电脑】'}${t.description ?? ''}`,
     inputSchema: await asSchema((t as any).inputSchema).jsonSchema,
   })));
   return delegate ? [...definitions, CLOUD_TASK] : definitions;
@@ -178,7 +195,7 @@ export async function listCloudTools(ctx: RunContext) {
 
 /** 执行桥接工具，与模型引擎共用审批、审计和脱敏规则。 */
 export async function callCloudTool(ctx: RunContext, name: string, input: unknown): Promise<unknown> {
-  const team = bridgeTeamTools(ctx);
+  const team = await bridgeTeamTools(ctx);
   const cloud = ctx.bot.agentConfig?.cloudComputer !== false;
   const d = cloud && !(Object.hasOwn(team, name)) ? await cloudDelegate(ctx.bot) : null;
   if (d && name === CLOUD_TASK.name) {

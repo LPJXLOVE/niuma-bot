@@ -293,11 +293,43 @@ export async function updateBoard(convId: string, fn: (b: schema.GroupBoard) => 
   });
 }
 
-/** 群里和子线程里的产出（文件、网页） */
+/** 群里和子线程里的产出（文件、网页），自动合并 deliveries 重复副本 */
 export async function groupOutputs(convId: string, limit = 20) {
   const threads = await db.select({ id: schema.conversations.id }).from(schema.conversations).where(eq(schema.conversations.parentConversationId, convId));
   const ids = [convId, ...threads.map((t) => t.id)];
-  return db.select().from(schema.artifacts).where(inArray(schema.artifacts.conversationId, ids)).orderBy(desc(schema.artifacts.updatedAt)).limit(limit);
+  const rows = await db
+    .select()
+    .from(schema.artifacts)
+    .where(inArray(schema.artifacts.conversationId, ids))
+    .orderBy(desc(schema.artifacts.updatedAt))
+    .limit(Math.max(limit * 2, 40));
+
+  const seen = new Map<string, (typeof rows)[number]>();
+  const out: typeof rows = [];
+  const isDelivery = (p?: string | null) => !!p && p.startsWith('/workspace/deliveries/');
+  for (const r of rows) {
+    if (r.kind !== 'file') {
+      out.push(r);
+      continue;
+    }
+    const key = `${r.botId ?? ''}::${r.title.toLowerCase()}`;
+    const prev = seen.get(key);
+    if (!prev) {
+      seen.set(key, r);
+      out.push(r);
+      continue;
+    }
+    if (isDelivery(r.path) !== isDelivery(prev.path)) {
+      if (isDelivery(r.path)) {
+        const idx = out.indexOf(prev);
+        if (idx >= 0) out[idx] = r;
+        seen.set(key, r);
+      }
+      continue;
+    }
+    out.push(r);
+  }
+  return out.slice(0, limit);
 }
 
 const STATUS = { todo: '待办', doing: '进行中', done: '完成', blocked: '受阻' } as const;

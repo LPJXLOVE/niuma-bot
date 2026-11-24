@@ -18,7 +18,7 @@ export function CloudCopiesProvider({ conversationId, children }: { conversation
     if (!conversationId) return;
     let active = true;
     api<CloudCopy[]>(`/api/conversations/${conversationId}/artifact-copies`).then((copies) => {
-      if (active) setRemote({ id: conversationId, copies });
+      if (active && Array.isArray(copies)) setRemote({ id: conversationId, copies });
     }).catch(() => {});
     return () => { active = false; };
   }, [conversationId]);

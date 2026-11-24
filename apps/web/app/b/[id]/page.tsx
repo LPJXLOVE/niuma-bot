@@ -334,7 +334,7 @@ function BotChatPage({ botId }: { botId: string }) {
     return Object.entries(buckets).filter(([, items]) => items.length > 0);
   }, [convs]);
 
-  const fillRef = useRef<((text: string, mode: 'replace' | 'quote') => void) | null>(null);
+  const fillRef = useRef<((text: string, mode: 'replace' | 'quote' | 'append') => void) | null>(null);
   const [editing, setEditing] = useState<{ id: string } | null>(null);
   useEffect(() => setEditing(null), [convId]);
   // 两个 Bot 之间的问答记录：只读（不能重新生成、编辑、往里发消息）

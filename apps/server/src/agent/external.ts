@@ -489,6 +489,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
         console.warn('[connector]', c.name, e?.message ?? e);
       }
     }
+    const [convKind] = await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, conversationId));
     // 高频 Niuma Bot MCP 工具设为 eager: true，避免 agy 每次先 read_file 读 schema 白跑一轮
     const eagerTools = Object.fromEntries(
       [
@@ -502,6 +503,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
         'cloud_task',
         'copy_from_cloud',
         'copy_to_cloud',
+        ...(convKind?.kind === 'group' ? ['board_update', 'handoff', 'ask_members'] : []),
         ...(bot.isPrimary ? ['list_bots', 'delegate_task', 'create_group'] : []),
       ].map((n) => [n, { eager: true }]),
     );

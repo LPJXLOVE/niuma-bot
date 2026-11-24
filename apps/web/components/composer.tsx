@@ -16,8 +16,8 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   queueWhileRunning?: boolean;
   onSend: (t: string, atts: Attachment[], previews: Record<string, string>, opts?: { interrupt?: boolean }) => void;
   onStop: () => void; skills: Skill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
-  /** 从外面填入文字：编辑消息（替换）、引用（加在前面） */
-  fillRef?: React.RefObject<((text: string, mode: 'replace' | 'quote') => void) | null>;
+  /** 从外面填入文字：编辑消息（替换）、引用（加在前面）、追加（如点击成员 @点名） */
+  fillRef?: React.RefObject<((text: string, mode: 'replace' | 'quote' | 'append') => void) | null>;
   /** 输入框上方的提示条（比如「正在编辑消息」），带取消 */
   banner?: { text: string; onCancel: () => void } | null;
   /** Bot 工作时，输入框上方的说明；「排队」按钮的文字 */
@@ -79,7 +79,11 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   if (fillRef) {
     fillRef.current = (t, mode) => {
       const quoted = t.trim().split('\n').slice(0, 12).map((l) => `> ${l}`).join('\n');
-      setText((prev) => (mode === 'replace' ? t : `${quoted}\n\n${prev}`));
+      setText((prev) => {
+        if (mode === 'replace') return t;
+        if (mode === 'append') return prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? `${prev} ${t}` : `${prev}${t}`;
+        return `${quoted}\n\n${prev}`;
+      });
       requestAnimationFrame(() => {
         const el = ref.current;
         if (!el) return;

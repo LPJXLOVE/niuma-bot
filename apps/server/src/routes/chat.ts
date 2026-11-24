@@ -50,11 +50,34 @@ export async function chatRoutes(app: FastifyInstance) {
       db.select().from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE]))),
       db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, conv.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL), ne(schema.approvals.toolName, SECRET_REQUEST_TOOL))),
     ]);
-    let groupMembers: { id: string; name: string; avatar: string; engine: string }[] | undefined;
+    let groupMembers: { id: string; name: string; avatar: string; engine: string; role: string; ready: boolean }[] | undefined;
     if (conv.kind === 'group') {
       const ids = conv.members ?? [];
-      const rows = ids.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar, engine: schema.bots.engine }).from(schema.bots).where(inArray(schema.bots.id, ids)) : [];
-      groupMembers = ids.map((id) => rows.find((r) => r.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
+      const rows = ids.length
+        ? await db
+            .select({
+              id: schema.bots.id,
+              name: schema.bots.name,
+              avatar: schema.bots.avatar,
+              engine: schema.bots.engine,
+              role: schema.bots.role,
+              providerId: schema.bots.providerId,
+              modelId: schema.bots.modelId,
+            })
+            .from(schema.bots)
+            .where(inArray(schema.bots.id, ids))
+        : [];
+      groupMembers = ids
+        .map((id) => rows.find((r) => r.id === id))
+        .filter((x): x is NonNullable<typeof x> => !!x)
+        .map(({ id, name, avatar, engine, role, providerId, modelId }) => ({
+          id,
+          name,
+          avatar,
+          engine,
+          role: role.replace(/\s+/g, ' ').trim().slice(0, 160),
+          ready: engine !== 'model' || !!(providerId && modelId),
+        }));
     }
     // 发消息的成员（群聊里显示是谁说的）
     const authorIds = [...new Set(messages.map((m) => m.authorUserId).filter((x): x is string => !!x))];

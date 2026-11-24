@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
+import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { AudioWaveIcon, ChevronIcon, ExternalIcon, FileIcon, GridIcon, ListIcon, PinIcon, PlayIcon, SearchIcon, XIcon } from './icons';
 import { AudioPlayer, fmtSize } from './media';
 import { MarkdownPreview } from './markdown-preview';
@@ -232,7 +233,7 @@ function LibraryEntry({ entry, gallery, showSource, saving, onSelect, onPin, onC
   );
 }
 
-export function ConversationLibrary({ conversationId, onClose }: { conversationId: string; onClose: () => void }) {
+export function ConversationLibrary({ conversationId, onClose, embedded = false }: { conversationId: string; onClose: () => void; embedded?: boolean }) {
   const [items, setItems] = useState<Entry[] | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
@@ -261,11 +262,9 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
     return () => { window.removeEventListener('openbot:artifacts', load); window.clearInterval(timer); request.current++; };
   }, [load]);
 
-  const copyKey = (entry: Entry, path: string) => JSON.stringify([entry.conversationId, entry.botId, path]);
-  const cloudSources = new Set((items ?? []).flatMap((entry) => entry.sourcePath && entry.path?.startsWith('/workspace/') ? [copyKey(entry, entry.sourcePath)] : []));
+  const deduped = dedupeArtifacts(items ?? []);
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = (items ?? []).filter((entry) => {
-    if (!entry.pinned && entry.path && cloudSources.has(copyKey(entry, entry.path))) return false;
+  const shown = deduped.filter((entry) => {
     if (filter === 'pinned' && !entry.pinned) return false;
     if (filter === 'page' && entry.kind !== 'page') return false;
     if (filter === 'file' && (entry.kind !== 'file' || isMedia(entry))) return false;
@@ -273,6 +272,9 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
     const searchable = [entry.title, entry.bot?.name].filter(Boolean).join(' ').toLowerCase();
     return words.every((word) => searchable.includes(word));
   });
+  const collapseProcess = words.length === 0 && (filter === 'all' || filter === 'file');
+  const primaryShown = collapseProcess ? shown.filter((e) => !isProcessArtifact(e)) : shown;
+  const processShown = collapseProcess ? shown.filter((e) => isProcessArtifact(e)) : [];
   const file = items?.find((entry) => entry.id === selected && entry.kind === 'file' && !isMedia(entry));
   const fileSrc = file && assetUrl(file);
   const fileDownload = file && assetUrl(file, true);
@@ -281,7 +283,7 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
   const weekStart = new Date(today);
   weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7);
   const sections = ['已置顶', '今天', '本周', '更早'].map((title) => ({ title, entries: [] as Entry[] }));
-  for (const entry of shown) {
+  for (const entry of primaryShown) {
     const updated = new Date(entry.updatedAt);
     sections[entry.pinned ? 0 : updated >= today ? 1 : updated >= weekStart ? 2 : 3].entries.push(entry);
   }
@@ -322,10 +324,9 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
     }
   }
 
-  return (
+  const body = (
     <>
-      <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={onClose} aria-label="关闭资料库" />
-      <aside aria-label="对话资料库" className="mobile-panel fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[380px] lg:shrink-0 lg:shadow-none xl:w-[420px]">
+      {!embedded && (
         <div className="flex items-center gap-2 px-4 pt-3 pb-2">
           <h2 className="text-base font-semibold">资料库</h2>
           <button type="button" className="ml-auto text-xs text-muted hover:text-fg disabled:opacity-60" onClick={() => void reconcile()} disabled={reconciling}>
@@ -333,46 +334,74 @@ export function ConversationLibrary({ conversationId, onClose }: { conversationI
           </button>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭资料库"><XIcon /></button>
         </div>
-        <div className="flex gap-2 px-4 pb-2">
-          <div className="relative min-w-0 flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
-            <input type="search" aria-label="搜索资料库" placeholder="搜索文件名或 Bot" className="input h-9 py-1 pl-8 text-sm" value={query} onChange={(event) => setQuery(event.target.value)} />
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line p-0.5" role="group" aria-label="展示方式">
-            <button type="button" className={`icon-btn size-7 ${layout === 'gallery' ? 'bg-accent-soft text-accent' : 'text-muted'}`} title="缩略图视图" aria-label="缩略图视图" aria-pressed={layout === 'gallery'} onClick={() => setLayout('gallery')}><GridIcon className="size-4" /></button>
-            <button type="button" className={`icon-btn size-7 ${layout === 'list' ? 'bg-accent-soft text-accent' : 'text-muted'}`} title="列表视图" aria-label="列表视图" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><ListIcon className="size-4" /></button>
-          </div>
+      )}
+      <div className={`flex gap-2 px-4 pb-2 ${embedded ? 'pt-3' : ''}`}>
+        <div className="relative min-w-0 flex-1">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
+          <input type="search" aria-label="搜索资料库" placeholder="搜索文件名或 Bot" className="input h-9 py-1 pl-8 text-sm" value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <div className="flex flex-wrap gap-x-1 gap-y-1 border-b border-line px-4" role="group" aria-label="产物类型">
-          {FILTERS.map(({ id, label }) => (
-            <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}
-              className={`border-b-2 px-2.5 py-2 text-xs ${filter === id ? 'border-accent font-medium text-accent' : 'border-transparent text-muted hover:text-fg'}`}>{label}</button>
-          ))}
+        <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line p-0.5" role="group" aria-label="展示方式">
+          <button type="button" className={`icon-btn size-7 ${layout === 'gallery' ? 'bg-accent-soft text-accent' : 'text-muted'}`} title="缩略图视图" aria-label="缩略图视图" aria-pressed={layout === 'gallery'} onClick={() => setLayout('gallery')}><GridIcon className="size-4" /></button>
+          <button type="button" className={`icon-btn size-7 ${layout === 'list' ? 'bg-accent-soft text-accent' : 'text-muted'}`} title="列表视图" aria-label="列表视图" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><ListIcon className="size-4" /></button>
         </div>
-        {filter === 'media' && <div className="flex flex-wrap gap-1 px-4 pt-2" role="group" aria-label="媒体类型">
-          {MEDIA_TYPES.map(({ id, label }) => (
-            <button type="button" key={id} aria-pressed={mediaFilter === id} onClick={() => setMediaFilter(id)}
-              className={`rounded-full px-2.5 py-1 text-xs ${mediaFilter === id ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover'}`}>{label}</button>
-          ))}
-        </div>}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {reconcileMessage && <p role="status" className="px-1 pb-3 text-xs text-muted">{reconcileMessage}</p>}
-          {error && <div role="alert" className="px-1 pb-3 text-sm text-err">{error} <button type="button" className="underline" onClick={() => void load()}>重试</button></div>}
-          {!items && !error && <div role="status" className="px-1 text-sm text-muted">加载中…</div>}
-          {items && !shown.length && <p className="py-3 text-sm text-muted">{words.length ? '没有匹配的产物' : filter === 'pinned' ? '还没有置顶产物' : items.length ? '这个分类还没有产物' : '这段对话还没有产物'}</p>}
-          {sections.filter(({ entries }) => entries.length).map(({ title, entries }) => {
-            const visuals = layout === 'gallery' ? entries.filter(isVisual) : [];
-            const rows = layout === 'gallery' ? entries.filter((entry) => !isVisual(entry)) : entries;
-            return (
-              <section key={title} className="mb-5 space-y-2">
-                <h3 className="text-xs font-medium text-muted">{title}</h3>
-                {visuals.length > 0 && <ul className="grid grid-cols-2 gap-2.5">{visuals.map((entry) => renderEntry(entry, true))}</ul>}
-                {rows.length > 0 && <ul className="space-y-0.5">{rows.map((entry) => renderEntry(entry))}</ul>}
-              </section>
-            );
-          })}
-        </div>
-      </aside>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-b border-line px-4" role="group" aria-label="产物类型">
+        {FILTERS.map(({ id, label }) => (
+          <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}
+            className={`border-b-2 px-2.5 py-2 text-xs ${filter === id ? 'border-accent font-medium text-accent' : 'border-transparent text-muted hover:text-fg'}`}>{label}</button>
+        ))}
+        {embedded && (
+          <button type="button" className="ml-auto text-[11px] text-muted hover:text-fg disabled:opacity-60" onClick={() => void reconcile()} disabled={reconciling}>
+            {reconciling ? '检查中…' : '补登'}
+          </button>
+        )}
+      </div>
+      {filter === 'media' && <div className="flex flex-wrap gap-1 px-4 pt-2" role="group" aria-label="媒体类型">
+        {MEDIA_TYPES.map(({ id, label }) => (
+          <button type="button" key={id} aria-pressed={mediaFilter === id} onClick={() => setMediaFilter(id)}
+            className={`rounded-full px-2.5 py-1 text-xs ${mediaFilter === id ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover'}`}>{label}</button>
+        ))}
+      </div>}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {reconcileMessage && <p role="status" className="px-1 pb-3 text-xs text-muted">{reconcileMessage}</p>}
+        {error && <div role="alert" className="px-1 pb-3 text-sm text-err">{error} <button type="button" className="underline" onClick={() => void load()}>重试</button></div>}
+        {!items && !error && <div role="status" className="px-1 text-sm text-muted">加载中…</div>}
+        {items && !shown.length && <p className="py-3 text-sm text-muted">{words.length ? '没有匹配的产物' : filter === 'pinned' ? '还没有置顶产物' : items.length ? '这个分类还没有产物' : '这段对话还没有产物'}</p>}
+        {sections.filter(({ entries }) => entries.length).map(({ title, entries }) => {
+          const visuals = layout === 'gallery' ? entries.filter(isVisual) : [];
+          const rows = layout === 'gallery' ? entries.filter((entry) => !isVisual(entry)) : entries;
+          return (
+            <section key={title} className="mb-5 space-y-2">
+              <h3 className="text-xs font-medium text-muted">{title}</h3>
+              {visuals.length > 0 && <ul className="grid grid-cols-2 gap-2.5">{visuals.map((entry) => renderEntry(entry, true))}</ul>}
+              {rows.length > 0 && <ul className="space-y-0.5">{rows.map((entry) => renderEntry(entry))}</ul>}
+            </section>
+          );
+        })}
+        {processShown.length > 0 && (
+          <details className="mt-2 rounded-xl border border-line/70 bg-sidebar/40 px-2.5 py-2">
+            <summary className="cursor-pointer text-xs font-medium text-muted hover:text-fg">
+              过程与数据文件（{processShown.length}）
+            </summary>
+            <ul className="mt-2 space-y-0.5">{processShown.map((entry) => renderEntry(entry))}</ul>
+          </details>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      {embedded ? (
+        <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+      ) : (
+        <>
+          <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={onClose} aria-label="关闭资料库" />
+          <aside aria-label="对话资料库" className="mobile-panel fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-line bg-panel shadow-soft lg:static lg:z-auto lg:w-[380px] lg:shrink-0 lg:shadow-none xl:w-[420px]">
+            {body}
+          </aside>
+        </>
+      )}
       {file && fileSrc && fileDownload && (entryKind(file) === 'markdown' && file.botId && file.path ? (
         <MarkdownPreview key={file.id} name={file.title} src={fileSrc} downloadSrc={fileDownload} downloadLabel="下载" backLabel="返回资料库"
           source={{ botId: file.botId, path: file.path }} onClose={() => setSelected(null)} />

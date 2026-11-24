@@ -139,3 +139,31 @@ it('群聊定时任务：支持接口/建群/群内对话创建、@指定发言�
   const checkDeleted = await c.get(`/api/routines/${atRoutine.id}/runs`);
   assert.equal(checkDeleted.status, 404);
 });
+
+it('群聊内对本群成员调用 delegate_task 会被引导改用 handoff/ask_members，对群外成员仍可委派', async () => {
+  const { c } = await newTeam('群内协作引导');
+  const p = await mockProvider(c);
+  const coord = await c.ok<{ id: string }>('POST', '/api/bots', { name: '群协调者', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const insider = await c.ok<{ id: string }>('POST', '/api/bots', { name: '群内文案', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const outsider = await c.ok<{ id: string }>('POST', '/api/bots', { name: '群外法务', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+
+  const g = await c.ok<{ id: string }>('POST', '/api/groups', { title: '内容制作群', botIds: [coord.id, insider.id] });
+
+  // 对本群已有成员调 delegate_task → 明确拒绝并提示用 handoff / ask_members
+  const bad = await c.ok<any>('POST', '/api/chat', {
+    conversationId: g.id,
+    text: `调用工具 delegate_task ${JSON.stringify({ botId: insider.id, task: '写一段初稿' })}`,
+  });
+  const badOut = lastToolOutput(await waitRun(c, bad.conversationId));
+  assert.match(badOut.error ?? '', /handoff/);
+  assert.match(badOut.error ?? '', /ask_members/);
+
+  // 对群外成员调 delegate_task → 正常允许
+  const ok = await c.ok<any>('POST', '/api/chat', {
+    conversationId: g.id,
+    text: `调用工具 delegate_task ${JSON.stringify({ botId: outsider.id, task: '帮忙看一段免责声明' })}`,
+  });
+  const okOut = lastToolOutput(await waitRun(c, ok.conversationId));
+  assert.equal(okOut.ok, true);
+  assert.equal(okOut.botId, outsider.id);
+});

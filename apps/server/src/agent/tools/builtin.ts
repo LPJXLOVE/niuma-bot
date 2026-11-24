@@ -693,6 +693,17 @@ export function teamTools(ctx: RunContext): ToolSet {
         const target = roster.find((bot) => bot.id === botId) ?? (named.length === 1 ? named[0] : undefined);
         if (!target) return { error: named.length > 1 ? '有多个同名 Bot，请使用团队名单中的 ID' : 'Bot 不存在，请先调用 list_bots' };
         if (!target.ready) return { error: `「${target.name}」尚未配置模型` };
+        if (!continueConversationId) {
+          const [curConv] = await db
+            .select({ kind: schema.conversations.kind, members: schema.conversations.members })
+            .from(schema.conversations)
+            .where(eq(schema.conversations.id, ctx.conversationId));
+          if (curConv?.kind === 'group' && (curConv.members ?? []).includes(target.id)) {
+            return {
+              error: `「${target.name}」已经是当前群聊成员，不要用私聊委派（${transfer ? 'transfer_task' : 'delegate_task'}）。请改用群聊工具 handoff（把话头交给 ta，在群里可见发言并自动交回给你汇总）或 ask_members（并行派发子任务并同步到群看板）。`,
+            };
+          }
+        }
         const depth = ctx.delegationDepth ?? 0;
         // 不能派回给上游（把任务派给你的、更上一层的）：只会来回兜圈子
         const upstream = new Set<string>();

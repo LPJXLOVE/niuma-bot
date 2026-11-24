@@ -126,7 +126,7 @@ export interface RunStat {
 export interface ConversationDetail extends Conversation {
   kind?: 'direct' | 'group' | 'thread' | 'exchange';
   members?: string[] | null;
-  groupMembers?: { id: string; name: string; avatar: string; engine: Engine }[];
+  groupMembers?: { id: string; name: string; avatar: string; engine?: Engine; role?: string; ready?: boolean }[];
   messages: StoredMessage[];
   userForms?: UserForm[];
   secretRequests?: SecretRequest[];

@@ -146,6 +146,8 @@ async function migrateLayout() {
   }
   try { chmodSync(ROOT, 0o2775); } catch {}
   try { chmodSync(path.join(ROOT, '.browser-profile'), 0o700); } catch {}
+  // 修复共享区里因 tar/unzip/mv 残留的 0700/0600 权限（不含 .bots 和 .browser-profile），避免同团队 Bot 互相 Permission denied
+  await sudoRun(['share', '0', ROOT]).catch(() => {});
 }
 await migrateLayout();
 // 守护进程自己（和它启动的浏览器）在共享区创建的文件、目录也要组可写：截图、下载、上传的附件，Bot 都要能读、能往里面写
@@ -226,7 +228,14 @@ async function exec({ command, cwd, timeoutMs = 120_000, env = {}, tag, as, egre
         if (!groups.get(tag)?.size) groups.delete(tag);
       }
       const egressBlocked = egressKey ? egress.takeBlocked(egressKey) : [];
-      resolve({ exitCode: code, timedOut, ...(killed ? { stopped: true } : {}), stdout: clip(stdout), stderr: clip(stderr), ...(egressBlocked.length ? { egressBlocked } : {}) });
+      const donePayload = { exitCode: code, timedOut, ...(killed ? { stopped: true } : {}), stdout: clip(stdout), stderr: clip(stderr), ...(egressBlocked.length ? { egressBlocked } : {}) };
+      const projectsDir = path.join(ROOT, 'projects');
+      if (ident && existsSync(projectsDir)) {
+        // 防止 Bot 解压或从 $HOME 搬移文件到共享项目目录后留下 0700/0600，导致同团队其他 Bot 读不到
+        sudoRun(['share', String(ident.uid), projectsDir]).catch(() => {}).finally(() => resolve(donePayload));
+        return;
+      }
+      resolve(donePayload);
     };
   });
 }

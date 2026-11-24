@@ -123,6 +123,16 @@ describe('云电脑：Bot 之间的隔离', () => {
     assert.equal((await run(B, 'echo more >> /workspace/by-server/s.txt')).exitCode, 0);
   });
 
+  t('共享项目目录：Bot 解压或搬入 0700/0600 文件后自动修复为同团队可读写（不影响 .bots 私有隔离）', async () => {
+    const prep = await run(A, 'mkdir -p /workspace/projects/demo/ref && echo ref-doc > /workspace/projects/demo/ref/guide.md && chmod 700 /workspace/projects/demo/ref && chmod 600 /workspace/projects/demo/ref/guide.md');
+    assert.equal(prep.exitCode, 0, prep.stderr);
+    const readByB = await run(B, 'cat /workspace/projects/demo/ref/guide.md && echo by-b >> /workspace/projects/demo/ref/guide.md');
+    assert.equal(readByB.exitCode, 0, `Bot B 应可读可写共享项目目录：${readByB.stderr}`);
+    assert.match(readByB.stdout, /ref-doc/);
+    // 私有目录仍严格隔离
+    assert.notEqual((await run(B, 'cat /workspace/.bots/bot_aaaaaaaa/memory/note.md')).exitCode, 0);
+  });
+
   t('服务端（不带 as）读得到 Bot 的私有目录；Bot 读不到浏览器登录状态', async () => {
     assert.equal((await call('/fs/read', { path: '/workspace/.bots/bot_aaaaaaaa/memory/note.md' })).content.trim(), 'secret-A');
     await run(undefined, 'mkdir -p /workspace/.browser-profile && echo cookie > /workspace/.browser-profile/Cookies && chmod 700 /workspace/.browser-profile');
