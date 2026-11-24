@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { before, describe, it } from 'node:test';
-import { DISPLAY_LIMIT, forDisplay } from '../src/lib/display.js';
+import { DISPLAY_LIMIT, STRUCTURED_MAX, forDisplay } from '../src/lib/display.js';
 import { chat, Client, mockBot, newTeam, waitRun } from './helpers.js';
 
 const shot = 'A'.repeat(200_000);
@@ -109,5 +110,71 @@ describe('重新生成最后一轮回复', () => {
     const busy = await chat(c, (await mockBot(c)).id, '运行命令');
     await waitRun(c, busy.conversationId, 'approval');
     assert.equal((await c.req('POST', `/api/conversations/${busy.conversationId}/regenerate`)).status, 409);
+  });
+});
+
+describe('消息给网页显示：内容是 JSON 的工具结果保持结构', () => {
+  const result = (value: string, toolName = 'deliver_files') => forDisplay({ role: 'tool', content: { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'x', toolName, output: { type: 'text', value } }] } }).content.content[0];
+
+  it('真实案例：交付 7 个带元数据的文件（3000 字以上）曾被拦腰截断，网页读不出文件列表，交付物卡片和视频、图片预览都不显示', () => {
+    const raw = readFileSync(new URL('./fixtures/deliver-files-7.json', import.meta.url), 'utf8');
+    assert.ok(raw.length > DISPLAY_LIMIT, `样本只有 ${raw.length} 字，起不到测试作用`);
+    const part = result(raw);
+    const parsed = JSON.parse(part.output.value);            // 以前这里会抛 SyntaxError
+    assert.equal(parsed.files.length, 7);
+    assert.ok(parsed.files.every((f: any) => f.path), '每个文件的路径都在');
+    assert.ok(parsed.files.some((f: any) => f.meta?.durationSec), '视频的时长等元数据还在（文本文件本来就没有 meta）');
+    assert.equal(part.output.value, raw, '字段都不长，原样返回，连格式都不改');
+    assert.equal(part.truncated, undefined, '没有截断，不该出现「展开查看全部」');
+  });
+
+  it('只截断超长的字段，其他字段和结构保持完整，并标出截断', () => {
+    const value = JSON.stringify({ files: [{ path: '/a.mp4' }, { path: '/b.png' }], text: 'x'.repeat(DISPLAY_LIMIT * 3) });
+    const part = result(value);
+    const parsed = JSON.parse(part.output.value);
+    assert.deepEqual(parsed.files, [{ path: '/a.mp4' }, { path: '/b.png' }]);
+    assert.ok(parsed.text.length < DISPLAY_LIMIT + 100 && parsed.text.includes('展开查看全部'));
+    assert.equal(part.truncated, true);
+  });
+
+  it('缩进过的 JSON 被改动后，缩进保持不变', () => {
+    const value = JSON.stringify({ a: 1, text: 'y'.repeat(DISPLAY_LIMIT + 10) }, null, 2);
+    const out = result(value).output.value as string;
+    assert.ok(out.startsWith('{\n  "a": 1,'), out.slice(0, 30));
+    assert.doesNotThrow(() => JSON.parse(out));
+  });
+
+  it('数组形式的 JSON 同样处理', () => {
+    const value = JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ id: i, path: `/w/f${i}.png` })));
+    assert.ok(value.length > DISPLAY_LIMIT);
+    assert.equal(JSON.parse(result(value).output.value).length, 400);
+  });
+
+  it('太大的 JSON（超过 STRUCTURED_MAX）退回整段截断，不把几千项的列表整个发给网页', () => {
+    const value = JSON.stringify(Array.from({ length: 6000 }, (_, i) => ({ id: i, path: `/w/f${i}.png` })));
+    assert.ok(value.length > STRUCTURED_MAX);
+    const part = result(value, 'list_files');
+    assert.ok(part.output.value.length < DISPLAY_LIMIT + 100);
+    assert.equal(part.truncated, true);
+  });
+
+  it('不是 JSON 的长文本、看着像 JSON 但解析不了的：照旧整段截断', () => {
+    for (const value of ['z'.repeat(DISPLAY_LIMIT + 50), `{"broken": "${'q'.repeat(DISPLAY_LIMIT + 50)}`]) {
+      const part = result(value, 'bash');
+      assert.ok(part.output.value.length < DISPLAY_LIMIT + 100);
+      assert.equal(part.truncated, true);
+    }
+  });
+
+  it('JSON 文本里的 base64 字段照样去掉（不给网页发图片数据）', () => {
+    const value = JSON.stringify({ path: '/s.png', base64: 'A'.repeat(DISPLAY_LIMIT * 2), note: 'ok' });
+    const out = JSON.parse(result(value, 'browser_screenshot').output.value);
+    assert.deepEqual(out, { path: '/s.png', note: 'ok' });
+  });
+
+  it('展开看全部（limit 为空）不受影响', () => {
+    const raw = readFileSync(new URL('./fixtures/deliver-files-7.json', import.meta.url), 'utf8');
+    const part = forDisplay({ role: 'tool', content: { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'x', toolName: 'deliver_files', output: { type: 'text', value: raw } }] } }, null).content.content[0];
+    assert.equal(part.output.value, raw);
   });
 });
