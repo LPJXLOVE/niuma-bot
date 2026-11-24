@@ -1,0 +1,641 @@
+package dev.openbot.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+import static dev.openbot.mobile.OpenBotApi.object;
+import static dev.openbot.mobile.OpenBotApi.segment;
+import static dev.openbot.mobile.OpenBotApi.text;
+
+public final class MainActivity extends Activity {
+    private static final String DEFAULT_SERVER = "https://openbot.mylover.space";
+    static final int PAPER = 0xfff6f7fb;
+    static final int WHITE = 0xffffffff;
+    static final int INK = 0xff16223d;
+    static final int MUTED = 0xff566782;
+    static final int BLUE = 0xff315bcb;
+    static final int PALE_BLUE = 0xffe8efff;
+    static final int RED = 0xffa32838;
+
+    private final Deque<Runnable> back = new ArrayDeque<>();
+    private final ExecutorService requests = Executors.newFixedThreadPool(3);
+    final ExecutorService streams = Executors.newCachedThreadPool();
+    final Handler main = new Handler(Looper.getMainLooper());
+    private SessionVault vault;
+    private LinearLayout root;
+    private LinearLayout workspace;
+    private TextView problem;
+    private Button accessAction;
+    private EditText address;
+    private LinearLayout loginForm;
+    private EditText email;
+    private EditText password;
+    private WebView accessView;
+    private AlertDialog accessDialog;
+    private String server;
+    private JSONObject auth;
+    OpenBotApi api;
+    ChatPage chat;
+    private int screen;
+    private boolean connecting;
+    boolean foreground;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        vault = new SessionVault(this);
+        server = getPreferences(MODE_PRIVATE).getString("server", DEFAULT_SERVER);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                bars.setSystemBarsAppearance(light, light);
+            }
+        } else {
+            getWindow().setStatusBarColor(PAPER);
+            getWindow().setNavigationBarColor(PAPER);
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
+        }
+        showSignIn(true);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        foreground = true;
+        if (chat != null) chat.resume();
+    }
+
+    @Override protected void onStop() {
+        foreground = false;
+        if (chat != null) chat.pause();
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        screen++;
+        if (chat != null) chat.pause();
+        if (accessDialog != null) accessDialog.dismiss();
+        requests.shutdownNow();
+        streams.shutdownNow();
+        super.onDestroy();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (!back.isEmpty()) navigateBack();
+        else super.onBackPressed();
+    }
+
+    private void navigateBack() {
+        if (!back.isEmpty()) back.pop().run();
+        else finishAfterTransition();
+    }
+
+    private void page(String title) {
+        if (chat != null) chat.pause();
+        chat = null;
+        screen++;
+        root = column();
+        root.setBackgroundColor(PAPER);
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+                return insets;
+            });
+        }
+        setContentView(root);
+        if (title != null) {
+            LinearLayout top = row();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.setPadding(dp(16), dp(5), dp(16), dp(5));
+            if (!back.isEmpty()) {
+                Button up = button("‹", false, this::navigateBack);
+                up.setContentDescription("返回");
+                top.addView(up, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            }
+            TextView heading = label(title, 23, INK, true);
+            heading.setMaxLines(1);
+            heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            root.addView(top);
+        }
+        problem = label("", 14, RED, false);
+        problem.setPadding(dp(18), dp(5), dp(18), dp(5));
+        problem.setVisibility(View.GONE);
+        root.addView(problem);
+        accessAction = button("验证 Cloudflare Access", false, this::showAccess);
+        accessAction.setVisibility(View.GONE);
+        root.addView(accessAction);
+    }
+
+    private void showSignIn(boolean connectNow) {
+        back.clear();
+        page(null);
+        LinearLayout content = scrollContent(root);
+        TextView heading = label("OpenBot", 38, INK, true);
+        heading.setPadding(0, dp(30), 0, dp(8));
+        content.addView(heading);
+        content.addView(label("连接你的 OpenBot 服务器", 16, MUTED, false));
+        section(content, "服务器");
+        address = field("服务器 HTTPS 地址", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(server);
+        content.addView(address);
+        content.addView(button("连接服务器", false, () -> connect(address.getText().toString())));
+        loginForm = column();
+        content.addView(loginForm);
+        if (connectNow) connect(server);
+    }
+
+    private void connect(String value) {
+        if (connecting) return;
+        final String origin;
+        try { origin = OpenBotApi.normalize(value); }
+        catch (IllegalArgumentException error) { showProblem(error.getMessage()); return; }
+        server = origin;
+        address.setText(origin);
+        api = new OpenBotApi(origin, vault.forOrigin(origin));
+        auth = null;
+        loginForm.removeAllViews();
+        accessAction.setVisibility(View.GONE);
+        refreshAuth();
+    }
+
+    private void refreshAuth() {
+        final OpenBotApi client = api;
+        connecting = true;
+        showProblem("正在连接…");
+        call(() -> client.get("auth/state"), result -> {
+            connecting = false;
+            problem.setVisibility(View.GONE);
+            accessAction.setVisibility(View.GONE);
+            auth = result;
+            getPreferences(MODE_PRIVATE).edit().putString("server", client.origin).apply();
+            if (result.optJSONObject("user") != null) home("对话");
+            else renderLogin(result.optBoolean("needsSetup"));
+        }, error -> {
+            connecting = false;
+            handle(error);
+        });
+    }
+
+    private void renderLogin(boolean needsSetup) {
+        loginForm.removeAllViews();
+        section(loginForm, "OpenBot 账号");
+        if (needsSetup) {
+            loginForm.addView(label("请先在网页版初始化 OpenBot。", 15, MUTED, false));
+            return;
+        }
+        email = field("邮箱", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        password = field("密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        email.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
+        password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
+        loginForm.addView(email);
+        loginForm.addView(password);
+        loginForm.addView(button("登录", true, this::login));
+    }
+
+    private void login() {
+        if (connecting) return;
+        String username = email.getText().toString().trim();
+        String secret = password.getText().toString();
+        if (username.isEmpty() || secret.isEmpty()) {
+            showProblem("请输入邮箱和密码。");
+            return;
+        }
+        OpenBotApi client = api;
+        connecting = true;
+        call(() -> {
+            client.post("auth/login", object("email", username, "password", secret));
+            return client.get("auth/state");
+        }, result -> {
+            connecting = false;
+            if (result.optJSONObject("user") == null) {
+                showProblem("服务器没有建立登录会话。");
+                return;
+            }
+            password.setText("");
+            auth = result;
+            hideKeyboard();
+            home("对话");
+        }, error -> {
+            connecting = false;
+            handle(error);
+        });
+    }
+
+    private void showAccess() {
+        if (api == null || accessDialog != null) return;
+        OpenBotApi client = api;
+        String target = client.url("auth/state");
+        WebView browser = new WebView(this);
+        accessView = browser;
+        browser.getSettings().setJavaScriptEnabled(true);
+        browser.getSettings().setDomStorageEnabled(true);
+        browser.getSettings().setAllowFileAccess(false);
+        browser.getSettings().setAllowContentAccess(false);
+        browser.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        android.net.Uri endpoint = android.net.Uri.parse(target);
+        final boolean[] completed = {false};
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !"https".equalsIgnoreCase(request.getUrl().getScheme());
+            }
+
+            @Override public void onPageFinished(WebView view, String url) {
+                android.net.Uri uri = android.net.Uri.parse(url);
+                if (completed[0] || accessView != view || !"https".equalsIgnoreCase(uri.getScheme())
+                        || !endpoint.getAuthority().equalsIgnoreCase(uri.getAuthority())
+                        || !endpoint.getPath().equals(uri.getPath())) return;
+                String header = CookieManager.getInstance().getCookie(target);
+                String cookie = OpenBotApi.cookie(header, OpenBotApi.ACCESS_COOKIE);
+                completed[0] = true;
+                if (accessDialog != null) accessDialog.dismiss();
+                call(() -> {
+                    if (cookie != null) client.cookies.save(OpenBotApi.ACCESS_COOKIE, cookie);
+                    return client.get("auth/state");
+                }, result -> {
+                    auth = result;
+                    getPreferences(MODE_PRIVATE).edit().putString("server", client.origin).apply();
+                    problem.setVisibility(View.GONE);
+                    accessAction.setVisibility(View.GONE);
+                    if (result.optJSONObject("user") == null) {
+                        if (chat != null || loginForm == null) showSignIn(false);
+                        renderLogin(result.optBoolean("needsSetup"));
+                    } else if (chat != null) chat.resume();
+                    else home("对话");
+                });
+            }
+
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && accessView == view) {
+                    showProblem("Access 页面无法载入：" + error.getDescription());
+                }
+            }
+        });
+        FrameLayout holder = new FrameLayout(this);
+        holder.addView(browser, new FrameLayout.LayoutParams(-1, -1));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Cloudflare Access")
+                .setView(holder).setNegativeButton("关闭", null).create();
+        accessDialog = dialog;
+        dialog.setOnDismissListener(unused -> {
+            accessDialog = null;
+            accessView = null;
+            holder.removeView(browser);
+            browser.stopLoading();
+            browser.destroy();
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setLayout(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.84));
+        browser.loadUrl(target);
+    }
+
+    private void home(String tab) {
+        back.clear();
+        page(tab);
+        loginForm = null;
+        workspace = column();
+        root.addView(workspace, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout tabs = row();
+        tabs.setBackgroundColor(WHITE);
+        for (String item : new String[] {"对话", "通知", "设置"}) {
+            Button tabButton = button(item, item.equals(tab), () -> home(item));
+            tabButton.setSelected(item.equals(tab));
+            tabs.addView(tabButton, new LinearLayout.LayoutParams(0, dp(52), 1));
+        }
+        root.addView(tabs);
+        switch (tab) {
+            case "通知": notices(); break;
+            case "设置": settings(); break;
+            default: bots();
+        }
+    }
+
+    private void bots() {
+        OpenBotApi client = api;
+        final LinearLayout content = scrollContent(workspace);
+        content.addView(label("正在载入对话…", 15, MUTED, false));
+        call(() -> new JSONArray[] {client.array("bots/overview"), client.array("groups")}, result -> {
+            content.removeAllViews();
+            section(content, "Bot");
+            for (int i = 0; i < result[0].length(); i++) {
+                JSONObject bot = result[0].optJSONObject(i);
+                if (bot == null) continue;
+                String name = text(bot, "name");
+                String status = bot.optBoolean("waiting") ? "待确认" : bot.optBoolean("busy") ? "运行中" : "";
+                card(content, "✦", name, text(bot, "preview"), status, () -> {
+                    back.push(() -> home("对话"));
+                    history(bot);
+                });
+            }
+            if (result[0].length() == 0) content.addView(label("还没有 Bot。", 15, MUTED, false));
+            if (result[1].length() == 0) return;
+            section(content, "群聊");
+            for (int i = 0; i < result[1].length(); i++) {
+                JSONObject group = result[1].optJSONObject(i);
+                if (group == null) continue;
+                card(content, "群", text(group, "title"), text(group, "preview"),
+                        group.optBoolean("busy") ? "运行中" : "", () -> {
+                            back.push(() -> home("对话"));
+                            showChat(text(group, "title"), text(group, "id"), null);
+                        });
+            }
+        }, error -> retry(content, error, () -> home("对话")));
+    }
+
+    private void history(JSONObject bot) {
+        page(text(bot, "name"));
+        LinearLayout content = scrollContent(root);
+        String botId = text(bot, "id");
+        String name = text(bot, "name");
+        String recent = text(bot, "lastConversationId");
+        if (!recent.isEmpty()) {
+            content.addView(button("继续最近对话", true, () -> openBotChat(bot, name, recent)));
+        }
+        content.addView(button("新对话", recent.isEmpty(), () -> openBotChat(bot, name, null)));
+        section(content, "历史对话");
+        OpenBotApi client = api;
+        call(() -> client.array("conversations?botId=" + segment(botId)), list -> {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) continue;
+                card(content, "•", text(item, "title"), "", item.optBoolean("active") ? "运行中" : "",
+                        () -> openBotChat(bot, text(item, "title"), text(item, "id")));
+            }
+            if (list.length() == 0) content.addView(label("还没有历史对话。", 15, MUTED, false));
+        }, error -> retry(content, error, () -> history(bot)));
+    }
+
+    private void openBotChat(JSONObject bot, String title, String id) {
+        back.push(() -> history(bot));
+        showChat(title, id, id == null ? text(bot, "id") : null);
+    }
+
+    private void showChat(String title, String id, String botId) {
+        page(title);
+        chat = new ChatPage(this, api, root, id, botId);
+        chat.resume();
+    }
+
+    private void notices() {
+        LinearLayout content = scrollContent(workspace);
+        content.addView(label("正在载入通知…", 15, MUTED, false));
+        OpenBotApi client = api;
+        call(() -> client.array("notifications"), list -> {
+            content.removeAllViews();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) continue;
+                card(content, "○", text(item, "title"), text(item, "body"), item.optBoolean("read") ? "" : "未读", () -> {
+                    String conversationId = text(item, "conversationId");
+                    if (!item.optBoolean("read")) {
+                        JSONObject body = object("ids", new JSONArray().put(text(item, "id")));
+                        call(() -> client.post("notifications/read", body), unused -> {
+                            if (conversationId.isEmpty()) home("通知");
+                        });
+                    }
+                    if (!conversationId.isEmpty()) {
+                        back.push(() -> home("通知"));
+                        showChat(text(item, "title"), conversationId, null);
+                    }
+                });
+            }
+            if (list.length() == 0) content.addView(label("暂无通知。", 15, MUTED, false));
+        }, error -> retry(content, error, () -> home("通知")));
+    }
+
+    private void settings() {
+        LinearLayout content = scrollContent(workspace);
+        JSONObject user = auth.optJSONObject("user");
+        section(content, "账号");
+        content.addView(label(user == null ? "" : text(user, "email"), 17, INK, true));
+        JSONArray teams = auth.optJSONArray("teams");
+        JSONObject team = auth.optJSONObject("team");
+        if (team != null) content.addView(label(text(team, "name"), 15, MUTED, false));
+        if (teams != null && teams.length() > 1) {
+            content.addView(button("切换团队", false, () -> chooseTeam(teams)));
+        }
+        section(content, "连接");
+        content.addView(label(api.origin, 15, INK, false));
+        content.addView(button("切换服务器", false, () -> showSignIn(false)));
+        content.addView(button("退出登录", false, () -> {
+            OpenBotApi client = api;
+            call(() -> {
+                client.post("auth/logout", object());
+                client.cookies.save(OpenBotApi.SESSION_COOKIE, null);
+                return client.get("auth/state");
+            }, result -> {
+                auth = result;
+                showSignIn(false);
+                renderLogin(result.optBoolean("needsSetup"));
+            });
+        }));
+    }
+
+    private void chooseTeam(JSONArray teams) {
+        String[] choices = new String[teams.length()];
+        for (int i = 0; i < choices.length; i++) choices[i] = text(teams.optJSONObject(i), "name");
+        new AlertDialog.Builder(this).setTitle("切换团队").setItems(choices, (dialog, position) -> {
+            String id = text(teams.optJSONObject(position), "id");
+            OpenBotApi client = api;
+            call(() -> {
+                client.post("teams/switch", object("teamId", id));
+                return client.get("auth/state");
+            }, state -> {
+                auth = state;
+                home("对话");
+            });
+        }).show();
+    }
+
+    <T> void call(Callable<T> operation, Consumer<T> success) { call(operation, success, this::handle); }
+
+    <T> void call(Callable<T> operation, Consumer<T> success, Consumer<Exception> failure) {
+        int revision = screen;
+        requests.submit(() -> {
+            try {
+                T result = operation.call();
+                main.post(() -> { if (revision == screen) success.accept(result); });
+            } catch (Exception error) {
+                main.post(() -> { if (revision == screen) failure.accept(error); });
+            }
+        });
+    }
+
+    void handle(Exception error) {
+        if (error instanceof OpenBotApi.Failure) {
+            OpenBotApi.Failure failure = (OpenBotApi.Failure) error;
+            if (failure.access) accessAction.setVisibility(View.VISIBLE);
+            if (failure.expired && api != null) {
+                OpenBotApi client = api;
+                showSignIn(false);
+                call(() -> {
+                    client.cookies.save(OpenBotApi.SESSION_COOKIE, null);
+                    return client.get("auth/state");
+                }, result -> {
+                    auth = result;
+                    renderLogin(result.optBoolean("needsSetup"));
+                });
+            }
+        }
+        showProblem(error instanceof java.net.SocketTimeoutException
+                ? "服务器连接超时。"
+                : error.getMessage() == null ? "连接失败，请重试。" : error.getMessage());
+    }
+
+    void showProblem(String message) {
+        problem.setText(message);
+        problem.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void retry(LinearLayout content, Exception error, Runnable action) {
+        content.removeAllViews();
+        handle(error);
+        content.addView(button("重试", false, action));
+    }
+
+    void hideKeyboard() {
+        View focus = getCurrentFocus();
+        if (focus != null) {
+            android.view.inputmethod.InputMethodManager manager = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            manager.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+        }
+    }
+
+    LinearLayout scrollContent(LinearLayout parent) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout content = column();
+        content.setPadding(dp(18), dp(12), dp(18), dp(18));
+        scroll.addView(content);
+        parent.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
+        return content;
+    }
+
+    LinearLayout column() {
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(LinearLayout.VERTICAL);
+        return view;
+    }
+
+    LinearLayout row() { return new LinearLayout(this); }
+    int dp(int value) { return Math.round(getResources().getDisplayMetrics().density * value); }
+
+    TextView label(String text, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
+    }
+
+    Button button(String title, boolean primary, Runnable action) {
+        Button view = new Button(this);
+        view.setAllCaps(false);
+        view.setText(title);
+        view.setTextColor(primary ? WHITE : BLUE);
+        view.setBackgroundTintList(ColorStateList.valueOf(primary ? BLUE : PALE_BLUE));
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
+    EditText field(String hint, int type) {
+        EditText view = new EditText(this);
+        view.setTextColor(INK);
+        view.setHintTextColor(MUTED);
+        view.setTextSize(16);
+        view.setHint(hint);
+        view.setContentDescription(hint);
+        view.setInputType(type);
+        view.setPadding(dp(12), dp(10), dp(12), dp(10));
+        view.setBackground(round(WHITE, 14));
+        view.setMinHeight(dp(48));
+        return view;
+    }
+
+    GradientDrawable round(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    void section(LinearLayout content, String title) {
+        TextView view = label(title, 14, MUTED, true);
+        view.setPadding(0, dp(19), 0, dp(8));
+        content.addView(view);
+    }
+
+    private void card(LinearLayout parent, String icon, String name, String preview, String status, Runnable action) {
+        LinearLayout card = row();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(12), dp(13), dp(12), dp(13));
+        card.setBackground(round(WHITE, 16));
+        card.setClickable(true);
+        card.setFocusable(true);
+        android.util.TypedValue selectable = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)) {
+            card.setForeground(getDrawable(selectable.resourceId));
+        }
+        card.setOnClickListener(view -> action.run());
+        TextView emblem = label(icon, 17, BLUE, true);
+        emblem.setGravity(Gravity.CENTER);
+        emblem.setBackground(round(PALE_BLUE, 12));
+        emblem.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(emblem, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout text = column();
+        text.setPadding(dp(12), 0, dp(8), 0);
+        text.addView(label(name, 17, INK, true));
+        if (!preview.isEmpty()) {
+            TextView line = label(preview, 14, MUTED, false);
+            line.setMaxLines(2);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            text.addView(line);
+        }
+        card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!status.isEmpty()) card.addView(label(status, 12, BLUE, true));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(7);
+        parent.addView(card, params);
+    }
+}
