@@ -7,6 +7,8 @@ import org.json.JSONTokener;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -19,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 final class OpenBotApi {
@@ -28,6 +31,10 @@ final class OpenBotApi {
     interface Cookies {
         String header() throws Exception;
         void save(String name, String value) throws Exception;
+    }
+
+    interface ProgressListener {
+        void onProgress(long loaded, long total);
     }
 
     static final class Failure extends IOException {
@@ -74,6 +81,10 @@ final class OpenBotApi {
         return origin + "/api/" + path;
     }
 
+    String cookieHeader() throws Exception {
+        return cookies.header();
+    }
+
     JSONObject get(String path) throws Exception {
         Object response = request(path, null);
         if (response instanceof JSONObject) return (JSONObject) response;
@@ -90,6 +101,109 @@ final class OpenBotApi {
         Object response = request(path, body);
         if (response instanceof JSONObject) return (JSONObject) response;
         throw invalidResponse();
+    }
+
+    JSONObject upload(String filename, String mediaType, InputStream data) throws Exception {
+        String boundary = "OpenBot-" + UUID.randomUUID();
+        String safeName = (filename == null || filename.isEmpty() ? "file" : filename)
+                .replace('"', '_')
+                .replace('\r', '_')
+                .replace('\n', '_');
+        String mime = (mediaType == null || mediaType.isEmpty()) ? "application/octet-stream" : mediaType;
+        byte[] head = ("--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"" + safeName + "\"\r\n"
+                + "Content-Type: " + mime + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+
+        HttpURLConnection connection = connection("uploads", "application/json");
+        connection.setReadTimeout(300_000);
+        try {
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            connection.setDoOutput(true);
+            connection.setChunkedStreamingMode(16 * 1024);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(head);
+                byte[] buffer = new byte[16 * 1024];
+                int count;
+                while ((count = data.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+                output.write(tail);
+                output.flush();
+            }
+            check(connection, "application/json", false);
+            Object response;
+            try (InputStream input = connection.getInputStream()) {
+                response = new JSONTokener(read(input)).nextValue();
+            }
+            if (response instanceof JSONArray && ((JSONArray) response).length() > 0) {
+                JSONObject item = ((JSONArray) response).optJSONObject(0);
+                if (item != null) return item;
+            }
+            throw invalidResponse();
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    byte[] downloadBytes(String path, int maxBytes) throws Exception {
+        HttpURLConnection connection = connection(path, "*/*");
+        connection.setReadTimeout(60_000);
+        try {
+            check(connection, null, false);
+            try (InputStream input = connection.getInputStream()) {
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int count;
+                int total = 0;
+                while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    if (total > maxBytes) throw new IOException("文件过大，无法直接载入内存。");
+                    output.write(buffer, 0, count);
+                }
+                return output.toByteArray();
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    void downloadToFile(String path, File destination, ProgressListener listener) throws Exception {
+        File parent = destination.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File part = new File(destination.getParentFile(), destination.getName() + ".part");
+        HttpURLConnection connection = connection(path, "*/*");
+        connection.setReadTimeout(300_000);
+        try {
+            check(connection, null, false);
+            long total = connection.getContentLengthLong();
+            long loaded = 0;
+            try (InputStream input = connection.getInputStream();
+                 OutputStream output = new FileOutputStream(part)) {
+                byte[] buffer = new byte[16 * 1024];
+                int count;
+                long lastNotify = 0;
+                while ((count = input.read(buffer)) != -1) {
+                    if (Thread.currentThread().isInterrupted()) throw new IOException("下载已取消。");
+                    output.write(buffer, 0, count);
+                    loaded += count;
+                    if (listener != null && (loaded - lastNotify >= 32 * 1024 || loaded == total)) {
+                        lastNotify = loaded;
+                        listener.onProgress(loaded, total);
+                    }
+                }
+            }
+            if (destination.exists()) destination.delete();
+            if (!part.renameTo(destination)) {
+                throw new IOException("无法保存缓存文件。");
+            }
+        } catch (Exception error) {
+            part.delete();
+            throw error;
+        } finally {
+            connection.disconnect();
+        }
     }
 
     private Object request(String path, JSONObject body) throws Exception {
@@ -159,8 +273,8 @@ final class OpenBotApi {
         HttpURLConnection connection = (HttpURLConnection) new URL(url(path)).openConnection();
         connection.setInstanceFollowRedirects(false);
         connection.setUseCaches(false);
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(accept.equals("text/event-stream") ? 40_000 : 25_000);
+        connection.setConnectTimeout(15_000);
+        connection.setReadTimeout(accept.equals("text/event-stream") ? 40_000 : 35_000);
         connection.setRequestProperty("Accept", accept);
         String header = cookies.header();
         if (!header.isEmpty()) connection.setRequestProperty("Cookie", header);
@@ -188,7 +302,7 @@ final class OpenBotApi {
             }
             throw new Failure(code, false, false, message);
         }
-        if (!mime.equalsIgnoreCase(expected)) throw invalidResponse();
+        if (expected != null && !mime.equalsIgnoreCase(expected)) throw invalidResponse();
     }
 
     private static IOException invalidResponse() {

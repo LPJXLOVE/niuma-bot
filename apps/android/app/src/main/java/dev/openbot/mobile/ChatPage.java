@@ -1,11 +1,22 @@
 package dev.openbot.mobile;
 
+import android.app.AlertDialog;
+import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -13,10 +24,14 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -26,29 +41,37 @@ import static dev.openbot.mobile.OpenBotApi.segment;
 import static dev.openbot.mobile.OpenBotApi.text;
 
 final class ChatPage {
+    private static final int MAX_ATTACHMENTS = 10;
+    private static final long MAX_FILE_BYTES = 100L * 1024L * 1024L;
+
     private final MainActivity host;
     private final OpenBotApi api;
     private final String botId;
     private final ScrollView scroller;
     private final LinearLayout history;
+    private final LinearLayout optimisticBox;
     private final LinearLayout cards;
     private final TextView live;
-    private final TextView optimistic;
     private final TextView status;
+    private final HorizontalScrollView attachmentScroll;
+    private final LinearLayout attachmentStrip;
     private final EditText composer;
+    private final Button attach;
     private final Button send;
     private final Button stop;
     private final Map<String, JSONObject> approvals = new LinkedHashMap<>();
     private final Map<String, String> tools = new LinkedHashMap<>();
     private final Map<String, String> members = new LinkedHashMap<>();
+    private final List<PendingUpload> pendingUploads = new ArrayList<>();
     private final StringBuilder reply = new StringBuilder();
     private final Runnable renderStream = this::paintStream;
     private final Runnable refresh = this::load;
     private final Runnable reconnect = this::resume;
     private String id;
+    private String conversationBotId;
     private JSONObject run;
     private JSONArray followups = new JSONArray();
-    private ArrayList<JSONObject> messages = new ArrayList<>();
+    private ArrayList<MediaItem.DisplayMessage> messages = new ArrayList<>();
     private Stream stream;
     private int failures;
     private int loadRevision;
@@ -63,6 +86,9 @@ final class ChatPage {
         this.api = api;
         this.id = id;
         this.botId = botId;
+        this.conversationBotId = botId;
+        updateArtifactsAction();
+
         scroller = new ScrollView(host);
         scroller.setFillViewport(true);
         LinearLayout transcript = host.column();
@@ -72,9 +98,9 @@ final class ChatPage {
 
         history = host.column();
         transcript.addView(history);
-        optimistic = bubble("", true);
-        optimistic.setVisibility(View.GONE);
-        transcript.addView(optimistic);
+        optimisticBox = host.column();
+        optimisticBox.setVisibility(View.GONE);
+        transcript.addView(optimisticBox);
         live = bubble("", false);
         live.setVisibility(View.GONE);
         transcript.addView(live);
@@ -84,21 +110,236 @@ final class ChatPage {
         transcript.addView(status);
         if (id == null) renderHistory();
 
+        LinearLayout composerArea = host.column();
+        composerArea.setBackgroundColor(WHITE);
+
+        attachmentScroll = new HorizontalScrollView(host);
+        attachmentScroll.setHorizontalScrollBarEnabled(false);
+        attachmentScroll.setVisibility(View.GONE);
+        attachmentStrip = host.row();
+        attachmentStrip.setPadding(host.dp(12), host.dp(8), host.dp(12), host.dp(4));
+        attachmentScroll.addView(attachmentStrip);
+        composerArea.addView(attachmentScroll);
+
         LinearLayout footer = host.row();
-        footer.setBackgroundColor(WHITE);
         footer.setGravity(Gravity.BOTTOM);
-        footer.setPadding(host.dp(12), host.dp(6), host.dp(12), host.dp(6));
+        footer.setPadding(host.dp(8), host.dp(6), host.dp(10), host.dp(6));
+
+        attach = host.button("+", false, this::showAttachMenu);
+        attach.setContentDescription("添加附件");
+        LinearLayout.LayoutParams attachParams = new LinearLayout.LayoutParams(host.dp(44), host.dp(44));
+        attachParams.rightMargin = host.dp(6);
+        footer.addView(attach, attachParams);
+
         composer = host.field("发消息", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         composer.setMaxLines(5);
         composer.setBackground(host.round(PAPER, 16));
+        composer.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { updateComposerButtons(); }
+        });
         footer.addView(composer, new LinearLayout.LayoutParams(0, -2, 1));
+
         stop = host.button("停止", false, this::stopRun);
         stop.setVisibility(View.GONE);
         footer.addView(stop);
         send = host.button("发送", true, this::send);
         footer.addView(send);
-        root.addView(footer);
+        composerArea.addView(footer);
+        root.addView(composerArea);
+        updateComposerButtons();
+    }
+
+    private void updateArtifactsAction() {
+        if (id != null && !id.isEmpty()) {
+            String conversationId = id;
+            host.setTopAction("交付物", () -> MediaViewer.showConversationArtifacts(host, api, conversationId));
+        } else {
+            host.setTopAction(null, null);
+        }
+    }
+
+    private void showAttachMenu() {
+        if (pendingUploads.size() >= MAX_ATTACHMENTS) {
+            host.showProblem("单条消息最多附加 " + MAX_ATTACHMENTS + " 个文件。");
+            return;
+        }
+        String[] options = {"照片与视频", "选取文件"};
+        new AlertDialog.Builder(host)
+                .setTitle("添加附件")
+                .setItems(options, (dialog, which) -> host.pickAttachments(which == 0))
+                .show();
+    }
+
+    void onFilesPicked(List<Uri> uris) {
+        host.showProblem("");
+        int remaining = Math.max(0, MAX_ATTACHMENTS - pendingUploads.size());
+        int count = Math.min(remaining, uris.size());
+        for (int i = 0; i < count; i++) {
+            Uri uri = uris.get(i);
+            FileMeta meta = queryMeta(uri);
+            if (meta.size > MAX_FILE_BYTES) {
+                host.showProblem("文件「" + meta.name + "」超过 100 MB 限制。");
+                continue;
+            }
+            PendingUpload item = new PendingUpload(uri, meta.name, meta.mimeType, meta.size);
+            pendingUploads.add(item);
+            if (meta.mimeType.startsWith("image/")) {
+                loadLocalThumb(item);
+            }
+            startUpload(item);
+        }
+        renderPendingAttachments();
+        updateComposerButtons();
+    }
+
+    private void loadLocalThumb(PendingUpload item) {
+        host.call(() -> {
+            try (InputStream in = host.getContentResolver().openInputStream(item.uri)) {
+                if (in == null) return null;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = in.read(buf)) != -1 && total < 12 * 1024 * 1024) {
+                    out.write(buf, 0, n);
+                    total += n;
+                }
+                return MediaViewer.decodeSampled(out.toByteArray(), host.dp(120), host.dp(120));
+            }
+        }, bmp -> {
+            item.thumbnail = bmp;
+            renderPendingAttachments();
+        }, ignored -> {});
+    }
+
+    private void startUpload(PendingUpload item) {
+        item.status = PendingUpload.Status.UPLOADING;
+        item.error = "";
+        renderPendingAttachments();
+        updateComposerButtons();
+        host.call(() -> {
+            try (InputStream in = host.getContentResolver().openInputStream(item.uri)) {
+                if (in == null) throw new java.io.IOException("无法读取所选文件。");
+                return api.upload(item.name, item.mediaType, in);
+            }
+        }, uploaded -> {
+            item.uploaded = uploaded;
+            item.status = PendingUpload.Status.READY;
+            renderPendingAttachments();
+            updateComposerButtons();
+        }, error -> {
+            item.status = PendingUpload.Status.FAILED;
+            item.error = error.getMessage() == null ? "上传失败" : error.getMessage();
+            renderPendingAttachments();
+            updateComposerButtons();
+            host.handle(error);
+        });
+    }
+
+    private void renderPendingAttachments() {
+        attachmentStrip.removeAllViews();
+        attachmentScroll.setVisibility(pendingUploads.isEmpty() ? View.GONE : View.VISIBLE);
+        for (PendingUpload item : pendingUploads) {
+            LinearLayout chip = host.row();
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(host.dp(8), host.dp(6), host.dp(6), host.dp(6));
+            chip.setBackground(host.round(PAPER, 12));
+
+            if (item.thumbnail != null) {
+                ImageView thumb = new ImageView(host);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setImageBitmap(item.thumbnail);
+                thumb.setBackground(host.round(WHITE, 8));
+                thumb.setClipToOutline(true);
+                chip.addView(thumb, new LinearLayout.LayoutParams(host.dp(40), host.dp(40)));
+            } else {
+                TextView badge = host.label(MediaItem.classify(item.name, item.mediaType) == MediaItem.Kind.VIDEO ? "▶" : "文", 13, BLUE, true);
+                badge.setGravity(Gravity.CENTER);
+                badge.setBackground(host.round(PALE_BLUE, 8));
+                chip.addView(badge, new LinearLayout.LayoutParams(host.dp(34), host.dp(34)));
+            }
+
+            LinearLayout info = host.column();
+            info.setPadding(host.dp(8), 0, host.dp(6), 0);
+            TextView nameView = host.label(item.name, 13, INK, true);
+            nameView.setMaxLines(1);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            nameView.setMaxWidth(host.dp(140));
+            info.addView(nameView);
+
+            String stateText;
+            int stateColor = MUTED;
+            if (item.status == PendingUpload.Status.UPLOADING) {
+                stateText = "上传中…";
+            } else if (item.status == PendingUpload.Status.FAILED) {
+                stateText = "失败 · 点此重试";
+                stateColor = RED;
+                info.setOnClickListener(v -> startUpload(item));
+            } else {
+                String sz = MediaItem.formatSize(item.size);
+                stateText = sz.isEmpty() ? "已就绪" : sz;
+            }
+            info.addView(host.label(stateText, 11, stateColor, false));
+            chip.addView(info);
+
+            TextView remove = host.label("×", 17, MUTED, true);
+            remove.setGravity(Gravity.CENTER);
+            remove.setPadding(host.dp(6), host.dp(4), host.dp(6), host.dp(4));
+            remove.setContentDescription("移除附件");
+            remove.setOnClickListener(v -> {
+                pendingUploads.remove(item);
+                renderPendingAttachments();
+                updateComposerButtons();
+            });
+            chip.addView(remove);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = host.dp(8);
+            attachmentStrip.addView(chip, lp);
+        }
+    }
+
+    private FileMeta queryMeta(Uri uri) {
+        String name = "file";
+        long size = 0;
+        try (Cursor cursor = host.getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (nameIndex >= 0 && !cursor.isNull(nameIndex)) name = cursor.getString(nameIndex);
+                int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex);
+            }
+        } catch (Exception ignored) {}
+        String mime = host.getContentResolver().getType(uri);
+        if (mime == null || mime.isEmpty()) mime = MediaItem.mimeTypeForName(name);
+        return new FileMeta(name, mime, size);
+    }
+
+    private boolean hasUploadingAttachments() {
+        for (PendingUpload item : pendingUploads) {
+            if (item.status == PendingUpload.Status.UPLOADING) return true;
+        }
+        return false;
+    }
+
+    private List<PendingUpload> readyUploads() {
+        List<PendingUpload> ready = new ArrayList<>();
+        for (PendingUpload item : pendingUploads) {
+            if (item.status == PendingUpload.Status.READY && item.uploaded != null) ready.add(item);
+        }
+        return ready;
+    }
+
+    private void updateComposerButtons() {
+        boolean hasText = !composer.getText().toString().trim().isEmpty();
+        boolean hasReady = !readyUploads().isEmpty();
+        boolean canSendNow = !mutating && !hasUploadingAttachments() && (hasText || hasReady);
+        send.setEnabled(canSendNow);
+        attach.setEnabled(!mutating && pendingUploads.size() < MAX_ATTACHMENTS);
+        stop.setEnabled(!mutating);
     }
 
     void resume() {
@@ -159,19 +400,15 @@ final class ChatPage {
         host.call(() -> api.get("conversations/" + segment(id)), detail -> {
             if (loadRevision != revision) return;
             boolean stick = messages.isEmpty() || atBottom();
-            ArrayList<JSONObject> result = new ArrayList<>();
-            JSONArray list = detail.optJSONArray("messages");
-            if (list != null) for (int i = 0; i < list.length(); i++) {
-                JSONObject item = list.optJSONObject(i);
-                if (item != null && !text(item, "role").equals("tool") && !messageText(item).isEmpty()) result.add(item);
-            }
-            messages = result;
+            String detailBotId = text(detail, "botId");
+            if (!detailBotId.isEmpty()) conversationBotId = detailBotId;
             members.clear();
             JSONArray names = detail.optJSONArray("groupMembers");
             if (names != null) for (int i = 0; i < names.length(); i++) {
                 JSONObject member = names.optJSONObject(i);
                 if (member != null) members.put(text(member, "id"), text(member, "name"));
             }
+            messages = MediaItem.extractDisplayMessages(detail.optJSONArray("messages"), conversationBotId, members);
             if (!receivedSnapshot) {
                 run = detail.optJSONObject("activeRun");
                 replaceApprovals(detail.optJSONArray("pendingApprovals"));
@@ -320,29 +557,73 @@ final class ChatPage {
             scroller.post(() -> scroller.scrollBy(0, history.getHeight() - oldHeight));
         }));
         for (int i = start; i < messages.size(); i++) {
-            JSONObject message = messages.get(i);
-            boolean mine = text(message, "role").equals("user");
-            String author = members.getOrDefault(text(message, "authorBotId"), "");
-            if (!mine && !author.isEmpty()) history.addView(host.label(author, 12, MUTED, true));
-            history.addView(bubble(messageText(message), mine));
+            MediaItem.DisplayMessage msg = messages.get(i);
+            if (!msg.mine && !msg.author.isEmpty()) history.addView(host.label(msg.author, 12, MUTED, true));
+            if (!msg.text.isEmpty()) history.addView(bubble(msg.text, msg.mine));
+            if (!msg.items.isEmpty()) renderDeliverables(history, msg.items, msg.mine);
         }
     }
 
-    static String messageText(JSONObject item) {
-        Object payload = item.opt("content");
-        if (payload instanceof JSONObject) payload = ((JSONObject) payload).opt("content");
-        if (payload instanceof String) return (String) payload;
-        if (!(payload instanceof JSONArray)) return "";
-        JSONArray parts = (JSONArray) payload;
-        StringBuilder joined = new StringBuilder();
-        for (int i = 0; i < parts.length(); i++) {
-            JSONObject part = parts.optJSONObject(i);
-            if (part != null && text(part, "type").equals("text")) {
-                if (joined.length() > 0) joined.append("\n\n");
-                joined.append(text(part, "text"));
+    private void renderDeliverables(LinearLayout parent, List<MediaItem> items, boolean alignRight) {
+        List<MediaItem> images = new ArrayList<>();
+        List<MediaItem> others = new ArrayList<>();
+        for (MediaItem item : items) {
+            if (item.kind == MediaItem.Kind.IMAGE) images.add(item);
+            else others.add(item);
+        }
+
+        LinearLayout container = host.column();
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+        cp.bottomMargin = host.dp(8);
+        if (alignRight) {
+            cp.leftMargin = host.dp(44);
+            container.setGravity(Gravity.END);
+        } else {
+            cp.rightMargin = host.dp(20);
+        }
+
+        if (images.size() == 1) {
+            container.addView(buildImageTile(images.get(0), host.dp(240), host.dp(180), alignRight));
+        } else if (images.size() > 1) {
+            LinearLayout row = null;
+            for (int i = 0; i < images.size(); i++) {
+                if (i % 2 == 0) {
+                    row = host.row();
+                    row.setGravity(alignRight ? Gravity.END : Gravity.START);
+                    LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
+                    rp.bottomMargin = host.dp(6);
+                    container.addView(row, rp);
+                }
+                View tile = buildImageTile(images.get(i), host.dp(128), host.dp(116), false);
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(host.dp(128), host.dp(116));
+                if (i % 2 == 0) tp.rightMargin = host.dp(6);
+                row.addView(tile, tp);
             }
         }
-        return joined.toString();
+
+        for (MediaItem item : others) {
+            container.addView(MediaViewer.buildDeliverableCard(host, api, item, () -> MediaViewer.preview(host, api, item)));
+        }
+
+        parent.addView(container, cp);
+    }
+
+    private View buildImageTile(MediaItem item, int widthPx, int heightPx, boolean alignRight) {
+        FrameLayout frame = new FrameLayout(host);
+        frame.setBackground(host.round(WHITE, 14));
+        frame.setClipToOutline(true);
+        ImageView imageView = new ImageView(host);
+        imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        imageView.setContentDescription("预览图片 " + item.name);
+        frame.addView(imageView, new FrameLayout.LayoutParams(-1, -1));
+        frame.setOnClickListener(v -> MediaViewer.preview(host, api, item));
+        MediaViewer.loadThumbnail(host, api, item, imageView, Math.max(widthPx, heightPx));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(widthPx, heightPx);
+        lp.gravity = alignRight ? Gravity.END : Gravity.START;
+        lp.bottomMargin = host.dp(6);
+        frame.setLayoutParams(lp);
+        return frame;
     }
 
     private TextView bubble(String value, boolean mine) {
@@ -373,7 +654,12 @@ final class ChatPage {
             JSONObject followup = followups.optJSONObject(i);
             if (followup == null || text(followup, "status").equals("delivered")) continue;
             String value = text(followup, "text");
-            if (!value.isEmpty()) cards.addView(bubble("等待送达\n" + value, true));
+            List<MediaItem> atts = MediaItem.followupAttachments(followup);
+            if (!value.isEmpty() || !atts.isEmpty()) {
+                if (!value.isEmpty()) cards.addView(bubble("等待送达\n" + value, true));
+                else cards.addView(bubble("等待送达", true));
+                if (!atts.isEmpty()) renderDeliverables(cards, atts, true);
+            }
         }
         for (JSONObject approval : approvals.values()) {
             LinearLayout card = host.column();
@@ -393,7 +679,7 @@ final class ChatPage {
         if (mutating || !approvals.containsKey(id)) return;
         Object input = approval.opt("input");
         String details = input == null || input == JSONObject.NULL ? "" : input.toString();
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(host)
+        AlertDialog dialog = new AlertDialog.Builder(host)
                 .setTitle(text(approval, "toolName"))
                 .setMessage(details.isEmpty() ? "确认是否允许这项操作。" : details)
                 .setPositiveButton("允许一次", (unused, which) -> resolve(id, "approve"))
@@ -416,19 +702,46 @@ final class ChatPage {
 
     private void send() {
         String value = composer.getText().toString().trim();
-        if (value.isEmpty() || mutating) return;
+        List<PendingUpload> ready = readyUploads();
+        if ((value.isEmpty() && ready.isEmpty()) || mutating || hasUploadingAttachments()) return;
+
         String conversation = id;
-        JSONObject body = object("text", value, "conversationId", conversation,
-                "botId", conversation == null ? botId : null);
+        JSONArray attachmentsJson = new JSONArray();
+        List<MediaItem> optimisticItems = new ArrayList<>();
+        for (PendingUpload item : ready) {
+            attachmentsJson.put(item.uploaded);
+            optimisticItems.add(MediaItem.fromUpload(
+                    text(item.uploaded, "id"),
+                    text(item.uploaded, "name"),
+                    text(item.uploaded, "mediaType"),
+                    item.uploaded.optLong("size", item.size)
+            ));
+        }
+
+        List<PendingUpload> savedPending = new ArrayList<>(pendingUploads);
+        JSONObject body = object(
+                "text", value,
+                "conversationId", conversation,
+                "botId", conversation == null ? botId : null,
+                "attachments", attachmentsJson
+        );
+
         busy(true);
         host.showProblem("");
-        optimistic.setText(value);
-        optimistic.setVisibility(View.VISIBLE);
+        optimisticBox.removeAllViews();
+        optimisticBox.setAlpha(0.65f);
+        if (!value.isEmpty()) optimisticBox.addView(bubble(value, true));
+        if (!optimisticItems.isEmpty()) renderDeliverables(optimisticBox, optimisticItems, true);
+        optimisticBox.setVisibility(View.VISIBLE);
         composer.setText("");
+        pendingUploads.clear();
+        renderPendingAttachments();
         bottom();
+
         host.call(() -> api.post("chat", body), result -> {
             busy(false);
-            optimistic.setVisibility(View.GONE);
+            optimisticBox.setVisibility(View.GONE);
+            optimisticBox.removeAllViews();
             if (id == null) {
                 id = text(result, "conversationId");
                 if (id.isEmpty()) {
@@ -436,13 +749,20 @@ final class ChatPage {
                     host.showProblem("服务器没有返回对话编号。");
                     return;
                 }
+                updateArtifactsAction();
                 resume();
             }
             scheduleRefresh(0);
         }, error -> {
             busy(false);
-            optimistic.setVisibility(View.GONE);
+            optimisticBox.setVisibility(View.GONE);
+            optimisticBox.removeAllViews();
             if (composer.length() == 0) composer.setText(value);
+            if (pendingUploads.isEmpty()) {
+                pendingUploads.addAll(savedPending);
+                renderPendingAttachments();
+            }
+            updateComposerButtons();
             host.handle(error);
         });
     }
@@ -459,8 +779,7 @@ final class ChatPage {
 
     private void busy(boolean active) {
         mutating = active;
-        send.setEnabled(!active);
-        stop.setEnabled(!active);
+        updateComposerButtons();
     }
 
     private boolean atBottom() {
@@ -479,5 +798,36 @@ final class ChatPage {
     private static final class Stream {
         Future<?> future;
         final AtomicReference<HttpURLConnection> connection = new AtomicReference<>();
+    }
+
+    private static final class FileMeta {
+        final String name;
+        final String mimeType;
+        final long size;
+        FileMeta(String name, String mimeType, long size) {
+            this.name = name;
+            this.mimeType = mimeType;
+            this.size = size;
+        }
+    }
+
+    private static final class PendingUpload {
+        enum Status { UPLOADING, READY, FAILED }
+        final String key = UUID.randomUUID().toString();
+        final Uri uri;
+        final String name;
+        final String mediaType;
+        final long size;
+        Bitmap thumbnail;
+        Status status = Status.UPLOADING;
+        JSONObject uploaded;
+        String error = "";
+
+        PendingUpload(Uri uri, String name, String mediaType, long size) {
+            this.uri = uri;
+            this.name = name;
+            this.mediaType = mediaType;
+            this.size = size;
+        }
     }
 }

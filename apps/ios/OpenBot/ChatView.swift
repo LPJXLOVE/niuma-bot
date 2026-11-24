@@ -1,4 +1,6 @@
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     let route: ChatRoute
@@ -9,15 +11,38 @@ struct ChatView: View {
     @State private var newConversationID: String?
     @State private var draft = ""
     @State private var pendingText: String?
+    @State private var pendingSentDeliverables: [DeliverableItem] = []
+    @State private var pendingAttachments: [PendingAttachment] = []
+    @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
+    @State private var photoSelections: [PhotosPickerItem] = []
+    @State private var previewItem: DeliverableItem?
+    @State private var showArtifacts = false
     @State private var mutationInProgress = false
     @State private var messageLimit = 60
     @State private var atLatest = true
     @State private var error: String?
 
+    private static let maxAttachments = 10
+    private static let maxFileBytes = 100 * 1024 * 1024
+
     private var conversationID: String? { newConversationID ?? route.conversationID }
-    private var visibleMessages: ArraySlice<Message> { chat.messages.suffix(messageLimit) }
+    private var visibleMessages: ArraySlice<DisplayMessage> { chat.messages.suffix(messageLimit) }
     private var streamIdentity: String {
         "\(conversationID ?? "")-\(scenePhase == .active)-\(account.accessRevision)"
+    }
+    private var hasUploadingAttachments: Bool {
+        pendingAttachments.contains(where: \.isUploading)
+    }
+    private var readyAttachments: [Attachment] {
+        pendingAttachments.compactMap(\.readyAttachment)
+    }
+    private var canSend: Bool {
+        !mutationInProgress && !hasUploadingAttachments &&
+            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyAttachments.isEmpty)
+    }
+    private var remainingSlots: Int {
+        max(1, Self.maxAttachments - pendingAttachments.count)
     }
 
     var body: some View {
@@ -32,31 +57,56 @@ struct ChatView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    if conversationID == nil && pendingText == nil {
+                    if conversationID == nil && pendingText == nil && pendingSentDeliverables.isEmpty {
                         ContentUnavailableView("开始新对话", systemImage: "bubble.left")
                             .padding(.vertical, 36)
-                    } else if !chat.loaded && pendingText == nil && error == nil {
+                    } else if !chat.loaded && pendingText == nil && pendingSentDeliverables.isEmpty && error == nil {
                         ProgressView("正在载入消息…").frame(maxWidth: .infinity).padding()
                     }
                     ForEach(visibleMessages) { message in
-                        MessageBubble(
-                            text: message.content.text,
-                            author: message.role == "user" ? "你" : chat.memberNames[message.authorBotId ?? ""],
-                            mine: message.role == "user"
+                        MessageRow(
+                            message: message,
+                            api: api,
+                            account: account,
+                            onSelectDeliverable: { previewItem = $0 }
                         )
-                        .equatable()
                         .id(message.id)
                     }
-                    if let pendingText {
-                        MessageBubble(text: pendingText, author: "你", mine: true)
-                            .opacity(0.65)
+                    if pendingText != nil || !pendingSentDeliverables.isEmpty {
+                        MessageRow(
+                            message: DisplayMessage(
+                                id: "pending",
+                                role: "user",
+                                author: "你",
+                                mine: true,
+                                text: pendingText ?? "",
+                                deliverables: pendingSentDeliverables
+                            ),
+                            api: api,
+                            account: account,
+                            onSelectDeliverable: { previewItem = $0 }
+                        )
+                        .opacity(0.65)
                     }
                     if !chat.liveText.isEmpty || !chat.tools.isEmpty {
                         LiveReply(chat: chat)
                     }
                     ForEach(chat.followups.filter { $0.status != "delivered" }) { followup in
-                        if !followup.text.isEmpty {
-                            MessageBubble(text: followup.text, author: "你 · 等待送达", mine: true)
+                        let items = (followup.attachments ?? []).map(DeliverableItem.from(attachment:))
+                        if !followup.text.isEmpty || !items.isEmpty {
+                            MessageRow(
+                                message: DisplayMessage(
+                                    id: "followup:\(followup.id)",
+                                    role: "user",
+                                    author: "你 · 等待送达",
+                                    mine: true,
+                                    text: followup.text,
+                                    deliverables: items
+                                ),
+                                api: api,
+                                account: account,
+                                onSelectDeliverable: { previewItem = $0 }
+                            )
                         }
                     }
                     ForEach(chat.approvals) { approval in
@@ -93,6 +143,9 @@ struct ChatView: View {
             .onChange(of: pendingText) { _, text in
                 if text != nil { reader.scrollTo("latest", anchor: .bottom) }
             }
+            .onChange(of: pendingSentDeliverables.count) { _, count in
+                if count > 0 { reader.scrollTo("latest", anchor: .bottom) }
+            }
             .onChange(of: chat.liveText) { _, _ in
                 if atLatest { reader.scrollTo("latest", anchor: .bottom) }
             }
@@ -114,6 +167,54 @@ struct ChatView: View {
         .navigationTitle(chat.title ?? route.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            if conversationID != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showArtifacts = true
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .accessibilityLabel("查看对话交付物")
+                }
+            }
+        }
+        .photosPicker(
+            isPresented: $showPhotoPicker,
+            selection: $photoSelections,
+            maxSelectionCount: remainingSlots,
+            matching: .any(of: [.images, .videos])
+        )
+        .onChange(of: photoSelections) { _, items in
+            guard !items.isEmpty else { return }
+            photoSelections = []
+            Task { await importPhotoItems(items) }
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                Task { await importFileURLs(urls) }
+            case .failure(let failure):
+                handle(failure)
+            }
+        }
+        .sheet(item: $previewItem) { item in
+            MediaPreviewSheet(item: item, api: api, account: account)
+        }
+        .sheet(isPresented: $showArtifacts) {
+            if let id = conversationID {
+                ConversationArtifactsSheet(
+                    conversationID: id,
+                    api: api,
+                    account: account,
+                    onSelect: { previewItem = $0 }
+                )
+            }
+        }
         .task(id: streamIdentity) {
             if let id = conversationID, scenePhase == .active {
                 await observe(id)
@@ -130,31 +231,60 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            TextField("发消息", text: $draft, axis: .vertical)
-                .lineLimit(1...5)
-                .padding(10)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
-                .accessibilityIdentifier("messageComposer")
-            if let run = chat.run {
-                Button {
-                    Task { await stop(run) }
+        VStack(spacing: 0) {
+            if !pendingAttachments.isEmpty {
+                PendingAttachmentStrip(
+                    items: pendingAttachments,
+                    onRemove: { id in pendingAttachments.removeAll { $0.id == id } },
+                    onRetry: { id in Task { await uploadPending(id: id) } }
+                )
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                Menu {
+                    Button {
+                        showPhotoPicker = true
+                    } label: {
+                        Label("照片与视频", systemImage: "photo.on.rectangle")
+                    }
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("选取文件", systemImage: "folder")
+                    }
                 } label: {
-                    Image(systemName: "stop.circle.fill").font(.system(size: 33))
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.secondary)
                 }
-                .disabled(mutationInProgress)
-                .accessibilityLabel("停止运行")
+                .disabled(mutationInProgress || pendingAttachments.count >= Self.maxAttachments)
+                .accessibilityLabel("添加附件")
+
+                TextField("发消息", text: $draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .padding(10)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
+                    .accessibilityIdentifier("messageComposer")
+
+                if let run = chat.run {
+                    Button {
+                        Task { await stop(run) }
+                    } label: {
+                        Image(systemName: "stop.circle.fill").font(.system(size: 33))
+                    }
+                    .disabled(mutationInProgress)
+                    .accessibilityLabel("停止运行")
+                }
+                Button {
+                    Task { await send() }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
+                }
+                .disabled(!canSend)
+                .accessibilityLabel("发送消息")
             }
-            Button {
-                Task { await send() }
-            } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
-            }
-            .disabled(mutationInProgress || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel("发送消息")
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
         .background(.bar)
     }
 
@@ -164,6 +294,74 @@ struct ChatView: View {
         case "waiting_approval": "等待确认"
         default: "Bot 正在工作"
         }
+    }
+
+    private func importPhotoItems(_ items: [PhotosPickerItem]) async {
+        error = nil
+        let slots = max(0, Self.maxAttachments - pendingAttachments.count)
+        for item in items.prefix(slots) {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { continue }
+                if data.count > Self.maxFileBytes {
+                    error = "单个附件不能超过 100 MB。"
+                    continue
+                }
+                let contentType = item.supportedContentTypes.first
+                let ext = contentType?.preferredFilenameExtension ?? "bin"
+                let mime = contentType?.preferredMIMEType ?? "application/octet-stream"
+                let isVideo = contentType?.conforms(to: .movie) == true || mime.hasPrefix("video/")
+                let prefix = isVideo ? "video" : "photo"
+                let name = "\(prefix)-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(4)).\(ext)"
+                let thumb = mime.hasPrefix("image/") ? UIImage(data: data) : nil
+                let pending = PendingAttachment(name: name, mediaType: mime, size: data.count, data: data, thumbnail: thumb)
+                pendingAttachments.append(pending)
+                Task { await uploadPending(id: pending.id) }
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    private func importFileURLs(_ urls: [URL]) async {
+        error = nil
+        let slots = max(0, Self.maxAttachments - pendingAttachments.count)
+        for url in urls.prefix(slots) {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                if data.count > Self.maxFileBytes {
+                    error = "文件「\(url.lastPathComponent)」超过 100 MB 限制。"
+                    continue
+                }
+                let name = url.lastPathComponent.isEmpty ? "file" : url.lastPathComponent
+                let utType = UTType(filenameExtension: url.pathExtension)
+                let mime = utType?.preferredMIMEType ?? "application/octet-stream"
+                let thumb = mime.hasPrefix("image/") ? UIImage(data: data) : nil
+                let pending = PendingAttachment(name: name, mediaType: mime, size: data.count, data: data, thumbnail: thumb)
+                pendingAttachments.append(pending)
+                Task { await uploadPending(id: pending.id) }
+            } catch {
+                handle(error)
+            }
+        }
+    }
+
+    private func uploadPending(id: UUID) async {
+        guard let index = pendingAttachments.firstIndex(where: { $0.id == id }) else { return }
+        pendingAttachments[index].status = .uploading
+        let item = pendingAttachments[index]
+        do {
+            let uploaded = try await api.upload(filename: item.name, data: item.data, mediaType: item.mediaType)
+            if let currentIndex = pendingAttachments.firstIndex(where: { $0.id == id }) {
+                pendingAttachments[currentIndex].status = .ready(uploaded)
+            }
+        } catch where !Task.isCancelled {
+            if let currentIndex = pendingAttachments.firstIndex(where: { $0.id == id }) {
+                pendingAttachments[currentIndex].status = .failed(error.localizedDescription)
+            }
+            handle(error)
+        } catch {}
     }
 
     private func observe(_ id: String) async {
@@ -204,30 +402,41 @@ struct ChatView: View {
         let detail: Conversation = try await api.get("conversations/\(id)")
         try Task.checkCancellation()
         guard id == conversationID else { return }
-        chat.load(detail)
+        chat.load(detail, fallbackBotId: route.botID)
     }
 
     private func send() async {
-        guard !mutationInProgress else { return }
+        guard canSend else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let uploaded = readyAttachments
+        let previousPending = pendingAttachments
+        guard !text.isEmpty || !uploaded.isEmpty else { return }
         draft = ""
-        pendingText = text
+        pendingAttachments = []
+        pendingText = text.isEmpty ? nil : text
+        pendingSentDeliverables = uploaded.map(DeliverableItem.from(attachment:))
         mutationInProgress = true
         defer {
             pendingText = nil
+            pendingSentDeliverables = []
             mutationInProgress = false
         }
         error = nil
         do {
             let result: MessageResponse = try await api.post(
                 "chat",
-                MessageRequest(conversationId: conversationID, botId: conversationID == nil ? route.botID : nil, text: text)
+                MessageRequest(
+                    conversationId: conversationID,
+                    botId: conversationID == nil ? route.botID : nil,
+                    text: text,
+                    attachments: uploaded.isEmpty ? nil : uploaded
+                )
             )
             if conversationID == nil { newConversationID = result.conversationId }
             else { chat.requestRefresh() }
         } catch {
             if draft.isEmpty { draft = text }
+            if pendingAttachments.isEmpty { pendingAttachments = previousPending }
             handle(error)
         }
     }
@@ -266,7 +475,7 @@ private final class ChatState {
     }
 
     var title: String?
-    var messages: [Message] = []
+    var messages: [DisplayMessage] = []
     var memberNames: [String: String] = [:]
     var followups: [Followup] = []
     var approvals: [Approval] = []
@@ -282,10 +491,14 @@ private final class ChatState {
     @ObservationIgnored private var textBuffer = ""
     @ObservationIgnored private var flushTask: Task<Void, Never>?
 
-    func load(_ detail: Conversation) {
+    func load(_ detail: Conversation, fallbackBotId: String?) {
         title = detail.title
-        messages = detail.messages.filter { $0.role != "tool" && !$0.content.text.isEmpty }
         memberNames = (detail.groupMembers ?? []).reduce(into: [:]) { $0[$1.id] = $1.name }
+        messages = DeliverableExtractor.buildDisplayMessages(
+            from: detail.messages,
+            defaultBotId: detail.botId ?? fallbackBotId,
+            memberNames: memberNames
+        )
         if !hasSnapshot {
             run = detail.activeRun
             followups = detail.followups ?? []
@@ -410,31 +623,43 @@ private struct LiveReply: View {
     }
 }
 
-private struct MessageBubble: View, Equatable {
-    let text: String
-    let author: String?
-    let mine: Bool
+private struct MessageRow: View {
+    let message: DisplayMessage
+    let api: OpenBotAPI
+    let account: Account
+    let onSelectDeliverable: (DeliverableItem) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let author {
+        VStack(alignment: message.mine ? .trailing : .leading, spacing: 8) {
+            if let author = message.author {
                 Text(author).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
-            if mine {
-                Text(verbatim: text)
-                    .textSelection(.enabled)
-                    .padding(11)
-                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 17))
-            } else {
-                Text(markdown).textSelection(.enabled)
+            if !message.text.isEmpty {
+                if message.mine {
+                    Text(verbatim: message.text)
+                        .textSelection(.enabled)
+                        .padding(11)
+                        .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 17))
+                } else {
+                    Text(markdown).textSelection(.enabled)
+                }
+            }
+            if !message.deliverables.isEmpty {
+                DeliverableListView(
+                    items: message.deliverables,
+                    api: api,
+                    account: account,
+                    alignedRight: message.mine,
+                    onSelect: onSelectDeliverable
+                )
             }
         }
-        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
     }
 
     private var markdown: AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        (try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(message.text)
     }
 }
 

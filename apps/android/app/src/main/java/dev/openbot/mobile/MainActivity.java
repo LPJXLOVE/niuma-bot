@@ -2,9 +2,12 @@ package dev.openbot.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -25,12 +28,19 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +52,8 @@ import static dev.openbot.mobile.OpenBotApi.text;
 
 public final class MainActivity extends Activity {
     private static final String DEFAULT_SERVER = "https://openbot.mylover.space";
+    private static final int REQUEST_PICK_FILES = 1001;
+    private static final int REQUEST_SAVE_FILE = 1002;
     static final int PAPER = 0xfff6f7fb;
     static final int WHITE = 0xffffffff;
     static final int INK = 0xff16223d;
@@ -59,6 +71,8 @@ public final class MainActivity extends Activity {
     private LinearLayout workspace;
     private TextView problem;
     private Button accessAction;
+    private Button topAction;
+    private File pendingSaveSource;
     private EditText address;
     private LinearLayout loginForm;
     private EditText email;
@@ -157,7 +171,12 @@ public final class MainActivity extends Activity {
             heading.setMaxLines(1);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
             top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            topAction = button("", false, () -> {});
+            topAction.setVisibility(View.GONE);
+            top.addView(topAction);
             root.addView(top);
+        } else {
+            topAction = null;
         }
         problem = label("", 14, RED, false);
         problem.setPadding(dp(18), dp(5), dp(18), dp(5));
@@ -485,6 +504,90 @@ public final class MainActivity extends Activity {
                 home("对话");
             });
         }).show();
+    }
+
+    void setTopAction(String title, Runnable action) {
+        if (topAction == null) return;
+        if (title == null || title.isEmpty() || action == null) {
+            topAction.setVisibility(View.GONE);
+            return;
+        }
+        topAction.setText(title);
+        topAction.setOnClickListener(v -> action.run());
+        topAction.setVisibility(View.VISIBLE);
+    }
+
+    void pickAttachments(boolean mediaOnly) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.setType("*/*");
+        if (mediaOnly) {
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
+        }
+        try {
+            startActivityForResult(intent, REQUEST_PICK_FILES);
+        } catch (Exception error) {
+            showProblem("无法打开文件选择器：" + error.getMessage());
+        }
+    }
+
+    void saveFile(File source, String name, String mimeType) {
+        if (source == null || !source.isFile()) {
+            Toast.makeText(this, "文件尚未准备好。", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingSaveSource = source;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeType == null || mimeType.isEmpty() ? "application/octet-stream" : mimeType);
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_FILE);
+        } catch (Exception error) {
+            pendingSaveSource = null;
+            Toast.makeText(this, "无法打开保存窗口：" + error.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) {
+            if (requestCode == REQUEST_SAVE_FILE) pendingSaveSource = null;
+            return;
+        }
+        if (requestCode == REQUEST_PICK_FILES) {
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri uri = clip.getItemAt(i).getUri();
+                    if (uri != null) uris.add(uri);
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (chat != null && !uris.isEmpty()) chat.onFilesPicked(uris);
+        } else if (requestCode == REQUEST_SAVE_FILE) {
+            File source = pendingSaveSource;
+            pendingSaveSource = null;
+            Uri destination = data.getData();
+            if (source == null || destination == null) return;
+            requests.submit(() -> {
+                try (InputStream in = new FileInputStream(source);
+                     OutputStream out = getContentResolver().openOutputStream(destination)) {
+                    if (out == null) throw new java.io.IOException("无法写入目标文件。");
+                    byte[] buf = new byte[16 * 1024];
+                    int count;
+                    while ((count = in.read(buf)) != -1) out.write(buf, 0, count);
+                    out.flush();
+                    main.post(() -> Toast.makeText(this, "文件已保存", Toast.LENGTH_SHORT).show());
+                } catch (Exception error) {
+                    main.post(() -> Toast.makeText(this, "保存失败：" + error.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
+        }
     }
 
     <T> void call(Callable<T> operation, Consumer<T> success) { call(operation, success, this::handle); }

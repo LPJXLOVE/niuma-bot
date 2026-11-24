@@ -129,7 +129,7 @@ final class OpenBotAPI: Sendable {
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 35
+        config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 6 * 60 * 60
         session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }
@@ -144,6 +144,97 @@ final class OpenBotAPI: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         return try await perform(request)
+    }
+
+    func upload(filename: String, data: Data, mediaType: String) async throws -> Attachment {
+        let boundary = "OpenBot-\(UUID().uuidString)"
+        var request = try request("uploads")
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 300
+
+        let safeName = filename
+            .replacingOccurrences(of: "\"", with: "_")
+            .replacingOccurrences(of: "\r", with: "_")
+            .replacingOccurrences(of: "\n", with: "_")
+        let contentType = mediaType.isEmpty ? "application/octet-stream" : mediaType
+
+        var body = Data()
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".utf8))
+        body.append(Data("Content-Type: \(contentType)\r\n\r\n".utf8))
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        request.httpBody = body
+
+        let uploaded: [Attachment] = try await perform(request)
+        guard let first = uploaded.first else { throw APIError.invalidResponse }
+        return first
+    }
+
+    func fetchMediaData(path: String, query: [URLQueryItem] = []) async throws -> (Data, String?) {
+        var req = try request(path, query: query, accept: "*/*")
+        req.timeoutInterval = 120
+        let (data, response) = try await session.data(for: req)
+        try validate(response, expected: nil, data: data)
+        let mime = (response as? HTTPURLResponse)?.mimeType
+        return (data, mime)
+    }
+
+    func downloadMedia(path: String, query: [URLQueryItem] = [], suggestedName: String) async throws -> URL {
+        let endpoint = address.endpoint(path, query: query)
+        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("OpenBotMedia", isDirectory: true)
+            .appendingPathComponent(Self.stableHash(endpoint.absoluteString), isDirectory: true)
+        let safeFileName = Self.sanitizeFilename(suggestedName)
+        let destination = cacheDir.appendingPathComponent(safeFileName)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            return destination
+        }
+
+        var req = try request(path, query: query, accept: "*/*")
+        req.timeoutInterval = 300
+        let (tempURL, response) = try await session.download(for: req)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if !(200..<300).contains(status) {
+            let errorData = try? Data(contentsOf: tempURL)
+            try? FileManager.default.removeItem(at: tempURL)
+            try validate(response, expected: nil, data: errorData)
+        } else {
+            try validate(response, expected: nil)
+        }
+
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.moveItem(at: tempURL, to: destination)
+        return destination
+    }
+
+    func cookieHeader() throws -> String? {
+        let cookies = try keychain.read()
+        let values = cookies.filter { $0.value.isValid }.map { "\($0.key)=\($0.value.value)" }
+        return values.isEmpty ? nil : values.joined(separator: "; ")
+    }
+
+    func httpCookiesForOrigin() throws -> [HTTPCookie] {
+        guard let host = address.url.host else { return [] }
+        let secure = address.url.scheme?.lowercased() == "https"
+        let cookies = try keychain.read()
+        return cookies.compactMap { name, entry in
+            guard entry.isValid else { return nil }
+            var props: [HTTPCookiePropertyKey: Any] = [
+                .domain: host,
+                .path: "/",
+                .name: name,
+                .value: entry.value
+            ]
+            if secure { props[.secure] = "TRUE" }
+            if let expiration = entry.expiration { props[.expires] = expiration }
+            return HTTPCookie(properties: props)
+        }
     }
 
     func stream(_ path: String, onEvent: @MainActor (RunEvent) async throws -> Void) async throws {
@@ -177,13 +268,11 @@ final class OpenBotAPI: Sendable {
         try keychain.write(cookies)
     }
 
-    private func request(_ path: String, query: [URLQueryItem] = []) throws -> URLRequest {
-        let cookies = try keychain.read()
+    private func request(_ path: String, query: [URLQueryItem] = [], accept: String = "application/json") throws -> URLRequest {
         var request = URLRequest(url: address.endpoint(path, query: query))
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let values = cookies.filter { $0.value.isValid }.map { "\($0.key)=\($0.value.value)" }
-        if !values.isEmpty {
-            request.setValue(values.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        if let header = try cookieHeader() {
+            request.setValue(header, forHTTPHeaderField: "Cookie")
         }
         return request
     }
@@ -203,7 +292,7 @@ final class OpenBotAPI: Sendable {
         return result
     }
 
-    private func validate(_ response: URLResponse, expected: String, data: Data? = nil, login: Bool = false) throws {
+    private func validate(_ response: URLResponse, expected: String?, data: Data? = nil, login: Bool = false) throws {
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         let location = http.value(forHTTPHeaderField: "Location")?.lowercased() ?? ""
         if location.contains("/cdn-cgi/access/") || http.value(forHTTPHeaderField: "Cf-Mitigated") == "challenge" {
@@ -215,7 +304,25 @@ final class OpenBotAPI: Sendable {
             let error = data.flatMap { try? JSONDecoder().decode(Failure.self, from: $0) }
             throw APIError.server(http.statusCode, error?.error)
         }
-        guard http.mimeType == expected else { throw APIError.invalidResponse }
+        if let expected, http.mimeType != expected { throw APIError.invalidResponse }
+    }
+
+    private static func stableHash(_ input: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in input.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return String(hash, radix: 16)
+    }
+
+    private static func sanitizeFilename(_ name: String) -> String {
+        let clean = name
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "\0", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? "file" : String(clean.prefix(160))
     }
 }
 
@@ -230,6 +337,7 @@ struct MessageRequest: Encodable {
     let conversationId: String?
     let botId: String?
     let text: String
+    let attachments: [Attachment]?
 }
 struct MessageResponse: Decodable { let conversationId: String }
 struct ApprovalDecision: Encodable { let decision: String }
