@@ -31,6 +31,18 @@ it('视频表单跟随同一个任务，校验失败可重试，并发提交只�
   const form = await pendingForm(c, run.conversationId);
   assert.equal(form.runId, run.runId);
   assert.deepEqual(form.fields, definition.fields);
+  assert.ok(Date.parse(form.createdAt) > 0);
+  assert.ok(Date.parse(form.expiresAt) > Date.parse(form.createdAt));
+
+  // /api/inbox 将待填表单归入独立 forms 区块，绝不混入 approvals；模型 Bot 也会发通知
+  const inbox = await c.ok<any>('GET', '/api/inbox');
+  assert.equal(inbox.approvals.length, 0);
+  assert.equal(inbox.forms.length, 1);
+  assert.equal(inbox.forms[0].id, form.id);
+  assert.equal(inbox.counts.forms, 1);
+  const notifs = await c.ok<any[]>('GET', '/api/notifications');
+  assert.ok(notifs.some((n) => n.conversationId === run.conversationId && /确认视频规格/.test(n.title)), '云端模型弹表单也应发送通知');
+
   const { c: other } = await newTeam('其他团队的表单');
   const submit = `/api/user-forms/${form.id}/submit`;
   assert.equal((await other.post(submit, { values: {} })).status, 404);
@@ -56,10 +68,22 @@ it('视频表单跟随同一个任务，校验失败可重试，并发提交只�
   assert.equal(finished.messages.filter((m: any) => m.role === 'user').length, 1);
 
   await c.ok('POST', `/api/conversations/${run.conversationId}/regenerate`);
-  assert.notEqual((await pendingForm(c, run.conversationId)).id, form.id);
+  const secondForm = await pendingForm(c, run.conversationId);
+  assert.notEqual(secondForm.id, form.id);
   const current = await c.ok('GET', `/api/conversations/${run.conversationId}`);
   await c.ok('POST', `/api/runs/${current.activeRun.id}/cancel`);
   const cancelled = await waitRun(c, run.conversationId);
   assert.deepEqual(cancelled.userForms.map((item: any) => item.status), ['denied']);
   assert.equal((await c.post(`/api/user-forms/${cancelled.userForms[0].id}/submit`, { values: first.values })).status, 409);
+
+  // 跳过（dismiss）待填表单：不强停整次运行，Bot 收到跳过说明后正常收尾，且收件箱归零
+  const skipRun = await chat(c, bot.id, prompt);
+  const skipForm = await pendingForm(c, skipRun.conversationId);
+  const dismissed = await c.ok<any>('POST', `/api/user-forms/${skipForm.id}/dismiss`, { reason: '按默认参数直接跑' });
+  assert.equal(dismissed.status, 'denied');
+  const skipFinished = await waitRun(c, skipRun.conversationId);
+  assert.equal(lastToolOutput(skipFinished).skipped, true);
+  assert.match(lastToolOutput(skipFinished).note, /跳过/);
+  const inboxAfter = await c.ok<any>('GET', '/api/inbox');
+  assert.equal(inboxAfter.forms.length, 0);
 });

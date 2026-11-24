@@ -8,6 +8,9 @@ import { db, schema } from '../db/index.js';
 import { publishTeam, teamChannel } from '../lib/notify.js';
 import { tenant } from '../lib/tenant.js';
 import { createRedis } from '../lib/redis.js';
+import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
+import { SECRET_REQUEST_TOOL } from '../lib/secret-requests.js';
+import { viewUserForm } from '../lib/user-forms.js';
 
 export async function notificationRoutes(app: FastifyInstance) {
   /** 待我处理（异步审阅收件箱）：聚合全团队待审批、待审阅、待确认记忆、异常定时任务和近期交付物 */
@@ -25,9 +28,16 @@ export async function notificationRoutes(app: FastifyInstance) {
           conversationKind: schema.conversations.kind,
         })
         .from(schema.approvals)
+        .innerJoin(schema.runs, eq(schema.runs.id, schema.approvals.runId))
         .innerJoin(schema.conversations, eq(schema.conversations.id, schema.approvals.conversationId))
-        .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
-        .where(and(eq(schema.bots.teamId, teamId), eq(schema.approvals.status, 'pending')))
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.approvals.botId))
+        .where(
+          and(
+            eq(schema.bots.teamId, teamId),
+            eq(schema.approvals.status, 'pending'),
+            inArray(schema.runs.status, ['running', 'waiting_approval']),
+          ),
+        )
         .orderBy(desc(schema.approvals.createdAt))
         .limit(50),
       db
@@ -159,15 +169,37 @@ export async function notificationRoutes(app: FastifyInstance) {
         conversationKind: x.conversationKind,
       }));
 
-    return {
-      approvals: pendingApprovals.map((x) => ({
+    const now = Date.now();
+    const pendingForms = pendingApprovals
+      .filter((x) => x.a.toolName === USER_FORM_TOOL)
+      .map((x) => {
+        const viewed = viewUserForm(x.a);
+        return {
+          ...viewed,
+          botId: x.botId,
+          botName: x.botName,
+          botAvatar: x.botAvatar,
+          conversationId: x.a.conversationId,
+          conversationTitle: x.conversationTitle,
+          conversationKind: x.conversationKind,
+        };
+      })
+      .filter((f) => Date.parse(f.expiresAt) > now);
+
+    const actionApprovals = pendingApprovals
+      .filter((x) => x.a.toolName !== USER_FORM_TOOL && x.a.toolName !== SECRET_REQUEST_TOOL)
+      .map((x) => ({
         ...x.a,
         botId: x.botId,
         botName: x.botName,
         botAvatar: x.botAvatar,
         conversationTitle: x.conversationTitle,
         conversationKind: x.conversationKind,
-      })),
+      }));
+
+    return {
+      approvals: actionApprovals,
+      forms: pendingForms,
       reviews: pendingReviews.map((x) => ({
         ...x.r,
         botName: x.botName,
@@ -191,12 +223,13 @@ export async function notificationRoutes(app: FastifyInstance) {
       failedFactories,
       deliveries,
       counts: {
-        approvals: pendingApprovals.length,
+        approvals: actionApprovals.length,
+        forms: pendingForms.length,
         reviews: pendingReviews.length,
         memories: pendingMemories.length,
         failedRoutines: failedRoutines.length,
         failedFactories: failedFactories.length,
-        total: pendingApprovals.length + pendingReviews.length + pendingMemories.length + failedRoutines.length + failedFactories.length,
+        total: actionApprovals.length + pendingForms.length + pendingReviews.length + pendingMemories.length + failedRoutines.length + failedFactories.length,
       },
     };
   });

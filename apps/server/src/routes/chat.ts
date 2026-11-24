@@ -18,7 +18,7 @@ import { sandboxCall } from '../sandbox/index.js';
 import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.js';
 import { forDisplay } from '../lib/display.js';
 import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
-import { listUserForms, submitUserForm } from '../lib/user-forms.js';
+import { dismissUserForm, listUserForms, submitUserForm } from '../lib/user-forms.js';
 import { restoreFromSnapshot, snapshotRuns, workdirChanges } from '../lib/workdir-snapshots.js';
 import { auditReq } from '../lib/audit.js';
 import { denySecretRequest, listSecretRequests, SECRET_REQUEST_TOOL, submitSecretRequest } from '../lib/secret-requests.js';
@@ -534,8 +534,18 @@ export async function chatRoutes(app: FastifyInstance) {
     await conversationOf(req, row.conversationId);
     const result = await submitUserForm(row, values);
     if (result.missing) return reply.code(404).send({ error: '表单不存在' });
-    if (result.closed) return reply.code(409).send({ error: '这个表单已关闭，请刷新对话' });
+    if (result.closed) return reply.code(409).send({ error: '这个表单已超时或关闭，你可以直接把已填内容作为消息发给 Bot 继续', status: result.status });
     if (result.errors) return reply.code(422).send({ error: '请检查标记的字段', fields: result.errors });
+    return result.form;
+  });
+
+  app.post<{ Params: { id: string } }>('/api/user-forms/:id/dismiss', async (req, reply) => {
+    const { reason } = z.object({ reason: z.string().max(300).optional() }).parse(req.body ?? {});
+    const row = await approvalOf(req, req.params.id);
+    await conversationOf(req, row.conversationId);
+    const result = await dismissUserForm(row, reason);
+    if (result.missing) return reply.code(404).send({ error: '表单不存在' });
+    if (result.closed) return reply.code(409).send({ error: '这个表单已关闭，请刷新对话', status: result.status });
     return result.form;
   });
 

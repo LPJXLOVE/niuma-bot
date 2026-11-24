@@ -188,7 +188,7 @@ function formatRunStat(stat: RunStat | null | undefined): { compact: string; det
 /** 汇报计划进度的工具（和 extractPlan 认得的一致） */
 const PLAN_TOOLS = new Set(['update_plan', 'TodoWrite', 'todo_list']);
 
-export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, secretRequests, delegationResults = [] }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; secretRequests?: SecretRequest[]; delegationResults?: ReturnedDelegation[] }) {
+export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, secretRequests, delegationResults = [], onFormFallbackSend }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; secretRequests?: SecretRequest[]; delegationResults?: ReturnedDelegation[]; onFormFallbackSend?: (text: string) => void | Promise<void> }) {
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
   const { copies, upload } = useContext(CloudCopiesContext);
@@ -271,7 +271,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
       {!open && kept.filter((t) => !delivery?.deliverySteps.has(t.id)).map((t) => <ToolCard key={t.id} name={t.name} input={t.input} output={t.output} isError={t.isError} pending={t.pending} full={t.full} extrasOnly />)}
       <TeammateAnswers replies={teammateReplies} />
       {!meaningful && runInfo?.waitingForInput && <RunLine info={runInfo} />}
-      {userForms?.map((form) => <UserFormCard key={form.id} form={form} />)}
+      {userForms?.map((form) => <UserFormCard key={form.id} form={form} onFallbackSend={onFormFallbackSend} />)}
       {secretRequests?.map((req) => <SecretRequestCard key={req.id} request={req} />)}
       {final.map((x, i) => {
         if (x.kind !== 'text' || !x.text.trim()) return null;

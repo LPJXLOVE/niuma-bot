@@ -564,6 +564,7 @@ function BotChatPage({ botId }: { botId: string }) {
           {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} workdirSnapshots={currentDetail.workdirSnapshots} secretRequests={currentDetail.secretRequests} runStats={currentDetail.runStats} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
             onResume={!runId ? (prompt) => send(prompt) : undefined}
+            onFormFallbackSend={(text) => send(text)}
             onRetry={!runId ? () => {
               // 本机 Agent：把上一条消息再发一次
               const last = [...currentDetail.messages].reverse().find((m) => m.role === 'user');
@@ -581,7 +582,7 @@ function BotChatPage({ botId }: { botId: string }) {
                 onEdit={() => { fillRef.current?.(pendingUser.text, 'replace'); setPendingUser(null); }}
                 onDiscard={() => setPendingUser(null)} />
             : <UserBubble text={pendingUser.text} attachments={pendingUser.attachments} localPreviews={pendingUser.previews} />)}
-          {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && <Turn userForms={activeForms} secretRequests={activeSecretRequests} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />}
+          {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && <Turn userForms={activeForms} secretRequests={activeSecretRequests} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} onFormFallbackSend={(text) => send(text)} />}
           {approvals.map((a) =>
             a.toolName === 'request_human_takeover' ? (
               <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-accent/40 bg-accent-soft p-3.5">
@@ -792,7 +793,7 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
       {groups.length > 0 && (
         <div className="mt-6 w-full max-w-xl text-left">
           <div className="mb-2 text-xs font-medium text-muted">参与的协作群（{groups.length}）</div>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className={`grid gap-2 ${groups.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
             {groups.map((g) => (
               <Link
                 key={g.id}

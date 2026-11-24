@@ -20,7 +20,7 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
   });
   const json = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith('/api/auth/')) toLogin();
-  if (!res.ok) throw Object.assign(new Error(json?.error ?? `HTTP ${res.status}`), { fields: json?.fields });
+  if (!res.ok) throw Object.assign(new Error(json?.error ?? `HTTP ${res.status}`), { status: res.status, fields: json?.fields });
   return json as T;
 }
 
@@ -87,6 +87,7 @@ export type UserFormField = { id: string; label: string; required?: boolean; hin
 export interface UserForm {
   id: string; runId: string; toolCallId: string; title: string; description?: string; fields: UserFormField[];
   status: 'pending' | 'approved' | 'denied' | 'expired'; values?: UserFormValues;
+  createdAt?: string; expiresAt?: string; dismissReason?: string;
 }
 export interface SecretRequest {
   id: string;

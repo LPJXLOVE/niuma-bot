@@ -587,3 +587,91 @@ test('中断任务断点续跑：展示「从断点继续 →」并附带已完�
   expect(sentBody.text).toContain('生成脚本与分镜、合成配音与字幕');
   expect(sentBody.text).toContain('渲染成片并交付');
 });
+
+test('表单超时交互：倒计时提醒、409 冲突不丢草稿并支持补填后以消息续发', async ({ page }) => {
+  let sentBody: any = null;
+  const formId = 'frm_timeout_e2e';
+  const expiredFormId = 'frm_expired_e2e';
+  await mockBaseApi(page, {
+    id: CONV_ID,
+    botId: BOT_ID,
+    title: '表单超时走查',
+    activeRun: { id: 'run_form_live', status: 'waiting_approval', createdAt: new Date().toISOString() },
+    pendingApprovals: [],
+    userForms: [
+      {
+        id: expiredFormId,
+        runId: 'run_form_old',
+        toolCallId: 'tc_old_form',
+        title: '历史已过期表单',
+        description: '请确认发布渠道',
+        fields: [
+          { id: 'channel', type: 'select', label: '发布渠道', required: true, options: [{ value: 'mp', label: '公众号' }, { value: 'xhs', label: '小红书' }] },
+        ],
+        status: 'expired',
+        createdAt: '2026-11-19T08:00:00.000Z',
+        expiresAt: '2026-11-19T09:00:00.000Z',
+      },
+      {
+        id: formId,
+        runId: 'run_form_live',
+        toolCallId: 'tc_live_form',
+        title: '确认视频规格',
+        fields: [
+          { id: 'ratio', type: 'select', label: '视频比例', required: true, defaultValue: '9:16', options: [{ value: '9:16', label: '竖屏' }, { value: '16:9', label: '横屏' }] },
+          { id: 'duration', type: 'text', label: '目标时长', required: true },
+        ],
+        status: 'pending',
+        createdAt: new Date(Date.now() - 56 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 4 * 60_000).toISOString(),
+      },
+    ],
+    messages: [
+      { id: 'msg_fu1', seq: 1, runId: 'run_form_old', role: 'user', content: { role: 'user', content: '准备发布' }, createdAt: '2026-11-19T08:00:00.000Z' },
+      {
+        id: 'msg_fa1',
+        seq: 2,
+        runId: 'run_form_old',
+        role: 'assistant',
+        content: { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'tc_old_form', toolName: 'request_user_form', input: { title: '历史已过期表单' } }] },
+        createdAt: '2026-11-19T08:00:01.000Z',
+      },
+      { id: 'msg_fu2', seq: 3, runId: 'run_form_live', role: 'user', content: { role: 'user', content: '剪一个宣传片' }, createdAt: '2026-11-19T09:10:00.000Z' },
+    ],
+  });
+
+  await page.route(`**/api/user-forms/${formId}/submit`, async (route) => {
+    return route.fulfill({ status: 409, headers: CORS, json: { error: '这个表单已超时或关闭', status: 'expired' } });
+  });
+  await page.route('**/api/chat', async (route) => {
+    if (route.request().method() === 'POST') {
+      sentBody = route.request().postDataJSON();
+      return route.fulfill({ status: 200, headers: CORS, json: { runId: 'run_form_resume', conversationId: CONV_ID } });
+    }
+    return route.fallback();
+  });
+
+  await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+
+  // 1. 历史已过期表单：不再塌成死灰条，点击「补填并继续」可见原问题和选项
+  await expect(page.getByText('历史已过期表单')).toBeVisible();
+  await page.getByRole('button', { name: '补填并继续' }).click();
+  await expect(page.getByText('请确认发布渠道')).toBeVisible();
+  await expect(page.getByText('公众号')).toBeVisible();
+
+  // 2. 进行中表单：显示临近超时倒计时与「跳过」按钮
+  await expect(page.getByText(/即将超时 · 剩余 \d+ 分钟/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '跳过' })).toBeVisible();
+
+  // 3. 填写后点击提交遭遇 409：草稿不丢，自动切为补填续发态，一键以消息发给 Bot 继续
+  await page.getByLabel(/目标时长/).fill('45 秒');
+  await page.getByRole('button', { name: '提交并继续' }).click();
+  await expect(page.getByText(/你填写的内容已完整保留/)).toBeVisible();
+  await expect(page.getByLabel(/目标时长/)).toHaveValue('45 秒');
+  await page.getByRole('button', { name: '以消息发送给 Bot 继续' }).last().click();
+
+  await expect.poll(() => sentBody).not.toBeNull();
+  expect(sentBody.text).toContain('确认视频规格');
+  expect(sentBody.text).toContain('竖屏');
+  expect(sentBody.text).toContain('45 秒');
+});

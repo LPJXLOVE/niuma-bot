@@ -1,8 +1,8 @@
 'use client';
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { api, type UserForm, type UserFormValues } from '@/lib/api';
 
-const statusLabel = { approved: '已提交', denied: '已取消', expired: '已过期' };
+const statusLabel = { approved: '已提交', denied: '已跳过', expired: '已过期' };
 const panel = 'w-full max-w-[min(560px,100%)] rounded-2xl border border-line bg-panel p-3.5';
 const control = 'w-full rounded-lg border border-line bg-bg px-2.5 py-2 text-sm text-fg focus-visible:outline-2 focus-visible:outline-accent';
 
@@ -13,6 +13,42 @@ function displayValue(field: UserForm['fields'][number], value: string | boolean
   if (Array.isArray(value)) return value.map(labelOf).join('、');
   if (field.type === 'select') return labelOf(String(value));
   return String(value);
+}
+
+function formatRemaining(ms: number): string {
+  if (ms <= 0) return '已过期';
+  if (ms < 60_000) return `剩余 ${Math.max(1, Math.ceil(ms / 1000))} 秒`;
+  const mins = Math.ceil(ms / 60_000);
+  if (mins < 60) return `剩余 ${mins} 分钟`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem ? `剩余 ${hrs} 小时 ${rem} 分钟` : `剩余 ${hrs} 小时`;
+}
+
+function formatFallbackMessage(form: UserForm, values: UserFormValues): string {
+  const lines = form.fields.flatMap((field) => {
+    const v = displayValue(field, values[field.id]);
+    return v ? [`- ${field.label}：${v}`] : [];
+  });
+  return lines.length
+    ? `补充刚才表单「${form.title}」的信息，请继续：\n${lines.join('\n')}`
+    : `关于刚才的表单「${form.title}」，请按你的推荐默认方案继续。`;
+}
+
+function defaultValuesFor(form: UserForm): UserFormValues {
+  return Object.fromEntries(
+    form.fields.flatMap((field) => ('defaultValue' in field && field.defaultValue !== undefined ? [[field.id, field.defaultValue] as const] : [])),
+  );
+}
+
+function hasUserDraft(form: UserForm, values: UserFormValues): boolean {
+  const defs = defaultValuesFor(form);
+  return form.fields.some((field) => {
+    const cur = values[field.id];
+    const def = defs[field.id];
+    if (cur === undefined || cur === '' || cur === false || (Array.isArray(cur) && cur.length === 0)) return false;
+    return JSON.stringify(cur) !== JSON.stringify(def);
+  });
 }
 
 /** 带说明文字、可多选、或允许「其他」的选择题（Claude Code 的提问）：每个选项一行，比一排小按钮更能看清说明 */
@@ -72,22 +108,57 @@ function ChoiceField({ field, value, title, error, describedBy, disabled, onChan
   );
 }
 
-export function UserFormCard({ form }: { form: UserForm }) {
+export function UserFormCard({
+  form,
+  conversationId,
+  onFallbackSend,
+  onSubmitted,
+}: {
+  form: UserForm;
+  conversationId?: string;
+  onFallbackSend?: (text: string) => void | Promise<void>;
+  onSubmitted?: () => void;
+}) {
   const titleId = useId();
   const draftKey = `openbot:user-form:${form.id}`;
-  const [values, setValues] = useState<UserFormValues>(() => Object.fromEntries(form.fields
-    .flatMap((field) => ('defaultValue' in field && field.defaultValue !== undefined ? [[field.id, field.defaultValue] as const] : []))));
+  const [values, setValues] = useState<UserFormValues>(() => defaultValuesFor(form));
   const [sent, setSent] = useState<UserForm>();
+  const [localClosed, setLocalClosed] = useState<'expired' | null>(null);
+  const [resentAsMsg, setResentAsMsg] = useState(false);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const current = form.status === 'pending' ? sent ?? form : form;
-  const pending = current.status === 'pending';
+  const [now, setNow] = useState(() => Date.now());
 
+  const serverCurrent = form.status === 'pending' ? sent ?? form : form;
+  const expiresAtMs = useMemo(() => (serverCurrent.expiresAt ? Date.parse(serverCurrent.expiresAt) : NaN), [serverCurrent.expiresAt]);
+  const remainingMs = Number.isFinite(expiresAtMs) ? expiresAtMs - now : null;
+  const timedOutLocally = serverCurrent.status === 'pending' && remainingMs !== null && remainingMs <= 0;
+  const effectiveStatus: UserForm['status'] =
+    serverCurrent.status !== 'pending'
+      ? serverCurrent.status
+      : localClosed ?? (timedOutLocally ? 'expired' : 'pending');
+  const pending = effectiveStatus === 'pending';
+  const canFallback = !!(onFallbackSend || conversationId);
+
+  // 实时倒计时：普通阶段每 15s 刷新一次，最后 65 秒每秒刷新
+  useEffect(() => {
+    if (!pending || !Number.isFinite(expiresAtMs)) return;
+    const rem = expiresAtMs - Date.now();
+    if (rem <= 0) {
+      setNow(Date.now());
+      return;
+    }
+    const interval = rem <= 65_000 ? 1000 : 15_000;
+    const timer = window.setInterval(() => setNow(Date.now()), interval);
+    return () => window.clearInterval(timer);
+  }, [pending, expiresAtMs, remainingMs !== null && remainingMs <= 65_000]);
+
+  // 仅在真正提交成功（approved）时清草稿；过期/取消后保留草稿供补填续发
   useEffect(() => {
     try {
-      if (!pending) {
+      if (effectiveStatus === 'approved') {
         sessionStorage.removeItem(draftKey);
         return;
       }
@@ -96,7 +167,7 @@ export function UserFormCard({ form }: { form: UserForm }) {
     } catch {
       // 浏览器禁用会话存储时仍可以填写和提交。
     }
-  }, [draftKey, pending]);
+  }, [draftKey, effectiveStatus]);
 
   function change(id: string, value: string | boolean | string[]) {
     const next = { ...values, [id]: value };
@@ -108,23 +179,131 @@ export function UserFormCard({ form }: { form: UserForm }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    if (!pending) {
+      await sendAsFallback(false);
+      return;
+    }
     setBusy(true);
     setError('');
     setFieldErrors({});
     try {
-      setSent(await api<UserForm>(`/api/user-forms/${form.id}/submit`, { method: 'POST', body: { values } }));
+      const saved = await api<UserForm>(`/api/user-forms/${form.id}/submit`, { method: 'POST', body: { values } });
+      setSent(saved);
+      try { sessionStorage.removeItem(draftKey); } catch {}
+      onSubmitted?.();
     } catch (problem) {
-      const e = problem as Error & { fields?: Record<string, string> };
-      setError(e.message);
-      setFieldErrors(e.fields ?? {});
+      const e = problem as Error & { status?: number; fields?: Record<string, string> };
+      const msg = e.message ?? '提交失败';
+      // 409 / 已超时关闭：绝不丢失用户刚填好的内容，平滑切换到补填续发态
+      if (e.status === 409 || /已超时|已关闭|过期/.test(msg)) {
+        setLocalClosed('expired');
+        setOpen(true);
+        setError('这张表单刚才已超时，你填写的内容已完整保留——点下方按钮可直接作为消息发给 Bot 继续。');
+      } else {
+        setError(msg);
+        setFieldErrors(e.fields ?? {});
+      }
     } finally {
       setBusy(false);
     }
   }
 
-  if (current.status !== 'pending') {
-    const details = current.fields.flatMap((field) => {
-      const value = displayValue(field, current.values?.[field.id]);
+  async function dismiss() {
+    if (busy || !pending) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api<UserForm>(`/api/user-forms/${form.id}/dismiss`, { method: 'POST', body: {} });
+      setSent(res);
+      onSubmitted?.();
+    } catch (problem) {
+      const e = problem as Error & { status?: number };
+      if (e.status === 409 || /已关闭|过期/.test(e.message ?? '')) {
+        setLocalClosed('expired');
+      } else {
+        setError(e.message ?? '跳过失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendAsFallback(useDefault = false) {
+    if (busy || !canFallback) return;
+    setBusy(true);
+    setError('');
+    try {
+      const text = useDefault
+        ? `关于刚才的表单「${form.title}」，请按你的推荐默认方案继续。`
+        : formatFallbackMessage(form, values);
+      if (onFallbackSend) await onFallbackSend(text);
+      else if (conversationId) await api('/api/chat', { method: 'POST', body: { conversationId, text } });
+      try { sessionStorage.removeItem(draftKey); } catch {}
+      setResentAsMsg(true);
+      setOpen(false);
+      onSubmitted?.();
+    } catch (problem) {
+      setError((problem as Error)?.message ?? '发送失败，请重试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const valueOf = (id: string) => (Object.hasOwn(values, id) ? values[id] : undefined);
+  const ready = form.fields.every((field) => {
+    const value = valueOf(field.id);
+    return !field.required || (field.type === 'checkbox' ? value === true : field.type === 'multiselect' ? Array.isArray(value) && value.length > 0 : typeof value === 'string' && value.trim() !== '');
+  });
+  const hasDraft = useMemo(() => hasUserDraft(form, values), [form, values]);
+
+  const renderFields = () => (
+    <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
+      {form.fields.map((field) => {
+        const id = `${titleId}-${field.id}`;
+        const fieldError = Object.hasOwn(fieldErrors, field.id) ? fieldErrors[field.id] : '';
+        const props = {
+          id, name: field.id, required: field.required,
+          'aria-invalid': !!fieldError, 'aria-describedby': fieldError ? `${id}-error` : undefined,
+        };
+        const value = valueOf(field.id);
+        const rich = (field.type === 'select' || field.type === 'multiselect') && (field.type === 'multiselect' || field.allowOther || field.options.some((option) => option.description));
+        const selectButtons = !rich && field.type === 'select' && field.options.length <= 4;
+        const title = <>{field.label}{field.required ? <span aria-hidden="true" className="ml-0.5 text-accent">*</span> : <span className="ml-1 text-xs font-normal text-muted">（选填）</span>}</>;
+        return (
+          <div key={field.id} className={`min-w-0 space-y-1 ${field.type === 'textarea' || rich ? 'sm:col-span-2' : ''}`}>
+            {rich && (field.type === 'select' || field.type === 'multiselect') ? <ChoiceField field={field} value={value} title={title} error={fieldError} describedBy={props['aria-describedby']} disabled={busy} onChange={(next) => change(field.id, next)} /> : selectButtons ? <fieldset aria-describedby={props['aria-describedby']} className="min-w-0">
+              <legend className="mb-1 text-sm font-medium">{title}</legend>
+              <div className="flex flex-wrap gap-1.5">
+                {field.options.map((option) => (
+                  <label key={option.value} className="cursor-pointer">
+                    <input type="radio" name={field.id} className="peer sr-only" required={field.required} aria-invalid={!!fieldError} value={option.value} checked={value === option.value} onChange={() => change(field.id, option.value)} />
+                    <span className="block rounded-lg border border-line px-2.5 py-1.5 text-sm [overflow-wrap:anywhere] hover:bg-hover peer-checked:border-accent peer-checked:bg-accent-soft peer-checked:text-accent peer-focus-visible:outline-2 peer-focus-visible:outline-accent">{option.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset> : field.type === 'checkbox' ? <label className="inline-flex items-center gap-2 text-sm font-medium">
+              <input {...props} type="checkbox" className="size-4 accent-accent" checked={value === true} onChange={(event) => change(field.id, event.target.checked)} />
+              <span>{title}</span>
+            </label> : <>
+              <label htmlFor={id} className="block text-sm font-medium">{title}</label>
+              {field.type === 'textarea' ? <textarea {...props} className={control} rows={3} maxLength={2000} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)} />
+                : field.type === 'select' ? <select {...props} className={control} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)}>
+                  <option value="">请选择</option>
+                  {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+                : <input {...props} className={control} type="text" maxLength={300} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)} />}
+            </>}
+            {fieldError && <p id={`${id}-error`} className="text-xs text-err">{fieldError}</p>}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+
+  // 已提交状态：保留简洁可展开的只读回显
+  if (effectiveStatus === 'approved') {
+    const details = serverCurrent.fields.flatMap((field) => {
+      const value = displayValue(field, serverCurrent.values?.[field.id]);
       const inSummary = field.type !== 'textarea' && value.length <= 24 && !value.includes('\n');
       return value ? [{ id: field.id, label: field.label, value, inSummary }] : [];
     });
@@ -132,8 +311,8 @@ export function UserFormCard({ form }: { form: UserForm }) {
     return (
       <section className={panel} aria-labelledby={titleId}>
         <div className="flex items-baseline gap-2 text-sm">
-          <span id={titleId} className="min-w-0 truncate font-medium" title={current.title}>{current.title}</span>
-          <span className={`shrink-0 text-xs ${current.status === 'approved' ? 'text-ok' : 'text-muted'}`} role="status">{statusLabel[current.status]}</span>
+          <span id={titleId} className="min-w-0 truncate font-medium" title={serverCurrent.title}>{serverCurrent.title}</span>
+          <span className="shrink-0 text-xs text-ok" role="status">{statusLabel.approved}</span>
           {summary.length > 0 && <span className="min-w-0 truncate text-xs text-muted">{summary.join(' · ')}</span>}
           {details.length > 0 && <button type="button" className="ml-auto shrink-0 text-xs text-accent hover:underline" aria-expanded={open} aria-controls={`${titleId}-values`} onClick={() => setOpen(!open)}>{open ? '收起' : '查看详情'}</button>}
         </div>
@@ -147,59 +326,98 @@ export function UserFormCard({ form }: { form: UserForm }) {
     );
   }
 
-  const valueOf = (id: string) => Object.hasOwn(values, id) ? values[id] : undefined;
-  const ready = form.fields.every((field) => {
-    const value = valueOf(field.id);
-    return !field.required || (field.type === 'checkbox' ? value === true : field.type === 'multiselect' ? Array.isArray(value) && value.length > 0 : typeof value === 'string' && value.trim() !== '');
-  });
+  // 已过期 / 已跳过状态：绝不吞掉原问题和用户草稿，支持随时展开查看并一键以消息续发
+  if (effectiveStatus === 'expired' || effectiveStatus === 'denied') {
+    const isExpired = effectiveStatus === 'expired';
+    return (
+      <section className={panel} aria-labelledby={titleId}>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span id={titleId} className="min-w-0 truncate font-medium" title={serverCurrent.title}>{serverCurrent.title}</span>
+          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${isExpired ? 'bg-warn-soft text-warn' : 'bg-hover text-muted'}`} role="status">
+            {statusLabel[effectiveStatus]}
+          </span>
+          {resentAsMsg && <span className="shrink-0 text-xs text-ok">已作为消息续发</span>}
+          {!resentAsMsg && hasDraft && <span className="shrink-0 text-xs text-accent">已保留草稿</span>}
+          <button
+            type="button"
+            className="ml-auto shrink-0 cursor-pointer text-xs font-medium text-accent hover:underline"
+            aria-expanded={open}
+            aria-controls={`${titleId}-recover`}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? '收起' : canFallback ? '补填并继续' : '查看原问题'}
+          </button>
+        </div>
+
+        {open && (
+          <form id={`${titleId}-recover`} className="mt-2.5 border-t border-line pt-2.5" onSubmit={submit}>
+            <p className="text-xs text-muted">
+              {isExpired
+                ? '等待填写已超时，原表单问题与已填草稿均已保留。你可以补填后直接以消息形式发给 Bot 继续。'
+                : '该表单已跳过。如果需要补充信息，可填写后直接作为消息发给 Bot。'}
+            </p>
+            {serverCurrent.description && (
+              <p className="mt-1.5 text-sm text-muted whitespace-pre-wrap [overflow-wrap:anywhere]">{serverCurrent.description}</p>
+            )}
+            {renderFields()}
+            {error && <p className="mt-2 text-xs text-warn" role="alert">{error}</p>}
+            {canFallback && (
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void sendAsFallback(true)}
+                  className="btn h-8 px-3 text-xs"
+                >
+                  让 Bot 按默认继续
+                </button>
+                <button
+                  type="submit"
+                  disabled={!ready || busy}
+                  className="btn-primary h-8 px-3 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {busy ? '发送中…' : '以消息发送给 Bot 继续'}
+                </button>
+              </div>
+            )}
+          </form>
+        )}
+      </section>
+    );
+  }
+
+  // 待填写状态：带实时倒计时、临近超时高亮提醒、以及跳过按钮
+  const urgent = remainingMs !== null && remainingMs <= 5 * 60_000;
   return (
     <form className={panel} aria-labelledby={titleId} aria-busy={busy} onSubmit={submit}>
-      <h3 id={titleId} className="text-sm font-semibold [overflow-wrap:anywhere]">{form.title}</h3>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 id={titleId} className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]">{form.title}</h3>
+        {remainingMs !== null && (
+          <span
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+              urgent ? 'bg-warn-soft text-warn' : 'bg-hover text-muted'
+            }`}
+            title={form.expiresAt ? `截止时间：${new Date(form.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : undefined}
+          >
+            {urgent ? `即将超时 · ${formatRemaining(remainingMs)}` : formatRemaining(remainingMs)}
+          </span>
+        )}
+      </div>
       {form.description && <p className="mt-1 text-sm text-muted whitespace-pre-wrap [overflow-wrap:anywhere]">{form.description}</p>}
-      <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
-        {form.fields.map((field) => {
-          const id = `${titleId}-${field.id}`;
-          const error = Object.hasOwn(fieldErrors, field.id) ? fieldErrors[field.id] : '';
-          const props = {
-            id, name: field.id, required: field.required,
-            'aria-invalid': !!error, 'aria-describedby': error ? `${id}-error` : undefined,
-          };
-          const value = valueOf(field.id);
-          const rich = (field.type === 'select' || field.type === 'multiselect') && (field.type === 'multiselect' || field.allowOther || field.options.some((option) => option.description));
-          const selectButtons = !rich && field.type === 'select' && field.options.length <= 4;
-          const title = <>{field.label}{field.required ? <span aria-hidden="true" className="ml-0.5 text-accent">*</span> : <span className="ml-1 text-xs font-normal text-muted">（选填）</span>}</>;
-          return (
-            <div key={field.id} className={`min-w-0 space-y-1 ${field.type === 'textarea' || rich ? 'sm:col-span-2' : ''}`}>
-              {rich && (field.type === 'select' || field.type === 'multiselect') ? <ChoiceField field={field} value={value} title={title} error={error} describedBy={props['aria-describedby']} disabled={busy} onChange={(next) => change(field.id, next)} /> : selectButtons ? <fieldset aria-describedby={props['aria-describedby']} className="min-w-0">
-                <legend className="mb-1 text-sm font-medium">{title}</legend>
-                <div className="flex flex-wrap gap-1.5">
-                  {field.options.map((option) => (
-                    <label key={option.value} className="cursor-pointer">
-                      <input type="radio" name={field.id} className="peer sr-only" required={field.required} aria-invalid={!!error} value={option.value} checked={value === option.value} onChange={() => change(field.id, option.value)} />
-                      <span className="block rounded-lg border border-line px-2.5 py-1.5 text-sm [overflow-wrap:anywhere] hover:bg-hover peer-checked:border-accent peer-checked:bg-accent-soft peer-checked:text-accent peer-focus-visible:outline-2 peer-focus-visible:outline-accent">{option.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset> : field.type === 'checkbox' ? <label className="inline-flex items-center gap-2 text-sm font-medium">
-                <input {...props} type="checkbox" className="size-4 accent-accent" checked={value === true} onChange={(event) => change(field.id, event.target.checked)} />
-                <span>{title}</span>
-              </label> : <>
-                <label htmlFor={id} className="block text-sm font-medium">{title}</label>
-                {field.type === 'textarea' ? <textarea {...props} className={control} rows={3} maxLength={2000} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)} />
-                  : field.type === 'select' ? <select {...props} className={control} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)}>
-                    <option value="">请选择</option>
-                    {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                  : <input {...props} className={control} type="text" maxLength={300} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)} />}
-              </>}
-              {error && <p id={`${id}-error`} className="text-xs text-err">{error}</p>}
-            </div>
-          );
-        })}
-      </fieldset>
+      {renderFields()}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
         {error && <p className="mr-auto text-xs text-err" role="alert">{error}</p>}
-        <button type="submit" className="btn-primary disabled:cursor-not-allowed disabled:opacity-50" disabled={!ready || busy}>{busy ? '提交中…' : '提交并继续'}</button>
+        <button
+          type="button"
+          className="btn h-9 px-3 text-xs text-muted hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={busy}
+          onClick={() => void dismiss()}
+        >
+          跳过
+        </button>
+        <button type="submit" className="btn-primary disabled:cursor-not-allowed disabled:opacity-50" disabled={!ready || busy}>
+          {busy ? '提交中…' : '提交并继续'}
+        </button>
       </div>
     </form>
   );

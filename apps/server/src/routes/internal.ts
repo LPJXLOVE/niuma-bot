@@ -170,12 +170,13 @@ export async function internalRoutes(app: FastifyInstance) {
       if (!ctx) return { status: 'denied' };
       req.raw.setTimeout?.(0);
       const first = built.form.fields[0];
-      const r = await requestForm(ctx, built.form, b.toolUseId ?? run.id, { title: `${bot.name} 想问你：${built.form.title}`, body: `${first.label}\n请回到对话里回答。`.slice(0, 300) });
+      const r = await requestForm(ctx, built.form, b.toolUseId ?? run.id, { title: `${bot.name} 想问你：${built.form.title}`, body: `${first.label}\n可在对话或「待我处理」里填写。`.slice(0, 300) });
       if ('values' in r && r.values) {
         const answers = answersFromValues(built.questions, r.values);
         return { status: 'approved', answers, text: describeAnswers(answers) };
       }
-      return { status: 'denied', message: `用户没有回答这个问题（${'error' in r ? r.error : '已取消'}）。不要替用户做决定：先用文字说明你卡在哪里，或者停下来等用户。` };
+      const msg = 'error' in r ? r.error : 'note' in r ? r.note : '已取消';
+      return { status: 'denied', message: `用户没有回答这个问题（${msg}）。不要替用户做决定：先用文字说明你卡在哪里，或者停下来等用户。` };
     }
     const boundary = localBoundary(bot);
     let decision = decide(bot, b.toolName, b.input, undefined, undefined, boundary);

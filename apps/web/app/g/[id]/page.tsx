@@ -352,13 +352,13 @@ function GroupChat({ routeGroupId, id }: { routeGroupId: string; id: string }) {
               </div>
             </div>
           )}
-          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} workdirSnapshots={d.workdirSnapshots} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} />}
+          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} workdirSnapshots={d.workdirSnapshots} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} onFormFallbackSend={(text) => send(text)} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
           {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && (
             <BotContext.Provider value={liveBot}>
               <div className="space-y-1.5">
                 {lb && <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted"><Avatar id={lb.id} emoji={lb.avatar} size={20} /> {lb.name}</div>}
-                <Turn userForms={activeForms} secretRequests={activeSecretRequests} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} />
+                <Turn userForms={activeForms} secretRequests={activeSecretRequests} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} onFormFallbackSend={(text) => send(text)} />
               </div>
             </BotContext.Provider>
           )}

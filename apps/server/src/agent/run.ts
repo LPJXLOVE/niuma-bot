@@ -393,7 +393,7 @@ export async function executeRun(runId: string) {
       ...cloud.tools,
       ...await localNodeTools(ctx),
       ...await webSearchTools(ctx),
-      ...userFormTools(ctx),
+      ...userFormTools(ctx, { notify: true }),
       ...secretRequestTools(ctx),
       ...pageTools(ctx),
       ...deliveryTools(ctx),

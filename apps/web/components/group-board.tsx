@@ -523,7 +523,7 @@ function GroupBoardContent({
   const liveImageCount = Array.isArray(liveFacts?.members) ? liveFacts.members.filter((m) => m.canGenerateImage).length : 0;
   const liveWorkdir = liveFacts?.workdir ?? null;
   const liveSummaryParts = [
-    liveWorkdir?.status === 'ok' ? `目录 ${liveWorkdir.total} 项${liveWorkdir.guideFiles.length ? `（含 ${liveWorkdir.guideFiles[0]}）` : ''}` : liveWorkdir?.status === 'missing' ? '目录尚未创建' : null,
+    liveWorkdir?.status === 'ok' ? `目录 ${liveWorkdir.total} 项${liveWorkdir.guideFiles.length ? `（含 ${liveWorkdir.guideFiles[0]}）` : ''}` : liveWorkdir?.status === 'missing' ? '目录待创建' : null,
     liveSecretCount > 0 ? `${liveSecretCount} 项凭据` : null,
     liveSkillCount > 0 ? `${liveSkillCount} 个成员技能` : null,
     liveImageCount > 0 ? `${liveImageCount} 位可生图` : null,

@@ -76,7 +76,7 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats, workdirSnapshots }: {
+export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onFormFallbackSend, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats, workdirSnapshots }: {
   workdirSnapshots?: string[];
   userForms?: UserForm[];
   secretRequests?: SecretRequest[];
@@ -87,6 +87,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
   editingId?: string | null;
   /** 最后一轮没做完时「再试一次」（不支持重新生成的 Bot：重发上一条消息） */ onRetry?: () => void;
   /** 最后一轮中途中断且已有实质进展时「从断点继续」 */ onResume?: (prompt: string) => void;
+  /** 超时/跳过表单补填后作为消息继续发送 */ onFormFallbackSend?: (text: string) => void | Promise<void>;
 }) {
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
@@ -274,7 +275,8 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
         )}
         <Turn steps={steps} durationMs={durationMs} runStat={turnStat} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
           secretRequests={msgs.flatMap((message) => secretsByMessage.get(message.id) ?? [])}
-          delegationResults={runIds.flatMap((id) => unlinkedResults.get(id) ?? [])} />
+          delegationResults={runIds.flatMap((id) => unlinkedResults.get(id) ?? [])}
+          onFormFallbackSend={onFormFallbackSend} />
         {(() => {
           // 本机 Bot：这一轮最早那次运行之前的快照（恢复到这一轮开始之前）
           const snap = runIds.find((id) => workdirSnapshots?.includes(id));

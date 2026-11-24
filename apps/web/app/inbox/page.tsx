@@ -1,11 +1,12 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { api, kindOf, mediaUrl, relTime, type Approval } from '@/lib/api';
+import { api, kindOf, mediaUrl, relTime, type Approval, type UserForm } from '@/lib/api';
 import { ApprovalCard } from '@/components/approval-card';
 import { Avatar } from '@/components/avatar';
 import { CheckIcon, RefreshIcon } from '@/components/icons';
 import { AudioPlayer, BotFile, ImageCard, VideoCard } from '@/components/media';
+import { UserFormCard } from '@/components/user-form';
 
 interface InboxApproval extends Approval {
   botId: string;
@@ -15,6 +16,15 @@ interface InboxApproval extends Approval {
   conversationTitle: string;
   conversationKind?: string;
   createdAt?: string;
+}
+
+interface InboxForm extends UserForm {
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  conversationId: string;
+  conversationTitle: string;
+  conversationKind?: string;
 }
 
 interface InboxReview {
@@ -90,12 +100,13 @@ interface InboxFailedFactory {
 
 interface InboxData {
   approvals: InboxApproval[];
+  forms?: InboxForm[];
   reviews: InboxReview[];
   memories?: InboxMemory[];
   failedRoutines?: InboxFailedRoutine[];
   failedFactories?: InboxFailedFactory[];
   deliveries: InboxDelivery[];
-  counts: { approvals: number; reviews: number; memories?: number; failedRoutines?: number; failedFactories?: number; total: number };
+  counts: { approvals: number; forms?: number; reviews: number; memories?: number; failedRoutines?: number; failedFactories?: number; total: number };
 }
 
 const convHref = (botId: string, convId: string, kind?: string) => (kind === 'group' ? `/g/${convId}` : `/b/${botId}?c=${convId}`);
@@ -323,7 +334,7 @@ export default function InboxPage() {
                 </span>
               )}
             </h1>
-            <p className="mt-0.5 text-xs text-muted">待审批、待审阅、异常任务与近期交付</p>
+            <p className="mt-0.5 text-xs text-muted">待填写、待审批、待审阅、异常任务与近期交付</p>
           </div>
           <button type="button" className="icon-btn" title="刷新" aria-label="刷新" onClick={() => void load()}>
             <RefreshIcon className="size-4" />
@@ -343,6 +354,37 @@ export default function InboxPage() {
                 </span>
                 <span>没有待处理事项</span>
               </div>
+            )}
+
+            {data && (data.forms?.length ?? 0) > 0 && (
+              <section aria-label="待你填写" className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">待你填写 · {data.forms!.length}</h2>
+                <div className="space-y-3">
+                  {data.forms!.map((f) => (
+                    <div key={f.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <Avatar id={f.botId} emoji={f.botAvatar} size={18} />
+                          <span className="font-medium text-fg">{f.botName}</span>
+                          <span className="truncate">· {f.conversationTitle}</span>
+                          {f.createdAt && <span className="shrink-0">· {relTime(f.createdAt)}</span>}
+                        </div>
+                        <Link href={convHref(f.botId, f.conversationId, f.conversationKind)} className="shrink-0 text-accent hover:underline">
+                          进入对话 →
+                        </Link>
+                      </div>
+                      <UserFormCard
+                        form={f}
+                        conversationId={f.conversationId}
+                        onSubmitted={() => {
+                          void load();
+                          window.dispatchEvent(new Event('openbot:refresh'));
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </section>
             )}
 
             {data && data.approvals.length > 0 && (

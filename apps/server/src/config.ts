@@ -37,4 +37,6 @@ export const config = {
   desktop: process.env.OPENBOT_DESKTOP === '1',
   /** 审批卡片超时时间 */
   approvalTimeoutMs: 30 * 60 * 1000,
+  /** 用户表单（异步提问）超时时间：默认 60 分钟，可通过 FORM_TIMEOUT_MS 调整 */
+  formTimeoutMs: Number(process.env.FORM_TIMEOUT_MS || String(60 * 60 * 1000)),
 };
