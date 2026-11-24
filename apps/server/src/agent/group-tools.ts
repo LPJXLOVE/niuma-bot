@@ -2,7 +2,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import type { schema } from '../db/index.js';
 import { normalizeResources } from '../lib/collab.js';
-import { dispatchFanout, markOrigin, requestHandoff, updateBoard } from '../lib/groups.js';
+import { dispatchFanout, markOrigin, mergeGroupProject, requestHandoff, updateBoard } from '../lib/groups.js';
 import type { RunContext } from './approval.js';
 
 type Conv = typeof schema.conversations.$inferSelect;
@@ -18,8 +18,8 @@ export function groupTools(ctx: RunContext, conv: Conv, members: Bot[], run: Run
   const tools: ToolSet = {
     board_update: tool({
       description:
-        '更新群聊看板（大家共享的工作区）：写目标、加任务、改任务状态和结果、写备注。'
-        + '开始一项多人协作时先写目标和分工，完成关键阶段或交付文件后及时把最新状态写回任务和备注，不要让看板停留在过时状态。',
+        '更新群聊看板（当前话题共享工作区）或群级「产线项目设定」（project，跨所有期次生效）：'
+        + '写当期目标、加任务、改任务状态和结果、写备注；当确立了长期共享的工作目录、验证了新的 API/工具/凭据能力、或用户敲定了跨期复用的 SOP 规范时，通过 project 字段按字段增量维护产线设定（不传的字段保持不变，更新 capabilities/sop 时请保留已有有效条目）。',
       inputSchema: z.object({
         goal: z.string().max(500).optional(),
         add: z.array(z.object({ title: z.string().max(200), owner: z.string().optional().describe('负责的成员名字') })).max(10).optional(),
@@ -34,26 +34,41 @@ export function groupTools(ctx: RunContext, conv: Conv, members: Bot[], run: Run
           )
           .max(20)
           .optional(),
-        notes: z.string().max(3000).optional().describe('覆盖备注'),
+        notes: z.string().max(3000).optional().describe('覆盖当前话题的备注'),
+        project: z
+          .object({
+            workdir: z.string().trim().max(500).optional().describe('群内所有成员约定的共享工作目录，如 /workspace/projects/mp-articles（不改则不传）'),
+            capabilities: z.string().trim().max(3000).optional().describe('已验证就绪或受限的工具、API、凭据名称与用法说明（请保留已有有效条目；不改则不传）'),
+            sop: z.string().trim().max(6000).optional().describe('跨期复用的长期 SOP、协作规范与排版/交付标准（请保留已有有效条目；不改则不传）'),
+          })
+          .optional()
+          .describe('增量更新根群的「产线项目设定」（跨所有期次自动继承，未传入的字段保持不变）。单次任务进展请写 goal/tasks/notes，不要放进 project'),
       }),
-      execute: async ({ goal, add, update, notes }) => {
+      execute: async ({ goal, add, update, notes, project }) => {
         const owner = (n?: string) => (n ? (members.find((m) => m.name === n || m.id === n)?.id ?? null) : null);
         const now = new Date().toISOString();
-        const b = await updateBoard(conv.id, (b) => {
-          if (goal !== undefined) b.goal = goal;
-          if (notes !== undefined) b.notes = notes;
-          for (const a of add ?? []) b.tasks.push({ id: Math.random().toString(36).slice(2, 8), title: a.title, owner: owner(a.owner), status: 'todo', updatedAt: now });
+        const hasTopicPatch = goal !== undefined || notes !== undefined || (add?.length ?? 0) > 0 || (update?.length ?? 0) > 0;
+        let b = await updateBoard(conv.id, (cur) => {
+          if (!hasTopicPatch) return cur;
+          if (goal !== undefined) cur.goal = goal;
+          if (notes !== undefined) cur.notes = notes;
+          for (const a of add ?? []) cur.tasks.push({ id: Math.random().toString(36).slice(2, 8), title: a.title, owner: owner(a.owner), status: 'todo', updatedAt: now });
           for (const u of update ?? []) {
-            const t = b.tasks.find((x) => x.id === u.id);
+            const t = cur.tasks.find((x) => x.id === u.id);
             if (!t) continue;
             if (u.status) t.status = u.status;
             if (u.result !== undefined) t.result = u.result;
             if (u.owner !== undefined) t.owner = owner(u.owner);
             t.updatedAt = now;
           }
-          return b;
+          return cur;
         });
-        return { ok: true, board: b };
+        let updatedProject = b.project;
+        if (project && (project.workdir !== undefined || project.capabilities !== undefined || project.sop !== undefined)) {
+          updatedProject = await mergeGroupProject(conv, project);
+          if (!conv.parentConversationId) b = { ...b, project: updatedProject };
+        }
+        return { ok: true, board: b, ...(updatedProject ? { project: updatedProject } : {}) };
       },
     }),
   };

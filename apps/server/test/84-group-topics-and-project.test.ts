@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { chat, lastText, lastToolOutput, mockProvider, newTeam, sleep, waitRun } from './helpers.js';
+
+it('群聊产线空间：项目设定持久化与继承、按期次开独立话题、成员变更同步、侧栏去重与 Bot 概览群聊回退', async () => {
+  const { c } = await newTeam('群聊产线空间测试');
+  const p = await mockProvider(c);
+  const coord = await c.ok<{ id: string }>('POST', '/api/bots', { name: '主编', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const writer = await c.ok<{ id: string }>('POST', '/api/bots', { name: '文案', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const designer = await c.ok<{ id: string }>('POST', '/api/bots', { name: '视觉', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+
+  // 1. 创建群聊（带产线项目设定）
+  const group = await c.ok<{ id: string }>('POST', '/api/groups', {
+    title: '科技公众号产线',
+    botIds: [coord.id, writer.id],
+    project: {
+      workdir: '/workspace/projects/tech-mp',
+      capabilities: '已配置微信 API 上传脚本，不走浏览器扫码',
+      sop: '先定选题，再由文案写初稿，最后验收发布',
+    },
+  });
+
+  // Bot 概览：没有私聊记录的 Bot 应回退展示所在群聊，不再空白
+  const overview = await c.ok<any[]>('GET', '/api/bots/overview');
+  const writerCard = overview.find((b) => b.id === writer.id);
+  assert.match(writerCard?.preview ?? '', /科技公众号产线/);
+
+  // 修改当前看板不应抹掉群级 project 设定
+  await c.ok('PATCH', `/api/groups/${group.id}/board`, { goal: '第 1 期目标', notes: '第 1 期备注' });
+  const conv1 = await c.ok<any>('GET', `/api/conversations/${group.id}`);
+  assert.equal(conv1.groupProject?.workdir, '/workspace/projects/tech-mp');
+  assert.equal(conv1.isTopic, false);
+
+  // 2. 新开独立期次话题（带初始目标与开场消息）
+  const created = await c.ok<{ topic: { id: string; title: string }; started: boolean }>('POST', `/api/groups/${group.id}/topics`, {
+    title: '第 2 期 · MCP 教程',
+    goal: '完成 MCP 实操教程并发布草稿',
+    openingMessage: '开始第 2 期制作',
+  });
+  assert.equal(created.started, true);
+  const topicId = created.topic.id;
+  await waitRun(c, topicId);
+
+  // 子话题拥有独立看板与消息流，同时继承根群聊的 project 设定
+  const topicConv = await c.ok<any>('GET', `/api/conversations/${topicId}`);
+  assert.equal(topicConv.rootGroupId, group.id);
+  assert.equal(topicConv.rootGroupTitle, '科技公众号产线');
+  assert.equal(topicConv.isTopic, true);
+  assert.equal(topicConv.groupProject?.workdir, '/workspace/projects/tech-mp');
+  assert.equal(topicConv.groupProject?.capabilities, '已配置微信 API 上传脚本，不走浏览器扫码');
+  const topicBoard = await c.ok<any>('GET', `/api/groups/${topicId}/board`);
+  assert.equal(topicBoard.board.goal, '完成 MCP 实操教程并发布草稿');
+  const rootBoard = await c.ok<any>('GET', `/api/groups/${group.id}/board`);
+  assert.equal(rootBoard.board.goal, '第 1 期目标');
+
+  // 侧边栏 /api/groups 仍然只显示 1 个根群聊（不污染侧栏），且 topicCount = 2
+  const groups = await c.ok<any[]>('GET', '/api/groups');
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].id, group.id);
+  assert.equal(groups[0].topicCount, 2);
+
+  // /api/groups/:id/topics 列出根话题和子话题
+  const topicsRes = await c.ok<any>('GET', `/api/groups/${topicId}/topics`);
+  assert.equal(topicsRes.rootGroupId, group.id);
+  assert.equal(topicsRes.topics.length, 2);
+
+  // 3. 修改根群聊成员和项目设定 → 子话题同步生效
+  await c.ok('PATCH', `/api/groups/${group.id}`, {
+    botIds: [writer.id, coord.id, designer.id],
+    project: { workdir: '/workspace/projects/tech-mp-v2', capabilities: 'API v2', sop: '新 SOP' },
+  });
+  const topicAfterPatch = await c.ok<any>('GET', `/api/conversations/${topicId}`);
+  assert.deepEqual(topicAfterPatch.members, [writer.id, coord.id, designer.id]);
+  assert.equal(topicAfterPatch.groupProject?.workdir, '/workspace/projects/tech-mp-v2');
+
+  // 4. 删除子话题不影响根群聊；删除根群聊级联清理子话题
+  const topic3 = await c.ok<{ topic: { id: string } }>('POST', `/api/groups/${group.id}/topics`, { title: '第 3 期' });
+  await c.ok('DELETE', `/api/conversations/${topicId}`);
+  assert.equal((await c.ok<any>('GET', `/api/groups/${group.id}/topics`)).topics.length, 2);
+  await c.ok('DELETE', `/api/conversations/${group.id}`);
+  assert.equal((await c.get(`/api/conversations/${topic3.topic.id}`)).status, 404);
+});
+
+it('产线项目设定自动维护：create_group 初始化 + 子话题内 board_update 增量合并到根群并跨期继承', async () => {
+  const { c } = await newTeam('产线设定自动维护测试');
+  const p = await mockProvider(c);
+  const boss = await c.ok<{ id: string }>('POST', '/api/bots', { name: '主协调', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const helper = await c.ok<{ id: string }>('POST', '/api/bots', { name: '排版', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+
+  // 1. 主 Bot 建群时直接初始化 project
+  const createdRun = await chat(
+    c,
+    boss.id,
+    `调用工具 create_group ${JSON.stringify({
+      title: '自动维护产线',
+      botIds: ['主协调', '排版'],
+      project: { workdir: '/workspace/projects/auto-line', capabilities: '微信草稿箱 API 已就绪' },
+    })}`,
+  );
+  const createdOut = lastToolOutput(await waitRun(c, createdRun.conversationId));
+  assert.equal(createdOut.ok, true);
+  assert.equal(createdOut.project?.workdir, '/workspace/projects/auto-line');
+  assert.equal(createdOut.project?.capabilities, '微信草稿箱 API 已就绪');
+  const groupId = createdOut.groupId as string;
+
+  // 2. 新开第 2 期话题，并在子话题内用 board_update 仅增量写入 sop 与当期目标
+  const t2 = await c.ok<{ topic: { id: string } }>('POST', `/api/groups/${groupId}/topics`, { title: '第 2 期' });
+  await c.ok('POST', '/api/chat', {
+    conversationId: t2.topic.id,
+    text: `调用工具 board_update ${JSON.stringify({
+      goal: '第 2 期交付目标',
+      project: { sop: '1. 先定大纲 2. 封面统一 16:9 3. 发布前审校' },
+    })}`,
+  });
+  const t2Done = await waitRun(c, t2.topic.id);
+  const updateOut = lastToolOutput(t2Done);
+  assert.equal(updateOut.ok, true);
+  assert.equal(updateOut.project?.workdir, '/workspace/projects/auto-line');
+  assert.equal(updateOut.project?.capabilities, '微信草稿箱 API 已就绪');
+  assert.equal(updateOut.project?.sop, '1. 先定大纲 2. 封面统一 16:9 3. 发布前审校');
+
+  // 3. 子话题的 board 接口即时返回根群合并后的 project，且不影响未传入的旧字段
+  const t2Board = await c.ok<any>('GET', `/api/groups/${t2.topic.id}/board`);
+  assert.equal(t2Board.board.goal, '第 2 期交付目标');
+  assert.equal(t2Board.project?.workdir, '/workspace/projects/auto-line');
+  assert.equal(t2Board.project?.capabilities, '微信草稿箱 API 已就绪');
+  assert.equal(t2Board.project?.sop, '1. 先定大纲 2. 封面统一 16:9 3. 发布前审校');
+
+  // 4. 再开第 3 期话题，自动继承完整 3 项产线项目设定
+  const t3 = await c.ok<{ topic: { id: string } }>('POST', `/api/groups/${groupId}/topics`, { title: '第 3 期' });
+  const t3Conv = await c.ok<any>('GET', `/api/conversations/${t3.topic.id}`);
+  assert.deepEqual(t3Conv.groupProject, {
+    workdir: '/workspace/projects/auto-line',
+    capabilities: '微信草稿箱 API 已就绪',
+    sop: '1. 先定大纲 2. 封面统一 16:9 3. 发布前审校',
+  });
+
+  // 5. 期次产出严格隔离：第 2 期发布的页面只出现在第 2 期，不串进根群聊的共享产出与资料库
+  await c.ok('POST', '/api/chat', { conversationId: t2.topic.id, text: '发布页面' });
+  await waitRun(c, t2.topic.id);
+  const t2BoardAfterPage = await c.ok<any>('GET', `/api/groups/${t2.topic.id}/board`);
+  const rootBoardAfterPage = await c.ok<any>('GET', `/api/groups/${groupId}/board`);
+  assert.equal(t2BoardAfterPage.outputs.length, 1);
+  assert.equal(rootBoardAfterPage.outputs.length, 0, '根群聊共享产出不应混入子期次产物');
+  const t2Artifacts = await c.ok<any[]>('GET', `/api/conversations/${t2.topic.id}/artifacts`);
+  const rootArtifacts = await c.ok<any[]>('GET', `/api/conversations/${groupId}/artifacts`);
+  assert.equal(t2Artifacts.length, 1);
+  assert.equal(rootArtifacts.length, 0, '根群聊资料库不应混入子期次产物');
+
+  // 6. 子话题内创建定时任务应自动锚定到根群聊，且删除该子话题不会误删群定时任务
+  await c.ok('POST', '/api/chat', { conversationId: t2.topic.id, text: '每天提醒我们复盘' });
+  const routineRes = lastToolOutput(await waitRun(c, t2.topic.id));
+  assert.equal(routineRes.ok, true);
+  assert.equal(routineRes.scope, 'group');
+  assert.equal(routineRes.groupId, groupId, '子话题创建的定时任务必须归属根群聊');
+  const groupRoutines = await c.ok<any[]>('GET', `/api/groups/${groupId}/routines`);
+  assert.equal(groupRoutines.length, 1);
+  await c.ok('DELETE', `/api/conversations/${t2.topic.id}`);
+  assert.equal((await c.ok<any[]>('GET', `/api/groups/${groupId}/routines`)).length, 1, '删除子话题不应删除根群定时任务');
+
+  // 7. 并行分派 ask_members 的子线程同样自动继承根群产线项目设定
+  await c.ok('POST', '/api/chat', { conversationId: t3.topic.id, text: '并行 排版：回显系统提示' });
+  let t3Fanout: any;
+  for (let i = 0; i < 60; i++) {
+    t3Fanout = await waitRun(c, t3.topic.id);
+    if (t3Fanout.messages.some((m: any) => typeof m.content?.content === 'string' && m.content.content.includes('【成员回复：'))) break;
+    await sleep(400);
+  }
+  const fanoutResultMsg = t3Fanout.messages.find((m: any) => typeof m.content?.content === 'string' && m.content.content.includes('【成员回复：'));
+  assert.ok(fanoutResultMsg, '并行分派应汇总回到子话题');
+  const threadReplyText = String(fanoutResultMsg.content.content);
+  assert.match(threadReplyText, /\/workspace\/projects\/auto-line/);
+  assert.match(threadReplyText, /微信草稿箱 API 已就绪/);
+  assert.match(threadReplyText, /封面统一 16:9/);
+});
+
+it('动态事实感知：实时注入成员技能/生图能力、保险箱凭据索引（零明文）与共享工作目录快照（含规范文件提示）', async () => {
+  const { c } = await newTeam('群聊动态事实感知测试');
+  const p = await mockProvider(c);
+  const coord = await c.ok<{ id: string }>('POST', '/api/bots', { name: '总编', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const designer = await c.ok<{ id: string }>('POST', '/api/bots', {
+    name: '视觉',
+    providerId: p.id,
+    modelId: 'mock-1',
+    approvalMode: 'auto',
+    agentConfig: { imageModel: { providerId: p.id, modelId: 'mock-1' } },
+  });
+
+  // 安装成员技能 + 配置团队保险箱凭据（验证绝不暴露明文）
+  await c.ok('POST', `/api/bots/${coord.id}/skills`, {
+    name: 'wechat-publish',
+    description: '发布文章到微信公众号草稿箱',
+    content: '# 步骤\n调用发布脚本',
+  });
+  await c.ok('POST', '/api/secrets', {
+    name: 'WECHAT_MP_APPID',
+    kind: 'token',
+    domain: 'mp.weixin.qq.com',
+    description: '公众号 AppID',
+    value: 'SECRET_DO_NOT_LEAK_999',
+  });
+
+  const group = await c.ok<{ id: string }>('POST', '/api/groups', {
+    title: '动态感知产线',
+    botIds: [coord.id, designer.id],
+    project: { workdir: '/workspace/projects/live-line' },
+  });
+
+  // 在云电脑里真实写入 SOP.md 和脚本文件，触发沙盒就绪并检验实时目录快照
+  await c.ok('POST', '/api/chat', {
+    conversationId: group.id,
+    text: `调用工具 write_file ${JSON.stringify({ path: '/workspace/projects/live-line/SOP.md', content: '# 产线 SOP\n1. 先审选题\n' })}`,
+  });
+  await waitRun(c, group.id);
+  await c.ok('POST', '/api/chat', {
+    conversationId: group.id,
+    text: `调用工具 write_file ${JSON.stringify({ path: '/workspace/projects/live-line/scripts/upload.py', content: 'print("ok")\n' })}`,
+  });
+  await waitRun(c, group.id);
+
+  // 1. 看板接口实时返回 liveFacts（成员能力、凭据索引无明文、目录快照含 SOP.md 与 scripts/）
+  const board = await c.ok<any>('GET', `/api/groups/${group.id}/board`);
+  assert.ok(board.liveFacts, 'board 应返回 liveFacts');
+  const coordFact = board.liveFacts.members.find((m: any) => m.id === coord.id);
+  const designerFact = board.liveFacts.members.find((m: any) => m.id === designer.id);
+  assert.deepEqual(coordFact?.skills, ['wechat-publish']);
+  assert.equal(coordFact?.canGenerateImage, false);
+  assert.equal(designerFact?.canGenerateImage, true);
+  assert.equal(board.liveFacts.secrets.length, 1);
+  assert.equal(board.liveFacts.secrets[0].name, 'WECHAT_MP_APPID');
+  assert.equal(board.liveFacts.secrets[0].domain, 'mp.weixin.qq.com');
+  assert.equal(JSON.stringify(board.liveFacts).includes('SECRET_DO_NOT_LEAK_999'), false, '绝不能暴露凭据明文');
+  assert.equal(board.liveFacts.workdir?.status, 'ok');
+  assert.ok(board.liveFacts.workdir.files.includes('SOP.md'));
+  assert.ok(board.liveFacts.workdir.dirs.includes('scripts'));
+  assert.ok(board.liveFacts.workdir.guideFiles.includes('SOP.md'));
+
+  // 2. 实际群聊运行时系统提示实时注入这些事实（且不含明文密钥）
+  await c.ok('POST', '/api/chat', { conversationId: group.id, text: '回显系统提示' });
+  const echoed = lastText(await waitRun(c, group.id));
+  assert.match(echoed, /实时环境与能力/);
+  assert.match(echoed, /wechat-publish/);
+  assert.match(echoed, /支持图片生成/);
+  assert.match(echoed, /WECHAT_MP_APPID/);
+  assert.match(echoed, /SOP\.md/);
+  assert.match(echoed, /scripts\//);
+  assert.equal(echoed.includes('SECRET_DO_NOT_LEAK_999'), false, '系统提示绝不能包含凭据明文');
+});

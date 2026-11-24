@@ -133,6 +133,7 @@ export async function botRoutes(app: FastifyInstance) {
     const teamId = tenant(req).teamId;
     const rows = await db.execute(sql`
       select b.*, c.id as conv_id, c.updated_at as conv_updated_at, m.content as last_content, m.role as last_role,
+        g.title as group_title, g.updated_at as group_updated_at,
         exists(select 1 from runs r where r.bot_id = b.id and r.status in ('queued','running','waiting_approval')) as busy,
         exists(select 1 from approvals a join runs r on r.id = a.run_id
           where r.bot_id = b.id and r.status in ('queued','running','waiting_approval') and a.status = 'pending') as waiting,
@@ -140,8 +141,9 @@ export async function botRoutes(app: FastifyInstance) {
       from bots b
       left join lateral (select id, updated_at from conversations where bot_id = b.id and kind = 'direct' order by updated_at desc limit 1) c on true
       left join lateral (select content, role from messages where conversation_id = c.id and role <> 'tool' order by seq desc limit 1) m on true
+      left join lateral (select title, updated_at from conversations where kind = 'group' and parent_conversation_id is null and members @> jsonb_build_array(b.id) order by updated_at desc limit 1) g on true
       where b.team_id = ${teamId}
-      order by coalesce(c.updated_at, b.created_at) desc`);
+      order by coalesce(c.updated_at, g.updated_at, b.created_at) desc`);
     // 预览里去掉 markdown 符号和代码块
     const stripMd = (t: string) =>
       t
@@ -163,21 +165,23 @@ export async function botRoutes(app: FastifyInstance) {
       const tool = c.find((p: any) => p.type === 'tool-call');
       return tool ? `正在${toolTitle(tool.toolName)}` : '';
     };
-    return rows.rows.map((r: any) => ({
-      id: r.id,
-      name: r.name,
-      avatar: r.avatar,
-      isPrimary: r.is_primary,
-      modelId: r.model_id,
-      engine: r.engine,
-      busy: r.busy,
-      waiting: r.waiting,
-      unread: r.unread,
-      lastConversationId: r.conv_id,
-      lastActivityAt: r.conv_updated_at ?? r.created_at,
-      // 没在运行了，最后一条却是工具调用 / 工具结果：说明没有给出最终回复，不能再写「正在…」
-      preview: stripMd(!r.busy && endsMidWork(r.last_content) ? '没有给出最终回复（可能中途停止）' : preview(r.last_content)).slice(0, 80),
-    }));
+    return rows.rows.map((r: any) => {
+      const directPreview = stripMd(!r.busy && endsMidWork(r.last_content) ? '没有给出最终回复（可能中途停止）' : preview(r.last_content)).slice(0, 80);
+      return {
+        id: r.id,
+        name: r.name,
+        avatar: r.avatar,
+        isPrimary: r.is_primary,
+        modelId: r.model_id,
+        engine: r.engine,
+        busy: r.busy,
+        waiting: r.waiting,
+        unread: r.unread,
+        lastConversationId: r.conv_id,
+        lastActivityAt: r.conv_updated_at ?? r.group_updated_at ?? r.created_at,
+        preview: directPreview || (r.group_title ? `在群聊「${r.group_title}」协作` : ''),
+      };
+    });
   });
 
   app.get<{ Params: { id: string } }>('/api/bots/:id', async (req) => botOf(req, req.params.id));

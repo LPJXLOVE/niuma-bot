@@ -79,7 +79,7 @@ export async function artifactRoutes(app: FastifyInstance) {
         union
         select child.id from scope
         join (
-          select parent_conversation_id, id from conversations where parent_conversation_id is not null
+          select parent_conversation_id, id from conversations where parent_conversation_id is not null and kind <> 'group'
           union all
           select parent_conversation_id, conversation_id from runs where parent_conversation_id is not null and trigger = 'delegate'
         ) as child on child.parent_conversation_id = scope.id

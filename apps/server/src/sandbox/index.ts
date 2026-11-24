@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -247,6 +248,74 @@ export async function sandboxRaw(userId: string, filePath: string, range?: strin
     if (e?.name === 'TimeoutError' || !/fetch failed|ECONNREFUSED|socket/i.test(String(e?.message) + String(e?.cause))) throw e;
     cache.delete(userId);
     return (await getSandbox(userId)).raw(filePath, range, as);
+  }
+}
+
+export type SandboxDirPeek =
+  | { status: 'ok'; items: { name: string; type: 'dir' | 'file'; size: number }[] }
+  | { status: 'missing' }
+  | { status: 'offline' };
+
+/**
+ * 轻量只读查看云电脑目录结构：绝不冷启动容器，超时 2.5s，失败静默降级为 offline。
+ * 用于群聊产线动态感知共享工作目录，不阻塞正常对话。
+ */
+export async function peekSandboxDir(userId: string, dirPath: string): Promise<SandboxDirPeek> {
+  const normalized = path.posix.resolve('/workspace', dirPath || '/workspace');
+  if (normalized !== '/workspace' && !normalized.startsWith('/workspace/')) return { status: 'offline' };
+
+  const callRunning = async (): Promise<SandboxDirPeek> => {
+    try {
+      const res = await sandboxCall<{ items?: { name: string; type: 'dir' | 'file'; size?: number }[] }>(
+        userId,
+        '/fs/list',
+        { path: normalized },
+        2500,
+      );
+      const items = Array.isArray(res?.items)
+        ? res.items.map((x) => ({ name: x.name, type: x.type, size: Number(x.size ?? 0) }))
+        : [];
+      return { status: 'ok', items };
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      if (/ENOENT|no such file|不存在/i.test(msg)) return { status: 'missing' };
+      return { status: 'offline' };
+    }
+  };
+
+  if (cache.has(userId)) return callRunning();
+
+  if (config.sandboxDriver === 'local') {
+    const root = path.resolve(dataDir, 'workspace', userId);
+    const rel = normalized === '/workspace' ? '' : normalized.slice('/workspace/'.length);
+    const abs = path.resolve(root, rel);
+    if (abs !== root && !abs.startsWith(root + path.sep)) return { status: 'offline' };
+    try {
+      const entries = await readdir(abs, { withFileTypes: true });
+      const items = await Promise.all(
+        entries
+          .filter((e) => e.name !== '.browser-profile' && e.name !== '.bots')
+          .slice(0, 200)
+          .map(async (e) => {
+            const st = await stat(path.join(abs, e.name)).catch(() => null);
+            return { name: e.name, type: (e.isDirectory() ? 'dir' : 'file') as 'dir' | 'file', size: st?.size ?? 0 };
+          }),
+      );
+      return { status: 'ok', items };
+    } catch (e: any) {
+      if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return { status: 'missing' };
+      return { status: 'offline' };
+    }
+  }
+
+  // Docker 驱动：仅当容器已经在运行中才探测，不因只读快照触发冷启动
+  try {
+    const name = `${config.sandboxPrefix}-${userId}`;
+    const info = await docker.getContainer(name).inspect();
+    if (!info?.State?.Running) return { status: 'offline' };
+    return callRunning();
+  } catch {
+    return { status: 'offline' };
   }
 }
 

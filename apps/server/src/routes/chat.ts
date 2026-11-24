@@ -51,7 +51,17 @@ export async function chatRoutes(app: FastifyInstance) {
       db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, conv.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL), ne(schema.approvals.toolName, SECRET_REQUEST_TOOL))),
     ]);
     let groupMembers: { id: string; name: string; avatar: string; engine: string; role: string; ready: boolean }[] | undefined;
+    let rootGroupId: string | undefined;
+    let rootGroupTitle: string | undefined;
+    let groupProject: schema.GroupProject | null | undefined;
+    let isTopic: boolean | undefined;
     if (conv.kind === 'group') {
+      const { rootGroupOf } = await import('../lib/groups.js');
+      const root = await rootGroupOf(conv);
+      rootGroupId = root.id;
+      rootGroupTitle = root.title;
+      groupProject = root.board?.project ?? null;
+      isTopic = root.id !== conv.id;
       const ids = conv.members ?? [];
       const rows = ids.length
         ? await db
@@ -151,7 +161,7 @@ export async function chatRoutes(app: FastifyInstance) {
     // 本机 Bot 的运行前快照：哪些运行可以「恢复到这次运行之前」
     const snapRuns = new Set(await snapshotRuns(conv.botId).catch(() => [] as string[]));
     const workdirSnapshots = [...new Set(messages.map((m) => m.runId).filter((id): id is string => !!id && snapRuns.has(id)))];
-    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, authors, delegatedFrom: source, followups, activeDelegations: delegations };
+    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, followups, activeDelegations: delegations };
   });
 
   /**
@@ -197,6 +207,15 @@ export async function chatRoutes(app: FastifyInstance) {
   app.delete<{ Params: { id: string } }>('/api/conversations/:id', async (req) => {
     const conv = await conversationOf(req, req.params.id);
     const { cleanupConversationRoutines } = await import('../lib/routines.js');
+    if (conv.kind === 'group' && !conv.parentConversationId) {
+      // 删除根群聊时一并清理所有子话题及其定时任务
+      const topics = await db
+        .select({ id: schema.conversations.id })
+        .from(schema.conversations)
+        .where(and(eq(schema.conversations.kind, 'group'), eq(schema.conversations.parentConversationId, conv.id)));
+      for (const t of topics) await cleanupConversationRoutines(t.id, true);
+      if (topics.length) await db.delete(schema.conversations).where(inArray(schema.conversations.id, topics.map((t) => t.id)));
+    }
     await cleanupConversationRoutines(conv.id, conv.kind === 'group');
     await db.delete(schema.conversations).where(eq(schema.conversations.id, req.params.id));
     if (conv.kind === 'group') {

@@ -20,7 +20,8 @@ import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
-import { api, botReady, ENGINE_LABEL, kindOf, refreshSidebar, uploadFiles, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type Skill } from '@/lib/api';
+import { api, botReady, ENGINE_LABEL, kindOf, mediaUrl, refreshSidebar, uploadFiles, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type GroupInfo, type Skill } from '@/lib/api';
+import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { useConversationRun } from '@/lib/conversation-run';
 
 export default function Page() {
@@ -758,16 +759,100 @@ function HeaderIconBtn({
 }
 
 function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) => void; onSettings: () => void }) {
+  const [groups, setGroups] = useState<GroupInfo[]>([]);
+  const [outputs, setOutputs] = useState<Artifact[]>([]);
+  useEffect(() => {
+    let alive = true;
+    api<GroupInfo[]>('/api/groups')
+      .then((list) => {
+        if (alive && Array.isArray(list)) setGroups(list.filter((g) => g.members.some((m) => m.id === bot.id)));
+      })
+      .catch(() => {});
+    api<Artifact[]>(`/api/artifacts?botId=${bot.id}&limit=16`)
+      .then((list) => {
+        if (alive && Array.isArray(list)) {
+          setOutputs(dedupeArtifacts(list).filter((a) => !isProcessArtifact(a)).slice(0, 6));
+        }
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [bot.id]);
+
   const ideas = ['总结一篇网页文章的核心要点', '整理当前工作目录的文件清单', '记住：回复用简洁中文，结论在前'];
   return (
-    <div className="flex flex-col items-center pt-[8vh] pb-6 text-center">
+    <div className="flex flex-col items-center pt-[6vh] pb-6 text-center">
       <Avatar id={bot.id} emoji={bot.avatar} size={72} />
       <div className="mt-3 text-xl font-semibold">{bot.name}</div>
-      <p className="mt-1 max-w-md text-sm text-muted">{bot.role ? bot.role.slice(0, 80) + (bot.role.length > 80 ? '…' : '') : '发送消息开始对话。'}</p>
+      <div className="mt-0.5 text-xs text-muted">{ENGINE_LABEL[bot.engine]}</div>
+      <p className="mt-1.5 max-w-md text-sm text-muted">{bot.role ? bot.role.slice(0, 120) + (bot.role.length > 120 ? '…' : '') : '发送消息开始对话。'}</p>
       {!botReady(bot) && (
         <button type="button" onClick={onSettings} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</button>
       )}
-      <div className="mt-8 flex max-w-xl flex-wrap justify-center gap-2">
+
+      {groups.length > 0 && (
+        <div className="mt-6 w-full max-w-xl text-left">
+          <div className="mb-2 text-xs font-medium text-muted">参与的协作群（{groups.length}）</div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {groups.map((g) => (
+              <Link
+                key={g.id}
+                href={`/g/${g.id}`}
+                className="flex items-center gap-2.5 rounded-2xl border border-line bg-panel p-3 transition hover:bg-hover"
+              >
+                <span className="flex shrink-0 -space-x-2">
+                  {g.members.slice(0, 3).map((m) => (
+                    <span key={m.id} className="rounded-full ring-2 ring-panel">
+                      <Avatar id={m.id} emoji={m.avatar} size={26} />
+                    </span>
+                  ))}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    {g.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />}
+                    <span className="truncate text-sm font-medium">{g.title}</span>
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-muted">
+                    {g.preview || `${g.members.length} 位成员`} · {relTime(g.updatedAt)}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs text-accent">进入 →</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {outputs.length > 0 && (
+        <div className="mt-5 w-full max-w-xl text-left">
+          <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
+            <span>最近交付</span>
+            <Link href="/results" className="text-accent hover:underline">全部成果 →</Link>
+          </div>
+          <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+            {outputs.map((a) => {
+              const href = a.kind === 'page' ? `/pages/${a.id}` : a.botId && a.path ? mediaUrl(a.botId, a.path, true) : '/results';
+              const external = a.kind === 'file' && !!(a.botId && a.path);
+              const content = (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{a.title}</span>
+                  <span className="shrink-0 text-xs text-muted">{relTime(a.updatedAt)}</span>
+                </>
+              );
+              return external ? (
+                <a key={a.id} href={href} download className="flex items-center gap-2 px-3 py-2 transition hover:bg-hover">
+                  {content}
+                </a>
+              ) : (
+                <Link key={a.id} href={href} className="flex items-center gap-2 px-3 py-2 transition hover:bg-hover">
+                  {content}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="mt-6 flex max-w-xl flex-wrap justify-center gap-2">
         {ideas.map((t) => (
           <button key={t} className="rounded-full border border-line px-3.5 py-1.5 text-sm transition hover:bg-hover" onClick={() => onPick(t)}>{t}</button>
         ))}

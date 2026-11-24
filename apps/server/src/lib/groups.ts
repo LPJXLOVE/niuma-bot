@@ -9,10 +9,14 @@
  *   5. 并行分派完成后唤醒派活的人
  * 每条用户消息之后，Bot 之间最多连续接力 MAX_GROUP_TURNS 次。
  */
-import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
+import { readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
+import { listConnectors } from './connectors.js';
 import { newId } from './id.js';
 import { redis } from './redis.js';
+import { peekSandboxDir } from '../sandbox/index.js';
 
 export const MAX_GROUP_TURNS = 8;
 export const MIN_GROUP_MEMBERS = 2;
@@ -22,13 +26,26 @@ type Row = typeof schema.messages.$inferSelect;
 type Bot = typeof schema.bots.$inferSelect;
 type StartRun = (o: any) => Promise<{ conversationId: string; runId: string }>;
 
+export function sanitizeGroupProject(input?: Partial<schema.GroupProject> | null): schema.GroupProject | undefined {
+  if (!input) return undefined;
+  const workdir = input.workdir?.trim();
+  const capabilities = input.capabilities?.trim();
+  const sop = input.sop?.trim();
+  const cleaned: schema.GroupProject = {
+    ...(workdir ? { workdir } : {}),
+    ...(capabilities ? { capabilities } : {}),
+    ...(sop ? { sop } : {}),
+  };
+  return Object.keys(cleaned).length ? cleaned : undefined;
+}
+
 /**
  * 为团队创建群聊：支持传 Bot ID 或团队内唯一的完整名称；第一位成员作为协调者。
  * 可选传入 selfBot（主 Bot 调用时若只指定 1 位队友，自动将主 Bot 加入并排在第一位作为协调者）。
  */
 export async function createGroup(
   teamId: string,
-  input: { title: string; botIds: string[]; includeSelf?: boolean; goal?: string },
+  input: { title: string; botIds: string[]; includeSelf?: boolean; goal?: string; project?: Partial<schema.GroupProject> },
   opts?: { selfBot?: Pick<Bot, 'id' | 'name'> },
 ) {
   const title = input.title.trim();
@@ -87,6 +104,7 @@ export async function createGroup(
 
   const ids = resolved.map((b) => b.id);
   const goal = input.goal?.trim();
+  const project = sanitizeGroupProject(input.project);
   const [conv] = await db
     .insert(schema.conversations)
     .values({
@@ -95,7 +113,7 @@ export async function createGroup(
       kind: 'group',
       members: ids,
       title,
-      ...(goal ? { board: { goal, tasks: [], notes: '' } } : {}),
+      ...(goal || project ? { board: { goal: goal ?? '', tasks: [], notes: '', ...(project ? { project } : {}) } } : {}),
     })
     .returning();
 
@@ -293,9 +311,12 @@ export async function updateBoard(convId: string, fn: (b: schema.GroupBoard) => 
   });
 }
 
-/** 群里和子线程里的产出（文件、网页），自动合并 deliveries 重复副本 */
+/** 群里和并行子线程里的产出（文件、网页），自动合并 deliveries 重复副本；严格隔离其他子期次 */
 export async function groupOutputs(convId: string, limit = 20) {
-  const threads = await db.select({ id: schema.conversations.id }).from(schema.conversations).where(eq(schema.conversations.parentConversationId, convId));
+  const threads = await db
+    .select({ id: schema.conversations.id })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.parentConversationId, convId), eq(schema.conversations.kind, 'thread')));
   const ids = [convId, ...threads.map((t) => t.id)];
   const rows = await db
     .select()
@@ -334,11 +355,243 @@ export async function groupOutputs(convId: string, limit = 20) {
 
 const STATUS = { todo: '待办', doing: '进行中', done: '完成', blocked: '受阻' } as const;
 
-/** 给 Bot 看的看板文字版 */
-export async function renderBoard(conv: Conv, names: Map<string, string>) {
+/** 解析群聊的根空间（期次/话题的 parentConversationId 指向根群聊；根群聊返回自身） */
+export async function rootGroupOf(conv: Conv): Promise<Conv> {
+  if (conv.kind === 'group' && conv.parentConversationId) {
+    const [parent] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conv.parentConversationId));
+    if (parent && parent.kind === 'group') return parent;
+  }
+  return conv;
+}
+
+/** 按字段增量合并根群聊的产线项目设定（未传入的字段保持不变，传入空串则清空该字段） */
+export async function mergeGroupProject(conv: Conv, patch: Partial<schema.GroupProject>): Promise<schema.GroupProject | undefined> {
+  const root = await rootGroupOf(conv);
+  const updated = await updateBoard(root.id, (old) => {
+    const cur = old.project ?? {};
+    const merged: schema.GroupProject = {
+      workdir: patch.workdir !== undefined ? patch.workdir : cur.workdir,
+      capabilities: patch.capabilities !== undefined ? patch.capabilities : cur.capabilities,
+      sop: patch.sop !== undefined ? patch.sop : cur.sop,
+    };
+    return {
+      ...old,
+      project: sanitizeGroupProject(merged),
+    };
+  });
+  return updated.project;
+}
+
+export interface GroupLiveFacts {
+  members: {
+    id: string;
+    name: string;
+    isCoordinator: boolean;
+    engine: string;
+    canGenerateImage: boolean;
+    skills: string[];
+    connectors: string[];
+    mcpServers: string[];
+  }[];
+  secrets: { name: string; kind: string; domain: string | null; description: string }[];
+  workdir: {
+    path: string;
+    status: 'ok' | 'missing' | 'offline';
+    dirs: string[];
+    files: string[];
+    guideFiles: string[];
+    total: number;
+  } | null;
+}
+
+const NOISE_ENTRIES = new Set(['.git', 'node_modules', '.DS_Store', '__pycache__', '.browser-profile', '.bots', '.next', '.turbo']);
+const GUIDE_FILE_RE = /^(?:sop|readme|guide|agents|claude|workflow|rules|spec|规范|说明|手册)(?:[-_.].*)?\.(?:md|markdown|txt)$/i;
+const ENGINE_NAMES: Record<string, string> = {
+  model: '云端模型',
+  antigravity: 'Antigravity',
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  'deepseek-harness': 'DeepSeek Harness',
+  acp: 'ACP Agent',
+};
+
+async function peekHostWorkdir(dirPath: string, members: Bot[]): Promise<{ status: 'ok'; items: { name: string; type: 'dir' | 'file'; size: number }[] } | { status: 'missing' } | { status: 'offline' }> {
+  const abs = path.resolve(dirPath);
+  // 安全边界：宿主机路径必须位于本群某位本机 Agent 已授权的 cwd 目录之内
+  const allowed = members.some((m) => {
+    if (m.engine === 'model') return false;
+    const cwd = m.agentConfig?.cwd?.trim();
+    if (!cwd) return false;
+    const root = path.resolve(cwd);
+    return abs === root || abs.startsWith(root + path.sep);
+  });
+  if (!allowed) return { status: 'offline' };
+  try {
+    const entries = await readdir(abs, { withFileTypes: true });
+    const items = await Promise.all(
+      entries.slice(0, 200).map(async (e) => {
+        const st = await stat(path.join(abs, e.name)).catch(() => null);
+        return { name: e.name, type: (e.isDirectory() ? 'dir' : 'file') as 'dir' | 'file', size: st?.size ?? 0 };
+      }),
+    );
+    return { status: 'ok', items };
+  } catch (e: any) {
+    if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return { status: 'missing' };
+    return { status: 'offline' };
+  }
+}
+
+/** 实时收集群聊成员真实能力、团队保险箱凭据索引与共享工作目录结构（只读、非阻塞、绝不暴露密文） */
+export async function collectGroupLiveFacts(conv: Conv, members?: Bot[]): Promise<GroupLiveFacts> {
+  const root = await rootGroupOf(conv);
+  const mems = members ?? (await groupMembers(root));
+  const teamId = mems[0]?.teamId;
+  if (!teamId) return { members: [], secrets: [], workdir: null };
+
+  const memIds = mems.map((m) => m.id);
+  const workdirPath = root.board?.project?.workdir?.trim() || '';
+
+  const [skillRows, secretRows, connectors, providerRows, dirPeek] = await Promise.all([
+    memIds.length
+      ? db.select({ botId: schema.skills.botId, name: schema.skills.name }).from(schema.skills).where(inArray(schema.skills.botId, memIds))
+      : Promise.resolve([]),
+    db
+      .select({ name: schema.secrets.name, kind: schema.secrets.kind, domain: schema.secrets.domain, description: schema.secrets.description })
+      .from(schema.secrets)
+      .where(eq(schema.secrets.teamId, teamId))
+      .orderBy(asc(schema.secrets.name))
+      .limit(30),
+    listConnectors(teamId).catch(() => []),
+    db.select({ id: schema.providers.id, kind: schema.providers.kind }).from(schema.providers).where(eq(schema.providers.teamId, teamId)),
+    workdirPath
+      ? workdirPath === '/workspace' || workdirPath.startsWith('/workspace/')
+        ? peekSandboxDir(teamId, workdirPath)
+        : peekHostWorkdir(workdirPath, mems)
+      : Promise.resolve(null),
+  ]);
+
+  const skillsByBot = new Map<string, string[]>();
+  for (const s of skillRows) {
+    const arr = skillsByBot.get(s.botId) ?? [];
+    if (arr.length < 15) arr.push(s.name);
+    skillsByBot.set(s.botId, arr);
+  }
+  const connected = connectors.filter((c) => c.status === 'connected');
+  const validImageProviders = new Set(providerRows.filter((p) => p.kind !== 'anthropic').map((p) => p.id));
+
+  const memberFacts = mems.map((m, idx) => {
+    const pick = m.agentConfig?.connectors;
+    const memberConnectors = (pick ? connected.filter((c) => pick.includes(c.id)) : connected).map((c) => c.name);
+    const mcpServers = (m.mcpServers ?? []).filter((s) => !s.disabled).map((s) => s.name);
+    const imgSel = m.agentConfig?.imageModel;
+    const canGenerateImage = !!(imgSel?.providerId && imgSel.modelId && validImageProviders.has(imgSel.providerId));
+    return {
+      id: m.id,
+      name: m.name,
+      isCoordinator: idx === 0,
+      engine: m.engine,
+      canGenerateImage,
+      skills: skillsByBot.get(m.id) ?? [],
+      connectors: memberConnectors,
+      mcpServers,
+    };
+  });
+
+  let workdir: GroupLiveFacts['workdir'] = null;
+  if (workdirPath && dirPeek) {
+    if (dirPeek.status === 'ok') {
+      const visible = dirPeek.items.filter((x) => !NOISE_ENTRIES.has(x.name));
+      const dirs = visible.filter((x) => x.type === 'dir').map((x) => x.name).sort((a, b) => a.localeCompare(b));
+      const files = visible.filter((x) => x.type === 'file').map((x) => x.name).sort((a, b) => a.localeCompare(b));
+      const guideFiles = files.filter((f) => GUIDE_FILE_RE.test(f));
+      workdir = {
+        path: workdirPath,
+        status: 'ok',
+        dirs: dirs.slice(0, 20),
+        files: files.slice(0, 20),
+        guideFiles: guideFiles.slice(0, 8),
+        total: visible.length,
+      };
+    } else {
+      workdir = { path: workdirPath, status: dirPeek.status, dirs: [], files: [], guideFiles: [], total: 0 };
+    }
+  }
+
+  return {
+    members: memberFacts,
+    secrets: secretRows.map((s) => ({ name: s.name, kind: s.kind, domain: s.domain ?? null, description: s.description ?? '' })),
+    workdir,
+  };
+}
+
+/** 渲染实时环境与能力块，供群聊成员与并行子线程读取 */
+export function renderGroupLiveFacts(facts: GroupLiveFacts): string {
+  const sections: string[] = [];
+
+  if (facts.members.length) {
+    const mLines = facts.members.map((m) => {
+      const eng = ENGINE_NAMES[m.engine] ?? m.engine;
+      const head = `${m.name}（${m.isCoordinator ? '协调者 · ' : ''}${eng}）`;
+      const caps: string[] = [];
+      if (m.canGenerateImage) caps.push('支持图片生成');
+      if (m.skills.length) caps.push(`技能 [${m.skills.join(', ')}]`);
+      if (m.connectors.length) caps.push(`连接器 [${m.connectors.join(', ')}]`);
+      if (m.mcpServers.length) caps.push(`MCP [${m.mcpServers.join(', ')}]`);
+      return `- ${head}${caps.length ? `：${caps.join('；')}` : ''}`;
+    });
+    sections.push(`### 群成员真实能力\n${mLines.join('\n')}`);
+  }
+
+  if (facts.secrets.length) {
+    const sLines = facts.secrets.slice(0, 20).map((s) => {
+      const meta = [s.kind, s.domain].filter(Boolean).join(', ');
+      const desc = s.description?.trim() ? `：${s.description.trim().slice(0, 80)}` : '';
+      return `- \`${s.name}\`${meta ? `（${meta}）` : ''}${desc}`;
+    });
+    sections.push(`### 团队保险箱可用凭据（仅名称与用途，不含明文；需要时通过系统安全机制使用）\n${sLines.join('\n')}`);
+  }
+
+  if (facts.workdir && facts.workdir.status !== 'offline') {
+    const w = facts.workdir;
+    if (w.status === 'missing') {
+      sections.push(`### 共享工作目录实时快照（\`${w.path}\`）\n- 目录尚未创建（需要写入文件时可直接创建）。`);
+    } else {
+      const lines: string[] = [];
+      if (w.dirs.length) lines.push(`- 文件夹：${w.dirs.map((d) => `\`${d}/\``).join('、')}`);
+      if (w.files.length) lines.push(`- 文件：${w.files.map((f) => `\`${f}\``).join('、')}`);
+      if (!w.dirs.length && !w.files.length) lines.push('- 当前为空目录');
+      if (w.total > w.dirs.length + w.files.length) lines.push(`- 共 ${w.total} 项（仅展示前 ${w.dirs.length + w.files.length} 项）`);
+      if (w.guideFiles.length) lines.push(`- 提示：目录内存在规范/说明文件（${w.guideFiles.map((f) => `\`${f}\``).join('、')}），动手前请优先读取。`);
+      sections.push(`### 共享工作目录实时快照（\`${w.path}\`）\n${lines.join('\n')}`);
+    }
+  }
+
+  if (!sections.length) return '';
+  return `## 实时环境与能力（系统自动感知，以本节为实时事实源）\n${sections.join('\n\n')}`;
+}
+
+/** 渲染群级共享项目设定（工作目录、SOP、已就绪能力/API），供所有期次、子线程和所有引擎继承 */
+export function renderProjectContext(project?: schema.GroupProject | null, opts?: { readOnly?: boolean }): string {
+  if (!project) return '';
+  const lines: string[] = [];
+  if (project.workdir?.trim()) lines.push(`- 共享工作目录：\`${project.workdir.trim()}\``);
+  if (project.capabilities?.trim()) lines.push(`- 已就绪能力 / API / 凭据说明：\n${project.capabilities.trim().slice(0, 2000)}`);
+  if (project.sop?.trim()) lines.push(`- 群级 SOP 与协作规范：\n${project.sop.trim().slice(0, 4000)}`);
+  if (!lines.length) return '';
+  const tail = opts?.readOnly ? '只读参考' : '可用 board_update 的 project 字段增量维护';
+  return `## 群聊项目设定（产线级共享事实源，所有期次与引擎通用；${tail}）\n${lines.join('\n')}`;
+}
+
+/** 给 Bot 看的看板文字版（含群级共享项目设定与实时环境能力感知） */
+export async function renderBoard(conv: Conv, names: Map<string, string>, opts?: { readOnly?: boolean; members?: Bot[] }) {
+  const root = await rootGroupOf(conv);
+  const projectBlock = renderProjectContext(root.board?.project, opts);
+  const liveBlock = await collectGroupLiveFacts(conv, opts?.members)
+    .then(renderGroupLiveFacts)
+    .catch(() => '');
   const b = conv.board ?? emptyBoard();
   const outputs = await groupOutputs(conv.id, 15);
-  const lines = ['## 群聊看板（共享工作区，用 board_update 维护）'];
+  const lines = [opts?.readOnly ? '## 所属群聊看板（只读参考）' : '## 群聊看板（当前话题共享工作区，用 board_update 维护）'];
   lines.push(`目标：${b.goal || '（还没写）'}`);
   if (b.tasks.length) {
     lines.push('任务：');
@@ -349,7 +602,64 @@ export async function renderBoard(conv: Conv, names: Map<string, string>) {
     lines.push('共享产出（可以直接读取 / 引用）：');
     for (const o of outputs) lines.push(`- ${names.get(o.botId ?? '') ?? '成员'}：${o.kind === 'page' ? `网页「${o.title}」(pageId ${o.id})` : o.path}`);
   }
-  return lines.join('\n');
+  return [projectBlock, liveBlock, lines.join('\n')].filter(Boolean).join('\n\n');
+}
+
+/** 列出群聊空间下的所有期次/话题（包含根群聊本身与全部子话题） */
+export async function listGroupTopics(rootGroupId: string) {
+  const rows = await db.execute(sql`
+    select c.id, c.title, c.parent_conversation_id, c.board, c.created_at, c.updated_at,
+      (select count(*)::int from messages m where m.conversation_id = c.id and m.role <> 'tool') as message_count,
+      (select m.content from messages m where m.conversation_id = c.id and m.role <> 'tool' order by m.seq desc limit 1) as last_content,
+      exists(select 1 from runs r where r.conversation_id = c.id and r.status in ('queued','running','waiting_approval')) as busy
+    from conversations c
+    where c.kind = 'group' and (c.id = ${rootGroupId} or c.parent_conversation_id = ${rootGroupId})
+    order by (c.id = ${rootGroupId}) desc, c.created_at desc
+  `);
+  const preview = (c: any) => {
+    const x = c?.content;
+    const t = typeof x === 'string' ? x : Array.isArray(x) ? x.filter((p: any) => p.type === 'text').map((p: any) => p.text).join(' ') : '';
+    return t.replace(/<!--[\s\S]*?-->/g, '').replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  };
+  return (rows.rows as any[]).map((r) => {
+    const board = (r.board ?? {}) as schema.GroupBoard;
+    const tasks = Array.isArray(board.tasks) ? board.tasks : [];
+    return {
+      id: r.id as string,
+      title: r.title as string,
+      isRoot: !r.parent_conversation_id,
+      goal: board.goal ?? '',
+      taskDone: tasks.filter((t) => t.status === 'done').length,
+      taskTotal: tasks.length,
+      messageCount: Number(r.message_count ?? 0),
+      busy: !!r.busy,
+      preview: preview(r.last_content),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  });
+}
+
+/** 在群聊空间内新开一个独立期次/话题（继承成员和群级项目设定，拥有独立消息流与看板） */
+export async function createGroupTopic(root: Conv, input: { title: string; goal?: string }) {
+  const title = input.title.trim();
+  if (!title) throw Object.assign(new Error('话题名称不能为空'), { statusCode: 400 });
+  if (title.length > 60) throw Object.assign(new Error('话题名称最多 60 字'), { statusCode: 400 });
+  const ids = root.members ?? [root.botId];
+  const goal = input.goal?.trim();
+  const [topic] = await db
+    .insert(schema.conversations)
+    .values({
+      id: newId('conv'),
+      botId: ids[0] ?? root.botId,
+      kind: 'group',
+      parentConversationId: root.id,
+      members: ids,
+      title,
+      board: { goal: goal ?? '', tasks: [], notes: '' },
+    })
+    .returning();
+  return topic;
 }
 
 // ---------------- 并行分派 ----------------

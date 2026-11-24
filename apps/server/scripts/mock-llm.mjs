@@ -150,6 +150,7 @@ function decide(messages, tools) {
     return { text: `我收到了 ${imgs} 张图片。` };
   }
   if (/写文件/.test(text) && has('write_file')) return { tool: 'write_file', args: { path: '/workspace/notes/hello.md', content: '# Hello\n由 Niuma Bot 写入\n' } };
+  if (/回显系统提示/.test(text)) return { text: sysText.slice(0, 4000) };
   // 耗时任务：4 秒后才回复（测试资源排队、转交用）；回复里带上任务原文，方便看清是谁做的哪一个
   if (/耗时任务/.test(text)) return { delay: 4000, text: `耗时任务完成：${text.replace(/[\s\S]*?(耗时任务\S*)[\s\S]*/, '$1')}` };
   return { text: `收到：${text}` };

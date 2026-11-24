@@ -105,8 +105,16 @@ export interface EventSourceConfig {
   cooldownMinutes?: number;
 }
 
+export interface GroupProject {
+  /** 共享工作目录，例如 /workspace/projects/jason-wechat-assistant */
+  workdir?: string;
+  /** 群级 SOP / 协作规范（每次发言自动注入所有成员） */
+  sop?: string;
+  /** 已就绪能力、API 与凭据说明（避免重复试错） */
+  capabilities?: string;
+}
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
-export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string }
+export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string; project?: GroupProject }
 
 export const bots = pgTable('bots', {
   id: id(),

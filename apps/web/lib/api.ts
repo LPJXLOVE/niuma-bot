@@ -111,7 +111,7 @@ export interface ConversationOverride {
   handoffFromSeq?: number;
   handoffFromLabel?: string;
 }
-export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string }
+export interface GroupInfo { id: string; title: string; members: { id: string; name: string; avatar: string }[]; updatedAt: string; busy: boolean; preview: string; topicCount?: number }
 
 export interface Followup { id: string; text: string; attachments: { id: string; name: string; mediaType: string; size: number }[]; status: 'queued' | 'sending' | 'delivered'; step: number | null; createdAt: string }
 
@@ -127,6 +127,10 @@ export interface ConversationDetail extends Conversation {
   kind?: 'direct' | 'group' | 'thread' | 'exchange';
   members?: string[] | null;
   groupMembers?: { id: string; name: string; avatar: string; engine?: Engine; role?: string; ready?: boolean }[];
+  rootGroupId?: string;
+  rootGroupTitle?: string;
+  groupProject?: GroupProject | null;
+  isTopic?: boolean;
   messages: StoredMessage[];
   userForms?: UserForm[];
   secretRequests?: SecretRequest[];
@@ -298,9 +302,38 @@ export const pageViewUrl = (id: string) => `${API_URL}/api/artifacts/${id}/view`
 export const absoluteShareUrl = (shareUrl: string) => `${API_URL || window.location.origin}${shareUrl}`;
 
 // ---------- 群聊看板 ----------
+export interface GroupProject { workdir?: string; sop?: string; capabilities?: string }
+export interface GroupTopic {
+  id: string; title: string; isRoot: boolean; goal: string; taskDone: number; taskTotal: number;
+  messageCount: number; busy: boolean; preview: string; createdAt: string; updatedAt: string;
+}
+export interface GroupTopicsResponse {
+  rootGroupId: string; rootTitle: string; project: GroupProject | null; topics: GroupTopic[];
+}
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
-export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string }
+export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string; project?: GroupProject }
 export interface Fanout { id: string; askerBotId: string; createdAt: string; completedAt: string | null; tasks: { botId: string; task: string; threadId: string; status: 'running' | 'done' | 'failed'; result?: string }[] }
-export interface BoardState { board: GroupBoard; fanouts: Fanout[]; outputs: Omit<Artifact, 'shared' | 'shareUrl'>[] }
+export interface GroupLiveFacts {
+  members: {
+    id: string;
+    name: string;
+    isCoordinator: boolean;
+    engine: string;
+    canGenerateImage: boolean;
+    skills: string[];
+    connectors: string[];
+    mcpServers: string[];
+  }[];
+  secrets: { name: string; kind: string; domain: string | null; description: string }[];
+  workdir: {
+    path: string;
+    status: 'ok' | 'missing' | 'offline';
+    dirs: string[];
+    files: string[];
+    guideFiles: string[];
+    total: number;
+  } | null;
+}
+export interface BoardState { board: GroupBoard; project?: GroupProject | null; liveFacts?: GroupLiveFacts | null; fanouts: Fanout[]; outputs: Omit<Artifact, 'shared' | 'shareUrl'>[] }
 
 export interface Suggestion { id: string; botId: string; botName: string; botAvatar: string; kind: 'routine' | 'skill'; title: string; reason: string; payload: Record<string, string>; createdAt: string }

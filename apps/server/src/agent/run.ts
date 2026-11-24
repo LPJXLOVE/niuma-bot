@@ -241,7 +241,17 @@ export async function executeRun(runId: string) {
   const members = group ? await groupMembers(conv) : [];
   const names = new Map(members.map((m) => [m.id, m.name]));
   if (group) await addUserNames(names, conv!.id);
-  const boardText = group ? await renderBoard(conv!, names).catch(() => '') : '';
+  let boardText = group ? await renderBoard(conv!, names, { members }).catch(() => '') : '';
+  // 群聊并行分派（ask_members）开启的子线程（kind='thread'）同样需要继承所属群聊的产线项目设定与看板上下文
+  if (!group && conv?.kind === 'thread' && conv.parentConversationId) {
+    const [parentConv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conv.parentConversationId));
+    if (parentConv?.kind === 'group') {
+      const pMembers = await groupMembers(parentConv);
+      const pNames = new Map(pMembers.map((m) => [m.id, m.name]));
+      await addUserNames(pNames, parentConv.id);
+      boardText = await renderBoard(parentConv, pNames, { readOnly: true, members: pMembers }).catch(() => '');
+    }
+  }
   if (activeBot) await publishTeam(activeBot.teamId, { type: 'bots-changed' });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
@@ -309,11 +319,12 @@ export async function executeRun(runId: string) {
         }
       }
 
+      const rawPrompt = typeof c === 'string' ? c : (c ?? []).map((p: any) => p.text ?? '').join('');
       const prompt = group
         ? `${groupContext(conv!, members, activeBot!.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(history, activeBot!.id, names)}`
-        : typeof c === 'string'
-          ? c
-          : (c ?? []).map((p: any) => p.text ?? '').join('');
+        : boardText
+          ? `${boardText}\n\n## 当前子任务\n${rawPrompt}`
+          : rawPrompt;
       const callAgent = (sid: string | null, recap: string) =>
         runExternalAgent(ctx, {
           prompt: `${team}${recap}\n\n## 当前请求\n${prompt}`,
@@ -467,7 +478,7 @@ export async function executeRun(runId: string) {
             trigger: run.trigger,
             query: lastText,
             extra: [
-              group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : '',
+              group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : boardText,
               team,
               cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
@@ -671,6 +682,8 @@ export async function executeRun(runId: string) {
 /** 群聊里给 Bot 的说明：成员、怎么接力 */
 function groupContext(conv: typeof schema.conversations.$inferSelect, members: (typeof schema.bots.$inferSelect)[], selfId: string) {
   const others = members.filter((m) => m.id !== selfId);
+  const coordinator = members[0];
+  const isCoordinator = coordinator?.id === selfId;
   return [
     `## 群聊「${conv.title}」`,
     `你和以下成员在同一个群聊里协作（用户也在）：`,
@@ -679,7 +692,10 @@ function groupContext(conv: typeof schema.conversations.$inferSelect, members: (
     others.length
       ? '分工方式：可以拆开同时做的，用 ask_members 并行分派（结果会自动汇总回来）；只需要某一个人接着做的，用 handoff 交给他。都不需要时自己回答，不要为了交接而交接。'
       : '',
-    '用 board_update 维护群聊看板：多人协作开始时写目标和分工，完成关键阶段或交付文件后及时把最新状态写回任务和备注（不要让看板停留在过时状态）；看板和共享产出所有成员都能看到。',
+    '用 board_update 维护群聊看板：多人协作开始时写当期目标和分工，完成关键阶段或交付文件后及时把最新状态写回任务和备注（不要让看板停留在过时状态）；看板和共享产出所有成员都能看到。',
+    isCoordinator
+      ? '产线项目设定自动维护（你作为协调者主责）：成员技能、保险箱凭据名和共享目录文件已由系统自动实时感知，无需手抄；只需把人为约定的共享工作目录（workdir）、实测过的脚本/API 调用注意事项（capabilities）以及用户拍板的长期 SOP/规范（sop）用 board_update 的 project 字段增量沉淀下来（保留已有有效条目，不放单期进度）。'
+      : '产线项目设定（跨期共享）：成员技能、保险箱凭据名和目录文件已由系统自动感知；project 一般由协调者维护，但当你亲手建好共享目录或验证了新的脚本/API 注意事项时，也可以用 board_update 的 project 字段补充对应字段（保留已有有效内容）。',
     '重要：协作对象已经是本群成员时，必须用 handoff（顺序交接，对方直接在群里发言让用户可见）或 ask_members（并行派发并自动同步看板），不要对本群成员用私聊委派 delegate_task。',
   ]
     .filter(Boolean)

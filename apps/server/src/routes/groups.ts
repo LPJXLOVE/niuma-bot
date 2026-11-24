@@ -1,13 +1,19 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
+import { createGroupTopic, listGroupTopics, planSpeakers, rootGroupOf, updateBoard } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
 import { publishTeam } from '../lib/notify.js';
 import { conversationOf, tenant } from '../lib/tenant.js';
 
 const members = z.array(z.string()).min(2, '群聊至少需要 2 个 Bot').max(6, '群聊最多 6 个 Bot');
+const projectBody = z.object({
+  workdir: z.string().trim().max(500).optional(),
+  sop: z.string().trim().max(6000).optional(),
+  capabilities: z.string().trim().max(3000).optional(),
+});
 
 async function assertBots(teamId: string, ids: string[]) {
   const unique = [...new Set(ids)];
@@ -20,12 +26,22 @@ export async function groupRoutes(app: FastifyInstance) {
   app.get('/api/groups', async (req) => {
     const { teamId } = tenant(req);
     const rows = await db.execute(sql`
-      select c.id, c.title, c.members, c.updated_at,
-        (select m.content from messages m where m.conversation_id = c.id and m.role <> 'tool' order by m.seq desc limit 1) as last_content,
-        exists(select 1 from runs r where r.conversation_id = c.id and r.status in ('queued','running','waiting_approval')) as busy
+      select c.id, c.title, c.members,
+        greatest(
+          c.updated_at,
+          coalesce((select max(tc.updated_at) from conversations tc where tc.kind = 'group' and tc.parent_conversation_id = c.id), c.updated_at)
+        ) as updated_at,
+        (select count(*)::int from conversations tc where tc.kind = 'group' and tc.parent_conversation_id = c.id) + 1 as topic_count,
+        (select m.content from messages m
+          join conversations tc on tc.id = m.conversation_id
+          where (tc.id = c.id or (tc.kind = 'group' and tc.parent_conversation_id = c.id)) and m.role <> 'tool'
+          order by m.created_at desc, m.seq desc limit 1) as last_content,
+        exists(select 1 from runs r
+          join conversations tc on tc.id = r.conversation_id
+          where (tc.id = c.id or (tc.kind = 'group' and tc.parent_conversation_id = c.id)) and r.status in ('queued','running','waiting_approval')) as busy
       from conversations c join bots b on b.id = c.bot_id
-      where b.team_id = ${teamId} and c.kind = 'group'
-      order by c.updated_at desc`);
+      where b.team_id = ${teamId} and c.kind = 'group' and c.parent_conversation_id is null
+      order by updated_at desc`);
     const ids = [...new Set((rows.rows as any[]).flatMap((r) => r.members ?? []))];
     const bots = ids.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, ids)) : [];
     const byId = new Map(bots.map((b) => [b.id, b]));
@@ -40,16 +56,21 @@ export async function groupRoutes(app: FastifyInstance) {
       members: (r.members ?? []).map((id: string) => byId.get(id)).filter(Boolean),
       updatedAt: r.updated_at,
       busy: r.busy,
+      topicCount: Number(r.topic_count ?? 1),
       preview: preview(r.last_content),
     }));
   });
 
   app.post('/api/groups', async (req) => {
     const { teamId } = tenant(req);
-    const b = z.object({ title: z.string().trim().min(1).max(60), botIds: members }).parse(req.body);
+    const b = z.object({ title: z.string().trim().min(1).max(60), botIds: members, project: projectBody.optional() }).parse(req.body);
     const ids = await assertBots(teamId, b.botIds);
     if (ids.length < 2) throw Object.assign(new Error('群聊至少需要 2 个不同的 Bot'), { statusCode: 400 });
-    const [c] = await db.insert(schema.conversations).values({ id: newId('conv'), botId: ids[0], kind: 'group', members: ids, title: b.title }).returning();
+    const proj = b.project && (b.project.workdir || b.project.sop || b.project.capabilities) ? b.project : undefined;
+    const [c] = await db
+      .insert(schema.conversations)
+      .values({ id: newId('conv'), botId: ids[0], kind: 'group', members: ids, title: b.title, ...(proj ? { board: { goal: '', tasks: [], notes: '', project: proj } } : {}) })
+      .returning();
     await auditReq(req, { action: 'group.create', target: { type: 'conversation', id: c.id }, summary: `创建群聊「${b.title}」（${ids.length} 个 Bot）` });
     await publishTeam(teamId, { type: 'groups-changed' }).catch(() => {});
     return c;
@@ -59,40 +80,109 @@ export async function groupRoutes(app: FastifyInstance) {
     const { teamId } = tenant(req);
     const c = await conversationOf(req, req.params.id);
     if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
-    const b = z.object({ title: z.string().trim().min(1).max(60).optional(), botIds: members.optional() }).parse(req.body);
+    const root = await rootGroupOf(c);
+    const b = z
+      .object({
+        title: z.string().trim().min(1).max(60).optional(),
+        botIds: members.optional(),
+        project: projectBody.optional(),
+      })
+      .parse(req.body);
     const patch: Partial<typeof schema.conversations.$inferInsert> = {};
     if (b.title) patch.title = b.title;
     if (b.botIds) {
       const ids = await assertBots(teamId, b.botIds);
       if (ids.length < 2) throw Object.assign(new Error('群聊至少需要 2 个不同的 Bot'), { statusCode: 400 });
+      // 同步根群聊与全部子话题的成员列表与协调者
+      await db
+        .update(schema.conversations)
+        .set({ members: ids, botId: ids[0] })
+        .where(and(eq(schema.conversations.kind, 'group'), or(eq(schema.conversations.id, root.id), eq(schema.conversations.parentConversationId, root.id))));
+      // 群协调者变更时，同步该群定时任务的归属 botId（保持权限校验与展示一致）
+      if (ids[0] !== root.botId) {
+        await db.update(schema.routines).set({ botId: ids[0] }).where(eq(schema.routines.conversationId, root.id));
+      }
       patch.members = ids;
       patch.botId = ids[0];
     }
-    const [u] = await db.update(schema.conversations).set(patch).where(eq(schema.conversations.id, c.id)).returning();
-    // 群协调者变更时，同步该群定时任务的归属 botId（保持权限校验与展示一致）
-    if (patch.botId && patch.botId !== c.botId) {
-      await db.update(schema.routines).set({ botId: patch.botId }).where(eq(schema.routines.conversationId, c.id));
+    if (b.project !== undefined) {
+      const cleaned: schema.GroupProject = {
+        ...(b.project.workdir ? { workdir: b.project.workdir } : {}),
+        ...(b.project.sop ? { sop: b.project.sop } : {}),
+        ...(b.project.capabilities ? { capabilities: b.project.capabilities } : {}),
+      };
+      await updateBoard(root.id, (old) => ({
+        ...old,
+        project: Object.keys(cleaned).length ? cleaned : undefined,
+      }));
     }
+    const [u] = Object.keys(patch).length
+      ? await db.update(schema.conversations).set(patch).where(eq(schema.conversations.id, c.id)).returning()
+      : await db.select().from(schema.conversations).where(eq(schema.conversations.id, c.id));
+    await publishTeam(teamId, { type: 'groups-changed' }).catch(() => {});
     return u;
   });
 
-  /** 群聊定时任务列表 */
+  /** 列出群聊空间下的全部期次 / 话题（支持传根群 ID 或任意子话题 ID） */
+  app.get<{ Params: { id: string } }>('/api/groups/:id/topics', async (req) => {
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const root = await rootGroupOf(c);
+    return {
+      rootGroupId: root.id,
+      rootTitle: root.title,
+      project: root.board?.project ?? null,
+      topics: await listGroupTopics(root.id),
+    };
+  });
+
+  /** 在群聊空间内新开一个独立期次 / 话题 */
+  app.post<{ Params: { id: string } }>('/api/groups/:id/topics', async (req) => {
+    const { teamId } = tenant(req);
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const root = await rootGroupOf(c);
+    const b = z
+      .object({
+        title: z.string().trim().min(1).max(60),
+        goal: z.string().trim().max(500).optional(),
+        openingMessage: z.string().trim().max(4000).optional(),
+      })
+      .parse(req.body);
+    const topic = await createGroupTopic(root, { title: b.title, goal: b.goal });
+    await auditReq(req, { action: 'group.topic.create', target: { type: 'conversation', id: topic.id }, summary: `在群聊「${root.title}」新开话题「${topic.title}」` });
+    await publishTeam(teamId, { type: 'groups-changed' }).catch(() => {});
+    let started = false;
+    let runId: string | undefined;
+    if (b.openingMessage) {
+      const speakerId = await planSpeakers(topic, b.openingMessage);
+      const { startRun } = await import('../queue/index.js');
+      const res = await startRun({ botId: speakerId, conversationId: topic.id, text: b.openingMessage, trigger: 'user' });
+      started = true;
+      runId = res.runId;
+    }
+    return { topic, started, ...(runId ? { runId } : {}) };
+  });
+
+  /** 群聊定时任务列表（统一归属根群聊空间） */
   app.get<{ Params: { id: string } }>('/api/groups/:id/routines', async (req) => {
     const c = await conversationOf(req, req.params.id);
     if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const root = await rootGroupOf(c);
     const { listGroupRoutines, serializeRoutine } = await import('../lib/routines.js');
-    return (await listGroupRoutines(c.id)).map(serializeRoutine);
+    return (await listGroupRoutines(root.id)).map(serializeRoutine);
   });
 
-  /** 新建群聊定时任务（归属当前协调者，始终在该群聊中触发执行） */
+  /** 新建群聊定时任务（归属根群聊当前协调者） */
   app.post<{ Params: { id: string } }>('/api/groups/:id/routines', async (req) => {
     const c = await conversationOf(req, req.params.id);
     if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
-    const coordinatorId = c.members?.[0] ?? c.botId;
+    const root = await rootGroupOf(c);
+    const coordinatorId = root.members?.[0] ?? root.botId;
     const { createRoutine, routineBody, serializeRoutine } = await import('../lib/routines.js');
     const body = routineBody.parse(req.body);
-    const r = await createRoutine(coordinatorId, { ...body, conversationId: c.id });
-    await auditReq(req, { action: 'group.routine.create', target: { type: 'routine', id: r.id }, summary: `为群聊「${c.title}」创建定时任务「${r.name}」` });
+    const r = await createRoutine(coordinatorId, { ...body, conversationId: root.id });
+    await auditReq(req, { action: 'group.routine.create', target: { type: 'routine', id: r.id }, summary: `为群聊「${root.title}」创建定时任务「${r.name}」` });
     return serializeRoutine(r);
   });
 }
@@ -107,14 +197,18 @@ const boardBody = z.object({
 });
 
 export async function groupBoardRoutes(app: FastifyInstance) {
-  /** 看板 + 并行任务状态 + 共享产出 */
+  /** 看板 + 并行任务状态 + 共享产出 + 实时环境能力感知 */
   app.get<{ Params: { id: string } }>('/api/groups/:id/board', async (req) => {
     const c = await conversationOf(req, req.params.id);
     if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
-    const { groupOutputs, emptyBoard } = await import('../lib/groups.js');
-    const fanouts = await db.select().from(schema.fanouts).where(eq(schema.fanouts.conversationId, c.id)).orderBy(desc(schema.fanouts.createdAt)).limit(10);
-    const outputs = (await groupOutputs(c.id, 30)).map(({ html, shareToken, ...a }) => a);
-    return { board: c.board ?? emptyBoard(), fanouts, outputs };
+    const { collectGroupLiveFacts, groupOutputs, emptyBoard } = await import('../lib/groups.js');
+    const root = await rootGroupOf(c);
+    const [fanouts, outputs, liveFacts] = await Promise.all([
+      db.select().from(schema.fanouts).where(eq(schema.fanouts.conversationId, c.id)).orderBy(desc(schema.fanouts.createdAt)).limit(10),
+      groupOutputs(c.id, 30).then((rows) => rows.map(({ html, shareToken, ...a }) => a)),
+      collectGroupLiveFacts(c).catch(() => null),
+    ]);
+    return { board: c.board ?? emptyBoard(), project: root.board?.project ?? null, liveFacts, fanouts, outputs };
   });
 
   /** 用户直接编辑看板 */
@@ -125,6 +219,7 @@ export async function groupBoardRoutes(app: FastifyInstance) {
     const { updateBoard } = await import('../lib/groups.js');
     const now = new Date().toISOString();
     const board = await updateBoard(c.id, (old) => ({
+      ...old,
       goal: b.goal ?? old.goal,
       notes: b.notes ?? old.notes,
       tasks: b.tasks ? b.tasks.map((t) => ({ ...t, owner: t.owner ?? null, updatedAt: t.updatedAt ?? now })) : old.tasks,

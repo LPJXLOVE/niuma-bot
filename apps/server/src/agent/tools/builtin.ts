@@ -882,13 +882,18 @@ export function teamTools(ctx: RunContext): ToolSet {
           '【主 Bot 专属】在当前团队创建一个群聊，让 2～6 个 Bot 和用户在同一个对话里协作。'
           + '传入群聊名称和成员列表（Bot ID 或团队内唯一的完整名称；第一位成员是协调者，没有 @ 点名时由它回答和分派）。'
           + '如果只传了 1 位队友，默认会自动把你自己加入并排在第一位作为协调者（也可显式传 includeSelf: true 把自己设为协调者）。'
-          + '可附带 goal 写入群聊看板的初始目标。只有在用户明确要求建好后立刻开始讨论或启动任务时，才传 openingMessage 在群里发出首条消息并启动协作。'
+          + '可附带 goal 写入群聊看板的初始目标；如果是长期协作产线，可附带 project 初始化跨期共享的工作目录、能力/凭据说明与群级 SOP。只有在用户明确要求建好后立刻开始讨论或启动任务时，才传 openingMessage 在群里发出首条消息并启动协作。'
           + '创建前如不确定团队成员，请先调用 list_bots。',
         inputSchema: z.object({
           title: z.string().trim().min(1).max(60).describe('群聊名称，例如「产品调研小组」「首页改版讨论」'),
           botIds: z.array(z.string().trim().min(1)).min(1).max(6).describe('群成员的 Bot ID 或团队内唯一的完整名称（2～6 个；第一位为协调者；若只传 1 个队友会自动把你自己加为协调者）'),
           includeSelf: z.boolean().optional().describe('可选：是否把自己加入群聊并排在第一位作为协调者（仅传 1 位队友时默认自动加入）'),
           goal: z.string().trim().max(500).optional().describe('可选：写入群聊看板的初始目标'),
+          project: z.object({
+            workdir: z.string().trim().max(500).optional().describe('群内共享工作目录，如 /workspace/projects/mp-articles'),
+            capabilities: z.string().trim().max(3000).optional().describe('已就绪的 API、工具、凭据名称或限制说明'),
+            sop: z.string().trim().max(6000).optional().describe('跨期复用的群级 SOP 与协作规范'),
+          }).optional().describe('可选：初始化群聊的「产线项目设定」（所有成员与后续新开期次自动继承）'),
           openingMessage: z.string().trim().max(4000).optional().describe('可选：建群后立即在群里发出的首条消息并启动群聊协作（仅在用户明确要求建群后立刻开干时填写）'),
           routine: z.object({
             name: z.string().trim().min(1).max(80).optional().describe('定时任务名称，留空自动取任务内容开头'),
@@ -899,12 +904,12 @@ export function teamTools(ctx: RunContext): ToolSet {
             prompt: z.string().trim().min(1).describe('到点时发到群里的任务说明（可 @ 指定成员）'),
           }).optional().describe('可选：建群时顺便为这个群配置一个定时任务（仅在用户要求定期或定时在群里运行任务时填写）'),
         }),
-        execute: async ({ title, botIds, includeSelf, goal, openingMessage, routine }) => {
+        execute: async ({ title, botIds, includeSelf, goal, project, openingMessage, routine }) => {
           try {
             const { createGroup, planSpeakers } = await import('../../lib/groups.js');
             const { conv, members } = await createGroup(
               ctx.bot.teamId,
-              { title, botIds, includeSelf, goal },
+              { title, botIds, includeSelf, goal, project },
               { selfBot: ctx.bot },
             );
             await audit({
@@ -977,6 +982,7 @@ export function teamTools(ctx: RunContext): ToolSet {
               coordinator: { id: members[0].id, name: members[0].name },
               members,
               ...(goal ? { goal } : {}),
+              ...(conv.board?.project ? { project: conv.board.project } : {}),
               ...(createdRoutine ? { routine: createdRoutine } : {}),
               ...(routineError ? { routineError } : {}),
               ...(openingMessage ? { started, ...(runId ? { runId } : {}), ...(startError ? { startError } : {}) } : {}),
@@ -1227,10 +1233,12 @@ export function routineTools(ctx: RunContext): ToolSet {
   const R = () => import('../../lib/routines.js');
   const currentGroup = async () => {
     const [conv] = await db
-      .select({ id: schema.conversations.id, kind: schema.conversations.kind, members: schema.conversations.members, botId: schema.conversations.botId })
+      .select()
       .from(schema.conversations)
       .where(eq(schema.conversations.id, ctx.conversationId));
-    return conv?.kind === 'group' ? conv : null;
+    if (conv?.kind !== 'group') return null;
+    const { rootGroupOf } = await import('../../lib/groups.js');
+    return rootGroupOf(conv);
   };
   const mine = async (id: string) => {
     const g = await currentGroup();

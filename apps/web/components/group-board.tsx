@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ENGINE_LABEL, kindOf, mediaUrl, type BoardState, type BoardTask, type Engine, type Routine } from '@/lib/api';
+import { api, ENGINE_LABEL, kindOf, mediaUrl, type BoardState, type BoardTask, type Engine, type GroupProject, type Routine } from '@/lib/api';
 import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { Avatar } from './avatar';
 import { useCanvas } from './canvas-panel';
@@ -58,6 +58,8 @@ const TASK_FILTERS: { id: 'all' | BoardTask['status']; label: string }[] = [
 /** 群聊统一右侧工作区：看板 / 资料库 / 定时任务 / 成员 */
 export function GroupWorkspace({
   groupId,
+  rootGroupId,
+  project,
   members,
   liveBotId,
   refreshKey,
@@ -67,9 +69,12 @@ export function GroupWorkspace({
   onMention,
   onRun,
   onMembersChanged,
+  onProjectChanged,
   onOpenSettings,
 }: {
   groupId: string;
+  rootGroupId?: string;
+  project?: GroupProject | null;
   members: GroupMemberInfo[];
   liveBotId?: string | null;
   refreshKey: number;
@@ -79,8 +84,10 @@ export function GroupWorkspace({
   onMention?: (text: string) => void;
   onRun?: () => void;
   onMembersChanged?: () => void;
+  onProjectChanged?: () => void;
   onOpenSettings?: () => void;
 }) {
+  const spaceId = rootGroupId ?? groupId;
   const [boardState, setBoardState] = useState<BoardState | null>(null);
   const [boardError, setBoardError] = useState(false);
   const [routineCount, setRoutineCount] = useState<number>(0);
@@ -97,12 +104,12 @@ export function GroupWorkspace({
 
   const loadRoutineCount = useCallback(async () => {
     try {
-      const list = await api<Routine[]>(`/api/groups/${groupId}/routines`);
+      const list = await api<Routine[]>(`/api/groups/${spaceId}/routines`);
       if (Array.isArray(list)) setRoutineCount(list.filter((r) => r.enabled).length);
     } catch {
       // 忽略静默统计错误
     }
-  }, [groupId]);
+  }, [spaceId]);
 
   useEffect(() => {
     void loadBoard();
@@ -197,10 +204,13 @@ export function GroupWorkspace({
       {tab === 'board' && (
         <GroupBoardContent
           groupId={groupId}
+          rootGroupId={spaceId}
+          project={boardState?.project !== undefined ? boardState.project : (project ?? boardState?.board.project ?? null)}
           members={members}
           state={boardState}
           error={boardError}
           onReload={loadBoard}
+          onProjectChanged={onProjectChanged}
           onMention={onMention}
           onOpenLibrary={() => onTabChange('library')}
         />
@@ -211,7 +221,7 @@ export function GroupWorkspace({
       {tab === 'routines' && (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <RoutinesTab
-            groupId={groupId}
+            groupId={spaceId}
             onRun={() => {
               onRun?.();
               void loadRoutineCount();
@@ -222,7 +232,7 @@ export function GroupWorkspace({
 
       {tab === 'members' && (
         <GroupMembersTab
-          groupId={groupId}
+          groupId={spaceId}
           members={members}
           liveBotId={liveBotId}
           busyInFanout={busyInFanout}
@@ -264,18 +274,24 @@ export function GroupBoard({
 
 function GroupBoardContent({
   groupId,
+  rootGroupId,
+  project,
   members,
   state: s,
   error,
   onReload,
+  onProjectChanged,
   onMention,
   onOpenLibrary,
 }: {
   groupId: string;
+  rootGroupId: string;
+  project: GroupProject | null;
   members: GroupMemberInfo[];
   state: BoardState | null;
   error: boolean;
   onReload: () => Promise<void>;
+  onProjectChanged?: () => void;
   onMention?: (text: string) => void;
   onOpenLibrary: () => void;
 }) {
@@ -283,9 +299,15 @@ function GroupBoardContent({
   const [goal, setGoal] = useState('');
   const [notes, setNotes] = useState('');
   const [notesOpen, setNotesOpen] = useState(false);
-  const [savedHint, setSavedHint] = useState<'goal' | 'notes' | null>(null);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [projWorkdir, setProjWorkdir] = useState('');
+  const [projCap, setProjCap] = useState('');
+  const [projSop, setProjSop] = useState('');
+  const [projSaving, setProjSaving] = useState(false);
+  const [savedHint, setSavedHint] = useState<'goal' | 'notes' | 'project' | null>(null);
   const goalFocused = useRef(false);
   const notesFocused = useRef(false);
+  const projFocused = useRef(false);
 
   const [newTask, setNewTask] = useState('');
   const [newOwner, setNewOwner] = useState('');
@@ -306,6 +328,31 @@ function GroupBoardContent({
       if (nextNotes.trim()) setNotesOpen(true);
     }
   }, [s]);
+
+  useEffect(() => {
+    if (projFocused.current) return;
+    setProjWorkdir(project?.workdir ?? '');
+    setProjCap(project?.capabilities ?? '');
+    setProjSop(project?.sop ?? '');
+  }, [project]);
+
+  async function saveProject() {
+    setProjSaving(true);
+    try {
+      await api(`/api/groups/${rootGroupId}`, {
+        method: 'PATCH',
+        body: { project: { workdir: projWorkdir, capabilities: projCap, sop: projSop } },
+      });
+      setSavedHint('project');
+      setTimeout(() => setSavedHint((cur) => (cur === 'project' ? null : cur)), 1800);
+      onProjectChanged?.();
+      await onReload();
+    } finally {
+      setProjSaving(false);
+    }
+  }
+
+  const hasProject = !!(project?.workdir || project?.capabilities || project?.sop);
 
   const who = (id?: string | null) => members.find((m) => m.id === id);
 
@@ -470,9 +517,144 @@ function GroupBoardContent({
     );
   }
 
+  const liveFacts = s?.liveFacts ?? null;
+  const liveSkillCount = Array.isArray(liveFacts?.members) ? liveFacts.members.reduce((sum, m) => sum + (m.skills?.length ?? 0), 0) : 0;
+  const liveSecretCount = Array.isArray(liveFacts?.secrets) ? liveFacts.secrets.length : 0;
+  const liveImageCount = Array.isArray(liveFacts?.members) ? liveFacts.members.filter((m) => m.canGenerateImage).length : 0;
+  const liveWorkdir = liveFacts?.workdir ?? null;
+  const liveSummaryParts = [
+    liveWorkdir?.status === 'ok' ? `目录 ${liveWorkdir.total} 项${liveWorkdir.guideFiles.length ? `（含 ${liveWorkdir.guideFiles[0]}）` : ''}` : liveWorkdir?.status === 'missing' ? '目录尚未创建' : null,
+    liveSecretCount > 0 ? `${liveSecretCount} 项凭据` : null,
+    liveSkillCount > 0 ? `${liveSkillCount} 个成员技能` : null,
+    liveImageCount > 0 ? `${liveImageCount} 位可生图` : null,
+  ].filter(Boolean) as string[];
+
   return (
     <>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-sm">
+        {/* 产线级项目设定（跨话题/跨引擎共享） */}
+        <section className="rounded-xl border border-line bg-sidebar/45 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setProjectOpen((v) => !v)}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-xs font-medium text-fg/90 hover:text-fg"
+              aria-expanded={projectOpen}
+            >
+              <span>产线项目设定</span>
+              <span className="rounded-full bg-hover px-1.5 py-0.2 text-[10px] font-normal text-muted">
+                {hasProject ? '全期次共享' : '未配置'}
+              </span>
+              <ChevronDownIcon className={`ml-auto size-3.5 shrink-0 text-muted transition ${projectOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {savedHint === 'project' && <span className="shrink-0 text-[11px] text-ok">已保存</span>}
+          </div>
+          {!projectOpen && (
+            <div className="mt-1 space-y-1">
+              <div className="truncate text-[11px] text-muted">
+                {project?.workdir ? `目录：${project.workdir}` : hasProject ? (project?.capabilities || project?.sop) : 'Bot 会在协作中自动维护共享目录、能力与 SOP，也可手动编辑'}
+              </div>
+              {liveSummaryParts.length > 0 && (
+                <div className="truncate text-[10px] text-muted/85">
+                  实时感知：{liveSummaryParts.join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
+          {projectOpen && (
+            <div
+              className="mt-2.5 space-y-2.5 border-t border-line/70 pt-2.5 text-xs"
+              onFocus={() => { projFocused.current = true; }}
+              onBlur={() => { projFocused.current = false; }}
+            >
+              {liveFacts && (liveSummaryParts.length > 0 || (Array.isArray(liveFacts.members) && liveFacts.members.some((m) => m.skills.length || m.connectors.length || m.mcpServers.length || m.canGenerateImage))) && (
+                <div className="space-y-1.5 rounded-lg border border-line/80 bg-panel/70 px-2.5 py-2 text-[11px]">
+                  <div className="flex items-center justify-between text-[10px] font-medium text-muted">
+                    <span>系统实时感知（自动注入，无需手抄）</span>
+                    {liveWorkdir?.status === 'ok' && <span className="text-ok">目录在线</span>}
+                    {liveWorkdir?.status === 'missing' && <span className="text-warn">目录待创建</span>}
+                  </div>
+                  {liveWorkdir?.status === 'ok' && (
+                    <div className="text-fg/85">
+                      <span className="text-muted">目录内容：</span>
+                      {[
+                        ...liveWorkdir.dirs.slice(0, 6).map((d) => `${d}/`),
+                        ...liveWorkdir.files.slice(0, 6),
+                      ].join('、') || '空目录'}
+                      {liveWorkdir.total > 12 ? ` 等 ${liveWorkdir.total} 项` : ''}
+                    </div>
+                  )}
+                  {liveSecretCount > 0 && (
+                    <div className="text-fg/85">
+                      <span className="text-muted">保险箱凭据：</span>
+                      {liveFacts.secrets.slice(0, 6).map((sec) => sec.name).join('、')}
+                      {liveSecretCount > 6 ? ` 等 ${liveSecretCount} 项` : ''}
+                    </div>
+                  )}
+                  {Array.isArray(liveFacts.members) &&
+                    liveFacts.members.some((m) => m.canGenerateImage || m.skills.length || m.connectors.length || m.mcpServers.length) && (
+                      <div className="space-y-0.5 text-fg/85">
+                        {liveFacts.members.map((m) => {
+                          const caps = [
+                            m.canGenerateImage ? '生图' : null,
+                            ...m.skills.map((sk) => `/${sk}`),
+                            ...m.connectors,
+                            ...m.mcpServers,
+                          ].filter(Boolean);
+                          if (!caps.length) return null;
+                          return (
+                            <div key={m.id} className="truncate">
+                              <span className="text-muted">{m.name}：</span>
+                              {caps.slice(0, 6).join(' · ')}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                </div>
+              )}
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-medium text-muted">共享工作目录</span>
+                <input
+                  className="input h-8 font-mono text-xs"
+                  placeholder="/workspace/projects/..."
+                  value={projWorkdir}
+                  onChange={(e) => setProjWorkdir(e.target.value)}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-medium text-muted">已验证能力 / 脚本与调用备注</span>
+                <textarea
+                  className="input min-h-[54px] resize-y text-xs"
+                  placeholder="成员技能、凭据名和目录结构已自动感知；这里只需记调用注意事项，如脚本入口、API 限制等"
+                  value={projCap}
+                  onChange={(e) => setProjCap(e.target.value)}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-medium text-muted">群级 SOP 与协作规范</span>
+                <textarea
+                  className="input min-h-[72px] resize-y text-xs"
+                  placeholder="写明必读文件、角色分工与交付验收标准，所有成员每次发言自动继承"
+                  value={projSop}
+                  onChange={(e) => setProjSop(e.target.value)}
+                />
+              </label>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-muted">协调者也会在对话中自动增量维护</span>
+                <button
+                  type="button"
+                  disabled={projSaving}
+                  onClick={() => void saveProject()}
+                  className="btn-primary h-7 shrink-0 px-3 text-xs"
+                >
+                  {projSaving ? '保存中…' : '保存设定'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
         {/* 目标 */}
         <section>
           <div className="mb-1 flex items-center justify-between">
