@@ -38,6 +38,24 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 
 ## 日常运维
 
+### 从手机访问 Mac 上的 OpenBot
+
+本机 API 和 Worker 保持运行。先在 Cloudflare Access 建立匹配整个子域名的自托管应用，并把允许策略设为指定邮箱。为正式 Tunnel 添加该子域名，源站填 `http://127.0.0.1:3080`，路由启用 Protect with Access。
+
+在 Mac 终端进入项目目录。将命令中的域名替换成已配置的完整子域名：
+
+```sh
+bash deploy/start-mobile-tunnel.sh openbot.example.com
+```
+
+首次运行会从官方 GitHub Release 下载缺少的 Caddy 和 `cloudflared`，校验 SHA-256 后放到项目的 `data/mobile-tunnel/bin/`。看到提示时，把 Tunnel 控制台 macOS 页的安装命令或其中的连接令牌粘贴到终端。终端输入会隐藏，令牌不会进入命令历史。
+
+脚本会构建生产网页，启动本机代理，然后在网页和 API 检查均通过后连接隧道。看到 `Tunnel connected` 后，用手机流量验证 Access 登录、OpenBot 登录和聊天实时更新，再添加到主屏幕。
+
+保持 Mac 唤醒及启动终端打开。按 Ctrl+C 会同时停止本次启动的生产网页、代理和连接器。已有的 API、Worker 和开发网页继续运行。
+
+### 服务器部署维护
+
 ```bash
 cd openbot
 # 查看状态 / 日志

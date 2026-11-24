@@ -1,0 +1,19 @@
+{
+	admin off
+}
+
+# cloudflared forwards the public hostname to this loopback-only listener.
+http://{$OPENBOT_TUNNEL_HOST:localhost}:3080 {
+	bind 127.0.0.1
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:4000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3001
+	}
+}
+

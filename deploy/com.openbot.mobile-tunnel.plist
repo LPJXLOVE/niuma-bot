@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.openbot.mobile-tunnel</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/aiagent/workspace/openbot/deploy/start-mobile-tunnel.sh</string>
+    <string>openbot.mylover.space</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/aiagent/workspace/openbot</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/Users/aiagent/.local/nodejs/current/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>/Users/aiagent/workspace/openbot/data/mobile-tunnel/logs/tunnel.log</string>
+  <key>StandardErrorPath</key><string>/Users/aiagent/workspace/openbot/data/mobile-tunnel/logs/tunnel.log</string>
+</dict>
+</plist>
