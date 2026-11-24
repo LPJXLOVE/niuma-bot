@@ -126,7 +126,8 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   }
 
   const files = Array.from(delivered.values());
-  const named = files.filter((file) => reply.includes(basename(file.path)));
+  // 回复里点名的是主要交付物；视频是成品，即使回复只写了文件夹也不该被折起来
+  const named = files.filter((file) => reply.includes(basename(file.path)) || kindOf(file.path) === 'video');
   const primary = named.length ? named : [...files];
   const additional = named.length ? files.filter((file) => !named.includes(file)) : [];
 
