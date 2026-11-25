@@ -135,6 +135,7 @@ interface InboxData {
   deliveries: InboxDelivery[];
   activeRuns?: InboxActiveRun[];
   todayStats?: InboxTodayStats;
+  healthAlerts?: { kind: string; title: string; detail: string; href: string }[];
   counts: { approvals: number; forms?: number; reviews: number; memories?: number; failedRoutines?: number; failedFactories?: number; total: number };
 }
 
@@ -453,6 +454,22 @@ export default function InboxPage() {
               </div>
             </Link>
           </div>
+        )}
+
+        {(data?.healthAlerts?.length ?? 0) > 0 && (
+          <section aria-label="系统健康提醒" className="space-y-1.5">
+            {data!.healthAlerts!.map((alert, idx) => (
+              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-err/25 bg-err/5 px-3.5 py-2 text-xs">
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium text-err">{alert.title}</span>
+                  {alert.detail && <span className="ml-2 text-muted">{alert.detail}</span>}
+                </div>
+                <Link href={alert.href} className="shrink-0 font-medium text-accent hover:underline">
+                  去修复 →
+                </Link>
+              </div>
+            ))}
+          </section>
         )}
 
         {(data?.activeRuns?.length ?? 0) > 0 && (

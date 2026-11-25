@@ -61,6 +61,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const [newTopicOpen, setNewTopicOpen] = useState(!!openNewTopic);
   const [renamingTopicId, setRenamingTopicId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [dismissedLongHint, setDismissedLongHint] = useState<Set<string>>(() => new Set());
   const [pending, setPending] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
@@ -480,6 +481,37 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           <JumpToLatest show={hasNew} onClick={toBottom} />
         </div>
       </div>
+
+      {(() => {
+        const msgCount = d ? d.messages.filter((m) => m.role === 'user' || m.role === 'assistant').length : 0;
+        if (!d || msgCount < 40 || dismissedLongHint.has(d.id)) return null;
+        return (
+          <div className="mx-auto mb-1.5 flex w-full max-w-3xl items-center justify-between gap-2 px-4">
+            <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-warn/30 bg-warn-soft/60 px-3 py-1.5 text-xs text-fg">
+              <span className="truncate text-muted">
+                当前话题已有 <strong className="font-medium text-fg tabular-nums">{msgCount}</strong> 条消息，上下文较长，建议新开一期以节省 Token
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setNewTopicOpen(true); setTopicMenuOpen(false); setSettings(false); }}
+                  className="font-medium text-accent hover:underline"
+                >
+                  新开一期 →
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭提醒"
+                  onClick={() => setDismissedLongHint((prev) => new Set(prev).add(d.id))}
+                  className="text-muted hover:text-fg"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <Composer
         name={d ? `${d.isTopic ? d.title : groupTitle}（@ 点名成员）` : ''}

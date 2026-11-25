@@ -1,4 +1,5 @@
 import { getPrefs, updatePrefs } from '../lib/sidebar-prefs.js';
+import { listConnectors } from '../lib/connectors.js';
 import { listFactories, listRuns as listFactoryRuns } from '../lib/factories.js';
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -17,7 +18,7 @@ export async function notificationRoutes(app: FastifyInstance) {
   app.get('/api/inbox', async (req) => {
     const { teamId } = tenant(req);
     const weekAgo = new Date(Date.now() - 7 * 86_400_000);
-    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns, activeRunRows, todayRow] = await Promise.all([
+    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns, activeRunRows, todayRow, connectors] = await Promise.all([
       db
         .select({
           a: schema.approvals,
@@ -132,6 +133,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         `)
         .then((res) => (res.rows as any[])[0] ?? null)
         .catch(() => null),
+      listConnectors(teamId).catch(() => []),
     ]);
 
     // 只保留「启用中且最近一次运行仍失败」的定时任务，一旦重跑成功或正在运行就自动消失
@@ -283,6 +285,14 @@ export async function notificationRoutes(app: FastifyInstance) {
         totalTokens: Number(todayRow?.total_tokens ?? 0),
         costUsd: todayRow?.cost_usd === null || todayRow?.cost_usd === undefined ? null : Number(todayRow.cost_usd),
       },
+      healthAlerts: connectors
+        .filter((c) => c.status === 'error')
+        .map((c) => ({
+          kind: 'connector' as const,
+          title: `连接器「${c.name}」连接异常`,
+          detail: c.error || '授权可能已过期，请重新连接',
+          href: '/connectors',
+        })),
       counts: {
         approvals: actionApprovals.length,
         forms: pendingForms.length,
