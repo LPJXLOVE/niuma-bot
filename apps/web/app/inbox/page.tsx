@@ -8,6 +8,7 @@ import { CheckIcon, RefreshIcon } from '@/components/icons';
 import { AudioPlayer, BotFile, ImageCard, VideoCard } from '@/components/media';
 import { describeCron } from '@/components/routines';
 import { UserFormCard } from '@/components/user-form';
+import { isProcessArtifact } from '@/lib/artifact-view';
 
 interface InboxApproval extends Approval {
   botId: string;
@@ -257,17 +258,44 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
   );
 }
 
+const FRAME_SHOT_RE = /^(?:shot|frame)[-_]?\d+\.(?:png|jpe?g|webp)$/i;
+const isInboxProcessItem = (d: InboxDelivery) =>
+  isProcessArtifact(d) || (d.kind === 'file' && FRAME_SHOT_RE.test(d.title));
+
+const isMediaDelivery = (d: InboxDelivery) => {
+  if (d.kind !== 'file' || !d.path) return false;
+  const k = kindOf(d.mediaType || d.path);
+  return k === 'image' || k === 'video' || k === 'audio';
+};
+
+const deliveryPriority = (d: InboxDelivery) => {
+  if (d.kind === 'page') return 0;
+  const k = kindOf(d.mediaType || d.path || '');
+  if (k === 'video') return 1;
+  if (k === 'image') return 2;
+  if (k === 'markdown') return 3;
+  if (k === 'audio') return 4;
+  return 5;
+};
+
+const dirOfWorkspace = (p?: string | null) => {
+  if (!p || !p.startsWith('/workspace/')) return null;
+  const clean = p.replace(/\/+$/, '');
+  const idx = clean.lastIndexOf('/');
+  return idx > 0 ? clean.slice(0, idx) : '/workspace';
+};
+
 function DeliveryThumb({ d }: { d: InboxDelivery }) {
   if (d.kind === 'page') {
     return (
-      <Link href={`/pages/${d.id}`} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel px-2.5 py-1.5 text-xs hover:bg-hover">
+      <Link href={`/pages/${d.id}`} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-bg/60 px-2.5 py-1.5 text-xs transition hover:bg-hover">
         <span>🌐</span>
-        <span className="max-w-44 truncate font-medium">{d.title}</span>
+        <span className="max-w-48 truncate font-medium">{d.title}</span>
       </Link>
     );
   }
   if (!d.path) return null;
-  const k = kindOf(d.path);
+  const k = kindOf(d.mediaType || d.path);
   const src = mediaUrl(d.botId, d.path);
   const dl = mediaUrl(d.botId, d.path, true);
   if (k === 'image') {
@@ -278,14 +306,14 @@ function DeliveryThumb({ d }: { d: InboxDelivery }) {
         downloadSrc={dl}
         compact
         showFooter
-        imgClassName="block h-32 w-auto object-contain"
+        imgClassName="block h-24 w-auto object-cover"
       />
     );
   }
   if (k === 'video') {
     return (
-      <div className="max-w-xs">
-        <VideoCard src={src} name={d.title} downloadSrc={dl} compact maxHeightClass="max-h-48" />
+      <div className="max-w-[260px]">
+        <VideoCard src={src} name={d.title} downloadSrc={dl} compact maxHeightClass="max-h-36" />
       </div>
     );
   }
@@ -293,6 +321,103 @@ function DeliveryThumb({ d }: { d: InboxDelivery }) {
     return <AudioPlayer src={src} name={d.title} downloadSrc={dl} compact />;
   }
   return <BotFile path={d.path} ownerId={d.botId} compact />;
+}
+
+interface DeliveryGroup {
+  key: string;
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  contributors: { id: string; name: string; avatar: string }[];
+  conversationId: string;
+  conversationTitle: string;
+  conversationKind?: string;
+  rootGroupId?: string | null;
+  updatedAt: string;
+  items: InboxDelivery[];
+}
+
+function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
+  const [expanded, setExpanded] = useState(false);
+  const primary = g.items
+    .filter((d) => !isInboxProcessItem(d))
+    .sort((a, b) => deliveryPriority(a) - deliveryPriority(b));
+  const process = g.items.filter((d) => isInboxProcessItem(d));
+
+  // 默认最多展示 4 个主交付物；若全是过程文件则先展示 2 个避免空卡
+  const defaultShown = primary.length > 0 ? primary.slice(0, 4) : process.slice(0, 2);
+  const shown = expanded ? [...primary, ...process] : defaultShown;
+  const hiddenCount = g.items.length - defaultShown.length;
+  const mediaItems = shown.filter(isMediaDelivery);
+  const docItems = shown.filter((d) => !isMediaDelivery(d));
+  const firstDir = g.items.map((d) => dirOfWorkspace(d.path)).find(Boolean) ?? null;
+  const isGroup = g.conversationKind === 'group';
+
+  return (
+    <div className="space-y-2.5 rounded-2xl border border-line bg-panel p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="flex shrink-0 -space-x-1.5">
+            {g.contributors.slice(0, 3).map((c) => (
+              <span key={c.id} className="rounded-full ring-2 ring-panel">
+                <Avatar id={c.id} emoji={c.avatar} size={20} />
+              </span>
+            ))}
+          </span>
+          {isGroup ? (
+            <>
+              <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">群</span>
+              <span className="truncate font-medium text-fg">{g.conversationTitle}</span>
+            </>
+          ) : (
+            <>
+              <span className="shrink-0 font-medium text-fg">{g.botName}</span>
+              <span className="truncate text-muted">· {g.conversationTitle}</span>
+            </>
+          )}
+          <span className="shrink-0 text-muted">· {relTime(g.updatedAt)}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          {firstDir && (
+            <Link href={`/files?path=${encodeURIComponent(firstDir)}`} className="text-muted hover:text-fg">
+              目录
+            </Link>
+          )}
+          <Link href={convHref(g.botId, g.conversationId, g.conversationKind, g.rootGroupId)} className="text-accent hover:underline">
+            {isGroup ? '进入群聊 →' : '进入对话 →'}
+          </Link>
+        </div>
+      </div>
+
+      {mediaItems.length > 0 && (
+        <div className="flex flex-wrap items-start gap-2">
+          {mediaItems.map((d) => <DeliveryThumb key={d.id} d={d} />)}
+        </div>
+      )}
+
+      {docItems.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {docItems.map((d) => <DeliveryThumb key={d.id} d={d} />)}
+        </div>
+      )}
+
+      {hiddenCount > 0 && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="text-[11px] text-muted transition hover:text-fg"
+          >
+            {expanded
+              ? '收起其余文件'
+              : primary.length > 0 && process.length === hiddenCount
+                ? `展开 ${process.length} 个过程文件`
+                : `展开其余 ${hiddenCount} 项（共 ${g.items.length} 项）`}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function InboxPage() {
@@ -386,14 +511,32 @@ export default function InboxPage() {
     }
   }
 
-  // 近期交付按对话分组
+  // 近期交付：协作群按同一期次合并，个人对话按对话合并
   const deliveryGroups = (() => {
-    const map = new Map<string, { key: string; botId: string; botName: string; botAvatar: string; conversationId: string; conversationTitle: string; conversationKind?: string; rootGroupId?: string | null; updatedAt: string; items: InboxDelivery[] }>();
+    const map = new Map<string, DeliveryGroup>();
     for (const d of data?.deliveries ?? []) {
-      const key = `${d.conversationId}:${d.botId}`;
+      const key = d.conversationKind === 'group' ? `group:${d.conversationId}` : `${d.conversationId}:${d.botId}`;
       const existing = map.get(key);
-      if (existing) existing.items.push(d);
-      else map.set(key, { key, botId: d.botId, botName: d.botName, botAvatar: d.botAvatar, conversationId: d.conversationId, conversationTitle: d.conversationTitle, conversationKind: d.conversationKind, rootGroupId: d.rootGroupId, updatedAt: d.updatedAt, items: [d] });
+      if (existing) {
+        existing.items.push(d);
+        if (!existing.contributors.some((c) => c.id === d.botId)) {
+          existing.contributors.push({ id: d.botId, name: d.botName, avatar: d.botAvatar });
+        }
+      } else {
+        map.set(key, {
+          key,
+          botId: d.botId,
+          botName: d.botName,
+          botAvatar: d.botAvatar,
+          contributors: [{ id: d.botId, name: d.botName, avatar: d.botAvatar }],
+          conversationId: d.conversationId,
+          conversationTitle: d.conversationTitle,
+          conversationKind: d.conversationKind,
+          rootGroupId: d.rootGroupId,
+          updatedAt: d.updatedAt,
+          items: [d],
+        });
+      }
     }
     return [...map.values()];
   })();
@@ -690,28 +833,11 @@ export default function InboxPage() {
             {deliveryGroups.length > 0 && (
               <section aria-label="近期交付" className="space-y-3 pt-1">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-medium text-muted">近期交付</h2>
+                  <h2 className="text-xs font-medium text-muted">近期交付 · {deliveryGroups.length}</h2>
                   <Link href="/results" className="text-xs text-muted hover:text-fg">全部成果 →</Link>
                 </div>
-                <div className="space-y-4">
-                  {deliveryGroups.map((g) => (
-                    <div key={g.key} className="space-y-2 border-b border-line/70 pb-4 last:border-0">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <Avatar id={g.botId} emoji={g.botAvatar} size={20} />
-                          <span className="font-medium text-fg">{g.botName}</span>
-                          <span className="truncate text-muted">· {g.conversationTitle}</span>
-                          <span className="shrink-0 text-muted">· {relTime(g.updatedAt)}</span>
-                        </div>
-                        <Link href={convHref(g.botId, g.conversationId, g.conversationKind, g.rootGroupId)} className="shrink-0 text-accent hover:underline">
-                          进入对话 →
-                        </Link>
-                      </div>
-                      <div className="flex flex-wrap items-start gap-2">
-                        {g.items.map((d) => <DeliveryThumb key={d.id} d={d} />)}
-                      </div>
-                    </div>
-                  ))}
+                <div className="space-y-3">
+                  {deliveryGroups.map((g) => <DeliveryGroupCard key={g.key} g={g} />)}
                 </div>
               </section>
             )}
