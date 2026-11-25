@@ -3,24 +3,18 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, TEAM_ROLE_LABEL, type AuthState, type SessionUser } from '@/lib/api';
-import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, FolderIcon, GridIcon, KeyIcon, ListIcon, LogoutIcon, MoreIcon, PlugIcon, UserIcon, UsersIcon } from './icons';
+import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, GridIcon, ListIcon, LogoutIcon, MoreIcon, UserIcon, UsersIcon } from './icons';
 
 interface Item { href: string; label: string; icon: ReactNode; match?: string[]; adminOnly?: boolean }
 const GROUPS: { title: string; items: Item[] }[] = [
-  { title: '工作', items: [
-    { href: '/inbox', label: '待我处理', icon: <ListIcon className="size-4" /> },
-    { href: '/results', label: '成果', icon: <GridIcon className="size-4" />, match: ['/results', '/pages'] },
-    { href: '/files', label: '云电脑文件', icon: <FolderIcon className="size-4" /> },
+  { title: '空间', items: [
+    { href: '/inbox', label: '指挥台（待我处理）', icon: <ListIcon className="size-4" /> },
+    { href: '/results', label: '资产库', icon: <GridIcon className="size-4" />, match: ['/results', '/pages', '/files'] },
   ] },
-  { title: '能力', items: [
-    { href: '/models', label: '模型与服务', icon: <ChipIcon className="size-4" /> },
-    { href: '/connectors', label: '连接器', icon: <PlugIcon className="size-4" /> },
-    { href: '/vault', label: '凭据保险箱', icon: <KeyIcon className="size-4" /> },
-  ] },
-  { title: '团队', items: [
-    { href: '/team', label: '团队设置', icon: <UsersIcon className="size-4" /> },
+  { title: '设置中心', items: [
+    { href: '/models', label: '模型与能力', icon: <ChipIcon className="size-4" />, match: ['/models', '/connectors', '/vault'] },
     { href: '/usage', label: '用量统计', icon: <ChartIcon className="size-4" /> },
-    { href: '/audit', label: '审计日志', icon: <ListIcon className="size-4" />, adminOnly: true },
+    { href: '/team', label: '团队与安全', icon: <UsersIcon className="size-4" />, match: ['/team', '/audit'] },
   ] },
 ];
 

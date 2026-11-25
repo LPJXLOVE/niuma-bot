@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { AssetTabs } from '@/components/asset-tabs';
 import { PageHeader } from '@/components/shell';
 import { api, groupTopicHref } from '@/lib/api';
 
@@ -108,14 +109,7 @@ function FilesBrowser() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader
-        title="云电脑文件"
-        right={
-          <Link href="/results" className="text-xs text-muted hover:text-fg">
-            成果视图 →
-          </Link>
-        }
-      />
+      <PageHeader title="资产库" right={<AssetTabs />} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
           <div>

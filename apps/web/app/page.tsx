@@ -13,10 +13,18 @@ export default function Home() {
   const [state, setState] = useState<{ bots: BotOverview[]; providers: Provider[] } | null>(null);
 
   useEffect(() => {
-    Promise.all([api<BotOverview[]>('/api/bots/overview'), api<Provider[]>('/api/providers')])
-      .then(([bots, providers]) => {
-        if (bots.length && window.matchMedia('(min-width: 768px)').matches) router.replace(`/b/${bots[0].id}`);
-        else setState({ bots, providers });
+    Promise.all([
+      api<BotOverview[]>('/api/bots/overview'),
+      api<Provider[]>('/api/providers'),
+      api<{ counts?: { total?: number }; activeRuns?: unknown[] }>('/api/inbox').catch(() => null),
+    ])
+      .then(([bots, providers, inbox]) => {
+        if (bots.length && window.matchMedia('(min-width: 768px)').matches) {
+          const hasUrgent = (inbox?.counts?.total ?? 0) > 0 || (inbox?.activeRuns?.length ?? 0) > 0;
+          router.replace(hasUrgent ? '/inbox' : `/b/${bots[0].id}`);
+        } else {
+          setState({ bots, providers });
+        }
       })
       .catch(() => setState({ bots: [], providers: [] }));
   }, [router]);

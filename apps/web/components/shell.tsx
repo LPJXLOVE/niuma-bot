@@ -13,6 +13,7 @@ import { ContextMenu, type MenuState } from './context-menu';
 import { DeleteConfirmationProvider, useDeleteConfirmation } from './delete-confirmation';
 import { BotRow, botMenu, GroupRow, groupMenu, type SidebarPrefs } from './sidebar-rows';
 import { AppMenu } from './app-menu';
+import { SettingsNav } from './settings-nav';
 import { BackIcon, GridIcon, GroupChatIcon, ListIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
 function SidebarGroupList({
@@ -302,6 +303,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
       </aside>
 
       <main className={`${isHome ? 'hidden md:flex' : 'flex'} relative min-h-0 min-w-0 flex-1 flex-col bg-bg`}>
+        <SettingsNav isAdmin={me.teamRole === 'owner' || me.teamRole === 'admin'} />
         <MeContext.Provider value={me.id}>
           <TeamIdContext.Provider value={auth.team?.id ?? 'openbot'}>{children}</TeamIdContext.Provider>
         </MeContext.Provider>

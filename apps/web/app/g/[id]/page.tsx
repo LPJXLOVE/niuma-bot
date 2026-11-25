@@ -632,6 +632,7 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
   const [sel, setSel] = useState<string[]>(detail.members ?? []);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [tplSaved, setTplSaved] = useState(false);
   useEffect(() => { api<Bot[]>('/api/bots').then(setBots); }, []);
   const isRelay = detail.groupProject?.mode === 'relay';
   const toggle = (bid: string) => setSel((s) => (s.includes(bid) ? s.filter((x) => x !== bid) : s.length >= 6 ? s : [...s, bid]));
@@ -744,6 +745,23 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
         <div className="flex gap-2">
           <button type="button" className="btn-primary flex-1" onClick={() => void save()} disabled={saving || sel.length < 2 || sel.length > 6 || !title.trim()}>
             {saving ? '保存中…' : '保存'}
+          </button>
+          <button
+            type="button"
+            className="btn text-xs"
+            disabled={tplSaved}
+            title="把当前群的模式、SOP、工作目录、成员与定时任务保存为可复用产线模板"
+            onClick={async () => {
+              setErr(null);
+              try {
+                await api('/api/group-templates', { method: 'POST', body: { fromGroupId: rootGroupId } });
+                setTplSaved(true);
+              } catch (e: any) {
+                setErr(e.message);
+              }
+            }}
+          >
+            {tplSaved ? '已存模板 ✓' : '存为模板'}
           </button>
           <button
             type="button"

@@ -6,7 +6,60 @@ import { auditReq } from '../lib/audit.js';
 import { createGroupTopic, listGroupTopics, planSpeakers, rootGroupOf, sanitizeGroupProject, updateBoard } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
 import { publishTeam } from '../lib/notify.js';
+import { getSetting, setSetting } from '../lib/settings.js';
 import { conversationOf, tenant } from '../lib/tenant.js';
+
+export interface GroupTemplate {
+  id: string;
+  builtin?: boolean;
+  name: string;
+  description: string;
+  mode: 'discuss' | 'relay';
+  workdir?: string;
+  sop?: string;
+  capabilities?: string;
+  roles: { label: string; botId?: string }[];
+  routine?: { name: string; cron: string; prompt: string; newTopic?: boolean } | null;
+  createdAt?: string;
+}
+
+const GROUP_TEMPLATES_KEY = (teamId: string) => `group_templates:${teamId}`;
+
+const BUILTIN_GROUP_TEMPLATES: GroupTemplate[] = [
+  {
+    id: 'tpl_content_daily',
+    builtin: true,
+    name: '公众号内容日更产线',
+    description: '情报选题 → 深度撰稿 → 视觉封面，按顺序接力每日自动开新期',
+    mode: 'relay',
+    workdir: '/workspace/projects/content-line',
+    sop: '1. 第一棒（选题调研）：检索今日热点，给出 1 个高价值选题与核心大纲\n2. 第二棒（内容撰稿）：基于大纲输出完整 Markdown 正文并写入共享目录\n3. 第三棒（视觉排版）：制作 16:9 封面与配图，汇总最终交付文件',
+    roles: [{ label: '选题调研' }, { label: '内容撰稿' }, { label: '视觉排版' }],
+    routine: { name: '每日内容日更', cron: '0 9 * * *', prompt: '按群级 SOP 推进今日内容选题、撰稿与配图交付。', newTopic: true },
+  },
+  {
+    id: 'tpl_competitor_weekly',
+    builtin: true,
+    name: '竞品与行业情报周报',
+    description: '信息采集 → 观点提炼 → 报告成稿，每周定时沉淀到独立期次',
+    mode: 'relay',
+    workdir: '/workspace/projects/intel-weekly',
+    sop: '1. 第一棒（情报采集）：收集本周行业动态、竞品更新与关键数据链接\n2. 第二棒（分析成稿）：提炼变化趋势、机会与风险，输出结构化周报并发布网页报告',
+    roles: [{ label: '情报采集' }, { label: '分析成稿' }],
+    routine: { name: '每周行业情报', cron: '0 9 * * 1', prompt: '按群级 SOP 输出本周竞品与行业情报周报。', newTopic: true },
+  },
+  {
+    id: 'tpl_product_dev',
+    builtin: true,
+    name: '产品需求与研发协同',
+    description: '协调者统筹拆解，研发与设计按看板并行推进、随时插话讨论',
+    mode: 'discuss',
+    workdir: '/workspace/projects/product-dev',
+    sop: '1. 先在看板明确本期目标与拆分任务\n2. 关键方案决策前先发简短方案确认，产出代码与文档统一写入共享工作目录',
+    roles: [{ label: '产品协调' }, { label: '研发实现' }, { label: '视觉/验收' }],
+    routine: null,
+  },
+];
 
 const members = z.array(z.string()).min(2, '群聊至少需要 2 个 Bot').max(6, '群聊最多 6 个 Bot');
 const projectBody = z.object({
@@ -215,6 +268,87 @@ export async function groupRoutes(app: FastifyInstance) {
     const r = await createRoutine(coordinatorId, { ...body, conversationId: root.id });
     await auditReq(req, { action: 'group.routine.create', target: { type: 'routine', id: r.id }, summary: `为群聊「${root.title}」创建定时任务「${r.name}」` });
     return serializeRoutineWithOpts(r);
+  });
+
+  /** 列出内置 + 团队自定义的协作群产线模板 */
+  app.get('/api/group-templates', async (req) => {
+    const { teamId } = tenant(req);
+    const custom = (await getSetting<GroupTemplate[]>(GROUP_TEMPLATES_KEY(teamId))) ?? [];
+    return [...custom, ...BUILTIN_GROUP_TEMPLATES];
+  });
+
+  /** 保存协作群产线模板（支持直接从现有群聊一键快照） */
+  app.post('/api/group-templates', async (req) => {
+    const { teamId } = tenant(req);
+    const body = z
+      .object({
+        fromGroupId: z.string().optional(),
+        name: z.string().trim().min(1).max(60).optional(),
+        description: z.string().trim().max(200).optional(),
+        mode: z.enum(['discuss', 'relay']).optional(),
+        workdir: z.string().trim().max(500).optional(),
+        sop: z.string().trim().max(6000).optional(),
+        capabilities: z.string().trim().max(3000).optional(),
+        roles: z.array(z.object({ label: z.string().trim().min(1).max(40), botId: z.string().optional() })).max(6).optional(),
+        routine: z.object({ name: z.string().trim().min(1).max(80), cron: z.string().trim().min(1).max(100), prompt: z.string().trim().min(1), newTopic: z.boolean().optional() }).nullish(),
+      })
+      .parse(req.body ?? {});
+
+    let tpl: GroupTemplate;
+    if (body.fromGroupId) {
+      const c = await conversationOf(req, body.fromGroupId);
+      if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+      const root = await rootGroupOf(c);
+      const memberIds = root.members ?? [];
+      const memberBots = memberIds.length
+        ? await db.select({ id: schema.bots.id, name: schema.bots.name }).from(schema.bots).where(inArray(schema.bots.id, memberIds))
+        : [];
+      const nameById = new Map(memberBots.map((b) => [b.id, b.name]));
+      const { listGroupRoutines, serializeRoutineWithOpts } = await import('../lib/routines.js');
+      const rts = await listGroupRoutines(root.id);
+      const cronRt = rts.find((r) => r.triggerType === 'cron' && r.cron);
+      const serializedRt = cronRt ? await serializeRoutineWithOpts(cronRt) : null;
+      const proj = root.board?.project;
+      tpl = {
+        id: newId('gtpl'),
+        name: (body.name || `${root.title} 模板`).slice(0, 60),
+        description: body.description || `来自「${root.title}」（${memberIds.length} 位成员${proj?.mode === 'relay' ? ' · 顺序接力' : ''}）`,
+        mode: proj?.mode === 'relay' ? 'relay' : 'discuss',
+        ...(proj?.workdir ? { workdir: proj.workdir } : {}),
+        ...(proj?.sop ? { sop: proj.sop } : {}),
+        ...(proj?.capabilities ? { capabilities: proj.capabilities } : {}),
+        roles: memberIds.map((id) => ({ label: nameById.get(id) ?? '成员', botId: id })),
+        routine: serializedRt ? { name: serializedRt.name, cron: serializedRt.cron, prompt: serializedRt.prompt, newTopic: serializedRt.newTopic } : null,
+        createdAt: new Date().toISOString(),
+      };
+    } else {
+      if (!body.name) throw Object.assign(new Error('请填写模板名称'), { statusCode: 400 });
+      tpl = {
+        id: newId('gtpl'),
+        name: body.name,
+        description: body.description || '',
+        mode: body.mode ?? 'discuss',
+        ...(body.workdir ? { workdir: body.workdir } : {}),
+        ...(body.sop ? { sop: body.sop } : {}),
+        ...(body.capabilities ? { capabilities: body.capabilities } : {}),
+        roles: body.roles ?? [],
+        routine: body.routine ?? null,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    const cur = (await getSetting<GroupTemplate[]>(GROUP_TEMPLATES_KEY(teamId))) ?? [];
+    if (cur.length >= 30) throw Object.assign(new Error('最多保存 30 个自定义模板'), { statusCode: 400 });
+    await setSetting(GROUP_TEMPLATES_KEY(teamId), [tpl, ...cur]);
+    return tpl;
+  });
+
+  /** 删除团队自定义产线模板 */
+  app.delete<{ Params: { tid: string } }>('/api/group-templates/:tid', async (req) => {
+    const { teamId } = tenant(req);
+    const cur = (await getSetting<GroupTemplate[]>(GROUP_TEMPLATES_KEY(teamId))) ?? [];
+    await setSetting(GROUP_TEMPLATES_KEY(teamId), cur.filter((t) => t.id !== req.params.tid));
+    return { ok: true };
   });
 }
 

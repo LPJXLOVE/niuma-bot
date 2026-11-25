@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AssetTabs } from '@/components/asset-tabs';
 import { Avatar } from '@/components/avatar';
 import { AudioPlayer, FileChip, fmtSize, ImageCard, MediaPreview, VideoCard } from '@/components/media';
 import { PageCard } from '@/components/page-card';
@@ -59,7 +60,7 @@ export default function ResultsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="成果" />
+      <PageHeader title="资产库" right={<AssetTabs />} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-5xl space-y-4 px-4 py-6">
           <div className="flex flex-wrap items-center gap-1.5">

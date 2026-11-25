@@ -103,6 +103,28 @@ interface InboxFailedFactory {
   failedAt: string;
 }
 
+interface InboxActiveRun {
+  id: string;
+  status: string;
+  trigger: string;
+  createdAt: string;
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  conversationId: string;
+  conversationTitle: string;
+  conversationKind?: string;
+  rootGroupId?: string | null;
+}
+
+interface InboxTodayStats {
+  runs: number;
+  succeeded: number;
+  failed: number;
+  totalTokens: number;
+  costUsd: number | null;
+}
+
 interface InboxData {
   approvals: InboxApproval[];
   forms?: InboxForm[];
@@ -111,6 +133,8 @@ interface InboxData {
   failedRoutines?: InboxFailedRoutine[];
   failedFactories?: InboxFailedFactory[];
   deliveries: InboxDelivery[];
+  activeRuns?: InboxActiveRun[];
+  todayStats?: InboxTodayStats;
   counts: { approvals: number; forms?: number; reviews: number; memories?: number; failedRoutines?: number; failedFactories?: number; total: number };
 }
 
@@ -382,18 +406,83 @@ export default function InboxPage() {
           <div>
             <h1 className="flex items-center gap-2 text-xl font-semibold">
               <span>待我处理</span>
+              <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] font-normal text-muted">指挥台</span>
               {pendingTotal > 0 && (
                 <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn tabular-nums">
                   {pendingTotal}
                 </span>
               )}
             </h1>
-            <p className="mt-0.5 text-xs text-muted">待填写、待审批、待审阅、异常任务与近期交付</p>
+            <p className="mt-0.5 text-xs text-muted">团队实时运行态、待办决策、自动化总控与近期交付</p>
           </div>
           <button type="button" className="icon-btn" title="刷新" aria-label="刷新" onClick={() => void load()}>
             <RefreshIcon className="size-4" />
           </button>
         </header>
+
+        {data?.todayStats && (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-xl border border-line bg-panel px-3 py-2">
+              <div className="text-[11px] text-muted">今日任务</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums">
+                {data.todayStats.runs}
+                {data.todayStats.failed > 0 && <span className="ml-1.5 text-xs font-normal text-err">({data.todayStats.failed} 失败)</span>}
+              </div>
+            </div>
+            <div className="rounded-xl border border-line bg-panel px-3 py-2">
+              <div className="text-[11px] text-muted">正在执行</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums text-accent">{data.activeRuns?.length ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-line bg-panel px-3 py-2">
+              <div className="text-[11px] text-muted">今日 Token</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums">
+                {data.todayStats.totalTokens >= 1_000_000
+                  ? `${(data.todayStats.totalTokens / 1_000_000).toFixed(1)}M`
+                  : data.todayStats.totalTokens >= 1_000
+                    ? `${Math.round(data.todayStats.totalTokens / 1_000)}k`
+                    : data.todayStats.totalTokens}
+              </div>
+            </div>
+            <Link href="/usage" className="rounded-xl border border-line bg-panel px-3 py-2 transition hover:border-accent/40 hover:bg-hover/40">
+              <div className="flex items-center justify-between text-[11px] text-muted">
+                <span>今日费用</span>
+                <span>明细 →</span>
+              </div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums">
+                {data.todayStats.costUsd !== null ? `$${data.todayStats.costUsd.toFixed(2)}` : '—'}
+              </div>
+            </Link>
+          </div>
+        )}
+
+        {(data?.activeRuns?.length ?? 0) > 0 && (
+          <section aria-label="正在运行" className="space-y-2">
+            <h2 className="flex items-center gap-1.5 text-xs font-medium text-accent">
+              <span className="size-1.5 animate-pulse rounded-full bg-accent" />
+              正在运行（{data!.activeRuns!.length}）
+            </h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {data!.activeRuns!.map((r) => (
+                <Link
+                  key={r.id}
+                  href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)}
+                  className="flex items-center gap-2.5 rounded-xl border border-accent/25 bg-accent-soft/30 px-3 py-2 text-xs transition hover:border-accent/50"
+                >
+                  <Avatar id={r.botId} emoji={r.botAvatar} size={24} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-fg">
+                      {r.conversationKind === 'group' ? `群 · ${r.conversationTitle}` : r.botName}
+                    </div>
+                    <div className="truncate text-[11px] text-muted">
+                      {r.status === 'waiting_approval' ? '等待你确认' : r.status === 'queued' ? '排队中' : `${r.botName} 执行中`} · {relTime(r.createdAt)}
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-accent">查看 →</span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
 
         {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
 

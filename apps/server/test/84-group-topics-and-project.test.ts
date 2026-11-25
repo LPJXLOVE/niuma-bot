@@ -346,6 +346,24 @@ it('话题路由与自动化：latestTopicId 指向最新活跃期次、子话�
   assert.equal(routineUsage.targetKind, 'group');
   assert.equal(routineUsage.targetId, group.id);
   assert.ok(routineUsage.runs >= 1);
+
+  // 6. 指挥台 /api/inbox 返回 todayStats 与 activeRuns，/api/group-templates 支持内置模板与从现有群一键存为模板
+  const inbox = await c.ok<any>('GET', '/api/inbox');
+  assert.ok(Array.isArray(inbox.activeRuns), 'inbox 应返回 activeRuns');
+  assert.ok(inbox.todayStats && inbox.todayStats.runs >= 2, 'inbox 应返回今日任务统计');
+
+  const builtinTpls = await c.ok<any[]>('GET', '/api/group-templates');
+  assert.ok(builtinTpls.some((t) => t.builtin && t.mode === 'relay'), '应包含内置顺序接力产线模板');
+  const savedTpl = await c.ok<any>('POST', '/api/group-templates', { fromGroupId: group.id });
+  assert.equal(savedTpl.workdir, '/workspace/projects/weekly-report');
+  assert.equal(savedTpl.roles.length, 2);
+  assert.equal(savedTpl.routine?.name, '每周例会');
+  assert.equal(savedTpl.routine?.newTopic, true);
+  const afterSave = await c.ok<any[]>('GET', '/api/group-templates');
+  assert.ok(afterSave.some((t) => t.id === savedTpl.id));
+  await c.ok('DELETE', `/api/group-templates/${savedTpl.id}`);
+  const afterDel = await c.ok<any[]>('GET', '/api/group-templates');
+  assert.equal(afterDel.some((t) => t.id === savedTpl.id), false);
 });
 
 it('群聊记忆防污染与定向复盘：拦截群内 project 记忆写入、允许通用偏好、差评定向复盘被评价成员而非协调者', async () => {

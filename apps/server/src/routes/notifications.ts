@@ -1,6 +1,6 @@
 import { getPrefs, updatePrefs } from '../lib/sidebar-prefs.js';
 import { listFactories, listRuns as listFactoryRuns } from '../lib/factories.js';
-import { and, desc, eq, gte, inArray, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { startSse } from '../lib/sse.js';
 import { z } from 'zod';
@@ -17,7 +17,7 @@ export async function notificationRoutes(app: FastifyInstance) {
   app.get('/api/inbox', async (req) => {
     const { teamId } = tenant(req);
     const weekAgo = new Date(Date.now() - 7 * 86_400_000);
-    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns] = await Promise.all([
+    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns, activeRunRows, todayRow] = await Promise.all([
       db
         .select({
           a: schema.approvals,
@@ -98,6 +98,40 @@ export async function notificationRoutes(app: FastifyInstance) {
         .limit(24),
       listFactories(teamId).catch(() => []),
       listFactoryRuns(teamId, undefined, 30).catch(() => []),
+      db
+        .select({
+          id: schema.runs.id,
+          status: schema.runs.status,
+          trigger: schema.runs.trigger,
+          createdAt: schema.runs.createdAt,
+          botId: schema.bots.id,
+          botName: schema.bots.name,
+          botAvatar: schema.bots.avatar,
+          conversationId: schema.conversations.id,
+          conversationTitle: schema.conversations.title,
+          conversationKind: schema.conversations.kind,
+          conversationParentId: schema.conversations.parentConversationId,
+        })
+        .from(schema.runs)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.runs.botId))
+        .innerJoin(schema.conversations, eq(schema.conversations.id, schema.runs.conversationId))
+        .where(and(eq(schema.bots.teamId, teamId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))
+        .orderBy(desc(schema.runs.createdAt))
+        .limit(12),
+      db
+        .execute(sql`
+          select
+            count(*) filter (where r.trigger not in ('reflect', 'cloud'))::int as runs,
+            count(*) filter (where r.status = 'succeeded' and r.trigger not in ('reflect', 'cloud'))::int as succeeded,
+            count(*) filter (where r.status = 'failed' and r.trigger not in ('reflect', 'cloud'))::int as failed,
+            coalesce(sum(r.input_tokens + r.output_tokens), 0)::bigint as total_tokens,
+            sum(r.cost_usd) as cost_usd
+          from runs r join bots b on b.id = r.bot_id
+          where b.team_id = ${teamId}
+            and r.created_at >= (date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')
+        `)
+        .then((res) => (res.rows as any[])[0] ?? null)
+        .catch(() => null),
     ]);
 
     // 只保留「启用中且最近一次运行仍失败」的定时任务，一旦重跑成功或正在运行就自动消失
@@ -229,6 +263,26 @@ export async function notificationRoutes(app: FastifyInstance) {
       failedRoutines,
       failedFactories,
       deliveries,
+      activeRuns: activeRunRows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        trigger: r.trigger,
+        createdAt: r.createdAt,
+        botId: r.botId,
+        botName: r.botName,
+        botAvatar: r.botAvatar,
+        conversationId: r.conversationId,
+        conversationTitle: r.conversationTitle,
+        conversationKind: r.conversationKind,
+        rootGroupId: r.conversationKind === 'group' ? (r.conversationParentId ?? r.conversationId) : null,
+      })),
+      todayStats: {
+        runs: Number(todayRow?.runs ?? 0),
+        succeeded: Number(todayRow?.succeeded ?? 0),
+        failed: Number(todayRow?.failed ?? 0),
+        totalTokens: Number(todayRow?.total_tokens ?? 0),
+        costUsd: todayRow?.cost_usd === null || todayRow?.cost_usd === undefined ? null : Number(todayRow.cost_usd),
+      },
       counts: {
         approvals: actionApprovals.length,
         forms: pendingForms.length,
