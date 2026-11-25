@@ -7,9 +7,38 @@ export function bringsExternalContent(tool: string, input: any): boolean {
   if (tool.startsWith('mcp__') && !tool.startsWith('mcp__openbot__')) return true;
   if (['web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'cloud_task'].includes(tool)) return true;
   if (tool === 'bash' || tool === 'cloud_bash' || tool === 'Bash') {
-    return /\b(curl|wget|lynx|w3m|http(ie)?|gh\s+api|git\s+(clone|pull|fetch))\b|https?:\/\//i.test(String(input?.command ?? ''));
+    // 按 ; && | 换行拆开逐段看，免得一段本机访问掩护另一段 git pull
+    return String(input?.command ?? '').split(/[;&|\n]+/).some(bashBringsExternalContent);
   }
   return false;
+}
+
+/** 本机或内网地址：访问它们拿到的不算外部内容 */
+export function isLocalHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.localhost') || h.endsWith('.local')) return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  if ([m[1], m[2], m[3], m[4]].some((x) => Number(x) > 255)) return false;
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+/**
+ * 命令会不会带进外部内容。只访问本机 / 内网地址（localhost、127.*、10.*、192.168.*、172.16-31.*）不算；
+ * 有任何公网地址、或者看不出访问了哪里（比如 git pull、gh api），都按外部内容处理。
+ */
+function bashBringsExternalContent(cmd: string): boolean {
+  const net = /\b(curl|wget|lynx|w3m|http(ie)?)\b/i.test(cmd);
+  const repo = /\b(gh\s+api|git\s+(clone|pull|fetch))\b/i.test(cmd);
+  const urlHosts = [...cmd.matchAll(/https?:\/\/(?:[^\s/@'"]*@)?(\[[^\]]+\]|[^\s/:'"?#]+)/gi)].map((m) => m[1]);
+  if (!net && !repo && !urlHosts.length) return false;
+  if (urlHosts.some((h) => !isLocalHost(h))) return true;
+  if (repo && !urlHosts.length) return true; // git pull、gh api：看不出访问了哪里
+  if (urlHosts.length) return false;
+  // curl 192.168.0.104:7860 这种不带 http:// 的写法：命令里出现的主机名 / IP 都得是本机或内网
+  const hosts = [...cmd.matchAll(/(?:^|[\s'"=])(?:[^\s/@'"]*@)?((?:\d{1,3}\.){3}\d{1,3}|localhost|(?:[a-z0-9-]+\.)+[a-z]{2,})(?::\d+)?(?=[\s/'"?#]|$)/gi)].map((m) => m[1]);
+  return hosts.length === 0 || hosts.some((h) => !isLocalHost(h));
 }
 
 /**
