@@ -248,6 +248,8 @@ export default function UsagePage() {
             </div>
           )}
 
+          <CollabStats days={days} />
+
           {u && <Quota month={u.month} isAdmin={isAdmin} onSaved={load} />}
 
           {(hasImageModels || !!u?.images?.count) && <ImageLimit isAdmin={isAdmin} onSaved={load} />}
@@ -530,6 +532,56 @@ export default function UsagePage() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+interface CollabKind {
+  kind: string; runs: number; userRuns: number; reworkRuns: number; regenerateRuns: number; correctionRuns: number; reworkRate: number | null;
+  achieved: number; partial: number; failed: number; rated: number; ratedCoverage: number | null; achievedRate: number | null; avgBillableTokens: number;
+}
+const KIND_LABEL: Record<string, string> = { direct: '私聊', group: '群聊', thread: '群聊子线程' };
+const pctOf = (v: number | null) => (v === null ? '—' : `${Math.round(v * 100)}%`);
+
+/** 协作效果：私聊和群聊的返工率、目标达成对比。达成率只来自用户的明确评价，覆盖率低时仅供参考 */
+function CollabStats({ days }: { days: number }) {
+  const [rows, setRows] = useState<CollabKind[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<{ kinds: CollabKind[] }>(`/api/collab-stats?days=${days}`).then((r) => { if (live) setRows(r.kinds); }).catch(() => { if (live) setRows(null); });
+    return () => { live = false; };
+  }, [days]);
+  if (!rows?.length) return null;
+  return (
+    <div className="card overflow-hidden">
+      <div className="px-4 pt-3">
+        <div className="text-sm font-medium">协作效果（近 {days} 天）</div>
+        <p className="mt-0.5 text-xs text-muted">返工 = 点了重新生成，或完成后很快被纠正（后者按措辞判断，可能有误差）。达成率只统计你评价过（👍/👎、看板任务完成）的任务，评价覆盖率低时请勿据此下结论。</p>
+      </div>
+      <table className="mt-2 w-full text-sm">
+        <thead className="text-xs text-muted">
+          <tr className="border-b border-line">
+            <th className="px-4 py-2 text-left font-medium">类型</th>
+            <th className="px-3 py-2 text-right font-medium">用户发起</th>
+            <th className="px-3 py-2 text-right font-medium">返工率</th>
+            <th className="px-3 py-2 text-right font-medium">达成率</th>
+            <th className="px-3 py-2 text-right font-medium">评价覆盖</th>
+            <th className="px-4 py-2 text-right font-medium">平均计费 token</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((k) => (
+            <tr key={k.kind} className="border-b border-line last:border-0">
+              <td className="px-4 py-2">{KIND_LABEL[k.kind] ?? k.kind}</td>
+              <td className="px-3 py-2 text-right tabular-nums">{k.userRuns}</td>
+              <td className="px-3 py-2 text-right tabular-nums" title={`重新生成 ${k.regenerateRuns} · 纠正 ${k.correctionRuns}`}>{pctOf(k.reworkRate)}</td>
+              <td className="px-3 py-2 text-right tabular-nums" title={`达成 ${k.achieved} · 部分 ${k.partial} · 未达成 ${k.failed}`}>{pctOf(k.achievedRate)}</td>
+              <td className="px-3 py-2 text-right tabular-nums text-muted">{pctOf(k.ratedCoverage)}</td>
+              <td className="px-4 py-2 text-right tabular-nums text-muted">{fmtTokens(k.avgBillableTokens)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
