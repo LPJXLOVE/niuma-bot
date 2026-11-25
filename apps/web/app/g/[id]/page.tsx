@@ -10,7 +10,7 @@ import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { BackIcon, ChevronDownIcon, EditIcon, GearIcon, ListIcon, PlusIcon, StarIcon, TrashIcon } from '@/components/icons';
-import { type Feedback } from '@/components/learning';
+import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
@@ -55,6 +55,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const confirmDelete = useDeleteConfirmation();
   const [d, setD] = useState<ConversationDetail | null>(null);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
+  const [learned, setLearned] = useState<LearnedMemory[]>([]);
   const [topicsData, setTopicsData] = useState<GroupTopicsResponse | null>(null);
   const [topicMenuOpen, setTopicMenuOpen] = useState(false);
   const [newTopicOpen, setNewTopicOpen] = useState(!!openNewTopic);
@@ -86,6 +87,11 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           if (detailRequest.current === request && Array.isArray(fb)) {
             setFeedback(Object.fromEntries(fb.map((f) => [f.messageId, f])));
           }
+        })
+        .catch(() => {});
+      api<LearnedMemory[]>(`/api/conversations/${id}/learned`)
+        .then((items) => {
+          if (detailRequest.current === request && Array.isArray(items)) setLearned(items);
         })
         .catch(() => {});
     }
@@ -422,7 +428,36 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               </div>
             </div>
           )}
-          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} workdirSnapshots={d.workdirSnapshots} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} feedback={feedback} onFormFallbackSend={(text) => send(text)} />}
+          {d && (() => {
+            const lastBotMsg = [...d.messages].reverse().find((m) => m.role === 'assistant');
+            const failedMember = lastBotMsg?.authorBotId ? members.find((m) => m.id === lastBotMsg.authorBotId) : undefined;
+            const prefix = failedMember && failedMember.id !== members[0]?.id ? `@${failedMember.name} ` : '';
+            return (
+              <MessageList
+                messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')}
+                userForms={d.userForms}
+                workdirSnapshots={d.workdirSnapshots}
+                secretRequests={d.secretRequests}
+                runStats={d.runStats}
+                speakers={speakers}
+                authors={d.authors}
+                feedback={feedback}
+                onResume={!runId ? (prompt) => send(`${prefix}${prompt}`) : undefined}
+                onRetry={!runId ? () => {
+                  if (prefix) {
+                    send(`${prefix}请重新尝试并完成上一轮因中断未完成的任务。`);
+                    return;
+                  }
+                  const last = [...d.messages].reverse().find((m) => m.role === 'user');
+                  const c = last?.content.content;
+                  const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
+                  if (t.trim()) send(t.trim());
+                } : undefined}
+                onFormFallbackSend={(text) => send(text)}
+              />
+            );
+          })()}
+          {d && !runId && <LearnedStrip items={learned} showBot onChange={() => void load()} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
           {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && (
             <BotContext.Provider value={liveBot}>

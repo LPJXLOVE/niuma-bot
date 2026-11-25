@@ -2,7 +2,7 @@ import { ALL_ENGINES } from '../agent/adapters/types.js';
 import type { McpServerConfig } from '../db/schema.js';
 import { cleanMemory, looksSensitive } from '../lib/memory.js';
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -182,6 +182,83 @@ export async function botRoutes(app: FastifyInstance) {
         preview: directPreview || (r.group_title ? `在群聊「${r.group_title}」协作` : ''),
       };
     });
+  });
+
+  /** AI 同事工位聚合视图：跨群看板待办、实时活跃状态与最近学到的规矩 */
+  app.get<{ Params: { id: string } }>('/api/bots/:id/workstation', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const [groupConvs, recentMemories, activeRuns] = await Promise.all([
+      db.execute(sql`
+        select c.id, c.title, c.parent_conversation_id, c.board, c.updated_at,
+          coalesce(p.title, c.title) as root_title
+        from conversations c
+        left join conversations p on p.id = c.parent_conversation_id
+        where c.kind = 'group' and c.members @> ${JSON.stringify([bot.id])}::jsonb
+        order by c.updated_at desc
+        limit 60
+      `),
+      db
+        .select({
+          id: schema.memories.id,
+          title: schema.memories.title,
+          content: schema.memories.content,
+          kind: schema.memories.kind,
+          source: schema.memories.source,
+          updatedAt: schema.memories.updatedAt,
+        })
+        .from(schema.memories)
+        .where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted')))
+        .orderBy(desc(schema.memories.updatedAt))
+        .limit(6),
+      db
+        .select({ id: schema.runs.id, status: schema.runs.status, conversationId: schema.runs.conversationId })
+        .from(schema.runs)
+        .where(and(eq(schema.runs.botId, bot.id), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))
+        .limit(10),
+    ]);
+
+    const ORDER: Record<string, number> = { doing: 0, blocked: 1, todo: 2 };
+    const tasks: {
+      id: string;
+      title: string;
+      status: 'todo' | 'doing' | 'blocked';
+      result?: string;
+      updatedAt: string;
+      conversationId: string;
+      rootGroupId: string;
+      groupTitle: string;
+      topicTitle: string | null;
+    }[] = [];
+
+    for (const row of groupConvs.rows as any[]) {
+      const board = row.board as schema.GroupBoard | null;
+      if (!Array.isArray(board?.tasks)) continue;
+      const rootGroupId = (row.parent_conversation_id ?? row.id) as string;
+      const isTopic = !!row.parent_conversation_id;
+      for (const t of board.tasks) {
+        const owner = t.owner?.trim().replace(/^@/, '');
+        if (!owner || (owner !== bot.id && owner !== bot.name) || t.status === 'done') continue;
+        tasks.push({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          result: t.result,
+          updatedAt: t.updatedAt ?? row.updated_at,
+          conversationId: row.id as string,
+          rootGroupId,
+          groupTitle: row.root_title as string,
+          topicTitle: isTopic ? (row.title as string) : null,
+        });
+      }
+    }
+    tasks.sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || +new Date(b.updatedAt) - +new Date(a.updatedAt));
+
+    return {
+      activeRuns: activeRuns.length,
+      waitingApproval: activeRuns.some((r) => r.status === 'waiting_approval'),
+      tasks: tasks.slice(0, 12),
+      recentMemories,
+    };
   });
 
   app.get<{ Params: { id: string } }>('/api/bots/:id', async (req) => botOf(req, req.params.id));

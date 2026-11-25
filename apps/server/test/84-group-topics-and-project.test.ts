@@ -353,4 +353,27 @@ it('群聊记忆防污染与定向复盘：拦截群内 project 记忆写入、�
   assert.ok(designerMems.some((m) => /封面文字别超过 6 个字/.test(m.content)), '差评意见应精准学到设计师记忆里');
   const coordMems = await c.ok<any[]>('GET', `/api/bots/${coord.id}/memories`);
   assert.equal(coordMems.some((m) => /封面文字别超过 6 个字/.test(m.content)), false, '设计师的差评绝不能错学到协调员记忆里');
+
+  // 4. 群聊 /learned 返回成员署名 botName，便于前端 LearnedStrip 展示谁记住了什么
+  const learned = await c.ok<any[]>('GET', `/api/conversations/${group.id}/learned`);
+  const designerLearned = learned.find((m) => /封面文字别超过 6 个字/.test(m.content));
+  assert.ok(designerLearned, '群聊 /learned 应返回刚学到的规矩');
+  assert.equal(designerLearned.botId, designer.id);
+  assert.equal(designerLearned.botName, '设计师');
+
+  // 5. Bot 工作台 /api/bots/:id/workstation 聚合跨群未完成看板待办（过滤 done）与最近记忆
+  await c.ok('PATCH', `/api/groups/${group.id}/board`, {
+    tasks: [
+      { id: 't1', title: '输出新版 16:9 封面', owner: '设计师', status: 'doing' },
+      { id: 't2', title: '旧版初稿归档', owner: '设计师', status: 'done' },
+      { id: 't3', title: '终审发布文案', owner: '协调员', status: 'todo' },
+    ],
+  });
+  const ws = await c.ok<any>('GET', `/api/bots/${designer.id}/workstation`);
+  assert.equal(ws.tasks.length, 1, '工作台只返回指派给该 Bot 且未完成的看板任务');
+  assert.equal(ws.tasks[0].title, '输出新版 16:9 封面');
+  assert.equal(ws.tasks[0].status, 'doing');
+  assert.equal(ws.tasks[0].rootGroupId, group.id);
+  assert.equal(ws.tasks[0].groupTitle, '视觉协作群');
+  assert.ok(ws.recentMemories.some((m: any) => /封面文字别超过 6 个字/.test(m.content)), '工作台应包含最近记住的规矩');
 });

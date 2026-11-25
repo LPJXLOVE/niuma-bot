@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { api } from '@/lib/api';
 
 export interface Feedback { messageId: string; rating: 'up' | 'down'; note: string }
-export interface LearnedMemory { id: string; content: string; source: string }
+export interface LearnedMemory { id: string; content: string; source: string; botId?: string; botName?: string }
 
 /** 回复下方的 👍/👎：差评可以写一句为什么，Bot 会复盘并记住 */
 export function FeedbackBar({ messageId, initial }: { messageId: string; initial?: Feedback }) {
@@ -53,7 +53,7 @@ export function FeedbackBar({ messageId, initial }: { messageId: string; initial
 }
 
 /** 对话底部：这个对话里学到了什么（复盘结果），不对的可以直接删 */
-export function LearnedStrip({ items, onChange }: { items: LearnedMemory[]; onChange: () => void }) {
+export function LearnedStrip({ items, showBot = false, onChange }: { items: LearnedMemory[]; showBot?: boolean; onChange: () => void }) {
   if (!items.length) return null;
   return (
     <details className="group/learned mx-auto max-w-[min(680px,85%)] text-[13px] text-muted">
@@ -66,6 +66,11 @@ export function LearnedStrip({ items, onChange }: { items: LearnedMemory[]; onCh
       <ul className="mt-1 space-y-1 border-l border-line pl-3">
         {items.map((m) => (
           <li key={m.id} className="group flex items-start gap-2">
+            {showBot && m.botName && (
+              <span className="mt-0.5 shrink-0 rounded bg-hover px-1.5 py-0.2 text-[11px] font-medium text-fg/80">
+                {m.botName}
+              </span>
+            )}
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{m.content}</span>
             <button type="button" className="shrink-0 text-xs hover:text-err focus-visible:outline-2 focus-visible:outline-accent" title="这条不对，删掉" onClick={async () => { await api(`/api/memories/${m.id}`, { method: 'DELETE' }); onChange(); }}>删除</button>
           </li>

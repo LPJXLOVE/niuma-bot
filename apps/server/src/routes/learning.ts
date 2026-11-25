@@ -45,11 +45,17 @@ export async function learningRoutes(app: FastifyInstance) {
     return db.select().from(schema.feedback).where(and(eq(schema.feedback.conversationId, req.params.id), eq(schema.feedback.userId, userId ?? '')));
   });
 
-  /** 这个对话里学到的记忆（对话页底部显示，可以直接删掉不对的） */
+  /** 这个对话里学到的记忆（对话页底部显示，可以直接删掉不对的；群聊附带归属 Bot 名称） */
   app.get<{ Params: { id: string } }>('/api/conversations/:id/learned', async (req) => {
     const { teamId } = tenant(req);
     await conversationOf(teamId, req.params.id);
-    return db.select().from(schema.memories).where(eq(schema.memories.conversationId, req.params.id)).orderBy(desc(schema.memories.updatedAt));
+    const rows = await db
+      .select({ m: schema.memories, botName: schema.bots.name })
+      .from(schema.memories)
+      .innerJoin(schema.bots, eq(schema.bots.id, schema.memories.botId))
+      .where(eq(schema.memories.conversationId, req.params.id))
+      .orderBy(desc(schema.memories.updatedAt));
+    return rows.map((r) => ({ ...r.m, botName: r.botName }));
   });
 
   /** 立即复盘这个 Bot 所有还没复盘的对话（评测、调试用） */

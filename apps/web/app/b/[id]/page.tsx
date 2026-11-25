@@ -20,7 +20,7 @@ import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
-import { api, botReady, ENGINE_LABEL, kindOf, mediaUrl, refreshSidebar, uploadFiles, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type GroupInfo, type Skill } from '@/lib/api';
+import { api, botReady, ENGINE_LABEL, groupTopicHref, kindOf, mediaUrl, MEMORY_KIND_LABEL, refreshSidebar, uploadFiles, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
 import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { useConversationRun } from '@/lib/conversation-run';
 
@@ -559,7 +559,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-2.5 px-4 pt-20 pb-6">
-          {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} onSettings={() => openSettings()} />}
+          {empty && bot && <Welcome bot={bot} onPick={(t) => send(t)} onSettings={(tab) => openSettings(tab)} />}
           {convId && !currentDetail && !pendingUser && !error && <ThreadSkeleton />}
           {currentDetail && <MessageList messages={currentDetail.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={currentDetail.userForms} workdirSnapshots={currentDetail.workdirSnapshots} secretRequests={currentDetail.secretRequests} runStats={currentDetail.runStats} authors={currentDetail.authors} delegatedFrom={currentDetail.delegatedFrom} askedFrom={currentDetail.askedFrom} feedback={feedback}
             onRegenerate={canRewrite ? regenerate : undefined}
@@ -759,9 +759,40 @@ function HeaderIconBtn({
   );
 }
 
-function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) => void; onSettings: () => void }) {
+interface WorkstationData {
+  activeRuns: number;
+  waitingApproval: boolean;
+  tasks: {
+    id: string;
+    title: string;
+    status: 'todo' | 'doing' | 'blocked';
+    result?: string;
+    updatedAt: string;
+    conversationId: string;
+    rootGroupId: string;
+    groupTitle: string;
+    topicTitle: string | null;
+  }[];
+  recentMemories: {
+    id: string;
+    title: string | null;
+    content: string;
+    kind: string | null;
+    source: string;
+    updatedAt: string;
+  }[];
+}
+
+const WS_TASK_BADGE: Record<'todo' | 'doing' | 'blocked', { label: string; cls: string }> = {
+  doing: { label: '进行中', cls: 'bg-accent-soft text-accent' },
+  blocked: { label: '受阻', cls: 'bg-warn-soft text-warn' },
+  todo: { label: '待办', cls: 'bg-hover text-muted' },
+};
+
+function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) => void; onSettings: (tab?: string) => void }) {
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [outputs, setOutputs] = useState<Artifact[]>([]);
+  const [ws, setWs] = useState<WorkstationData | null>(null);
   useEffect(() => {
     let alive = true;
     api<GroupInfo[]>('/api/groups')
@@ -776,28 +807,74 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
         }
       })
       .catch(() => {});
+    api<WorkstationData>(`/api/bots/${bot.id}/workstation`)
+      .then((data) => {
+        if (alive && data && Array.isArray(data.tasks)) setWs(data);
+      })
+      .catch(() => {});
     return () => { alive = false; };
   }, [bot.id]);
 
   const ideas = ['总结一篇网页文章的核心要点', '整理当前工作目录的文件清单', '记住：回复用简洁中文，结论在前'];
+  const tasks = ws?.tasks ?? [];
+  const recentMemories = Array.isArray(ws?.recentMemories) ? ws.recentMemories : [];
+
   return (
     <div className="flex flex-col items-center pt-[6vh] pb-6 text-center">
-      <Avatar id={bot.id} emoji={bot.avatar} size={72} />
-      <div className="mt-3 text-xl font-semibold">{bot.name}</div>
+      <Avatar id={bot.id} emoji={bot.avatar} size={72} busy={(ws?.activeRuns ?? 0) > 0} />
+      <div className="mt-3 flex items-center gap-2">
+        <span className="text-xl font-semibold">{bot.name}</span>
+        {ws && ws.activeRuns > 0 && (
+          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${ws.waitingApproval ? 'bg-warn-soft text-warn' : 'bg-accent-soft text-accent'}`}>
+            <span className={`size-1.5 animate-pulse rounded-full ${ws.waitingApproval ? 'bg-warn' : 'bg-accent'}`} />
+            {ws.waitingApproval ? '等待你确认' : '正在工作'}
+          </span>
+        )}
+      </div>
       <div className="mt-0.5 text-xs text-muted">{ENGINE_LABEL[bot.engine]}</div>
       <p className="mt-1.5 max-w-md text-sm text-muted">{bot.role ? bot.role.slice(0, 120) + (bot.role.length > 120 ? '…' : '') : '发送消息开始对话。'}</p>
       {!botReady(bot) && (
-        <button type="button" onClick={onSettings} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</button>
+        <button type="button" onClick={() => onSettings()} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</button>
+      )}
+
+      {tasks.length > 0 && (
+        <div className="mt-6 w-full max-w-xl text-left">
+          <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
+            <span>手上待办（{tasks.length}）</span>
+            <span className="font-normal">来自协作群看板分工</span>
+          </div>
+          <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+            {tasks.slice(0, 6).map((t) => {
+              const badge = WS_TASK_BADGE[t.status];
+              return (
+                <Link
+                  key={`${t.conversationId}:${t.id}`}
+                  href={groupTopicHref(t.rootGroupId, t.conversationId)}
+                  className="flex items-center gap-2.5 px-3 py-2.5 transition hover:bg-hover"
+                >
+                  <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>{badge.label}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-fg">{t.title}</span>
+                    <span className="block truncate text-[11px] text-muted">
+                      {t.groupTitle}{t.topicTitle ? ` / ${t.topicTitle}` : ''} · {relTime(t.updatedAt)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-xs text-accent">查看 →</span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {groups.length > 0 && (
-        <div className="mt-6 w-full max-w-xl text-left">
+        <div className="mt-5 w-full max-w-xl text-left">
           <div className="mb-2 text-xs font-medium text-muted">参与的协作群（{groups.length}）</div>
           <div className={`grid gap-2 ${groups.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
             {groups.map((g) => (
               <Link
                 key={g.id}
-                href={`/g/${g.id}`}
+                href={groupTopicHref(g.id, g.latestTopicId)}
                 className="flex items-center gap-2.5 rounded-2xl border border-line bg-panel p-3 transition hover:bg-hover"
               >
                 <span className="flex shrink-0 -space-x-2">
@@ -849,6 +926,28 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
                 </Link>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {recentMemories.length > 0 && (
+        <div className="mt-5 w-full max-w-xl text-left">
+          <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
+            <span>最近记住的规矩</span>
+            <button type="button" onClick={() => onSettings('记忆')} className="cursor-pointer text-accent hover:underline">管理记忆 →</button>
+          </div>
+          <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+            {recentMemories.slice(0, 4).map((m) => (
+              <div key={m.id} className="flex items-baseline gap-2 px-3 py-2 text-xs">
+                {m.kind && m.kind in MEMORY_KIND_LABEL && (
+                  <span className="shrink-0 rounded bg-hover px-1.5 py-0.2 text-[10px] text-muted">
+                    {MEMORY_KIND_LABEL[m.kind as MemoryKind]}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-fg/90">{m.title || m.content}</span>
+                <span className="shrink-0 text-[11px] text-muted">{relTime(m.updatedAt)}</span>
+              </div>
+            ))}
           </div>
         </div>
       )}

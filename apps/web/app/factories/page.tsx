@@ -1,12 +1,13 @@
 'use client';
 import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { FlowIcon, PlusIcon, StopIcon, XIcon } from '@/components/icons';
 import { describeCron, ScheduleEditor } from '@/components/routines';
 import { PageHeader } from '@/components/shell';
-import { api, relTime, type BotOverview } from '@/lib/api';
+import { api, refreshSidebar, relTime, type BotOverview } from '@/lib/api';
 
 interface Step { botId: string; instruction: string }
 type StepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -30,6 +31,7 @@ const STEP_TONE: Record<StepStatus, string> = {
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
 
 export default function FactoriesPage() {
+  const router = useRouter();
   const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Factory[] | null>(null);
   const [bots, setBots] = useState<BotOverview[]>([]);
@@ -39,6 +41,7 @@ export default function FactoriesPage() {
   const [runTarget, setRunTarget] = useState<Factory | null>(null);
   const [runInput, setRunInput] = useState('');
   const [starting, setStarting] = useState(false);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
   const [runs, setRuns] = useState<Record<string, Run[]>>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -119,6 +122,47 @@ export default function FactoriesPage() {
     }
   }
 
+  async function convertToGroup(f: Factory) {
+    if (convertingId) return;
+    const validIds = [...new Set(f.steps.map((s) => s.botId).filter((id) => bots.some((b) => b.id === id)))].slice(0, 6);
+    if (validIds.length < 2) {
+      setMsg({ ok: false, text: '转为协作群至少需要 2 个不同的有效 Bot 成员。' });
+      return;
+    }
+    setConvertingId(f.id);
+    setMsg(null);
+    try {
+      const sop = f.steps
+        .map((s, i) => `${i + 1}. @${botOf(s.botId)?.name ?? '成员'}：${s.instruction.trim() || '承接上一步结果并继续处理'}`)
+        .join('\n')
+        .slice(0, 6000);
+      const created = await api<{ id: string }>('/api/groups', {
+        method: 'POST',
+        body: { title: f.name.trim().slice(0, 60), botIds: validIds, project: { sop } },
+      });
+      if (f.cron) {
+        await api(`/api/groups/${created.id}/routines`, {
+          method: 'POST',
+          body: {
+            name: f.name.trim().slice(0, 80),
+            triggerType: 'cron',
+            cron: f.cron,
+            timezone: f.timezone,
+            prompt: '按群级 SOP 依次接力执行本期任务。',
+            enabled: f.enabled,
+            newTopic: true,
+          },
+        }).catch(() => {});
+      }
+      refreshSidebar();
+      router.push(`/g/${created.id}`);
+    } catch (err: any) {
+      setMsg({ ok: false, text: err.message });
+    } finally {
+      setConvertingId(null);
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
@@ -131,13 +175,23 @@ export default function FactoriesPage() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs text-muted">
-            <span>多位 Bot 按固定顺序接力执行</span>
-            <span aria-hidden="true">·</span>
-            <span>结果与产出文件自动交给下一步</span>
-            <span aria-hidden="true">·</span>
-            <span>支持定时触发与断点续跑</span>
-          </p>
+          <div className="space-y-2">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs text-muted">
+              <span>多位 Bot 按固定顺序无人值守批处理</span>
+              <span aria-hidden="true">·</span>
+              <span>上一步结果与产出文件自动交给下一步</span>
+              <span aria-hidden="true">·</span>
+              <span>支持定时触发与断点续跑</span>
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-hover/40 px-3.5 py-2.5 text-xs text-muted">
+              <span>
+                需要中途随时插话、看任务看板、或按期次沉淀产出的团队协作？推荐使用<strong className="mx-0.5 font-medium text-fg">协作群</strong>（同样支持群级 SOP 与定时自动开新期次）。
+              </span>
+              <Link href="/groups/new" className="shrink-0 font-medium text-accent hover:underline">
+                新建协作群 →
+              </Link>
+            </div>
+          </div>
 
           {msg && (
             <div className={`rounded-xl px-3 py-2 text-sm ${msg.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>
@@ -175,13 +229,27 @@ export default function FactoriesPage() {
                       {f.cron && f.enabled && f.nextRunAt && ` · 下次运行 ${new Date(f.nextRunAt).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-3">
+                  <div className="flex shrink-0 flex-wrap items-center gap-3">
                     <button
                       className="btn-primary h-8 px-3 text-xs"
                       onClick={() => { setRunTarget(f); setRunInput(''); }}
                     >
                       运行
                     </button>
+                    {(() => {
+                      const uniqBots = new Set(f.steps.map((s) => s.botId).filter((id) => bots.some((b) => b.id === id))).size;
+                      const canConvert = uniqBots >= 2;
+                      return (
+                        <button
+                          className="rounded-lg border border-line px-2.5 py-1 text-xs text-muted transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+                          disabled={!canConvert || convertingId === f.id}
+                          title={canConvert ? '用相同成员、步骤 SOP 与定时任务创建一个可交互协作群（原流水线保留）' : '转为协作群至少需要 2 个不同的有效 Bot'}
+                          onClick={() => convertToGroup(f)}
+                        >
+                          {convertingId === f.id ? '转换中…' : '转为协作群'}
+                        </button>
+                      );
+                    })()}
                     {f.cron && (
                       <button
                         className="text-xs text-muted transition hover:text-fg"
