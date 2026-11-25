@@ -53,11 +53,14 @@ function FilesBrowser() {
   const [path, setPath] = useState(initialPath);
   const [items, setItems] = useState<Item[]>([]);
   const [preview, setPreview] = useState<{ path: string; content: string; source?: FileSource } | null>(null);
+  const [htmlMode, setHtmlMode] = useState<'render' | 'source'>('render');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const openFile = useCallback(async (full: string, it: Item) => {
-    if (it.size > 2 * 1024 * 1024 || /\.(png|jpe?g|gif|webp|mp4|mov|webm|mp3|wav|pdf|zip|gz)$/i.test(it.name)) {
+    const isHtml = /\.html?$/i.test(it.name);
+    const maxBytes = isHtml ? 20 * 1024 * 1024 : 2 * 1024 * 1024;
+    if (it.size > maxBytes || /\.(png|jpe?g|gif|webp|mp4|mov|webm|mp3|wav|pdf|zip|gz)$/i.test(it.name)) {
       setPreview({ path: full, content: '（二进制或过大的文件，暂不支持文本预览）', source: it.source });
       return;
     }
@@ -174,10 +177,28 @@ function FilesBrowser() {
             })}
           </div>
           {preview && (
-            <div className="card">
+            <div className="card overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
                 <code className="min-w-0 flex-1 truncate text-xs">{preview.path}</code>
                 <div className="flex shrink-0 items-center gap-3 text-xs">
+                  {/\.html?$/i.test(preview.path) && (
+                    <div className="inline-flex rounded-full border border-line bg-bg p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setHtmlMode('render')}
+                        className={`rounded-full px-2.5 py-0.5 transition ${htmlMode === 'render' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
+                      >
+                        渲染预览
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHtmlMode('source')}
+                        className={`rounded-full px-2.5 py-0.5 transition ${htmlMode === 'source' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
+                      >
+                        源码
+                      </button>
+                    </div>
+                  )}
                   {previewHref && (
                     <Link href={previewHref} className="font-medium text-accent hover:underline">
                       去原对话修改 →
@@ -186,7 +207,17 @@ function FilesBrowser() {
                   <button className="text-muted hover:text-fg" onClick={() => setPreview(null)}>关闭</button>
                 </div>
               </div>
-              <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap p-3 font-mono text-xs">{preview.content}</pre>
+              {/\.html?$/i.test(preview.path) && htmlMode === 'render' ? (
+                <iframe
+                  title={preview.path}
+                  srcDoc={preview.content}
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  className="h-[65vh] w-full border-0 bg-white"
+                />
+              ) : (
+                <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap p-3 font-mono text-xs">{preview.content}</pre>
+              )}
             </div>
           )}
         </div>

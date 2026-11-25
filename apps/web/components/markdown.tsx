@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { isLocalRef, kindOf, mediaUrl } from '@/lib/api';
 import { BotFile, MediaPreview, useBotId } from './media';
+import { HtmlFileLink } from './html-preview';
 import { MarkdownFileLink } from './markdown-preview';
 
 /** Markdown 解析器会把链接里的中文等字符转成 %XX，这里还原成原始路径；兼容 file:///… 本地链接（Antigravity CLI 常用） */
@@ -33,7 +34,7 @@ function hasBlockMedia(node: HastNode | undefined, botId: string | null, deliver
       const h = raw && isLocalRef(raw) ? decodeRef(raw) : raw;
       if (h && isLocalRef(h)) {
         const k = kindOf(h);
-        if (k !== 'file' && k !== 'markdown' && !deliveredPaths?.get(h) && !(deliveredPaths && deliveredPaths.size > 0)) {
+        if (k !== 'file' && k !== 'markdown' && k !== 'html' && !deliveredPaths?.get(h) && !(deliveredPaths && deliveredPaths.size > 0)) {
           return true;
         }
       }
@@ -73,6 +74,7 @@ export function Markdown({ text, deliveredPaths, streaming }: { text: string; de
               const k = kindOf(h);
               const delivered = deliveredPaths?.get(h);
               if (k === 'markdown') return <MarkdownFileLink botId={botId} path={delivered ?? h}>{children}</MarkdownFileLink>;
+              if (k === 'html') return <HtmlFileLink botId={botId} path={delivered ?? h}>{children}</HtmlFileLink>;
               // 本轮已有专门的「交付物」区域时，正文里的本地文件链接保持轻量链接，不再在行内展开大预览块
               if (k !== 'file' && !delivered && !(deliveredPaths && deliveredPaths.size > 0))
                 return (

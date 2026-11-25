@@ -6,6 +6,7 @@ import { api, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
 import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { AudioWaveIcon, ChevronIcon, ExternalIcon, FileIcon, GridIcon, ListIcon, PinIcon, PlayIcon, SearchIcon, XIcon } from './icons';
 import { AudioPlayer, fmtSize } from './media';
+import { HtmlPreview } from './html-preview';
 import { MarkdownPreview } from './markdown-preview';
 
 type Entry = Artifact & { pinned: boolean; conversationKind: 'direct' | 'group' | 'thread'; conversationBotId: string };
@@ -404,6 +405,9 @@ export function ConversationLibrary({ conversationId, onClose, embedded = false 
       )}
       {file && fileSrc && fileDownload && (entryKind(file) === 'markdown' && file.botId && file.path ? (
         <MarkdownPreview key={file.id} name={file.title} src={fileSrc} downloadSrc={fileDownload} downloadLabel="下载" backLabel="返回资料库"
+          source={{ botId: file.botId, path: file.path }} onClose={() => setSelected(null)} />
+      ) : entryKind(file) === 'html' && file.botId && file.path ? (
+        <HtmlPreview key={file.id} name={file.title} src={fileSrc} downloadSrc={fileDownload} downloadLabel="下载" backLabel="返回资料库"
           source={{ botId: file.botId, path: file.path }} onClose={() => setSelected(null)} />
       ) : <FileDetails key={file.id} entry={file} src={fileSrc} download={fileDownload} onClose={() => setSelected(null)} />)}
       {activeMedia && <MediaViewer entries={media} selected={activeMedia} select={setSelected} onClose={() => setSelected(null)} />}

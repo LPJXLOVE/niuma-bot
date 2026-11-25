@@ -272,6 +272,7 @@ const deliveryPriority = (d: InboxDelivery) => {
   if (d.kind === 'page') return 0;
   const k = kindOf(d.mediaType || d.path || '');
   if (k === 'video') return 1;
+  if (k === 'html') return 2;
   if (k === 'image') return 2;
   if (k === 'markdown') return 3;
   if (k === 'audio') return 4;

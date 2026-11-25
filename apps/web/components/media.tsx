@@ -18,6 +18,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from './icons';
+import { HtmlPreview } from './html-preview';
 import { MarkdownPreview } from './markdown-preview';
 
 /** 当前对话的 Bot，用来把本地路径换成可访问的地址 */
@@ -918,7 +919,7 @@ export function MediaPreview({
   const [zoom, setZoom] = useState(false);
   const [broken, setBroken] = useState(false);
   // 聊天里的相对路径可能只是 ZIP 内的文件名，存在后再生成预览。
-  const exists = useFileExists(src, !!source && (verifyPath || k === 'markdown' || k === 'file'));
+  const exists = useFileExists(src, !!source && (verifyPath || k === 'markdown' || k === 'html' || k === 'file'));
   if (exists === false || (verifyPath && exists !== true)) return null;
 
   if (k === 'markdown')
@@ -926,6 +927,13 @@ export function MediaPreview({
       <>
         <FileChip name={name} onOpen={() => setZoom(true)} note="预览 Markdown" />
         {zoom && <MarkdownPreview name={name} src={src} downloadSrc={downloadSrc ?? src} source={source} onClose={() => setZoom(false)} />}
+      </>
+    );
+  if (k === 'html')
+    return (
+      <>
+        <FileChip name={name} onOpen={() => setZoom(true)} note="预览 HTML" />
+        {zoom && <HtmlPreview name={name} src={src} downloadSrc={downloadSrc ?? src} source={source} onClose={() => setZoom(false)} />}
       </>
     );
   if (broken) return <FileChip name={name} href={downloadSrc ?? src} note="无法预览" />;
@@ -966,6 +974,7 @@ export function MediaPreview({
 
 function fileBadgeTone(ext: string): string {
   if (['PDF'].includes(ext)) return 'bg-err/12 text-err';
+  if (['HTML', 'HTM'].includes(ext)) return 'bg-orange-500/12 text-orange-600 dark:text-orange-400';
   if (['MP3', 'WAV', 'M4A', 'OGG', 'FLAC', 'AAC', 'OPUS'].includes(ext)) return 'bg-amber-500/12 text-amber-600 dark:text-amber-400';
   if (['MP4', 'MOV', 'WEBM', 'M4V'].includes(ext)) return 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-400';
   if (['XLS', 'XLSX', 'CSV'].includes(ext)) return 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400';

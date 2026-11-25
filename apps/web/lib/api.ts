@@ -253,12 +253,12 @@ export async function uploadFiles(files: File[]): Promise<Attachment[]> {
   return json;
 }
 
-export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'file';
+export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'html' | 'file';
 const EXT_KIND: Record<string, MediaKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', avif: 'image',
   mp4: 'video', webm: 'video', mov: 'video', m4v: 'video',
   mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', flac: 'audio', aac: 'audio', opus: 'audio', weba: 'audio',
-  pdf: 'pdf', md: 'markdown', markdown: 'markdown',
+  pdf: 'pdf', md: 'markdown', markdown: 'markdown', html: 'html', htm: 'html',
 };
 export const kindOf = (nameOrType: string): MediaKind => {
   if (nameOrType.includes('/')) {
@@ -266,12 +266,13 @@ export const kindOf = (nameOrType: string): MediaKind => {
     if (t === 'image' || t === 'video' || t === 'audio') return t;
     if (sub === 'pdf') return 'pdf';
     if (t === 'text' && /^(?:x-)?markdown(?:;|$)/i.test(sub)) return 'markdown';
+    if (t === 'text' && /^html(?:;|$)/i.test(sub)) return 'html';
   }
   return EXT_KIND[nameOrType.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? ''] ?? 'file';
 };
 export const isLocalRef = (href: string) => !/^(https?:|mailto:|data:|blob:|#)/i.test(href);
 
-const MEDIA_EXT = 'png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|m4v|mp3|wav|m4a|ogg|flac|aac|opus|weba|pdf|zip';
+const MEDIA_EXT = 'png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|m4v|mp3|wav|m4a|ogg|flac|aac|opus|weba|pdf|zip|html?';
 /**
  * 从回复里找出可交付的本地文件。跟在 ZIP 路径后的表格通常列的是包内文件，
  * 只有写出路径或显式链接的条目才能单独打开。

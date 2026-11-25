@@ -81,7 +81,7 @@ const LIVE_TAIL = 6;
 type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string; meta?: { summary?: string } };
 const basename = (path: string) => path.split('/').pop() || path;
 const deliveryKey = ({ botId, path }: DeliveryFile) => `${botId}:${path}`;
-const deliveryOrder = { video: 0, image: 1, audio: 2, markdown: 3, pdf: 3, file: 5 };
+const deliveryOrder = { video: 0, image: 1, html: 2, audio: 2, markdown: 3, pdf: 3, file: 5 };
 const deliveryRank = (path: string) => /\.zip$/i.test(path) ? 4 : deliveryOrder[kindOf(path)];
 
 function turnFiles(process: Step[], final: Step[], botId: string | null, copies: ReadonlyMap<string, CloudCopy>) {

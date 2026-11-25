@@ -24,6 +24,7 @@ import {
   VideoIcon,
   XIcon,
 } from './icons';
+import { HtmlPreview } from './html-preview';
 import { MarkdownPreview } from './markdown-preview';
 import { Lightbox } from './media';
 import { RoutinesTab } from './routines';
@@ -319,6 +320,7 @@ function GroupBoardContent({
   const [expandedThreads, setExpandedThreads] = useState<Set<string>>(() => new Set());
   const [previewMedia, setPreviewMedia] = useState<{ src: string; name: string; kind: 'image' | 'video' | 'audio'; downloadSrc: string } | null>(null);
   const [previewMd, setPreviewMd] = useState<{ name: string; src: string; downloadSrc: string; source: { botId: string; path: string } } | null>(null);
+  const [previewHtml, setPreviewHtml] = useState<{ name: string; src: string; downloadSrc: string; source: { botId: string; path: string } } | null>(null);
 
   useEffect(() => {
     if (!s) return;
@@ -479,6 +481,21 @@ function GroupBoardContent({
           key={o.id}
           type="button"
           onClick={() => setPreviewMd({ name: o.title, src, downloadSrc: dl, source: { botId: o.botId!, path: o.path! } })}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover"
+        >
+          {inner}
+        </button>
+      );
+    }
+
+    if (o.botId && o.path && k === 'html') {
+      const src = mediaUrl(o.botId, o.path);
+      const dl = mediaUrl(o.botId, o.path, true);
+      return (
+        <button
+          key={o.id}
+          type="button"
+          onClick={() => setPreviewHtml({ name: o.title, src, downloadSrc: dl, source: { botId: o.botId!, path: o.path! } })}
           className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover"
         >
           {inner}
@@ -1042,6 +1059,15 @@ function GroupBoardContent({
           downloadSrc={previewMd.downloadSrc}
           source={previewMd.source}
           onClose={() => setPreviewMd(null)}
+        />
+      )}
+      {previewHtml && (
+        <HtmlPreview
+          name={previewHtml.name}
+          src={previewHtml.src}
+          downloadSrc={previewHtml.downloadSrc}
+          source={previewHtml.source}
+          onClose={() => setPreviewHtml(null)}
         />
       )}
     </>

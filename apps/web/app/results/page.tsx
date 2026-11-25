@@ -120,8 +120,8 @@ export default function ResultsPage() {
                   </div>
                 ) : (
                   <div className="flex h-full flex-col justify-between gap-2 rounded-2xl border border-line bg-panel p-3">
-                    {a.botId && a.path && kindOf(a.path) === 'markdown' ? (
-                    <MediaPreview src={mediaUrl(a.botId, a.path)} name={a.title} kind="markdown"
+                    {a.botId && a.path && (kindOf(a.path) === 'markdown' || kindOf(a.path) === 'html') ? (
+                    <MediaPreview src={mediaUrl(a.botId, a.path)} name={a.title} kind={kindOf(a.path)}
                       downloadSrc={mediaUrl(a.botId, a.path, true)} source={{ botId: a.botId, path: a.path }} />
                   ) : <FileChip name={a.title} href={a.botId && a.path ? mediaUrl(a.botId, a.path, true) : undefined} note={a.size ? fmtSize(a.size) : undefined} />}
                     <div className="truncate font-mono text-[11px] text-muted" title={a.path ?? ''}>{a.path}</div>
