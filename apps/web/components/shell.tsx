@@ -13,7 +13,7 @@ import { ContextMenu, type MenuState } from './context-menu';
 import { DeleteConfirmationProvider, useDeleteConfirmation } from './delete-confirmation';
 import { BotRow, botMenu, GroupRow, groupMenu, type SidebarPrefs } from './sidebar-rows';
 import { AppMenu } from './app-menu';
-import { SettingsNav } from './settings-nav';
+import { isSettingsPath, SettingsNav } from './settings-nav';
 import { BackIcon, GridIcon, GroupChatIcon, ListIcon, PlusIcon, SearchIcon, XIcon } from './icons';
 
 function SidebarGroupList({
@@ -316,7 +316,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
           <AppMenu me={me} auth={auth} mobile />
         </nav>
       )}
-      <QuickChat bots={bots} />
+      <QuickChat bots={bots} groups={groups} />
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
       {toast && <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-fg px-4 py-2 text-sm text-bg shadow-soft">{toast}</div>}
     </div>
@@ -337,10 +337,20 @@ function MobileTab({ href, active, icon, count = 0, children }: { href: string; 
 
 /** 子页面通用的顶部栏（模型、文件、设置等） */
 export function PageHeader({ title, back = '/', right }: { title: React.ReactNode; back?: string; right?: React.ReactNode }) {
+  const path = usePathname();
+  const inSettings = isSettingsPath(path);
+  if (inSettings && !right) {
+    return (
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 md:hidden">
+        <Link href={back} className="icon-btn size-11" aria-label="返回"><BackIcon /></Link>
+        <div className="min-w-0 flex-1 truncate font-semibold">{title}</div>
+      </header>
+    );
+  }
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
+    <header className={`flex shrink-0 items-center gap-2 border-b border-line px-3 ${inSettings ? 'h-14 md:h-11 md:border-b-0 md:px-4 md:pt-2' : 'h-14'}`}>
       <Link href={back} className="icon-btn size-11 md:hidden" aria-label="返回"><BackIcon /></Link>
-      <div className="min-w-0 flex-1 truncate font-semibold">{title}</div>
+      <div className={`min-w-0 flex-1 truncate font-semibold ${inSettings ? 'md:sr-only' : ''}`}>{title}</div>
       {right}
     </header>
   );

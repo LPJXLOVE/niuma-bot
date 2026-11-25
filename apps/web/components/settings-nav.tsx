@@ -12,11 +12,14 @@ const SETTINGS_TABS = [
   { href: '/account', label: '账号设置' },
 ] as const;
 
+export function isSettingsPath(path: string): boolean {
+  return SETTINGS_TABS.some((t) => path.startsWith(t.href));
+}
+
 /** 统一设置中心顶部导航条：仅在设置类路由下自动显示，让 7 个配置页形成一体体验 */
 export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
   const path = usePathname();
-  const matched = SETTINGS_TABS.some((t) => path.startsWith(t.href));
-  if (!matched) return null;
+  if (!isSettingsPath(path)) return null;
 
   return (
     <nav

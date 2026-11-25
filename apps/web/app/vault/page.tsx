@@ -120,16 +120,13 @@ export default function VaultPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="凭据保险箱" right={<button className="btn-primary h-8 px-3 text-xs" onClick={() => openDraft({ ...empty })}>＋ 添加凭据</button>} />
+      <PageHeader title="凭据保险箱" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-5 px-4 py-6">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs text-muted">
-            <span>服务端加密存储，模型不可见明文</span>
-            <span aria-hidden="true">·</span>
-            <span>登录凭据按域名校验</span>
-            <span aria-hidden="true">·</span>
-            <span>输出自动脱敏</span>
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted">按域名校验 · 输出自动脱敏 · 模型不可见明文</p>
+            <button className="btn-primary h-8 px-3 text-xs" onClick={() => openDraft({ ...empty })}>＋ 添加凭据</button>
+          </div>
 
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
 

@@ -63,16 +63,7 @@ export default function ModelsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader
-        title="模型与服务"
-        right={
-          tab === 'chat' ? (
-            <button className="btn-primary h-8 px-3 text-xs" onClick={() => setEditing({ key: 'new' })}>
-              <PlusIcon className="size-3.5" /> 添加服务商
-            </button>
-          ) : undefined
-        }
-      />
+      <PageHeader title="模型与服务" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -83,7 +74,13 @@ export default function ModelsPage() {
                 </button>
               ))}
             </div>
-            <p className="text-xs text-muted">{tab === 'local' ? '复用本机官方 CLI 登录态' : '全团队共享 · API Key 服务端加密存储'}</p>
+            {tab === 'chat' ? (
+              <button className="btn-primary h-8 px-3 text-xs" onClick={() => setEditing({ key: 'new' })}>
+                <PlusIcon className="size-3.5" /> 添加服务商
+              </button>
+            ) : tab === 'local' ? (
+              <p className="text-xs text-muted">复用本机官方 CLI 登录态</p>
+            ) : null}
           </div>
 
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}

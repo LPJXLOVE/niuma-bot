@@ -409,6 +409,167 @@ export async function chatRoutes(app: FastifyInstance) {
     return out;
   });
 
+  /** 全团队统一检索：同时搜索群聊/期次标题、历史消息正文与成果交付物 */
+  app.get<{ Querystring: { q?: string } }>('/api/search', async (req) => {
+    const { teamId } = tenant(req);
+    const q = (req.query.q ?? '').trim();
+    if (!q) return { topics: [], messages: [], artifacts: [] };
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+    const [topicRows, msgRows, artRows] = await Promise.all([
+      db
+        .select({
+          id: schema.conversations.id,
+          title: schema.conversations.title,
+          kind: schema.conversations.kind,
+          botId: schema.conversations.botId,
+          botName: schema.bots.name,
+          parentId: schema.conversations.parentConversationId,
+          updatedAt: schema.conversations.updatedAt,
+        })
+        .from(schema.conversations)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
+        .where(and(eq(schema.bots.teamId, teamId), sql`${schema.conversations.title} ilike ${like}`))
+        .orderBy(desc(schema.conversations.updatedAt))
+        .limit(10),
+      db
+        .select({
+          conversationId: schema.conversations.id,
+          title: schema.conversations.title,
+          kind: schema.conversations.kind,
+          parentId: schema.conversations.parentConversationId,
+          botId: schema.conversations.botId,
+          botName: schema.bots.name,
+          role: schema.messages.role,
+          content: schema.messages.content,
+          createdAt: schema.messages.createdAt,
+        })
+        .from(schema.messages)
+        .innerJoin(schema.conversations, eq(schema.conversations.id, schema.messages.conversationId))
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
+        .where(
+          and(
+            eq(schema.bots.teamId, teamId),
+            inArray(schema.messages.role, ['user', 'assistant']),
+            sql`(${schema.messages.content}->'content')::text ilike ${like}`,
+          ),
+        )
+        .orderBy(desc(schema.messages.createdAt))
+        .limit(80),
+      db
+        .select({
+          id: schema.artifacts.id,
+          kind: schema.artifacts.kind,
+          title: schema.artifacts.title,
+          path: schema.artifacts.path,
+          botId: schema.artifacts.botId,
+          conversationId: schema.artifacts.conversationId,
+          updatedAt: schema.artifacts.updatedAt,
+          botName: schema.bots.name,
+          convKind: schema.conversations.kind,
+          convParentId: schema.conversations.parentConversationId,
+          convTitle: schema.conversations.title,
+        })
+        .from(schema.artifacts)
+        .leftJoin(schema.bots, eq(schema.bots.id, schema.artifacts.botId))
+        .leftJoin(schema.conversations, eq(schema.conversations.id, schema.artifacts.conversationId))
+        .where(
+          and(
+            eq(schema.artifacts.teamId, teamId),
+            sql`(${schema.artifacts.title} ilike ${like} or coalesce(${schema.artifacts.path}, '') ilike ${like})`,
+          ),
+        )
+        .orderBy(desc(schema.artifacts.updatedAt))
+        .limit(10),
+    ]);
+
+    const parentIds = [
+      ...new Set(
+        [
+          ...topicRows.map((t) => t.parentId),
+          ...msgRows.map((m) => m.parentId),
+          ...artRows.map((a) => a.convParentId),
+        ].filter(Boolean),
+      ),
+    ] as string[];
+    const parents = parentIds.length
+      ? await db.select({ id: schema.conversations.id, title: schema.conversations.title }).from(schema.conversations).where(inArray(schema.conversations.id, parentIds))
+      : [];
+    const parentTitle = new Map(parents.map((p) => [p.id, p.title]));
+
+    const textOf = (c: any): string =>
+      typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p?.type === 'text').map((p) => p.text).join('\n') : '';
+    const seenConv = new Set<string>();
+    const messages: {
+      conversationId: string;
+      title: string;
+      kind: string;
+      rootGroupId: string | null;
+      groupTitle: string | null;
+      botId: string;
+      botName: string;
+      snippet: string;
+      createdAt: Date;
+    }[] = [];
+    for (const r of msgRows) {
+      const text = textOf((r.content as any)?.content)
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/^\s*(?:#{1,6}\s|>\s?|[-*]\s|\d+\.\s|-{3,}\s*$|\|)/gm, '')
+        .replace(/\*\*|__|`+|\|/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const i = text.toLowerCase().indexOf(q.toLowerCase());
+      if (i < 0 || seenConv.has(r.conversationId)) continue;
+      seenConv.add(r.conversationId);
+      const isGroup = r.kind === 'group';
+      messages.push({
+        conversationId: r.conversationId,
+        title: r.title,
+        kind: r.kind,
+        rootGroupId: isGroup ? (r.parentId ?? r.conversationId) : null,
+        groupTitle: isGroup ? (r.parentId ? (parentTitle.get(r.parentId) ?? r.title) : r.title) : null,
+        botId: r.botId,
+        botName: r.botName,
+        snippet: `${i > 36 ? '…' : ''}${text.slice(Math.max(0, i - 36), i + q.length + 56)}${i + q.length + 56 < text.length ? '…' : ''}`,
+        createdAt: r.createdAt,
+      });
+      if (messages.length >= 10) break;
+    }
+
+    return {
+      topics: topicRows.map((t) => {
+        const isGroup = t.kind === 'group';
+        return {
+          id: t.id,
+          title: t.title,
+          kind: t.kind,
+          botId: t.botId,
+          botName: t.botName,
+          rootGroupId: isGroup ? (t.parentId ?? t.id) : null,
+          groupTitle: isGroup ? (t.parentId ? (parentTitle.get(t.parentId) ?? t.title) : t.title) : null,
+          updatedAt: t.updatedAt,
+        };
+      }),
+      messages,
+      artifacts: artRows.map((a) => {
+        const isGroup = a.convKind === 'group';
+        return {
+          id: a.id,
+          kind: a.kind,
+          title: a.title,
+          path: a.path,
+          botId: a.botId,
+          botName: a.botName,
+          conversationId: a.conversationId,
+          conversationKind: a.convKind,
+          rootGroupId: isGroup ? (a.convParentId ?? a.conversationId) : null,
+          groupTitle: isGroup ? (a.convParentId ? (parentTitle.get(a.convParentId) ?? a.convTitle) : a.convTitle) : null,
+          updatedAt: a.updatedAt,
+        };
+      }),
+    };
+  });
+
   app.post<{ Params: { id: string } }>('/api/runs/:id/cancel', async (req) => {
     const run = await runOf(req, req.params.id);
     // 连带停止这个对话派出去、还在做的委派任务

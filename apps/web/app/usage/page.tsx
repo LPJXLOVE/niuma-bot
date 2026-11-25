@@ -190,32 +190,30 @@ export default function UsagePage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader
-        title="用量统计"
-        right={
-          <div className="flex items-center gap-2">
-            <button onClick={load} disabled={loading} className="rounded-full px-2.5 py-1 text-xs text-muted hover:bg-hover hover:text-fg disabled:opacity-50">
-              {loading ? '刷新中…' : '刷新'}
-            </button>
-            <div className="flex gap-0.5 rounded-full bg-hover p-0.5 text-xs">
-              {[7, 30, 90].map((d) => (
-                <button key={d} onClick={() => setDays(d)} className={`rounded-full px-2.5 py-1 ${days === d ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`}>{d} 天</button>
-              ))}
-            </div>
-          </div>
-        }
-      />
+      <PageHeader title="用量统计" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
           {error && <p role="alert" className="text-sm text-err">{error}</p>}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-            <span>按北京时间任务开始日统计，含后台模型消耗；费用仅含已上报部分。</span>
-            {selectedBot && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">
-                <span>已筛选：{selectedBot.name}</span>
-                <button onClick={() => setBotId(null)} className="hover:underline" aria-label="清除筛选">×</button>
-              </span>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span>按北京时间任务开始日统计，含后台模型消耗；费用仅含已上报部分。</span>
+              {selectedBot && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">
+                  <span>已筛选：{selectedBot.name}</span>
+                  <button onClick={() => setBotId(null)} className="hover:underline" aria-label="清除筛选">×</button>
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button onClick={load} disabled={loading} className="rounded-full px-2.5 py-1 text-xs text-muted hover:bg-hover hover:text-fg disabled:opacity-50">
+                {loading ? '刷新中…' : '刷新'}
+              </button>
+              <div className="flex gap-0.5 rounded-full bg-hover p-0.5 text-xs">
+                {[7, 30, 90].map((d) => (
+                  <button key={d} onClick={() => setDays(d)} className={`rounded-full px-2.5 py-1 ${days === d ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`}>{d} 天</button>
+                ))}
+              </div>
+            </div>
           </div>
           {t && (
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

@@ -264,6 +264,11 @@ it('动态事实感知：实时注入成员技能/生图能力、保险箱凭据
   assert.equal(sopFile?.source?.conversationKind, 'group', '云电脑文件应标注产出所属群聊');
   assert.equal(sopFile?.source?.rootGroupId, group.id);
   assert.equal(sopFile?.source?.groupTitle, '动态感知产线');
+
+  // 4. 全团队统一检索 /api/search 命中群聊标题、消息正文与成果文件
+  const searchRes = await c.ok<any>('GET', `/api/search?q=${encodeURIComponent('SOP.md')}`);
+  assert.ok((searchRes.artifacts ?? []).some((a: any) => a.path === '/workspace/projects/live-line/SOP.md' && a.rootGroupId === group.id), '全局检索应命中成果文件');
+  assert.ok((searchRes.messages ?? []).some((m: any) => m.rootGroupId === group.id && /SOP\.md/.test(m.snippet)), '全局检索应命中消息正文');
 });
 
 it('话题路由与自动化：latestTopicId 指向最新活跃期次、子话题重命名、群定时任务 newTopic 自动新开一期与通知路由字段', async () => {
