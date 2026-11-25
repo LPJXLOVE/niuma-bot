@@ -138,7 +138,7 @@ export default function FactoriesPage() {
         .slice(0, 6000);
       const created = await api<{ id: string }>('/api/groups', {
         method: 'POST',
-        body: { title: f.name.trim().slice(0, 60), botIds: validIds, project: { sop } },
+        body: { title: f.name.trim().slice(0, 60), botIds: validIds, project: { mode: 'relay', sop } },
       });
       if (f.cron) {
         await api(`/api/groups/${created.id}/routines`, {
@@ -175,22 +175,16 @@ export default function FactoriesPage() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
-          <div className="space-y-2">
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-xs text-muted">
-              <span>多位 Bot 按固定顺序无人值守批处理</span>
-              <span aria-hidden="true">·</span>
-              <span>上一步结果与产出文件自动交给下一步</span>
-              <span aria-hidden="true">·</span>
-              <span>支持定时触发与断点续跑</span>
-            </p>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-hover/40 px-3.5 py-2.5 text-xs text-muted">
-              <span>
-                需要中途随时插话、看任务看板、或按期次沉淀产出的团队协作？推荐使用<strong className="mx-0.5 font-medium text-fg">协作群</strong>（同样支持群级 SOP 与定时自动开新期次）。
-              </span>
-              <Link href="/groups/new" className="shrink-0 font-medium text-accent hover:underline">
-                新建协作群 →
-              </Link>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent-soft/50 px-4 py-3 text-xs">
+            <div className="space-y-0.5">
+              <div className="font-medium text-fg">流水线已整合为协作群的「顺序接力」模式</div>
+              <p className="text-muted">
+                新建产线请直接创建顺序接力协作群（支持按成员顺序自动接力、群级 SOP、任务看板与定时自动开新期次）；已有流水线仍可正常查看与运行，或点击「转为协作群」一键迁移。
+              </p>
             </div>
+            <Link href="/groups/new?mode=relay" className="btn-primary h-8 shrink-0 px-3 text-xs">
+              新建顺序接力协作群 →
+            </Link>
           </div>
 
           {msg && (

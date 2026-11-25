@@ -331,7 +331,7 @@ export const pageViewUrl = (id: string) => `${API_URL}/api/artifacts/${id}/view`
 export const absoluteShareUrl = (shareUrl: string) => `${API_URL || window.location.origin}${shareUrl}`;
 
 // ---------- 群聊看板 ----------
-export interface GroupProject { workdir?: string; sop?: string; capabilities?: string }
+export interface GroupProject { workdir?: string; sop?: string; capabilities?: string; mode?: 'discuss' | 'relay' }
 export interface GroupTopic {
   id: string; title: string; isRoot: boolean; goal: string; taskDone: number; taskTotal: number;
   messageCount: number; busy: boolean; preview: string; createdAt: string; updatedAt: string;

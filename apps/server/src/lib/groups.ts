@@ -31,10 +31,12 @@ export function sanitizeGroupProject(input?: Partial<schema.GroupProject> | null
   const workdir = input.workdir?.trim();
   const capabilities = input.capabilities?.trim();
   const sop = input.sop?.trim();
+  const mode = input.mode === 'relay' ? ('relay' as const) : undefined;
   const cleaned: schema.GroupProject = {
     ...(workdir ? { workdir } : {}),
     ...(capabilities ? { capabilities } : {}),
     ...(sop ? { sop } : {}),
+    ...(mode ? { mode } : {}),
   };
   return Object.keys(cleaned).length ? cleaned : undefined;
 }
@@ -158,9 +160,14 @@ export function parseMentions(text: string, members: { id: string; name: string 
 
 /** 用户发来新消息：决定谁回答，返回第一个发言者，其余排队 */
 export async function planSpeakers(conv: Conv, text: string) {
-  const members = await groupMembers(conv);
+  const [members, root] = await Promise.all([groupMembers(conv), rootGroupOf(conv)]);
   const mentioned = parseMentions(text, members);
-  const speakers = mentioned.length ? mentioned : [members[0]?.id].filter(Boolean);
+  const isRelay = root.board?.project?.mode === 'relay';
+  const speakers = mentioned.length
+    ? mentioned
+    : isRelay
+      ? members.map((m) => m.id)
+      : [members[0]?.id].filter(Boolean);
   await redis.del(QUEUE(conv.id), ORIGIN(conv.id));
   if (speakers.length > 1) {
     await redis.rpush(QUEUE(conv.id), ...speakers.slice(1));
@@ -274,8 +281,20 @@ export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSe
     next = { botId: h.to, note: `【交接：${bot.name} → ${members.find((m) => m.id === h.to)?.name ?? '?'}】${h.message}` };
   } else {
     const queued = await redis.lpop(QUEUE(conv.id));
-    if (queued) next = { botId: queued };
-    else if (coordinator && bot.id !== coordinator.id && (await redis.getdel(ORIGIN(conv.id)))) {
+    if (queued) {
+      const root = await rootGroupOf(conv);
+      const isRelay = root.board?.project?.mode === 'relay';
+      if (isRelay) {
+        const idx = members.findIndex((m) => m.id === queued);
+        const nextMember = members[idx];
+        next = {
+          botId: queued,
+          note: `【顺序接力 · 第 ${idx >= 0 ? idx + 1 : '?'}/${members.length} 棒：${bot.name} → ${nextMember?.name ?? '?'}】请承接上一步结果与产出，按群级 SOP 完成你负责的环节。`,
+        };
+      } else {
+        next = { botId: queued };
+      }
+    } else if (coordinator && bot.id !== coordinator.id && (await redis.getdel(ORIGIN(conv.id)))) {
       next = { botId: coordinator.id, note: `【交回：${bot.name} → ${coordinator.name}】请结合大家的结果，给用户一个完整的结论。` };
     }
   }
@@ -373,6 +392,7 @@ export async function mergeGroupProject(conv: Conv, patch: Partial<schema.GroupP
       workdir: patch.workdir !== undefined ? patch.workdir : cur.workdir,
       capabilities: patch.capabilities !== undefined ? patch.capabilities : cur.capabilities,
       sop: patch.sop !== undefined ? patch.sop : cur.sop,
+      mode: patch.mode !== undefined ? patch.mode : cur.mode,
     };
     return {
       ...old,
@@ -574,6 +594,9 @@ export function renderGroupLiveFacts(facts: GroupLiveFacts): string {
 export function renderProjectContext(project?: schema.GroupProject | null, opts?: { readOnly?: boolean }): string {
   if (!project) return '';
   const lines: string[] = [];
+  if (project.mode === 'relay') {
+    lines.push('- 协作模式：顺序接力（系统按成员顺序自动逐棒推进；完成你负责的环节即可结束，无需再手动 handoff 给下一棒）');
+  }
   if (project.workdir?.trim()) lines.push(`- 共享工作目录：\`${project.workdir.trim()}\``);
   if (project.capabilities?.trim()) lines.push(`- 已就绪能力 / API / 凭据说明：\n${project.capabilities.trim().slice(0, 2000)}`);
   if (project.sop?.trim()) lines.push(`- 群级 SOP 与协作规范：\n${project.sop.trim().slice(0, 4000)}`);

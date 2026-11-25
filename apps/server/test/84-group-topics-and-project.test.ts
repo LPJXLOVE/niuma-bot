@@ -377,3 +377,48 @@ it('群聊记忆防污染与定向复盘：拦截群内 project 记忆写入、�
   assert.equal(ws.tasks[0].groupTitle, '视觉协作群');
   assert.ok(ws.recentMemories.some((m: any) => /封面文字别超过 6 个字/.test(m.content)), '工作台应包含最近记住的规矩');
 });
+
+it('顺序接力模式（收口流水线）：无 @ 时按成员顺序自动逐棒接力、显式 @ 仍可单点插话、可切回自由协作模式', async () => {
+  const { c } = await newTeam('群聊顺序接力测试');
+  const p = await mockProvider(c);
+  const b1 = await c.ok<{ id: string }>('POST', '/api/bots', { name: '调研员', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const b2 = await c.ok<{ id: string }>('POST', '/api/bots', { name: '撰稿员', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const b3 = await c.ok<{ id: string }>('POST', '/api/bots', { name: '设计师', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+
+  const group = await c.ok<{ id: string }>('POST', '/api/groups', {
+    title: '内容出稿产线',
+    botIds: [b1.id, b2.id, b3.id],
+    project: { mode: 'relay', sop: '1. 调研员找热点\n2. 撰稿员写初稿\n3. 设计师出封面' },
+  });
+
+  // 1. 无 @ 发消息 → 自动按 调研员 → 撰稿员 → 设计师 逐棒接力完成
+  await c.ok('POST', '/api/chat', { conversationId: group.id, text: '开始今天的内容生产' });
+  let conv = await waitRun(c, group.id);
+  for (let i = 0; i < 40; i++) {
+    const authors = conv.messages.filter((m: any) => m.role === 'assistant').map((m: any) => m.authorBotId);
+    if (authors.length >= 3 && !conv.activeRun) break;
+    await sleep(250);
+    conv = await c.ok<any>('GET', `/api/conversations/${group.id}`);
+  }
+  const relayAuthors = conv.messages.filter((m: any) => m.role === 'assistant').map((m: any) => m.authorBotId);
+  assert.deepEqual(relayAuthors, [b1.id, b2.id, b3.id], '顺序接力模式应按成员顺序自动完成 1 → 2 → 3 棒');
+  assert.equal(conv.groupProject?.mode, 'relay');
+
+  // 2. 显式 @撰稿员 → 只由撰稿员单点响应，不触发整条接力
+  await c.ok('POST', '/api/chat', { conversationId: group.id, text: '@撰稿员 标题再短一点' });
+  const conv2 = await waitRun(c, group.id);
+  await sleep(300);
+  const conv2Final = await c.ok<any>('GET', `/api/conversations/${group.id}`);
+  const afterMention = conv2Final.messages.filter((m: any) => m.role === 'assistant').slice(3).map((m: any) => m.authorBotId);
+  assert.deepEqual(afterMention, [b2.id], '显式 @ 某位成员时应仅由该成员响应');
+
+  // 3. 切回自由协作模式（discuss）→ 无 @ 时仅协调者（第 1 位成员）响应
+  await c.ok('PATCH', `/api/groups/${group.id}`, { project: { mode: 'discuss', sop: '自由讨论' } });
+  await c.ok('POST', '/api/chat', { conversationId: group.id, text: '大家随便聊聊' });
+  await waitRun(c, group.id);
+  await sleep(300);
+  const conv3 = await c.ok<any>('GET', `/api/conversations/${group.id}`);
+  const afterSwitch = conv3.messages.filter((m: any) => m.role === 'assistant').slice(4).map((m: any) => m.authorBotId);
+  assert.deepEqual(afterSwitch, [b1.id], '切回自由协作模式后，无 @ 仅由协调者响应');
+  assert.equal(conv3.groupProject?.mode, undefined);
+});

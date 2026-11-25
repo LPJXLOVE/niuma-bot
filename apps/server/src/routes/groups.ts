@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
-import { createGroupTopic, listGroupTopics, planSpeakers, rootGroupOf, updateBoard } from '../lib/groups.js';
+import { createGroupTopic, listGroupTopics, planSpeakers, rootGroupOf, sanitizeGroupProject, updateBoard } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
 import { publishTeam } from '../lib/notify.js';
 import { conversationOf, tenant } from '../lib/tenant.js';
@@ -13,6 +13,7 @@ const projectBody = z.object({
   workdir: z.string().trim().max(500).optional(),
   sop: z.string().trim().max(6000).optional(),
   capabilities: z.string().trim().max(3000).optional(),
+  mode: z.enum(['discuss', 'relay']).optional(),
 });
 
 async function assertBots(teamId: string, ids: string[]) {
@@ -100,7 +101,7 @@ export async function groupRoutes(app: FastifyInstance) {
     const b = z.object({ title: z.string().trim().min(1).max(60), botIds: members, project: projectBody.optional() }).parse(req.body);
     const ids = await assertBots(teamId, b.botIds);
     if (ids.length < 2) throw Object.assign(new Error('群聊至少需要 2 个不同的 Bot'), { statusCode: 400 });
-    const proj = b.project && (b.project.workdir || b.project.sop || b.project.capabilities) ? b.project : undefined;
+    const proj = sanitizeGroupProject(b.project);
     const [c] = await db
       .insert(schema.conversations)
       .values({ id: newId('conv'), botId: ids[0], kind: 'group', members: ids, title: b.title, ...(proj ? { board: { goal: '', tasks: [], notes: '', project: proj } } : {}) })
@@ -140,14 +141,10 @@ export async function groupRoutes(app: FastifyInstance) {
       patch.botId = ids[0];
     }
     if (b.project !== undefined) {
-      const cleaned: schema.GroupProject = {
-        ...(b.project.workdir ? { workdir: b.project.workdir } : {}),
-        ...(b.project.sop ? { sop: b.project.sop } : {}),
-        ...(b.project.capabilities ? { capabilities: b.project.capabilities } : {}),
-      };
+      const cleaned = sanitizeGroupProject(b.project);
       await updateBoard(root.id, (old) => ({
         ...old,
-        project: Object.keys(cleaned).length ? cleaned : undefined,
+        project: cleaned,
       }));
     }
     const [u] = Object.keys(patch).length

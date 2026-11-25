@@ -303,6 +303,7 @@ function GroupBoardContent({
   const [projWorkdir, setProjWorkdir] = useState('');
   const [projCap, setProjCap] = useState('');
   const [projSop, setProjSop] = useState('');
+  const [projMode, setProjMode] = useState<'discuss' | 'relay'>('discuss');
   const [projSaving, setProjSaving] = useState(false);
   const [savedHint, setSavedHint] = useState<'goal' | 'notes' | 'project' | null>(null);
   const goalFocused = useRef(false);
@@ -334,6 +335,7 @@ function GroupBoardContent({
     setProjWorkdir(project?.workdir ?? '');
     setProjCap(project?.capabilities ?? '');
     setProjSop(project?.sop ?? '');
+    setProjMode(project?.mode === 'relay' ? 'relay' : 'discuss');
   }, [project]);
 
   async function saveProject() {
@@ -341,7 +343,7 @@ function GroupBoardContent({
     try {
       await api(`/api/groups/${rootGroupId}`, {
         method: 'PATCH',
-        body: { project: { workdir: projWorkdir, capabilities: projCap, sop: projSop } },
+        body: { project: { workdir: projWorkdir, capabilities: projCap, sop: projSop, mode: projMode } },
       });
       setSavedHint('project');
       setTimeout(() => setSavedHint((cur) => (cur === 'project' ? null : cur)), 1800);
@@ -352,7 +354,7 @@ function GroupBoardContent({
     }
   }
 
-  const hasProject = !!(project?.workdir || project?.capabilities || project?.sop);
+  const hasProject = !!(project?.mode === 'relay' || project?.workdir || project?.capabilities || project?.sop);
 
   const who = (id?: string | null) => members.find((m) => m.id === id);
 
@@ -542,6 +544,11 @@ function GroupBoardContent({
               aria-expanded={projectOpen}
             >
               <span>产线项目设定</span>
+              {project?.mode === 'relay' && (
+                <span className="rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">
+                  顺序接力
+                </span>
+              )}
               <span className="rounded-full bg-hover px-1.5 py-0.2 text-[10px] font-normal text-muted">
                 {hasProject ? '全期次共享' : '未配置'}
               </span>
@@ -613,6 +620,27 @@ function GroupBoardContent({
                     )}
                 </div>
               )}
+              <div className="space-y-1">
+                <span className="block text-[11px] font-medium text-muted">协作模式</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setProjMode('discuss')}
+                    className={`rounded-lg border px-2.5 py-1.5 text-left transition ${projMode === 'discuss' ? 'border-accent bg-accent-soft/60 text-fg' : 'border-line text-muted hover:bg-hover'}`}
+                  >
+                    <div className="text-xs font-medium">自由协作</div>
+                    <div className="text-[10px] opacity-80">协调者按需分工与讨论</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProjMode('relay')}
+                    className={`rounded-lg border px-2.5 py-1.5 text-left transition ${projMode === 'relay' ? 'border-accent bg-accent-soft/60 text-fg' : 'border-line text-muted hover:bg-hover'}`}
+                  >
+                    <div className="text-xs font-medium">顺序接力</div>
+                    <div className="text-[10px] opacity-80">按成员顺序自动逐棒推进</div>
+                  </button>
+                </div>
+              </div>
               <label className="block">
                 <span className="mb-1 block text-[11px] font-medium text-muted">共享工作目录</span>
                 <input

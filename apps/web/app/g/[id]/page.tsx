@@ -240,6 +240,11 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
                 {members.slice(0, 4).map((m) => <span key={m.id} className="rounded-full ring-2 ring-panel"><Avatar id={m.id} emoji={m.avatar} size={24} /></span>)}
               </span>
               <span className="truncate font-medium">{groupTitle}</span>
+              {(topicsData?.project ?? d.groupProject)?.mode === 'relay' && (
+                <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent" title="顺序接力模式：按成员顺序自动逐棒推进">
+                  接力
+                </span>
+              )}
               {(topics.length > 1 || d.isTopic) && (
                 <>
                   <span className="shrink-0 text-muted/50" aria-hidden="true">/</span>

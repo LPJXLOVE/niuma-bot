@@ -112,6 +112,8 @@ export interface GroupProject {
   sop?: string;
   /** 已就绪能力、API 与凭据说明（避免重复试错） */
   capabilities?: string;
+  /** 协作模式：discuss（默认，协调者自由调度）| relay（按成员顺序自动接力，收口原流水线能力） */
+  mode?: 'discuss' | 'relay';
 }
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
 export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string; project?: GroupProject }
