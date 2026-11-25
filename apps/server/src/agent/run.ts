@@ -513,6 +513,8 @@ export async function executeRun(runId: string) {
       temperature: bot.agentConfig?.reasoningEffort ? undefined : (bot.temperature ?? undefined),
       abortSignal: abort.signal,
       maxRetries: 2,
+      // 同一会话、同一 Bot 的请求带上相同的缓存键，让服务商（尤其是多后端的中转站）把它们路由到同一处命中提示词缓存
+      providerOptions: { openai: { promptCacheKey: `${conversationId}:${bot.id}` } },
     });
 
     steerPending();
