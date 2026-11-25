@@ -8,6 +8,7 @@ import { publish } from '../lib/events.js';
 import { createRedis } from '../lib/redis.js';
 import { uploadRef, type Attachment } from '../lib/media.js';
 import { assertWithinLimit } from '../lib/usage.js';
+import { detectRework } from '../lib/outcomes.js';
 
 export const connection = createRedis();
 export const runQueue = new Queue<{ runId: string }>('runs', { connection });
@@ -128,6 +129,8 @@ export async function startRun(opts: {
   attachments?: Attachment[];
   /** 发消息的账号（群聊里区分是谁说的） */
   authorUserId?: string | null;
+  /** 用户点了「重新生成」：这次运行一定是对上一次的返工 */
+  regenerate?: boolean;
 }): Promise<{ conversationId: string; runId: string }> {
   const [owner] = await db.select({ teamId: schema.bots.teamId, engine: schema.bots.engine, providerId: schema.bots.providerId, modelId: schema.bots.modelId }).from(schema.bots).where(eq(schema.bots.id, opts.botId));
   if (!owner) throw Object.assign(new Error('Bot 不存在'), { statusCode: 404 });
@@ -168,8 +171,10 @@ export async function startRun(opts: {
         id: conversationId, botId: opts.botId, title: opts.title ?? (titleText.replace(/\s+/g, ' ').slice(0, 30) || '新对话'),
       });
     }
+    // 返工检测放在插入之前：此时对话里「上一次运行」还没有被这次运行盖住
+    const rework = opts.conversationId ? await detectRework({ conversationId, trigger: opts.trigger, text: opts.text, regenerate: opts.regenerate }, tx).catch(() => null) : null;
     await tx.insert(schema.runs).values({
-      id: runId, teamId: owner.teamId, conversationId, botId: opts.botId,
+      id: runId, teamId: owner.teamId, conversationId, botId: opts.botId, ...(rework ?? {}),
       providerId: owner.engine === 'model' ? owner.providerId : null,
       modelId: owner.engine === 'model' ? owner.modelId : owner.engine,
       trigger: opts.trigger, routineId: opts.routineId,

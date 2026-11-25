@@ -38,6 +38,55 @@ export async function insightRoutes(app: FastifyInstance) {
     return { items: rows.slice(0, limit), hasMore: rows.length > limit };
   });
 
+  /**
+   * 协作效果：群聊和私聊的返工率、目标达成情况对比（团队成员都能看）。
+   * 返工率 = 返工的运行 ÷ 用户发起的运行（只数用户亲自发起的，委派和回调不算）。
+   * 目标达成只统计用户给出过明确信号（👍/👎、看板任务完成）的运行，coverage 说明这样的运行占多少，覆盖率低时别下结论。
+   */
+  app.get<{ Querystring: { days?: string } }>('/api/collab-stats', async (req) => {
+    const { teamId } = tenant(req);
+    const days = Math.min(Math.max(Math.trunc(Number(req.query.days)) || 30, 1), 365);
+    const rows = (await db.execute(sql`
+      select c.kind,
+        count(*) filter (where r.trigger = 'user')::int as user_runs,
+        count(*) filter (where r.trigger = 'user' and r.rework_kind is not null)::int as rework_runs,
+        count(*) filter (where r.rework_kind = 'regenerate')::int as regenerate_runs,
+        count(*) filter (where r.rework_kind = 'correction')::int as correction_runs,
+        count(*) filter (where r.outcome = 'achieved')::int as achieved,
+        count(*) filter (where r.outcome = 'partial')::int as partial,
+        count(*) filter (where r.outcome = 'failed')::int as failed,
+        count(*) filter (where r.outcome is not null)::int as rated,
+        count(*)::int as runs,
+        coalesce(avg(r.input_tokens - r.cached_input_tokens + r.output_tokens), 0)::float as avg_billable_tokens
+      from runs r
+        join conversations c on c.id = r.conversation_id
+        join bots b on b.id = r.bot_id
+      where b.team_id = ${teamId} and c.kind in ('direct', 'group', 'thread')
+        and r.trigger not in ('reflect', 'cloud')
+        and r.created_at >= now() - make_interval(days => ${days})
+      group by c.kind order by c.kind`)).rows as any[];
+    const rate = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 1000 : null);
+    return {
+      days,
+      kinds: rows.map((r) => ({
+        kind: r.kind as string,
+        runs: r.runs as number,
+        userRuns: r.user_runs as number,
+        reworkRuns: r.rework_runs as number,
+        regenerateRuns: r.regenerate_runs as number,
+        correctionRuns: r.correction_runs as number,
+        reworkRate: rate(r.rework_runs, r.user_runs),
+        achieved: r.achieved as number,
+        partial: r.partial as number,
+        failed: r.failed as number,
+        rated: r.rated as number,
+        ratedCoverage: rate(r.rated, r.runs),
+        achievedRate: rate(r.achieved, r.rated),
+        avgBillableTokens: Math.round(r.avg_billable_tokens as number),
+      })),
+    };
+  });
+
   /** 用量统计（团队成员都能看） */
   app.get<{ Querystring: { days?: string; botId?: string } }>('/api/usage', async (req) => {
     const { teamId } = tenant(req);

@@ -186,7 +186,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const gone = (await db.select({ id: schema.messages.id }).from(schema.messages).where(after)).map((m) => m.id);
     if (gone.length) await db.delete(schema.feedback).where(inArray(schema.feedback.messageId, gone));
     await db.delete(schema.messages).where(after);
-    return startRun({ botId: conv.botId, conversationId: conv.id, text: '', trigger: 'user', noMessage: true, authorUserId: actorOf(req).id ?? null });
+    return startRun({ botId: conv.botId, conversationId: conv.id, text: '', trigger: 'user', noMessage: true, regenerate: true, authorUserId: actorOf(req).id ?? null });
   });
 
   /** 展开被截断的工具输入输出：返回这条消息的完整内容（仍然去掉截图的 base64） */

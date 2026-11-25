@@ -234,6 +234,13 @@ export const runs = pgTable(
     cachedInputTokens: integer('cached_input_tokens').notNull().default(0),
     outputTokens: integer('output_tokens').notNull().default(0),
     costUsd: real('cost_usd'),
+    /** 返工：这次运行是在重做 / 纠正同一对话里上一次运行的结果。regenerate = 用户点了重新生成（确定）；correction = 上一次完成后很快收到纠正式的跟进消息（按措辞判断，可能误判） */
+    reworkOfRunId: text('rework_of_run_id'),
+    reworkKind: text('rework_kind', { enum: ['regenerate', 'correction'] }),
+    /** 目标是否达成：来自用户的明确信号，不是推断。achieved = 👍 或看板任务被标为完成；failed = 👎；partial = 已完成的看板任务被重新打开 */
+    outcome: text('outcome', { enum: ['achieved', 'partial', 'failed'] }),
+    outcomeSource: text('outcome_source', { enum: ['feedback', 'board'] }),
+    outcomeAt: timestamp('outcome_at', { withTimezone: true }),
     createdAt: createdAt(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },

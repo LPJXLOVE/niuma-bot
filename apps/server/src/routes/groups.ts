@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
+import type { BoardTask } from '../db/schema.js';
 import { auditReq } from '../lib/audit.js';
 import { createGroupTopic, listGroupTopics, planSpeakers, rootGroupOf, sanitizeGroupProject, updateBoard } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
@@ -383,12 +384,23 @@ export async function groupBoardRoutes(app: FastifyInstance) {
     const b = boardBody.parse(req.body);
     const { updateBoard } = await import('../lib/groups.js');
     const now = new Date().toISOString();
-    const board = await updateBoard(c.id, (old) => ({
+    let before: BoardTask[] = [];
+    const board = await updateBoard(c.id, (old) => (before = old.tasks ?? [], {
       ...old,
       goal: b.goal ?? old.goal,
       notes: b.notes ?? old.notes,
       tasks: b.tasks ? b.tasks.map((t) => ({ ...t, owner: t.owner ?? null, updatedAt: t.updatedAt ?? now })) : old.tasks,
     }));
+    // 用户在看板上把任务标为完成 = 目标达成；把已完成的任务重新打开 = 只做到了一部分
+    if (b.tasks) {
+      const prev = new Map(before.map((t) => [t.id, t.status]));
+      const changed = b.tasks.filter((t) => prev.has(t.id) && (t.status === 'done') !== (prev.get(t.id) === 'done'));
+      if (changed.length) {
+        const { runsOfBoardTasks, recordOutcome } = await import('../lib/outcomes.js');
+        const runOf = await runsOfBoardTasks(c.id);
+        for (const t of changed) await recordOutcome(runOf.get(t.id), t.status === 'done' ? 'achieved' : 'partial', 'board').catch(() => {});
+      }
+    }
     return board;
   });
 }

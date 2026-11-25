@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
+import { recordOutcome } from '../lib/outcomes.js';
 import { acceptSuggestion, reflectConversation, scheduleReflection } from '../lib/reflect.js';
 import { botOf, tenant } from '../lib/tenant.js';
 
@@ -35,6 +36,8 @@ export async function learningRoutes(app: FastifyInstance) {
       .values({ id: newId('fb'), teamId, botId, conversationId: conv.id, messageId: m.id, userId, rating: b.rating, note: b.note.trim() })
       .onConflictDoUpdate({ target: [schema.feedback.messageId, schema.feedback.userId], set: { rating: b.rating, note: b.note.trim(), createdAt: new Date() } })
       .returning();
+    // 用户的明确评价同时是这次运行的结果信号
+    await recordOutcome(m.runId, b.rating === 'up' ? 'achieved' : 'failed', 'feedback');
     if (b.rating === 'down' || b.note.trim()) await scheduleReflection(botId, conv.id, 0);
     return f;
   });
