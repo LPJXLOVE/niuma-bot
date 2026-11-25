@@ -633,8 +633,24 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => { api<Bot[]>('/api/bots').then(setBots); }, []);
+  const isRelay = detail.groupProject?.mode === 'relay';
   const toggle = (bid: string) => setSel((s) => (s.includes(bid) ? s.filter((x) => x !== bid) : s.length >= 6 ? s : [...s, bid]));
   const setCoordinator = (bid: string) => setSel((s) => [bid, ...s.filter((x) => x !== bid)]);
+  const moveMember = (bid: string, delta: -1 | 1) =>
+    setSel((s) => {
+      const idx = s.indexOf(bid);
+      const nextIdx = idx + delta;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= s.length) return s;
+      const copy = [...s];
+      [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+      return copy;
+    });
+  const orderedBots = useMemo(() => {
+    const byId = new Map(bots.map((b) => [b.id, b]));
+    const selected = sel.map((id) => byId.get(id)).filter((b): b is Bot => !!b);
+    const unselected = bots.filter((b) => !sel.includes(b.id));
+    return [...selected, ...unselected];
+  }, [bots, sel]);
 
   async function save() {
     setErr(null);
@@ -661,14 +677,15 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
         <div>
           <div className="mb-1 flex items-center justify-between">
             <span className="label mb-0">成员（{sel.length}/6，至少 2 个）</span>
-            <span className="text-[11px] text-muted">协调者负责统筹</span>
+            <span className="text-[11px] text-muted">{isRelay ? '按此顺序逐棒接力' : '协调者负责统筹'}</span>
           </div>
           <div className="max-h-60 space-y-1 overflow-y-auto">
-            {bots.map((b) => {
-              const checked = sel.includes(b.id);
-              const isCoord = sel[0] === b.id;
+            {orderedBots.map((b) => {
+              const idx = sel.indexOf(b.id);
+              const checked = idx >= 0;
+              const isCoord = idx === 0;
               return (
-                <div key={b.id} className="flex items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-hover">
+                <div key={b.id} className="flex items-center gap-1.5 rounded-xl px-2 py-1.5 hover:bg-hover">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input type="checkbox" checked={checked} onChange={() => toggle(b.id)} />
                     <Avatar id={b.id} emoji={b.avatar} size={24} />
@@ -677,17 +694,47 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
                       <span className="block truncate text-[11px] text-muted">{ENGINE_LABEL[b.engine]}</span>
                     </span>
                   </label>
-                  {isCoord ? (
-                    <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">协调者</span>
-                  ) : checked ? (
-                    <button
-                      type="button"
-                      onClick={() => setCoordinator(b.id)}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full border border-line bg-panel px-2 py-0.5 text-[10px] text-muted transition hover:bg-hover hover:text-fg"
-                    >
-                      <StarIcon className="size-2.5" /> 设为协调者
-                    </button>
-                  ) : null}
+                  {checked && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isRelay ? (
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">第 {idx + 1} 棒</span>
+                      ) : isCoord ? (
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">协调者</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setCoordinator(b.id)}
+                          className="inline-flex cursor-pointer items-center gap-0.5 rounded-full border border-line bg-panel px-2 py-0.5 text-[10px] text-muted transition hover:bg-hover hover:text-fg"
+                        >
+                          <StarIcon className="size-2.5" /> 协调者
+                        </button>
+                      )}
+                      {sel.length > 1 && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            aria-label={`上移 ${b.name}`}
+                            title="上移顺序"
+                            disabled={idx === 0}
+                            onClick={() => moveMember(b.id, -1)}
+                            className="flex size-5 items-center justify-center rounded border border-line text-[10px] text-muted transition hover:bg-panel hover:text-fg disabled:opacity-30"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`下移 ${b.name}`}
+                            title="下移顺序"
+                            disabled={idx === sel.length - 1}
+                            onClick={() => moveMember(b.id, 1)}
+                            className="flex size-5 items-center justify-center rounded border border-line text-[10px] text-muted transition hover:bg-panel hover:text-fg disabled:opacity-30"
+                          >
+                            ↓
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

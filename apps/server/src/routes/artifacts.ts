@@ -154,11 +154,42 @@ export async function artifactRoutes(app: FastifyInstance) {
       )
       .orderBy(desc(schema.artifacts.updatedAt))
       .limit(Math.min(Number(q.limit) || 200, 500));
-    // 附上 Bot 名称和头像
+    // 附上 Bot 名称头像与所属对话/协作群归属（支持成果页按群筛选与精准跳回原话题）
     const botIds = [...new Set(rows.map((r) => r.botId).filter(Boolean))] as string[];
-    const bots = botIds.length ? await db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, botIds)) : [];
-    const byId = new Map(bots.map((b) => [b.id, b]));
-    return rows.map((r) => ({ ...present(r), bot: r.botId ? (byId.get(r.botId) ?? null) : null }));
+    const convIds = [...new Set(rows.map((r) => r.conversationId).filter(Boolean))] as string[];
+    const [bots, convs] = await Promise.all([
+      botIds.length ? db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, botIds)) : Promise.resolve([]),
+      convIds.length
+        ? db
+            .select({
+              id: schema.conversations.id,
+              title: schema.conversations.title,
+              kind: schema.conversations.kind,
+              parentConversationId: schema.conversations.parentConversationId,
+            })
+            .from(schema.conversations)
+            .where(inArray(schema.conversations.id, convIds))
+        : Promise.resolve([]),
+    ]);
+    const parentIds = [...new Set(convs.map((c) => c.parentConversationId).filter(Boolean))] as string[];
+    const parents = parentIds.length
+      ? await db.select({ id: schema.conversations.id, title: schema.conversations.title }).from(schema.conversations).where(inArray(schema.conversations.id, parentIds))
+      : [];
+    const parentTitle = new Map(parents.map((p) => [p.id, p.title]));
+    const byBot = new Map(bots.map((b) => [b.id, b]));
+    const byConv = new Map(
+      convs.map((c) => {
+        const isGroup = c.kind === 'group';
+        const rootGroupId = isGroup ? (c.parentConversationId ?? c.id) : null;
+        const groupTitle = isGroup ? (c.parentConversationId ? (parentTitle.get(c.parentConversationId) ?? c.title) : c.title) : null;
+        return [c.id, { id: c.id, title: c.title, kind: c.kind as 'chat' | 'group', rootGroupId, groupTitle }];
+      }),
+    );
+    return rows.map((r) => ({
+      ...present(r),
+      bot: r.botId ? (byBot.get(r.botId) ?? null) : null,
+      conversation: r.conversationId ? (byConv.get(r.conversationId) ?? null) : null,
+    }));
   });
 
   app.get<{ Params: { id: string } }>('/api/artifacts/:id', async (req) => present(await artifactOf(tenant(req).teamId, req.params.id)));

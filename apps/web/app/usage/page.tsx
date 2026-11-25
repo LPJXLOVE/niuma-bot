@@ -57,6 +57,36 @@ interface TopConversationRow {
   lastRunAt: string;
 }
 
+interface GroupUsageRow {
+  id: string;
+  title: string;
+  topicCount: number;
+  runs: number;
+  failed: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  lastRunAt: string;
+}
+
+interface RoutineUsageRow {
+  id: string;
+  name: string;
+  triggerType: string;
+  enabled: boolean;
+  targetKind: 'group' | 'bot';
+  targetId: string;
+  targetName: string;
+  runs: number;
+  failed: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  lastRunAt: string;
+}
+
 interface Usage {
   days: number;
   botId?: string | null;
@@ -76,6 +106,8 @@ interface Usage {
   daily: DayUsage[];
   byBot: BotUsageRow[];
   byModel?: ModelUsageRow[];
+  byGroup?: GroupUsageRow[];
+  byRoutine?: RoutineUsageRow[];
   byTrigger?: TriggerUsageRow[];
   topConversations?: TopConversationRow[];
   month: { usedTokens: number; limit: number | null };
@@ -366,6 +398,95 @@ export default function UsagePage() {
               </table>
             </div>
           </div>
+
+          {!!u?.byGroup?.length && (
+            <div className="card overflow-hidden">
+              <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
+                <div className="font-medium">按协作群（产线）{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+                <div className="text-xs text-muted">汇总该群全部期次的消耗</div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] text-sm">
+                  <thead className="text-xs text-muted">
+                    <tr>
+                      <th className="px-4 py-2 text-left font-medium">协作群</th>
+                      <th className="px-3 py-2 text-right font-medium">活跃期次</th>
+                      <th className="px-3 py-2 text-right font-medium">任务</th>
+                      <th className="px-3 py-2 text-right font-medium">失败</th>
+                      <th className="px-3 py-2 text-right font-medium">总 Token</th>
+                      <th className="px-3 py-2 text-right font-medium">缓存率</th>
+                      <th className="px-4 py-2 text-right font-medium">费用</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {u.byGroup.map((g) => {
+                      const total = g.inputTokens + g.outputTokens;
+                      return (
+                        <tr key={g.id} className="hover:bg-hover">
+                          <td className="max-w-[280px] px-4 py-2">
+                            <Link href={`/g/${g.id}`} className="block truncate font-medium hover:text-accent">
+                              {g.title || '未命名群聊'}
+                            </Link>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-muted">{g.topicCount}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{g.runs}</td>
+                          <td className={`px-3 py-2 text-right tabular-nums ${g.failed ? 'text-err' : 'text-muted'}`}>{g.failed}</td>
+                          <td className="px-3 py-2 text-right tabular-nums" title={`输入 ${g.inputTokens.toLocaleString()} · 输出 ${g.outputTokens.toLocaleString()}`}>{fmtTokens(total)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-muted">{fmtPct(g.cachedInputTokens, g.inputTokens)}</td>
+                          <td className="px-4 py-2 text-right tabular-nums text-muted">{g.costUsd === null ? '—' : `$${g.costUsd.toFixed(2)}`}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {!!u?.byRoutine?.length && (
+            <div className="card overflow-hidden">
+              <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
+                <div className="font-medium">按自动化任务{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+                <Link href="/inbox" className="text-xs text-muted hover:text-fg">在待我处理中管理 →</Link>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] text-sm">
+                  <thead className="text-xs text-muted">
+                    <tr>
+                      <th className="px-4 py-2 text-left font-medium">自动化任务</th>
+                      <th className="px-3 py-2 text-right font-medium">触发次数</th>
+                      <th className="px-3 py-2 text-right font-medium">失败</th>
+                      <th className="px-3 py-2 text-right font-medium">总 Token</th>
+                      <th className="px-4 py-2 text-right font-medium">费用</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {u.byRoutine.map((rt) => {
+                      const total = rt.inputTokens + rt.outputTokens;
+                      const href = rt.targetKind === 'group' ? `/g/${rt.targetId}` : `/b/${rt.targetId}`;
+                      return (
+                        <tr key={rt.id} className="hover:bg-hover">
+                          <td className="max-w-[320px] px-4 py-2">
+                            <Link href={href} className="flex items-center gap-2 hover:text-accent">
+                              <span className={`inline-block size-1.5 shrink-0 rounded-full ${rt.enabled ? 'bg-ok' : 'bg-muted/40'}`} />
+                              <span className="truncate font-medium">{rt.name}</span>
+                              <span className="shrink-0 rounded-full bg-hover px-1.5 text-[10px] text-muted">
+                                {rt.targetKind === 'group' ? `群 · ${rt.targetName}` : rt.targetName}
+                              </span>
+                            </Link>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">{rt.runs}</td>
+                          <td className={`px-3 py-2 text-right tabular-nums ${rt.failed ? 'text-err' : 'text-muted'}`}>{rt.failed}</td>
+                          <td className="px-3 py-2 text-right tabular-nums" title={`输入 ${rt.inputTokens.toLocaleString()} · 输出 ${rt.outputTokens.toLocaleString()}`}>{fmtTokens(total)}</td>
+                          <td className="px-4 py-2 text-right tabular-nums text-muted">{rt.costUsd === null ? '—' : `$${rt.costUsd.toFixed(2)}`}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {!!u?.topConversations?.length && (
             <div className="card overflow-hidden">

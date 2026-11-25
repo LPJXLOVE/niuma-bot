@@ -37,7 +37,7 @@ export const wantsImage = (text: string) => HINTS.image.test(text);
 const HINTS: Record<ToolGroup, RegExp> = {
   browser: /https?:\/\/|file:\/\/|www\.|\.(com|cn|org|net|io)\b|网页|网站|浏览器|页面|网址|链接|登录|搜索|截图|点击|表单|下载|上传|打开.{0,6}(站|页)|看一下.{0,4}(站|页)/i,
   vault: /密码|账号|帐号|登录|凭据|密钥|口令|token|api[ _-]?key|secret/i,
-  team: /create_bot|create_group|委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot|拉个?群|建个?群|(?:创建|新建|建|加|开|组)(?:.{0,12})(?:bot|机器人|同事|助理|群聊|讨论群|协作群|小组|群)|\b(?:create|add|start|open)\b.{0,24}\b(?:bot|agent|teammate|group)\b/i,
+  team: /create_bot|create_group|委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot|拉个?群|建个?群|流水线|接力|pipeline|按(固定)?顺序.{0,10}(bot|做|完成|交给)|(?:创建|新建|建|加|开|组)(?:.{0,12})(?:bot|机器人|同事|助理|群聊|讨论群|协作群|小组|产线|群)|\b(?:create|add|start|open)\b.{0,24}\b(?:bot|agent|teammate|group)\b/i,
   email: /邮件|邮箱|发信|回信|回复.{0,4}(邮件|他|她|对方)|e-?mail|【收到邮件】/i,
   image: /生成.{0,8}图|画\s*(一|个|张|幅|下)|画图|绘图|作图|出图|海报|封面|插画|插图|配图|头像|\blogo\b|图标|壁纸|表情包|text.to.image|generate.{0,10}image|illustration|poster|(水彩|油画|漫画|卡通|像素|扁平|写实).{0,4}(风|画)|\bimage\b/i,
   factories: /流水线|工厂|接力|pipeline|factory|按(固定)?顺序.{0,10}(bot|做|完成|交给)|先.{0,12}再.{0,12}(交给|让|由)/i,

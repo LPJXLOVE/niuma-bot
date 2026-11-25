@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
@@ -625,6 +625,107 @@ export async function chatRoutes(app: FastifyInstance) {
   });
 
   // ---------- 云电脑文件 ----------
-  app.get<{ Querystring: { path?: string } }>('/api/workspace/files', async (req) => sandboxCall(tenant(req).teamId, '/fs/list', { path: req.query.path || '/workspace' }));
+  app.get<{ Querystring: { path?: string } }>('/api/workspace/files', async (req) => {
+    const { teamId } = tenant(req);
+    const dir = req.query.path || '/workspace';
+    const res = await sandboxCall<{ path: string; items: { name: string; type: 'dir' | 'file'; size: number; modified?: string }[] }>(teamId, '/fs/list', { path: dir });
+    const base = res.path.replace(/\/$/, '');
+    const filePaths = res.items.filter((it) => it.type === 'file').map((it) => `${base}/${it.name}`);
+    const dirPaths = res.items.filter((it) => it.type === 'dir').map((it) => `${base}/${it.name}`);
+
+    const [artRows, groupRows] = await Promise.all([
+      filePaths.length
+        ? db
+            .select({
+              id: schema.artifacts.id,
+              path: schema.artifacts.path,
+              botId: schema.artifacts.botId,
+              conversationId: schema.artifacts.conversationId,
+              updatedAt: schema.artifacts.updatedAt,
+            })
+            .from(schema.artifacts)
+            .where(and(eq(schema.artifacts.teamId, teamId), eq(schema.artifacts.kind, 'file'), inArray(schema.artifacts.path, filePaths)))
+            .orderBy(desc(schema.artifacts.updatedAt))
+            .catch(() => [])
+        : Promise.resolve([]),
+      dirPaths.length
+        ? db
+            .select({ id: schema.conversations.id, title: schema.conversations.title, board: schema.conversations.board })
+            .from(schema.conversations)
+            .innerJoin(schema.bots, eq(schema.bots.id, schema.conversations.botId))
+            .where(and(eq(schema.bots.teamId, teamId), eq(schema.conversations.kind, 'group'), isNull(schema.conversations.parentConversationId)))
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const latestByPath = new Map<string, (typeof artRows)[number]>();
+    for (const a of artRows) {
+      if (a.path && !latestByPath.has(a.path)) latestByPath.set(a.path, a);
+    }
+    const matchedArts = [...latestByPath.values()];
+    const botIds = [...new Set(matchedArts.map((a) => a.botId).filter(Boolean))] as string[];
+    const convIds = [...new Set(matchedArts.map((a) => a.conversationId).filter(Boolean))] as string[];
+    const [bots, convs] = await Promise.all([
+      botIds.length ? db.select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar }).from(schema.bots).where(inArray(schema.bots.id, botIds)).catch(() => []) : Promise.resolve([]),
+      convIds.length
+        ? db
+            .select({
+              id: schema.conversations.id,
+              title: schema.conversations.title,
+              kind: schema.conversations.kind,
+              parentConversationId: schema.conversations.parentConversationId,
+            })
+            .from(schema.conversations)
+            .where(inArray(schema.conversations.id, convIds))
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    const parentIds = [...new Set(convs.map((c) => c.parentConversationId).filter(Boolean))] as string[];
+    const parents = parentIds.length
+      ? await db.select({ id: schema.conversations.id, title: schema.conversations.title }).from(schema.conversations).where(inArray(schema.conversations.id, parentIds)).catch(() => [])
+      : [];
+    const parentTitle = new Map(parents.map((p) => [p.id, p.title]));
+    const byBot = new Map(bots.map((b) => [b.id, b]));
+    const byConv = new Map(convs.map((c) => [c.id, c]));
+
+    const groupByDir = new Map<string, { id: string; title: string }>();
+    for (const g of groupRows) {
+      const wd = (g.board as schema.GroupBoard | null)?.project?.workdir?.replace(/\/$/, '');
+      if (wd) groupByDir.set(wd, { id: g.id, title: g.title });
+    }
+
+    return {
+      path: res.path,
+      items: res.items.map((it) => {
+        const full = `${base}/${it.name}`;
+        if (it.type === 'dir') {
+          const gp = groupByDir.get(full);
+          return gp ? { ...it, groupProject: gp } : it;
+        }
+        const a = latestByPath.get(full);
+        if (!a) return it;
+        const b = a.botId ? byBot.get(a.botId) : null;
+        const c = a.conversationId ? byConv.get(a.conversationId) : null;
+        const isGroup = c?.kind === 'group';
+        const rootGroupId = isGroup ? (c.parentConversationId ?? c.id) : null;
+        const groupTitle = isGroup ? (c.parentConversationId ? (parentTitle.get(c.parentConversationId) ?? c.title) : c.title) : null;
+        return {
+          ...it,
+          source: {
+            artifactId: a.id,
+            botId: a.botId,
+            botName: b?.name ?? null,
+            botAvatar: b?.avatar ?? null,
+            conversationId: a.conversationId,
+            conversationKind: c?.kind ?? null,
+            rootGroupId,
+            groupTitle,
+            conversationTitle: c?.title ?? null,
+            updatedAt: a.updatedAt,
+          },
+        };
+      }),
+    };
+  });
   app.get<{ Querystring: { path: string } }>('/api/workspace/file', async (req) => sandboxCall(tenant(req).teamId, '/fs/read', { path: req.query.path, limit: 5000 }));
 }

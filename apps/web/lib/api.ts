@@ -326,6 +326,7 @@ export interface Artifact {
   title: string; description: string; path: string | null; sourcePath?: string | null; mediaType: string | null; size: number | null;
   version: number; canvas?: boolean; shared: boolean; shareUrl: string | null; createdAt: string; updatedAt: string;
   bot?: { id: string; name: string; avatar: string } | null;
+  conversation?: { id: string; title: string; kind: 'chat' | 'group'; rootGroupId: string | null; groupTitle: string | null } | null;
 }
 export const pageViewUrl = (id: string) => `${API_URL}/api/artifacts/${id}/view`;
 export const absoluteShareUrl = (shareUrl: string) => `${API_URL || window.location.origin}${shareUrl}`;

@@ -245,6 +245,25 @@ it('动态事实感知：实时注入成员技能/生图能力、保险箱凭据
   assert.match(echoed, /SOP\.md/);
   assert.match(echoed, /scripts\//);
   assert.equal(echoed.includes('SECRET_DO_NOT_LEAK_999'), false, '系统提示绝不能包含凭据明文');
+
+  // 3. /api/artifacts 与 /api/workspace/files 双向溯源
+  const arts = await c.ok<any[]>('GET', '/api/artifacts');
+  const sopArt = arts.find((a) => a.path === '/workspace/projects/live-line/SOP.md');
+  assert.ok(sopArt, '/api/artifacts 应包含群内产出的 SOP.md');
+  assert.equal(sopArt.conversation?.kind, 'group');
+  assert.equal(sopArt.conversation?.rootGroupId, group.id);
+  assert.equal(sopArt.conversation?.groupTitle, '动态感知产线');
+
+  const projectsDir = await c.ok<any>('GET', '/api/workspace/files?path=/workspace/projects');
+  const lineDir = (projectsDir.items ?? []).find((it: any) => it.type === 'dir' && it.name === 'live-line');
+  assert.equal(lineDir?.groupProject?.id, group.id, '云电脑目录应标注所属协作群产线');
+  assert.equal(lineDir?.groupProject?.title, '动态感知产线');
+
+  const liveDir = await c.ok<any>('GET', '/api/workspace/files?path=/workspace/projects/live-line');
+  const sopFile = (liveDir.items ?? []).find((it: any) => it.type === 'file' && it.name === 'SOP.md');
+  assert.equal(sopFile?.source?.conversationKind, 'group', '云电脑文件应标注产出所属群聊');
+  assert.equal(sopFile?.source?.rootGroupId, group.id);
+  assert.equal(sopFile?.source?.groupTitle, '动态感知产线');
 });
 
 it('话题路由与自动化：latestTopicId 指向最新活跃期次、子话题重命名、群定时任务 newTopic 自动新开一期与通知路由字段', async () => {
@@ -304,6 +323,29 @@ it('话题路由与自动化：latestTopicId 指向最新活跃期次、子话�
     assert.equal(groupNotif.conversationKind, 'group');
     assert.equal(groupNotif.rootGroupId, group.id);
   }
+
+  // 4. 全团队自动化总览 /api/routines 汇总群定时任务及最近状态
+  const allRoutines = await c.ok<any[]>('GET', '/api/routines');
+  const foundRoutine = allRoutines.find((r) => r.id === routine.id);
+  assert.ok(foundRoutine, '全团队自动化总览应包含群定时任务');
+  assert.equal(foundRoutine.targetKind, 'group');
+  assert.equal(foundRoutine.targetId, group.id);
+  assert.equal(foundRoutine.targetName, '周报产线');
+  assert.equal(foundRoutine.newTopic, true);
+  assert.equal(foundRoutine.lastStatus, 'succeeded');
+
+  // 5. /api/usage 按协作群（汇总多期）与按自动化任务归因
+  const usage = await c.ok<any>('GET', '/api/usage?days=7');
+  const groupUsage = (usage.byGroup ?? []).find((g: any) => g.id === group.id);
+  assert.ok(groupUsage, '用量统计应按根群聊汇总消耗');
+  assert.equal(groupUsage.title, '周报产线');
+  assert.equal(groupUsage.topicCount, 2, '应合并统计 2 个活跃子话题');
+  assert.ok(groupUsage.runs >= 2);
+  const routineUsage = (usage.byRoutine ?? []).find((r: any) => r.id === routine.id);
+  assert.ok(routineUsage, '用量统计应包含自动化任务归因');
+  assert.equal(routineUsage.targetKind, 'group');
+  assert.equal(routineUsage.targetId, group.id);
+  assert.ok(routineUsage.runs >= 1);
 });
 
 it('群聊记忆防污染与定向复盘：拦截群内 project 记忆写入、允许通用偏好、差评定向复盘被评价成员而非协调者', async () => {

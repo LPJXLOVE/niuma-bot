@@ -107,6 +107,49 @@ export async function insightRoutes(app: FastifyInstance) {
           group by r.trigger
           order by coalesce(sum(r.input_tokens + r.output_tokens), 0) desc, count(*) desc`)
       ).rows as any[];
+      const byGroup = (
+        await tx.execute(sql`
+          select coalesce(c.parent_conversation_id, c.id) as id,
+            coalesce(p.title, c.title) as title,
+            count(distinct c.id)::int as topic_count,
+            count(r.id) filter (where r.trigger not in ('reflect', 'cloud'))::int as runs,
+            count(r.id) filter (where r.status = 'failed' and r.trigger not in ('reflect', 'cloud'))::int as failed,
+            coalesce(sum(r.input_tokens), 0)::bigint as input_tokens,
+            coalesce(sum(r.cached_input_tokens), 0)::bigint as cached_input_tokens,
+            coalesce(sum(r.output_tokens), 0)::bigint as output_tokens,
+            sum(r.cost_usd) as cost_usd,
+            max(r.created_at) as last_run_at
+          from runs r
+          join conversations c on c.id = r.conversation_id and c.kind = 'group'
+          left join conversations p on p.id = c.parent_conversation_id
+          join bots b on b.id = r.bot_id
+          where b.team_id = ${teamId} ${botFilter} and r.created_at >= ${since} and r.created_at <= ${until}
+          group by 1, 2
+          order by coalesce(sum(r.input_tokens + r.output_tokens), 0) desc, count(r.id) desc
+          limit 20`)
+      ).rows as any[];
+      const byRoutine = (
+        await tx.execute(sql`
+          select rt.id, rt.name, rt.trigger_type, rt.enabled,
+            case when c.kind = 'group' then 'group' else 'bot' end as target_kind,
+            case when c.kind = 'group' then coalesce(c.parent_conversation_id, c.id) else rt.bot_id end as target_id,
+            case when c.kind = 'group' then coalesce(c.title, '未命名群聊') else b.name end as target_name,
+            count(r.id)::int as runs,
+            count(r.id) filter (where r.status = 'failed')::int as failed,
+            coalesce(sum(r.input_tokens), 0)::bigint as input_tokens,
+            coalesce(sum(r.cached_input_tokens), 0)::bigint as cached_input_tokens,
+            coalesce(sum(r.output_tokens), 0)::bigint as output_tokens,
+            sum(r.cost_usd) as cost_usd,
+            max(r.created_at) as last_run_at
+          from runs r
+          join routines rt on rt.id = r.routine_id
+          join bots b on b.id = rt.bot_id
+          left join conversations c on c.id = rt.conversation_id
+          where b.team_id = ${teamId} ${botFilter} and r.created_at >= ${since} and r.created_at <= ${until}
+          group by rt.id, c.kind, c.parent_conversation_id, c.id, c.title, b.name
+          order by coalesce(sum(r.input_tokens + r.output_tokens), 0) desc, count(r.id) desc
+          limit 20`)
+      ).rows as any[];
       const topConversations = (
         await tx.execute(sql`
           select c.id, c.title, c.kind, c.bot_id, b.name as bot_name, b.avatar as bot_avatar,
@@ -189,6 +232,34 @@ export async function insightRoutes(app: FastifyInstance) {
           return { id: b.id, name: b.name, avatar: b.avatar, engine: b.engine, runs: b.runs, failed: b.failed, inputTokens: num(b.input_tokens), outputTokens: num(b.output_tokens), costUsd: reported, estimatedCostUsd: reported === null && extra === null ? null : (reported ?? 0) + (extra ?? 0), cachedInputTokens: num(b.cached_input_tokens), wastedTokens: num(b.wasted_tokens), avgDurationMs: num(b.avg_duration_ms), costUnreportedRuns: b.cost_unreported_runs };
         }),
         byModel,
+        byGroup: byGroup.map((g) => ({
+          id: g.id as string,
+          title: g.title as string,
+          topicCount: Number(g.topic_count ?? 1),
+          runs: g.runs,
+          failed: g.failed,
+          inputTokens: num(g.input_tokens),
+          cachedInputTokens: num(g.cached_input_tokens),
+          outputTokens: num(g.output_tokens),
+          costUsd: num(g.cost_usd),
+          lastRunAt: g.last_run_at,
+        })),
+        byRoutine: byRoutine.map((rt) => ({
+          id: rt.id as string,
+          name: rt.name as string,
+          triggerType: rt.trigger_type as string,
+          enabled: !!rt.enabled,
+          targetKind: rt.target_kind as 'group' | 'bot',
+          targetId: rt.target_id as string,
+          targetName: rt.target_name as string,
+          runs: rt.runs,
+          failed: rt.failed,
+          inputTokens: num(rt.input_tokens),
+          cachedInputTokens: num(rt.cached_input_tokens),
+          outputTokens: num(rt.output_tokens),
+          costUsd: num(rt.cost_usd),
+          lastRunAt: rt.last_run_at,
+        })),
         byTrigger: byTrigger.map((t) => ({ trigger: t.trigger, runs: t.runs, inputTokens: num(t.input_tokens), cachedInputTokens: num(t.cached_input_tokens), outputTokens: num(t.output_tokens), costUsd: num(t.cost_usd) })),
         topConversations: topConversations.map((c) => ({ id: c.id, title: c.title, kind: c.kind, botId: c.bot_id, botName: c.bot_name, botAvatar: c.bot_avatar, runs: c.runs, inputTokens: num(c.input_tokens), cachedInputTokens: num(c.cached_input_tokens), outputTokens: num(c.output_tokens), costUsd: num(c.cost_usd), lastRunAt: c.last_run_at })),
         images: { count: imgTotals?.n ?? 0, costUsd: num(imgTotals?.cost), daily: Object.fromEntries(imgDaily.map((d) => [d.date, d.n])), byBot: Object.fromEntries(imgByBot.filter((b) => b.bot_id).map((b) => [b.bot_id, { count: b.n, costUsd: num(b.cost) }])), tests: imgByBot.find((b) => !b.bot_id)?.n ?? 0 },

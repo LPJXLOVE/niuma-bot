@@ -6,6 +6,7 @@ import { ApprovalCard } from '@/components/approval-card';
 import { Avatar } from '@/components/avatar';
 import { CheckIcon, RefreshIcon } from '@/components/icons';
 import { AudioPlayer, BotFile, ImageCard, VideoCard } from '@/components/media';
+import { describeCron } from '@/components/routines';
 import { UserFormCard } from '@/components/user-form';
 
 interface InboxApproval extends Approval {
@@ -112,6 +113,33 @@ interface InboxData {
   deliveries: InboxDelivery[];
   counts: { approvals: number; forms?: number; reviews: number; memories?: number; failedRoutines?: number; failedFactories?: number; total: number };
 }
+
+interface TeamRoutine {
+  id: string;
+  name: string;
+  triggerType: 'cron' | 'email' | 'webhook' | 'once' | 'github' | 'event_source';
+  cron: string;
+  timezone: string;
+  enabled: boolean;
+  newTopic?: boolean;
+  nextRunAt?: string | null;
+  lastRunAt?: string | null;
+  targetKind: 'group' | 'bot';
+  targetId: string;
+  targetName: string;
+  targetAvatar: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+}
+
+const ROUTINE_TRIGGER_LABEL: Record<TeamRoutine['triggerType'], string> = {
+  cron: '定时',
+  once: '一次性',
+  webhook: 'Webhook',
+  email: '邮件触发',
+  github: 'GitHub',
+  event_source: '条件触发',
+};
 
 const convHref = (botId: string, convId: string, kind?: string, rootGroupId?: string | null) =>
   kind === 'group' ? groupTopicHref(rootGroupId || convId, convId) : `/b/${botId}?c=${convId}`;
@@ -244,13 +272,19 @@ function DeliveryThumb({ d }: { d: InboxDelivery }) {
 
 export default function InboxPage() {
   const [data, setData] = useState<InboxData | null>(null);
+  const [routines, setRoutines] = useState<TeamRoutine[]>([]);
+  const [routineBusyId, setRoutineBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await api<InboxData>('/api/inbox');
+      const [res, rs] = await Promise.all([
+        api<InboxData>('/api/inbox'),
+        api<TeamRoutine[]>('/api/routines').catch(() => []),
+      ]);
       setData(res);
+      setRoutines(Array.isArray(rs) ? rs : []);
       setError(null);
     } catch (e: any) {
       setError(e?.message ?? '加载失败');
@@ -293,12 +327,27 @@ export default function InboxPage() {
   }
 
   async function rerunRoutine(routineId: string) {
+    setRoutineBusyId(routineId);
     try {
       await api(`/api/routines/${routineId}/run`, { method: 'POST' });
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
       setError(e?.message ?? '重试启动失败');
+    } finally {
+      setRoutineBusyId(null);
+    }
+  }
+
+  async function toggleRoutine(r: TeamRoutine) {
+    setRoutineBusyId(r.id);
+    try {
+      await api(`/api/routines/${r.id}`, { method: 'PATCH', body: { enabled: !r.enabled } });
+      await load();
+    } catch (e: any) {
+      setError(e?.message ?? '切换自动化状态失败');
+    } finally {
+      setRoutineBusyId(null);
     }
   }
 
@@ -557,6 +606,74 @@ export default function InboxPage() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </section>
+            )}
+
+            {routines.length > 0 && (
+              <section aria-label="全团队自动化" className="space-y-2.5 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-xs font-medium text-muted">
+                    <span>全团队自动化</span>
+                    <span className="rounded-full bg-hover px-1.5 py-0.5 text-[10px] tabular-nums text-muted">
+                      开启 {routines.filter((r) => r.enabled).length} / {routines.length}
+                    </span>
+                  </h2>
+                  <Link href="/usage" className="text-xs text-muted hover:text-fg">查看用量归因 →</Link>
+                </div>
+                <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+                  {routines.map((r) => {
+                    const busy = routineBusyId === r.id;
+                    const scheduleText =
+                      r.triggerType === 'cron' && r.cron ? describeCron(r.cron) : ROUTINE_TRIGGER_LABEL[r.triggerType];
+                    return (
+                      <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`inline-block size-1.5 shrink-0 rounded-full ${r.enabled ? 'bg-ok' : 'bg-muted/40'}`} />
+                            <span className={`truncate font-medium ${r.enabled ? 'text-fg' : 'text-muted'}`}>{r.name}</span>
+                            <Link
+                              href={r.targetKind === 'group' ? `/g/${r.targetId}` : `/b/${r.targetId}`}
+                              className="rounded-full bg-hover px-2 py-0.5 text-[10px] text-muted transition hover:text-fg"
+                            >
+                              {r.targetKind === 'group' ? `群 · ${r.targetName}` : r.targetName}
+                            </Link>
+                            {r.newTopic && (
+                              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent">自动新期次</span>
+                            )}
+                            {r.lastStatus === 'failed' && (
+                              <span className="rounded-full bg-err/10 px-1.5 py-0.5 text-[10px] text-err">上次失败</span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted">
+                            <span>{scheduleText}</span>
+                            {r.enabled && r.nextRunAt && (
+                              <span>· 下次 {new Date(r.nextRunAt).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                            )}
+                            {r.lastRunAt && <span>· 上次 {relTime(r.lastRunAt)}</span>}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void rerunRoutine(r.id)}
+                            className="rounded-lg border border-line px-2 py-1 text-[11px] text-fg transition hover:bg-hover disabled:opacity-45"
+                          >
+                            {busy ? '处理中…' : '试跑'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void toggleRoutine(r)}
+                            className="text-[11px] text-muted transition hover:text-fg disabled:opacity-45"
+                          >
+                            {r.enabled ? '暂停' : '启用'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}

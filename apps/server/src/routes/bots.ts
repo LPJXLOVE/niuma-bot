@@ -543,6 +543,59 @@ export async function botRoutes(app: FastifyInstance) {
 
   // ---------- 定时任务 ----------
   const withWebhook = serializeRoutine;
+
+  /** 全团队自动化总览（汇总所有 Bot 与协作群的定时/触发任务） */
+  app.get('/api/routines', async (req) => {
+    const { teamId } = tenant(req);
+    const rows = await db
+      .select({
+        routine: schema.routines,
+        botName: schema.bots.name,
+        botAvatar: schema.bots.avatar,
+        convKind: schema.conversations.kind,
+        convTitle: schema.conversations.title,
+        convParentId: schema.conversations.parentConversationId,
+      })
+      .from(schema.routines)
+      .innerJoin(schema.bots, eq(schema.bots.id, schema.routines.botId))
+      .leftJoin(schema.conversations, eq(schema.conversations.id, schema.routines.conversationId))
+      .where(eq(schema.bots.teamId, teamId))
+      .orderBy(desc(schema.routines.enabled), desc(schema.routines.createdAt));
+
+    const rids = rows.map((x) => x.routine.id);
+    const lastByRoutine = new Map<string, { status: string; error: string | null }>();
+    if (rids.length) {
+      const recentRuns = await db
+        .select({ routineId: schema.runs.routineId, status: schema.runs.status, error: schema.runs.error })
+        .from(schema.runs)
+        .where(inArray(schema.runs.routineId, rids))
+        .orderBy(desc(schema.runs.createdAt))
+        .limit(Math.min(rids.length * 4, 200));
+      for (const rr of recentRuns) {
+        if (rr.routineId && !lastByRoutine.has(rr.routineId)) {
+          lastByRoutine.set(rr.routineId, { status: rr.status, error: rr.error });
+        }
+      }
+    }
+
+    return Promise.all(
+      rows.map(async (x) => {
+        const base = await serializeRoutineWithOpts(x.routine);
+        const isGroup = x.convKind === 'group' && !!x.routine.conversationId;
+        const last = lastByRoutine.get(x.routine.id);
+        return {
+          ...base,
+          targetKind: isGroup ? ('group' as const) : ('bot' as const),
+          targetId: isGroup ? (x.convParentId ?? x.routine.conversationId!) : x.routine.botId,
+          targetName: isGroup ? (x.convTitle || '未命名群聊') : x.botName,
+          targetAvatar: isGroup ? null : x.botAvatar,
+          lastStatus: last?.status ?? null,
+          lastError: last?.error ?? null,
+        };
+      }),
+    );
+  });
+
   /** 条件触发：试跑一次（不触发、不改状态），看看查到什么、哪些符合条件 */
   app.post('/api/routines/event-source/preview', async (req, reply) => {
     const { eventSource } = z.object({ eventSource: eventSourceSchema }).parse(req.body);

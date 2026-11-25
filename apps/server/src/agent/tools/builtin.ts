@@ -891,7 +891,7 @@ export function teamTools(ctx: RunContext): ToolSet {
           '【主 Bot 专属】在当前团队创建一个群聊，让 2～6 个 Bot 和用户在同一个对话里协作。'
           + '传入群聊名称和成员列表（Bot ID 或团队内唯一的完整名称；第一位成员是协调者，没有 @ 点名时由它回答和分派）。'
           + '如果只传了 1 位队友，默认会自动把你自己加入并排在第一位作为协调者（也可显式传 includeSelf: true 把自己设为协调者）。'
-          + '可附带 goal 写入群聊看板的初始目标；如果是长期协作产线，可附带 project 初始化跨期共享的工作目录、能力/凭据说明与群级 SOP。只有在用户明确要求建好后立刻开始讨论或启动任务时，才传 openingMessage 在群里发出首条消息并启动协作。'
+          + '可附带 goal 写入群聊看板的初始目标；如果是长期协作产线，可附带 project 初始化跨期共享的工作目录、能力/凭据说明、群级 SOP 与协作模式（mode="relay" 表示按成员顺序自动逐棒接力，适合替代旧版流水线）。只有在用户明确要求建好后立刻开始讨论或启动任务时，才传 openingMessage 在群里发出首条消息并启动协作。'
           + '创建前如不确定团队成员，请先调用 list_bots。',
         inputSchema: z.object({
           title: z.string().trim().min(1).max(60).describe('群聊名称，例如「产品调研小组」「首页改版讨论」'),
@@ -902,6 +902,7 @@ export function teamTools(ctx: RunContext): ToolSet {
             workdir: z.string().trim().max(500).optional().describe('群内共享工作目录，如 /workspace/projects/mp-articles'),
             capabilities: z.string().trim().max(3000).optional().describe('已就绪的 API、工具、凭据名称或限制说明'),
             sop: z.string().trim().max(6000).optional().describe('跨期复用的群级 SOP 与协作规范'),
+            mode: z.enum(['discuss', 'relay']).optional().describe('协作模式：discuss（默认，协调者自由调度）| relay（按成员顺序自动逐棒接力）'),
           }).optional().describe('可选：初始化群聊的「产线项目设定」（所有成员与后续新开期次自动继承）'),
           openingMessage: z.string().trim().max(4000).optional().describe('可选：建群后立即在群里发出的首条消息并启动群聊协作（仅在用户明确要求建群后立刻开干时填写）'),
           routine: z.object({

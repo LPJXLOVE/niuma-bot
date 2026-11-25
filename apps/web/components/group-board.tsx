@@ -170,7 +170,7 @@ export function GroupWorkspace({
         </button>
       </div>
 
-      <div role="tablist" aria-label="群聊工作区标签" className="grid shrink-0 grid-cols-4 border-b border-line px-2 pt-1">
+      <div role="tablist" aria-label="群聊工作区标签" className="flex shrink-0 items-center border-b border-line px-1.5 pt-1">
         {tabs.map((item) => {
           const active = tab === item.id;
           return (
@@ -180,15 +180,15 @@ export function GroupWorkspace({
               role="tab"
               aria-selected={active}
               onClick={() => onTabChange(item.id)}
-              className={`relative flex cursor-pointer items-center justify-center gap-1 border-b-2 px-1 py-2 text-xs transition ${
+              className={`relative flex flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap border-b-2 px-1.5 py-2 text-xs transition ${
                 active ? 'border-accent font-medium text-accent' : 'border-transparent text-muted hover:text-fg'
               }`}
             >
-              {item.icon}
+              <span className="shrink-0">{item.icon}</span>
               <span>{item.label}</span>
               {item.badge !== undefined && (
                 <span
-                  className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
+                  className={`shrink-0 rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
                     active ? 'bg-accent-soft text-accent' : 'bg-hover text-muted'
                   }`}
                 >
