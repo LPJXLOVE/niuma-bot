@@ -20,6 +20,8 @@ import { createRedis, redis } from './redis.js';
 import { usageRecorder } from './usage.js';
 import { cleanMemory, isKind, looksSensitive, redactSecrets, trustFor } from './memory.js';
 import { taintedBy } from './auto-review.js';
+import { intentOf } from './auto-review-rules.js';
+import { groundedInUser } from './reflect-ground.js';
 import { fingerprint, trashMemory } from './memory-trash.js';
 import { REFLECT_PROMPT } from './reflect-prompt.js';
 import { scrub, sensitiveStrings } from './vault.js';
@@ -83,7 +85,8 @@ const textOf = (c: any): string =>
       : '';
 
 export interface ReflectionPlan {
-  memories: ({ op: 'add'; content: string; type?: string; title?: string } | { op: 'update'; id: string; content: string; type?: string; title?: string } | { op: 'delete'; id: string })[];
+  /** evidence：这条记忆依据的用户原话（逐字摘抄），用来核对出处，见 reflect-ground.ts */
+  memories: ({ op: 'add'; content: string; type?: string; title?: string; evidence?: string } | { op: 'update'; id: string; content: string; type?: string; title?: string; evidence?: string } | { op: 'delete'; id: string })[];
   suggestion?: { kind: 'routine' | 'skill'; title: string; reason: string; routine?: { name: string; cron: string; prompt: string }; skill?: { name: string; description: string; content: string } } | null;
 }
 
@@ -164,6 +167,8 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
     // 对话：新的部分全给，前面带一点上下文；太长时从后往前截
     const fbOf = new Map(fb.map((f) => [f.messageId, f]));
     const lines: string[] = [];
+    /** 用户本人说的话（复盘模型看到的那部分），用来核对记忆的出处 */
+    const userTexts: string[] = [];
     const anchorMsgs = isGroup
       ? freshFeedback.map((f) => all.find((m) => m.id === f.messageId)).filter(Boolean)
       : [fresh[0], ...freshFeedback.map((f) => all.find((m) => m.id === f.messageId))].filter(Boolean);
@@ -181,6 +186,10 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
               : `队友（${botNames.get(m.authorBotId ?? '') ?? '其他成员'}）`
             : '助理';
       lines.push(`${speaker}：${t.slice(0, 1500)}`);
+      if (m.role === 'user') {
+        const own = intentOf(t.slice(0, 1500));
+        if (own) userTexts.push(own);
+      }
       const f = fbOf.get(m.id);
       if (f) lines.push(`【用户对上面这条回复的评价：${f.rating === 'up' ? '👍 好' : '👎 不好'}${f.note ? `，意见：${f.note}` : ''}】`);
     }
@@ -220,7 +229,7 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
     const freshRunIds = [...new Set(fresh.map((m) => m.runId).filter((id): id is string => !!id))];
     const taintResults = await Promise.all(freshRunIds.map((rid) => taintedBy(rid).catch(() => null)));
     const taintedSource = taintResults.find(Boolean) ?? null;
-    const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => m.id), taintedSource);
+    const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => m.id), taintedSource, userTexts);
 
     if (!isGroup) await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
     return applied;
@@ -229,19 +238,20 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
   }
 }
 
-async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan, knownIds: string[], taintedSource: string | null = null) {
+async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan, knownIds: string[], taintedSource: string | null = null, userTexts: string[] = []) {
   const applied = { added: [] as string[], updated: [] as string[], deleted: [] as string[], suggestion: null as string | null };
   const actor = { type: 'bot' as const, id: bot.id, name: bot.name };
   const existing = await db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id));
   const norm = (s: string) => s.replace(/[\s，。,.!！？?：:；;“”"'、]/g, '').toLowerCase();
-  const trust = trustFor(taintedSource);
+  // 读过外部内容的运行：能在用户原话里找到出处的记忆照常生效，找不到的才等用户确认
+  const taintedFor = (content: string, evidence: unknown) => (taintedSource && !groundedInUser(content, evidence, userTexts) ? taintedSource : null);
   for (const op of plan.memories.slice(0, 10)) {
     if (op.op === 'add') {
       const c = cleanMemory({ content: op.content, title: op.title, kind: op.type });
       if (!c || looksSensitive(c.content) || existing.some((m) => norm(m.content) === norm(c.content))) continue;
       const content = c.content;
       const id = newId('mem');
-      await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title, kind: c.kind, source: 'reflection', conversationId, ...trust });
+      await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title, kind: c.kind, source: 'reflection', conversationId, ...trustFor(taintedFor(content, op.evidence)) });
       existing.push({ id, botId: bot.id, content } as any);
       applied.added.push(content);
     } else if (op.op === 'update' && knownIds.includes(op.id)) {
@@ -250,10 +260,11 @@ async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan,
       const content = c.content;
       const old = existing.find((m) => m.id === op.id);
       if (!old || old.source === 'user') continue;
-      if (taintedSource) {
+      const tainted = taintedFor(content, op.evidence);
+      if (tainted) {
         if (existing.some((m) => norm(m.content) === norm(content))) continue;
         const id = newId('mem');
-        await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title ?? old.title, kind: c.kind ?? old.kind, source: 'reflection', conversationId, ...trust });
+        await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title ?? old.title, kind: c.kind ?? old.kind, source: 'reflection', conversationId, ...trustFor(tainted) });
         existing.push({ id, botId: bot.id, content } as any);
         applied.added.push(content);
         continue;
