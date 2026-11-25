@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { toolLabel } from '@/lib/api';
 import { Avatar } from './avatar';
-import { shortenPaths, summarize } from './tool-card';
+import { failureOf, shortenPaths, summarize } from './tool-card';
 
 /** 运行中的状态信息：直接显示在对话里正在进行的那一行，不再单独占输入框上方的一条 */
 export interface RunInfo {
@@ -25,12 +25,14 @@ const clock = (ms: number) => {
 };
 
 /** 现在在做什么（按优先级：停止中 > 等你确认 > 排队 > 正在执行的工具 > 思考 > 其他） */
-export function liveDoing(steps: Doing[], info: RunInfo = {}): ReactNode {
+export function liveDoing(steps: Doing[], info: RunInfo = {}, replying = false): ReactNode {
   const last = steps.at(-1);
   if (info.stopping) return '正在停止…';
   if (info.waitingForInput) return <span className="text-warn">等待补充信息</span>;
   if (info.waiting) return <span className="text-warn">等你确认：{info.waiting}</span>;
   if (info.queued) return info.queueReason ? `排队中：${info.queueReason}` : '排队中…';
+  // 回复正在一个字一个字出来：过程里最后一步还是上一个工具，不能说成「正在想下一步」
+  if (replying && !(last?.kind === 'tool' && last.pending)) return '正在回复…';
   if (!last) return '准备中…';
   if (last.kind === 'tool' && last.pending) {
     const detail = shortenPaths(summarize(last.name ?? '', last.input as any) ?? '');
@@ -42,6 +44,8 @@ export function liveDoing(steps: Doing[], info: RunInfo = {}): ReactNode {
     );
   }
   if (last.kind === 'reasoning') return '正在思考…';
+  // 只在这一刻提一句，不标红：中途出错后换办法是常态
+  if (last.kind === 'tool' && failureOf(last.output, last.isError)) return '上一步出错，正在换个办法';
   return '正在想下一步';
 }
 

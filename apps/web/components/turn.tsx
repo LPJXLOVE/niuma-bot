@@ -65,8 +65,18 @@ function summary(process: Step[]) {
   const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
   const failedSet = new Set(tools.filter((t) => !t.pending && failureOf(t.output, t.isError)).map((t) => t.id));
   const parts = activityParts(tools.map((t) => ({ name: t.name, input: t.input, output: t.output, failed: failedSet.has(t.id) })));
-  return { steps: tools.length, parts: parts.length > 3 ? [...parts.slice(0, 3), '…'] : parts, failed: failedSet.size };
+  // 末尾连续失败了几步：中途偶尔失败是常态（grep 没匹配、文件不存在后换办法），连续失败才说明可能卡住了
+  let failStreak = 0;
+  for (let i = tools.length - 1; i >= 0; i--) {
+    if (tools[i].pending) continue;
+    if (!failedSet.has(tools[i].id)) break;
+    failStreak++;
+  }
+  return { steps: tools.length, parts: parts.length > 3 ? [...parts.slice(0, 3), '…'] : parts, failed: failedSet.size, failStreak };
 }
+
+/** 进行中连续失败到这么多步才提示用户看一眼 */
+const STUCK_STREAK = 3;
 
 const duration = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : ms < 3600_000 ? `${Math.round(ms / 60_000)} 分钟` : `${(ms / 3600_000).toFixed(1)} 小时`);
 
@@ -197,6 +207,8 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
   const [showAll, setShowAll] = useState(false);
   const meaningful = delegationResults.length > 0 || process.some((s) => s.kind !== 'text' || s.text.trim());
   const s = summary(process);
+  // 中间步骤失败但最后做完了是常态，只有这一轮最终失败才标红
+  const runFailed = final.some((x) => x.kind === 'text' && /^⚠️ 任务失败：/.test(x.text.trim()));
   // 进行中也要让这些工具卡片一直挂着：Canvas 靠「执行中 → 完成」的瞬间在侧边自动打开；执行中的卡片本身不显示内容
   const kept = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && (KEEP_VISIBLE.has(x.name) || hasUndo(x.output)) && (live || !x.pending));
   const teammateReplies = process.filter((x): x is Extract<Step, { kind: 'tool' }> => x.kind === 'tool' && x.name === 'ask_bot' && !x.pending);
@@ -210,9 +222,8 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
           <div>
             <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-2 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg" aria-expanded={open}>
               <RunAvatar info={runInfo} />
-              <span className="min-w-0 truncate">{liveDoing(process, runInfo)}</span>
-              {s.steps > 0 && <span className="shrink-0 tabular-nums">· 第 {s.steps} 步</span>}
-              {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
+              <span className="min-w-0 truncate">{liveDoing(process, runInfo, final.some((x) => x.kind === 'text' && x.text.trim()))}</span>
+              {s.failStreak >= STUCK_STREAK && <span className="shrink-0 text-warn">· 反复出错，可以点开看看</span>}
               <Elapsed startedAt={runInfo?.startedAt} />
               <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
             </button>
@@ -242,7 +253,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
                   >
                     <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
                     {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : delegationResults.length ? '委派进度' : '思考过程'}</span>}
-                    {s.failed > 0 && <span className="shrink-0 text-err">· {s.failed} 步失败</span>}
+                    {s.failed > 0 && <span className={`shrink-0 ${runFailed ? 'text-err' : 'text-muted/80'}`}>· {s.failed} 步失败</span>}
                     {(() => {
                       const plan = extractPlan(process);
                       if (!plan?.length) return null;

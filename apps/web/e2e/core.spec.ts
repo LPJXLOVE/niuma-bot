@@ -323,11 +323,66 @@ test('长任务无显式计划：仅展示干净单行实时态且不伪造阶�
   await expect(page.locator('[aria-label="阶段进度"]')).toHaveCount(0);
   const statusBtn = page.getByRole('button', { name: /正在执行命令/ });
   await expect(statusBtn).toBeVisible();
-  await expect(statusBtn).toContainText('第 3 步');
+  // 工具调用次数不是业务进度，进行中不显示「第 N 步」
+  await expect(statusBtn).not.toContainText('第 3 步');
   // 点击单行实时态可展开步骤详情
   await statusBtn.click();
   await expect(page.getByText('/workspace/a.md')).toBeVisible();
 });
+
+for (const c of [
+  {
+    name: '最终回复输出中显示「正在回复…」',
+    events: [
+      { type: 'tool-call', runId: 'run_live', toolCallId: 't1', toolName: 'read_file', input: { path: '/workspace/a.md' } },
+      { type: 'tool-result', runId: 'run_live', toolCallId: 't1', toolName: 'read_file', output: 'ok' },
+      { type: 'text-delta', runId: 'run_live', text: '整理好了，结论是' },
+    ],
+    expected: /正在回复…/,
+  },
+  {
+    name: '工具参数还在生成时显示正在做什么',
+    events: [
+      { type: 'tool-call', runId: 'run_live', toolCallId: 't1', toolName: 'read_file', input: { path: '/workspace/a.md' } },
+      { type: 'tool-result', runId: 'run_live', toolCallId: 't1', toolName: 'read_file', output: 'ok' },
+      { type: 'tool-call', runId: 'run_live', toolCallId: 't2', toolName: 'write_file' },
+    ],
+    expected: /正在写/,
+  },
+  {
+    name: '上一步失败后显示「上一步出错，正在换个办法」',
+    events: [
+      { type: 'tool-call', runId: 'run_live', toolCallId: 't1', toolName: 'bash', input: { command: 'cat missing.md' } },
+      { type: 'tool-result', runId: 'run_live', toolCallId: 't1', toolName: 'bash', output: { exitCode: 1, stderr: 'No such file' } },
+    ],
+    expected: /上一步出错，正在换个办法/,
+  },
+]) {
+  test(`实时状态：${c.name}`, async ({ page }) => {
+    await mockBaseApi(page, {
+      id: CONV_ID,
+      botId: BOT_ID,
+      title: '实时状态文案',
+      activeRun: { id: 'run_live', status: 'running', createdAt: new Date().toISOString() },
+      pendingApprovals: [],
+      userForms: [],
+      messages: [{ id: 'm1', seq: 1, role: 'user', runId: null, content: { role: 'user', content: '开始' } }],
+    });
+    await page.route(`**/api/conversations/${CONV_ID}/events`, async (route) => {
+      const snapshot = {
+        type: 'run-snapshot',
+        activeRun: { id: 'run_live', botId: BOT_ID, status: 'running', createdAt: new Date().toISOString() },
+        pendingApprovals: [],
+        followups: [],
+        events: c.events,
+      };
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify(snapshot)}\n\n` });
+    });
+    await page.goto(`/b/${BOT_ID}?c=${CONV_ID}`);
+    await expect(page.getByRole('button', { name: c.expected })).toBeVisible();
+    await expect(page.getByText('正在想下一步')).toHaveCount(0);
+  });
+}
 
 test('长任务显式计划：update_plan 实时渲染里程碑清单与进度', async ({ page }) => {
   await mockBaseApi(page, {

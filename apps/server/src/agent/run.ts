@@ -531,6 +531,11 @@ export async function executeRun(runId: string) {
         case 'reasoning-delta':
           await publish(conversationId, { type: 'reasoning-delta', runId, text: (part as any).text });
           break;
+        // 模型一开始生成工具参数就先告诉前端：写长文件时参数要生成一两分钟，否则这段时间只能显示「正在想下一步」。
+        // 参数生成完后的 tool-call 用同一个 id 补上 input
+        case 'tool-input-start':
+          await publish(conversationId, { type: 'tool-call', runId, toolCallId: part.id, toolName: part.toolName, input: undefined });
+          break;
         case 'tool-call':
           await publish(conversationId, { type: 'tool-call', runId, toolCallId: part.toolCallId, toolName: part.toolName, input: slim(part.input) });
           break;
