@@ -11,7 +11,7 @@
  */
 import { Queue } from 'bullmq';
 import { generateText, type LanguageModel } from 'ai';
-import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { buildModel } from '../models/registry.js';
 import { audit } from './audit.js';
@@ -29,21 +29,21 @@ type Bot = typeof schema.bots.$inferSelect;
 /** 对照实验用：关掉复盘 */
 const DISABLED = () => process.env.REFLECT_DISABLED === '1';
 export const REFLECT_DELAY_MS = Number(process.env.REFLECT_DELAY_MS ?? 180_000);
-export const reflectQueue = new Queue<{ conversationId: string }>('reflections', { connection: createRedis() });
+export const reflectQueue = new Queue<{ conversationId: string; botId?: string }>('reflections', { connection: createRedis() });
 const PENDING = (botId: string) => `reflect:pending:${botId}`;
-const LOCK = (conversationId: string) => `reflect:lock:${conversationId}`;
+const LOCK = (conversationId: string, botId?: string) => `reflect:lock:${conversationId}${botId ? `:${botId}` : ''}`;
 const MAX_MEMORIES_SHOWN = 80;
 const SUGGEST_CHECKED = (botId: string) => `reflect:suggest:${botId}`;
 /** 用户的话里像是在说偏好或纠正 */
 export const PREFERENCE_CUES = /以后|今后|下次|每次|总是|一律|统一|别用|不要用|不用|别再|不要再|改成|改为|换成|应该|记得|记住|偏好|习惯|规矩|约定|不对|错了|不是这样|太长|太短|简洁|详细|格式|单位|语气|用中文|用英文|叫我|我是|我们公司|我们团队/;
 
-/** 安排一次复盘（同一个对话只保留最新的一次） */
+/** 安排一次复盘（同一个对话 + Bot 只保留最新的一次） */
 export async function scheduleReflection(botId: string, conversationId: string, delayMs = REFLECT_DELAY_MS) {
   if (DISABLED()) return;
-  const jobId = `refl-${conversationId}`;
+  const jobId = `refl-${conversationId}-${botId}`;
   await reflectQueue.remove(jobId).catch(() => {});
   await redis.hset(PENDING(botId), conversationId, String(Date.now() + delayMs));
-  await reflectQueue.add('reflect', { conversationId }, { jobId, delay: delayMs, removeOnComplete: true, removeOnFail: 50 });
+  await reflectQueue.add('reflect', { conversationId, botId }, { jobId, delay: delayMs, removeOnComplete: true, removeOnFail: 50 });
 }
 
 /** 开始新对话前：把这个 Bot 其他还没复盘的对话先复盘掉 */
@@ -52,8 +52,8 @@ export async function flushReflections(botId: string, exceptConversationId: stri
   if (!pending.length) return;
   const work = Promise.all(
     pending.map(async (c) => {
-      await reflectQueue.remove(`refl-${c}`).catch(() => {});
-      await reflectConversation(c).catch((e) => console.error('[reflect]', e?.message ?? e));
+      await reflectQueue.remove(`refl-${c}-${botId}`).catch(() => {});
+      await reflectConversation(c, botId).catch((e) => console.error('[reflect]', e?.message ?? e));
     }),
   );
   await Promise.race([work, new Promise((r) => setTimeout(r, timeoutMs))]);
@@ -102,58 +102,85 @@ export function parsePlan(text: string): ReflectionPlan {
 
 export { REFLECT_PROMPT };
 
-/** 复盘一个对话；返回执行了哪些改动（测试和评测用） */
-export async function reflectConversation(conversationId: string) {
+/** 复盘一个对话；群聊可指定 targetBotId 定向复盘被评价的成员（避免错学到协调者身上、不跑全员复盘省成本） */
+export async function reflectConversation(conversationId: string, targetBotId?: string) {
   if (DISABLED()) return null;
-  // 同一个对话同时只复盘一次
-  if ((await redis.set(LOCK(conversationId), '1', 'EX', 120, 'NX')) !== 'OK') return null;
+  const lockKey = LOCK(conversationId, targetBotId);
+  // 同一个对话 + Bot 同时只复盘一次
+  if ((await redis.set(lockKey, '1', 'EX', 120, 'NX')) !== 'OK') return null;
   try {
     const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
     if (!conv || conv.kind === 'thread') return null;
-    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, conv.botId));
+    const isGroup = conv.kind === 'group';
+    const resolvedBotId = targetBotId ?? conv.botId;
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, resolvedBotId));
     if (!bot) return null;
     await redis.hdel(PENDING(bot.id), conversationId);
 
     const all = await db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq));
     const fresh = all.filter((m) => m.seq > conv.reflectedSeq);
     const lastSeq = all.at(-1)?.seq ?? conv.reflectedSeq;
-    const fb = await db.select().from(schema.feedback).where(eq(schema.feedback.conversationId, conversationId)).orderBy(asc(schema.feedback.createdAt));
+    const allFb = await db.select().from(schema.feedback).where(eq(schema.feedback.conversationId, conversationId)).orderBy(asc(schema.feedback.createdAt));
+    const fb = isGroup ? allFb.filter((f) => f.botId === bot.id) : allFb;
     // 上次复盘之后才给的反馈（可能针对较早的回复）
     const [lastReflect] = await db
       .select({ at: schema.runs.finishedAt })
       .from(schema.runs)
-      .where(and(eq(schema.runs.conversationId, conversationId), eq(schema.runs.trigger, 'reflect')))
+      .where(and(eq(schema.runs.conversationId, conversationId), eq(schema.runs.botId, bot.id), eq(schema.runs.trigger, 'reflect')))
       .orderBy(desc(schema.runs.createdAt))
       .limit(1);
     const freshFeedback = fb.filter((f) => !lastReflect?.at || f.createdAt > lastReflect.at);
-    // 没有新的用户发言、也没有新反馈：不用复盘（定时任务自己跑的对话等）
+    // 群聊只在收到针对该 Bot 的明确反馈时复盘，不花 token 猜普通群聊；单聊沿用信号门控
     const userText = fresh.filter((m) => m.role === 'user').map((m) => textOf((m.content as any).content)).join('').trim();
-    if (!userText && !freshFeedback.length) {
+    if (isGroup && !freshFeedback.length) {
+      return { added: [], updated: [], deleted: [], suggestion: null, skipped: true };
+    }
+    if (!isGroup && !userText && !freshFeedback.length) {
       await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
       return null;
     }
     // 只在有信号时才调用模型（评测实测：DeepSeek 自己会用 remember 记偏好，每次都复盘只是白花 token）
     const toolCalls = fresh.filter((m) => m.role === 'assistant').flatMap((m) => (Array.isArray((m.content as any).content) ? (m.content as any).content : [])).filter((p: any) => p.type === 'tool-call').map((p: any) => p.toolName);
     const rememberedHere = toolCalls.some((t: string) => t === 'remember' || t === 'forget');
-    const needMemory = freshFeedback.length > 0 || (PREFERENCE_CUES.test(userText) && !rememberedHere);
-    const [{ n: convCount }] = (await db.execute(sql`select count(*)::int as n from conversations where bot_id = ${bot.id} and kind = 'direct' and created_at >= ${new Date(Date.now() - 30 * 86_400_000)}`)).rows as any[];
-    const needSuggestion = convCount >= 3 && !(await redis.exists(SUGGEST_CHECKED(bot.id)));
+    const needMemory = freshFeedback.length > 0 || (!isGroup && PREFERENCE_CUES.test(userText) && !rememberedHere);
+    const [{ n: convCount }] = isGroup
+      ? [{ n: 0 }]
+      : ((await db.execute(sql`select count(*)::int as n from conversations where bot_id = ${bot.id} and kind = 'direct' and created_at >= ${new Date(Date.now() - 30 * 86_400_000)}`)).rows as any[]);
+    const needSuggestion = !isGroup && convCount >= 3 && !(await redis.exists(SUGGEST_CHECKED(bot.id)));
     if (!needMemory && !needSuggestion) {
-      await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
+      if (!isGroup) await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
       return { added: [], updated: [], deleted: [], suggestion: null, skipped: true };
     }
     const picked = await reflectionModel(bot);
     if (!picked) return null;
 
+    // 群聊转写带上真实发言成员名，区分「我」与其他队友，防止把队友的回复误归到自己头上
+    const botNames = new Map<string, string>([[bot.id, bot.name]]);
+    if (isGroup && conv.members?.length) {
+      const mRows = await db.select({ id: schema.bots.id, name: schema.bots.name }).from(schema.bots).where(inArray(schema.bots.id, conv.members));
+      for (const mr of mRows) botNames.set(mr.id, mr.name);
+    }
+
     // 对话：新的部分全给，前面带一点上下文；太长时从后往前截
     const fbOf = new Map(fb.map((f) => [f.messageId, f]));
     const lines: string[] = [];
-    const firstNew = Math.min(...[fresh[0], ...freshFeedback.map((f) => all.find((m) => m.id === f.messageId))].filter(Boolean).map((m) => all.indexOf(m!)));
+    const anchorMsgs = isGroup
+      ? freshFeedback.map((f) => all.find((m) => m.id === f.messageId)).filter(Boolean)
+      : [fresh[0], ...freshFeedback.map((f) => all.find((m) => m.id === f.messageId))].filter(Boolean);
+    const firstNew = Math.min(...anchorMsgs.map((m) => all.indexOf(m!)));
     for (const m of all.slice(Math.max(0, (Number.isFinite(firstNew) ? firstNew : all.length - 1) - 4))) {
       if (m.role === 'tool') continue;
       const t = textOf((m.content as any).content).trim();
       if (!t) continue;
-      lines.push(`${m.role === 'user' ? '用户' : '助理'}：${t.slice(0, 1500)}`);
+      const speaker =
+        m.role === 'user'
+          ? '用户'
+          : isGroup
+            ? m.authorBotId === bot.id
+              ? `我（${bot.name}）`
+              : `队友（${botNames.get(m.authorBotId ?? '') ?? '其他成员'}）`
+            : '助理';
+      lines.push(`${speaker}：${t.slice(0, 1500)}`);
       const f = fbOf.get(m.id);
       if (f) lines.push(`【用户对上面这条回复的评价：${f.rating === 'up' ? '👍 好' : '👎 不好'}${f.note ? `，意见：${f.note}` : ''}】`);
     }
@@ -177,7 +204,7 @@ export async function reflectConversation(conversationId: string) {
     const skills = await db.select({ name: schema.skills.name, description: schema.skills.description }).from(schema.skills).where(eq(schema.skills.botId, bot.id));
 
     const prompt = [
-      `# 助理\n${bot.name}${bot.role ? `：${bot.role.slice(0, 300)}` : ''}`,
+      `# 助理\n${bot.name}${bot.role ? `：${bot.role.slice(0, 300)}` : ''}${isGroup ? '\n（本次复盘来自群聊反馈：只提炼适用于该助理的长期做法偏好，不要记录仅属于该群的项目目录/SOP/单期细节）' : ''}`,
       `# 已有记忆\n${memories.length ? memories.map((m) => `- (${m.id}) ${isKind(m.kind) ? `[${m.kind}] ` : ''}${m.content}`).join('\n') : '（无）'}`,
       `# 已有的定时任务和技能\n${[...routines.map((r) => `- 定时任务「${r.name}」：${r.prompt.slice(0, 80)}`), ...skills.map((s) => `- 技能「${s.name}」：${s.description}`)].join('\n') || '（无）'}`,
       `# 最近的请求（30 天内每个对话的第一句）\n${needSuggestion && requests.length >= 3 ? requests.join('\n') : '（这次不用考虑 suggestion）'}`,
@@ -195,10 +222,10 @@ export async function reflectConversation(conversationId: string) {
     const taintedSource = taintResults.find(Boolean) ?? null;
     const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => m.id), taintedSource);
 
-    await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
+    if (!isGroup) await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
     return applied;
   } finally {
-    await redis.del(LOCK(conversationId));
+    await redis.del(lockKey);
   }
 }
 

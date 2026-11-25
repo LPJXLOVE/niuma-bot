@@ -11,24 +11,43 @@ export function FeedbackBar({ messageId, initial }: { messageId: string; initial
   const [writing, setWriting] = useState(false);
   const [note, setNote] = useState('');
   const [sent, setSent] = useState(false);
-  const send = async (rating: 'up' | 'down', n = '') => {
+  const send = async (rating: 'up' | 'down', n = '', finish = false) => {
     const r = await api<Feedback>(`/api/messages/${messageId}/feedback`, { method: 'POST', body: { rating, note: n } });
     setFb(r);
-    if (n || rating === 'down') setSent(true);
+    if (finish || n) setSent(true);
   };
   const btn = (on: boolean) => `rounded-md px-1.5 py-0.5 text-xs transition ${on ? 'bg-accent-soft text-accent' : 'text-muted opacity-60 hover:bg-hover hover:opacity-100'}`;
   return (
     <div className="flex flex-wrap items-center gap-1 pl-1">
-      <button className={btn(fb?.rating === 'up')} title="有帮助" onClick={() => send('up')}>👍</button>
-      <button className={btn(fb?.rating === 'down')} title="不满意：说说哪里不好，它会记住" onClick={() => { setWriting(true); if (fb?.rating !== 'down') void send('down'); }}>👎</button>
-      {writing && !sent && (
-        <form className="flex items-center gap-1" onSubmit={async (e) => { e.preventDefault(); await send('down', note.trim()); setWriting(false); }}>
+      <button className={btn(fb?.rating === 'up')} title="有帮助" onClick={() => { setWriting(false); void send('up', '', true); }}>👍</button>
+      <button
+        className={btn(fb?.rating === 'down')}
+        title="不满意：说说哪里不好，它会记住"
+        onClick={() => {
+          setSent(false);
+          setNote(fb?.note ?? '');
+          setWriting(true);
+          if (fb?.rating !== 'down') void send('down');
+        }}
+      >
+        👎
+      </button>
+      {writing && (
+        <form
+          className="flex items-center gap-1"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            await send('down', note.trim(), true);
+            setWriting(false);
+          }}
+        >
           <input autoFocus className="input h-7 w-64 py-0 text-xs" placeholder="哪里不好？以后应该怎么做（可选）" value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn h-7 py-0 text-xs" type="submit">提交</button>
+          <button className="px-1.5 text-xs text-muted hover:text-fg" type="button" onClick={() => { setWriting(false); setSent(true); }}>跳过</button>
         </form>
       )}
-      {sent && <span className="text-xs text-muted">收到，会记住的</span>}
-      {fb?.note && !writing && <span className="max-w-xs truncate text-xs text-muted">「{fb.note}」</span>}
+      {!writing && sent && <span className="text-xs text-muted">收到，会记住的</span>}
+      {!writing && fb?.note && <span className="max-w-xs truncate text-xs text-muted">「{fb.note}」</span>}
     </div>
   );
 }

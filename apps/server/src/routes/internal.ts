@@ -75,8 +75,19 @@ export async function internalRoutes(app: FastifyInstance) {
     const m = cleanMemory({ content: b.content, title: b.title, kind: b.type });
     if (!m) return { ok: false };
     if (looksSensitive(m.content)) return { ok: false, error: '看起来包含密码或密钥，不能写进长期记忆' };
+    if (m.kind === 'project') {
+      const [conv] = await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, run.conversationId));
+      if (conv?.kind === 'group') {
+        return {
+          ok: false,
+          error: '当前在群聊中：共享目录、SOP 与期次项目进展请用 board_update（project / notes）维护，不要写进个人长期记忆（以免污染单聊和其他群）。仅跨群通用的用户偏好（type=user / feedback）才用 remember。',
+        };
+      }
+    }
     const existing = await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, run.botId));
-    if (!existing.some((x) => x.content === m.content)) await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: m.content, title: m.title, kind: m.kind, ...trustFor(await taintedBy(run.id)) });
+    if (!existing.some((x) => x.content === m.content)) {
+      await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: m.content, title: m.title, kind: m.kind, conversationId: run.conversationId, ...trustFor(await taintedBy(run.id)) });
+    }
     return { ok: true };
   });
 

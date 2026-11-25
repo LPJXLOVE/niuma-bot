@@ -35,7 +35,7 @@ export async function learningRoutes(app: FastifyInstance) {
       .values({ id: newId('fb'), teamId, botId, conversationId: conv.id, messageId: m.id, userId, rating: b.rating, note: b.note.trim() })
       .onConflictDoUpdate({ target: [schema.feedback.messageId, schema.feedback.userId], set: { rating: b.rating, note: b.note.trim(), createdAt: new Date() } })
       .returning();
-    if (b.rating === 'down' || b.note.trim()) await scheduleReflection(conv.botId, conv.id, 0);
+    if (b.rating === 'down' || b.note.trim()) await scheduleReflection(botId, conv.id, 0);
     return f;
   });
 

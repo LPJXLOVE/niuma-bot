@@ -86,7 +86,7 @@ const mailWorker = new Worker('mail', async () => {
 await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
 
 // 每日简报
-const reflectWorker = new Worker<{ conversationId: string }>('reflections', async (job) => { await reflectConversation(job.data.conversationId); await maybeConsolidateForConversation(job.data.conversationId); }, { connection: createRedis(), concurrency: 4 });
+const reflectWorker = new Worker<{ conversationId: string; botId?: string }>('reflections', async (job) => { await reflectConversation(job.data.conversationId, job.data.botId); await maybeConsolidateForConversation(job.data.conversationId); }, { connection: createRedis(), concurrency: 4 });
 const digestWorker = new Worker<{ teamId: string }>('digests', async (job) => { await sendDigest(job.data.teamId); }, { connection: createRedis(), concurrency: 2 });
 
 for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWorker]) {

@@ -658,8 +658,8 @@ export async function executeRun(runId: string) {
       }).catch((e) => console.error('[notify]', e));
       await maybeNotifyQuota(bot.teamId, bot.id, conversationId).catch((e) => console.error('[quota-notify]', e));
     }
-    // 对话告一段落后复盘（用户还在继续聊，下一次运行结束时会重新计时）
-    if (bot && (run.trigger === 'user' || run.trigger === 'group') && status !== 'cancelled') {
+    // 对话告一段落后复盘（用户还在继续聊，下一次运行结束时会重新计时；普通群聊不做无反馈后台复盘，省成本且防串群污染，仅在收到差评/反馈时定向复盘对应 Bot）
+    if (bot && !group && run.trigger === 'user' && status !== 'cancelled') {
       await scheduleReflection(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
     }
     if (bot && group) {
@@ -696,6 +696,7 @@ function groupContext(conv: typeof schema.conversations.$inferSelect, members: (
     isCoordinator
       ? '产线项目设定自动维护（你作为协调者主责）：成员技能、保险箱凭据名和共享目录文件已由系统自动实时感知，无需手抄；只需把人为约定的共享工作目录（workdir）、实测过的脚本/API 调用注意事项（capabilities）以及用户拍板的长期 SOP/规范（sop）用 board_update 的 project 字段增量沉淀下来（保留已有有效条目，不放单期进度）。'
       : '产线项目设定（跨期共享）：成员技能、保险箱凭据名和目录文件已由系统自动感知；project 一般由协调者维护，但当你亲手建好共享目录或验证了新的脚本/API 注意事项时，也可以用 board_update 的 project 字段补充对应字段（保留已有有效内容）。',
+    '记忆优先级：本群的「产线项目设定」「实时环境与能力」与群看板优先于你的个人长期记忆；个人记忆仅用于了解用户跨群通用偏好。本群的工作目录、SOP 和期次进展请用 board_update 维护，不要用 remember 写进个人长期记忆（以免污染单聊和其他群）。',
     '重要：协作对象已经是本群成员时，必须用 handoff（顺序交接，对方直接在群里发言让用户可见）或 ask_members（并行派发并自动同步看板），不要对本群成员用私聊委派 delegate_task。',
   ]
     .filter(Boolean)

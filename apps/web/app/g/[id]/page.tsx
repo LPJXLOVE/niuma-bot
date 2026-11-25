@@ -10,6 +10,7 @@ import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { BackIcon, ChevronDownIcon, EditIcon, GearIcon, ListIcon, PlusIcon, StarIcon, TrashIcon } from '@/components/icons';
+import { type Feedback } from '@/components/learning';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
@@ -53,6 +54,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const router = useRouter();
   const confirmDelete = useDeleteConfirmation();
   const [d, setD] = useState<ConversationDetail | null>(null);
+  const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [topicsData, setTopicsData] = useState<GroupTopicsResponse | null>(null);
   const [topicMenuOpen, setTopicMenuOpen] = useState(false);
   const [newTopicOpen, setNewTopicOpen] = useState(!!openNewTopic);
@@ -77,7 +79,16 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const load = useCallback(async () => {
     const request = ++detailRequest.current;
     const detail = await api<ConversationDetail>(`/api/conversations/${id}`);
-    if (request === detailRequest.current) setD(detail);
+    if (request === detailRequest.current) {
+      setD(detail);
+      api<Feedback[]>(`/api/conversations/${id}/feedback`)
+        .then((fb) => {
+          if (detailRequest.current === request && Array.isArray(fb)) {
+            setFeedback(Object.fromEntries(fb.map((f) => [f.messageId, f])));
+          }
+        })
+        .catch(() => {});
+    }
   }, [id]);
 
   const loadTopics = useCallback(async () => {
@@ -208,10 +219,10 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     <CanvasContext.Provider value={canvasCtx}>
     <div className="flex h-full min-h-0">
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
-        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:invisible" aria-label="返回"><BackIcon /></Link>
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between gap-2 bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
+        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:hidden" aria-label="返回"><BackIcon /></Link>
         {d && (
-          <div className="pointer-events-auto relative mx-1 flex min-w-0 flex-1 items-center justify-center md:absolute md:left-1/2 md:max-w-[58%] md:-translate-x-1/2">
+          <div className="pointer-events-auto relative flex min-w-0 flex-1 items-center justify-center">
             <button
               type="button"
               aria-label="切换期次或话题"
@@ -411,7 +422,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               </div>
             </div>
           )}
-          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} workdirSnapshots={d.workdirSnapshots} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} onFormFallbackSend={(text) => send(text)} />}
+          {d && <MessageList messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')} userForms={d.userForms} workdirSnapshots={d.workdirSnapshots} secretRequests={d.secretRequests} speakers={speakers} authors={d.authors} feedback={feedback} onFormFallbackSend={(text) => send(text)} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
           {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && (
             <BotContext.Provider value={liveBot}>

@@ -557,6 +557,15 @@ export function memoryTools(ctx: RunContext): ToolSet {
         const m = cleanMemory({ content, title, kind: type });
         if (!m) return { ok: false, error: '内容不能为空' };
         if (looksSensitive(m.content)) return { ok: false, error: '看起来包含密码或密钥，不能写进长期记忆。需要的话让用户把它存进保险箱。' };
+        if (m.kind === 'project') {
+          const [conv] = await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, ctx.conversationId));
+          if (conv?.kind === 'group') {
+            return {
+              ok: false,
+              error: '当前在群聊中：共享目录、SOP 与期次项目进展请用 board_update（project / notes）维护，不要写进个人长期记忆（以免污染单聊和其他群）。仅跨群通用的用户偏好（type=user / feedback）才用 remember。',
+            };
+          }
+        }
         const [same] = await db.select({ id: schema.memories.id }).from(schema.memories).where(and(eq(schema.memories.botId, ctx.bot.id), eq(schema.memories.content, m.content)));
         if (same) return { ok: true, id: same.id, note: '已经记过了' };
         const id = newId('mem');

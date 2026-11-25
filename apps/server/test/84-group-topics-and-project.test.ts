@@ -305,3 +305,52 @@ it('话题路由与自动化：latestTopicId 指向最新活跃期次、子话�
     assert.equal(groupNotif.rootGroupId, group.id);
   }
 });
+
+it('群聊记忆防污染与定向复盘：拦截群内 project 记忆写入、允许通用偏好、差评定向复盘被评价成员而非协调者', async () => {
+  const { c } = await newTeam('群聊记忆隔离测试');
+  const p = await mockProvider(c);
+  const coord = await c.ok<{ id: string }>('POST', '/api/bots', { name: '协调员', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+  const designer = await c.ok<{ id: string }>('POST', '/api/bots', { name: '设计师', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+
+  const group = await c.ok<{ id: string }>('POST', '/api/groups', {
+    title: '视觉协作群',
+    botIds: [coord.id, designer.id],
+  });
+
+  // 1. 群内调用 remember(type='project') 被护栏拦截并引导改用 board_update
+  await c.ok('POST', '/api/chat', {
+    conversationId: group.id,
+    text: `调用工具 remember ${JSON.stringify({ content: '本群工作目录是 /workspace/projects/visual', type: 'project', title: '群目录' })}`,
+  });
+  const blocked = lastToolOutput(await waitRun(c, group.id));
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /board_update/);
+  assert.equal((await c.ok<any[]>('GET', `/api/bots/${coord.id}/memories`)).length, 0);
+
+  // 2. 群内跨群通用偏好（type='user'）正常允许写入
+  await c.ok('POST', '/api/chat', {
+    conversationId: group.id,
+    text: `调用工具 remember ${JSON.stringify({ content: '用户喜欢简短中文结论在前', type: 'user', title: '表达偏好' })}`,
+  });
+  const allowed = lastToolOutput(await waitRun(c, group.id));
+  assert.equal(allowed.ok, true);
+  assert.equal((await c.ok<any[]>('GET', `/api/bots/${coord.id}/memories`)).length, 1);
+
+  // 3. @设计师 发言后，对设计师的回复点差评并附意见 → 只复盘设计师，不污染协调员
+  await c.ok('POST', '/api/chat', { conversationId: group.id, text: '@设计师 给个封面方案' });
+  const conv = await waitRun(c, group.id);
+  const designerMsg = [...conv.messages].reverse().find((m: any) => m.role === 'assistant' && m.authorBotId === designer.id);
+  assert.ok(designerMsg, '应找到设计师的回复消息');
+  await c.ok('POST', `/api/messages/${designerMsg.id}/feedback`, { rating: 'down', note: '封面文字别超过 6 个字' });
+
+  // 等待异步定向复盘完成
+  let designerMems: any[] = [];
+  for (let i = 0; i < 30; i++) {
+    designerMems = await c.ok<any[]>('GET', `/api/bots/${designer.id}/memories`);
+    if (designerMems.some((m) => /封面文字别超过 6 个字/.test(m.content))) break;
+    await sleep(300);
+  }
+  assert.ok(designerMems.some((m) => /封面文字别超过 6 个字/.test(m.content)), '差评意见应精准学到设计师记忆里');
+  const coordMems = await c.ok<any[]>('GET', `/api/bots/${coord.id}/memories`);
+  assert.equal(coordMems.some((m) => /封面文字别超过 6 个字/.test(m.content)), false, '设计师的差评绝不能错学到协调员记忆里');
+});
