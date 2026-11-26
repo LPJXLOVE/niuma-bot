@@ -13,14 +13,23 @@ const MenuLink = ({ href, children, onClick }: { href: string; children: React.R
 export function TeamSwitcher({ auth }: { auth: AuthState }) {
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const team = auth.team;
 
   async function switchTo(teamId: string) {
     if (teamId === team?.id) return setOpen(false);
-    await api('/api/teams/switch', { method: 'POST', body: { teamId } });
-    window.location.href = '/';
+    if (switching) return;
+    setSwitching(teamId);
+    setError(null);
+    try {
+      await api('/api/teams/switch', { method: 'POST', body: { teamId } });
+      window.location.href = '/';
+    } catch (e: any) {
+      setError(e?.message || '切换团队失败，请重试');
+      setSwitching(null);
+    }
   }
 
   async function create() {
@@ -49,15 +58,16 @@ export function TeamSwitcher({ auth }: { auth: AuthState }) {
           <div className="absolute top-11 left-0 z-40 w-64 overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
             <div className="px-2.5 pt-1 pb-1.5 text-xs text-muted">切换团队</div>
             {auth.teams?.map((t) => (
-              <button key={t.id} onClick={() => switchTo(t.id)} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-hover">
+              <button key={t.id} disabled={!!switching} onClick={() => void switchTo(t.id)} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-hover disabled:opacity-60">
                 <TeamAvatar id={t.id} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">{t.name}</span>
-                  <span className="block text-[11px] text-muted">{TEAM_ROLE_LABEL[t.role]}</span>
+                  <span className="block text-[11px] text-muted">{switching === t.id ? '切换中…' : TEAM_ROLE_LABEL[t.role]}</span>
                 </span>
                 {t.id === team?.id && <CheckIcon className="size-4 text-accent" />}
               </button>
             ))}
+            {!creating && error && <div className="px-2.5 py-1 text-xs text-err">{error}</div>}
             <div className="my-1 border-t border-line" />
             {creating ? (
               <div className="space-y-2 p-2">

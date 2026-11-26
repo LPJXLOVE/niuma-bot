@@ -240,14 +240,28 @@ export async function sandboxCall<T = any>(userId: string, route: Parameters<San
   }
 }
 
-/** 带一次自动重连的原始文件读取：容器重建换端口后预览/下载不会一直报连不上 */
-export async function sandboxRaw(userId: string, filePath: string, range?: string, as?: string): Promise<Response> {
+/** 带一次自动重连的原始文件读取：容器重建换端口后预览/下载不会一直报连不上；支持 timeoutMs 防止 Docker 卡死耗尽浏览器连接池 */
+export async function sandboxRaw(userId: string, filePath: string, range?: string, as?: string, timeoutMs?: number): Promise<Response> {
+  const run = async () => {
+    try {
+      return await (await getSandbox(userId)).raw(filePath, range, as);
+    } catch (e: any) {
+      if (e?.name === 'TimeoutError' || !/fetch failed|ECONNREFUSED|socket/i.test(String(e?.message) + String(e?.cause))) throw e;
+      cache.delete(userId);
+      return (await getSandbox(userId)).raw(filePath, range, as);
+    }
+  };
+  if (!timeoutMs) return run();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await (await getSandbox(userId)).raw(filePath, range, as);
-  } catch (e: any) {
-    if (e?.name === 'TimeoutError' || !/fetch failed|ECONNREFUSED|socket/i.test(String(e?.message) + String(e?.cause))) throw e;
-    cache.delete(userId);
-    return (await getSandbox(userId)).raw(filePath, range, as);
+    return await Promise.race([
+      run(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error('云电脑响应超时'), { name: 'TimeoutError', statusCode: 503 })), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

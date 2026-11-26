@@ -87,10 +87,15 @@ export async function mediaRoutes(app: FastifyInstance) {
       return sendHostFile(req, reply, abs, name);
     }
 
-    // 云电脑：只允许访问 /workspace 下的文件
+    // 云电脑：只允许访问 /workspace 下的文件（HEAD 探测加 2.5s 硬超时，避免 Docker 卡死占满浏览器连接池导致切换团队/其他接口卡住）
     const sbPath = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
     if (!sbPath.startsWith('/workspace/')) return reply.code(403).send({ error: '只能访问云电脑 /workspace 里的文件' });
-    const res = await sandboxRaw(bot.teamId, sbPath, req.headers.range);
+    let res: Response;
+    try {
+      res = await sandboxRaw(bot.teamId, sbPath, req.headers.range, undefined, req.method === 'HEAD' ? 2500 : 15000);
+    } catch (e: any) {
+      return reply.code(503).send({ error: e?.message || '云电脑暂不可用' });
+    }
     if (!res.ok && res.status !== 206) {
       // Bot 曾经是本机 Agent、后来切回模型引擎时，历史消息里的相对路径可能在它的本机目录里
       if (res.status === 404 && !p.startsWith('/')) {
