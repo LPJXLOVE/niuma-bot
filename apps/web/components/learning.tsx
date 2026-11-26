@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { Tooltip } from './tooltip';
 
 export interface Feedback { messageId: string; rating: 'up' | 'down'; note: string }
 export interface LearnedMemory { id: string; content: string; source: string; botId?: string; botName?: string }
@@ -19,19 +20,24 @@ export function FeedbackBar({ messageId, initial }: { messageId: string; initial
   const btn = (on: boolean) => `rounded-md px-1.5 py-0.5 text-xs transition ${on ? 'bg-accent-soft text-accent' : 'text-muted opacity-60 hover:bg-hover hover:opacity-100'}`;
   return (
     <div className="flex flex-wrap items-center gap-1 pl-1">
-      <button className={btn(fb?.rating === 'up')} title="有帮助" onClick={() => { setWriting(false); void send('up', '', true); }}>👍</button>
-      <button
-        className={btn(fb?.rating === 'down')}
-        title="不满意：说说哪里不好，它会记住"
-        onClick={() => {
-          setSent(false);
-          setNote(fb?.note ?? '');
-          setWriting(true);
-          if (fb?.rating !== 'down') void send('down');
-        }}
-      >
-        👎
-      </button>
+      <Tooltip label="有帮助">
+        <button type="button" aria-label="有帮助" className={btn(fb?.rating === 'up')} onClick={() => { setWriting(false); void send('up', '', true); }}>👍</button>
+      </Tooltip>
+      <Tooltip label="不满意，反馈原因">
+        <button
+          type="button"
+          aria-label="不满意，反馈原因"
+          className={btn(fb?.rating === 'down')}
+          onClick={() => {
+            setSent(false);
+            setNote(fb?.note ?? '');
+            setWriting(true);
+            if (fb?.rating !== 'down') void send('down');
+          }}
+        >
+          👎
+        </button>
+      </Tooltip>
       {writing && (
         <form
           className="flex items-center gap-1"

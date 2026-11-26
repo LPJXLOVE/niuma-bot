@@ -1,10 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { useId, useState } from 'react';
-import { WorkdirRestore } from './workdir-restore';
 import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type SecretRequest, type StoredMessage, type UserForm } from '@/lib/api';
 import { BotContext, FileChip, Lightbox, MediaGallery, MediaPreview, type LightboxItem } from './media';
 import { Avatar } from './avatar';
+import { Tooltip } from './tooltip';
 
 export interface Speaker { id: string; name: string; avatar: string }
 import { ClockIcon, BoltIcon, CheckIcon } from './icons';
@@ -278,11 +278,6 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
           delegationResults={runIds.flatMap((id) => unlinkedResults.get(id) ?? [])}
           onFormFallbackSend={onFormFallbackSend} />
         {(() => {
-          // 本机 Bot：这一轮最早那次运行之前的快照（恢复到这一轮开始之前）
-          const snap = runIds.find((id) => workdirSnapshots?.includes(id));
-          return snap ? <WorkdirRestore runId={snap} /> : null;
-        })()}
-        {(() => {
           const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();
           const isLast = msgs.includes(lastVisible);
           const ended = /^⚠️ 任务(失败|已停止)/.test(finalText);
@@ -315,9 +310,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
               {finalText && <CopyButton text={finalText} />}
               {finalText && onQuote && <MsgAction title="引用到输入框" onClick={() => onQuote(finalText)}><QuoteIcon className="size-3.5" /></MsgAction>}
               {isLast && onRegenerate && (
-                <button type="button" title="重新生成这一轮回复" onClick={onRegenerate} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted transition hover:bg-hover hover:text-fg">
-                  <RefreshIcon className="size-3.5" />重新生成
-                </button>
+                <MsgAction title="重新生成" onClick={onRegenerate}><RefreshIcon className="size-3.5" /></MsgAction>
               )}
               {feedback && end && <FeedbackBar messageId={end.id} initial={feedback[end.id]} />}
             </div>
@@ -471,9 +464,11 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
 
 function MsgAction({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" title={title} aria-label={title} onClick={onClick} className="inline-flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg">
-      {children}
-    </button>
+    <Tooltip label={title}>
+      <button type="button" aria-label={title} onClick={onClick} className="inline-flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg">
+        {children}
+      </button>
+    </Tooltip>
   );
 }
 

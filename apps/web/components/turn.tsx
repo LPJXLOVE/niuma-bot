@@ -252,20 +252,10 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
                     aria-expanded={open}
                   >
                     <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
-                    {s.parts.length > 0 ? <span className="truncate">{s.parts.join(' · ')}</span> : <span className="shrink-0">{s.steps ? `${s.steps} 步` : delegationResults.length ? '委派进度' : '思考过程'}</span>}
-                    {s.failed > 0 && <span className={`shrink-0 ${runFailed ? 'text-err' : 'text-muted/80'}`}>· {s.failed} 步失败</span>}
-                    {(() => {
-                      const plan = extractPlan(process);
-                      if (!plan?.length) return null;
-                      const done = plan.filter((p) => p.status === 'done').length;
-                      // 这一轮已经结束：计划只在开头报过一次、没有任何一项标成完成或失败，说明 Agent 没更新进度——
-                      // 显示「0/4」会被当成真实进度，不如直说
-                      const updates = process.filter((x) => x.kind === 'tool' && PLAN_TOOLS.has(x.name)).length;
-                      if (updates <= 1 && !plan.some((p) => p.status === 'done' || p.status === 'failed')) return <span className="shrink-0 text-muted/80">· 计划未更新进度</span>;
-                      return <span className="shrink-0 tabular-nums">· 计划 {done}/{plan.length}</span>;
-                    })()}
-                    {durationMs ? <span className="shrink-0">· 用时 {duration(durationMs)}</span> : null}
-                    {statView && <span className="shrink-0 text-xs tabular-nums text-muted/80">· {statView.compact}</span>}
+                    <span className={`shrink-0 ${runFailed ? 'text-err' : ''}`}>
+                      {runFailed ? '执行失败' : s.steps > 0 || delegationResults.length > 0 ? '已完成' : '已思考'}
+                    </span>
+                    {durationMs ? <span className="shrink-0">· {duration(durationMs)}</span> : null}
                   </button>
                   {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}
                     {delegationResults.map((result, i) => <details key={result.runId ?? result.conversationId ?? i} className="pl-1 text-[13px] text-muted">

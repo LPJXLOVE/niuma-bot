@@ -7,6 +7,7 @@ import { BotContext, BotFile, MediaGallery, useBotId } from './media';
 import { PageCard } from './page-card';
 import { CanvasChip } from './canvas-panel';
 import { CheckIcon, ChevronIcon, CopyIcon, GroupChatIcon, XIcon } from './icons';
+import { Tooltip } from './tooltip';
 import { ReviewCard } from './review-card';
 import { Markdown } from './markdown';
 import type { ReturnedDelegation } from './delegation-result';
@@ -94,16 +95,18 @@ export async function copyText(text: string) {
 /** 复制按钮：只有图标，悬停提示「复制」，复制后短暂变成对勾 */
 export function CopyButton({ text, label = '复制', className = '' }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false);
+  const tip = done ? '已复制' : label;
   return (
-    <button
-      type="button"
-      title={done ? '已复制' : label}
-      aria-label={done ? '已复制' : label}
-      className={`inline-flex items-center rounded-md p-1 text-muted transition hover:bg-hover hover:text-fg ${done ? 'text-ok hover:text-ok' : ''} ${className}`}
-      onClick={() => copyText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }).catch(() => {})}
-    >
-      {done ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-    </button>
+    <Tooltip label={tip} open={done}>
+      <button
+        type="button"
+        aria-label={tip}
+        className={`inline-flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg ${done ? 'text-ok hover:text-ok' : ''} ${className}`}
+        onClick={() => copyText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }).catch(() => {})}
+      >
+        {done ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      </button>
+    </Tooltip>
   );
 }
 
