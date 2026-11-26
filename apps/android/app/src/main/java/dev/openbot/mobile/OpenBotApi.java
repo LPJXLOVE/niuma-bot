@@ -86,19 +86,31 @@ final class OpenBotApi {
     }
 
     JSONObject get(String path) throws Exception {
-        Object response = request(path, null);
+        Object response = request("GET", path, null);
         if (response instanceof JSONObject) return (JSONObject) response;
         throw invalidResponse();
     }
 
     JSONArray array(String path) throws Exception {
-        Object response = request(path, null);
+        Object response = request("GET", path, null);
         if (response instanceof JSONArray) return (JSONArray) response;
         throw invalidResponse();
     }
 
     JSONObject post(String path, JSONObject body) throws Exception {
-        Object response = request(path, body);
+        Object response = request("POST", path, body);
+        if (response instanceof JSONObject) return (JSONObject) response;
+        throw invalidResponse();
+    }
+
+    JSONObject patch(String path, JSONObject body) throws Exception {
+        Object response = request("PATCH", path, body);
+        if (response instanceof JSONObject) return (JSONObject) response;
+        throw invalidResponse();
+    }
+
+    JSONObject delete(String path) throws Exception {
+        Object response = request("DELETE", path, null);
         if (response instanceof JSONObject) return (JSONObject) response;
         throw invalidResponse();
     }
@@ -206,12 +218,14 @@ final class OpenBotApi {
         }
     }
 
-    private Object request(String path, JSONObject body) throws Exception {
+    private Object request(String method, String path, JSONObject body) throws Exception {
         HttpURLConnection connection = connection(path, "application/json");
         try {
+            if (!"GET".equals(method)) {
+                connection.setRequestMethod(method);
+            }
             if (body != null) {
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-                connection.setRequestMethod("POST");
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setDoOutput(true);
                 connection.setFixedLengthStreamingMode(bytes.length);

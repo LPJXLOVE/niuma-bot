@@ -51,6 +51,8 @@ struct Conversation: Decodable {
     let title: String
     let messages: [Message]
     let pendingApprovals: [Approval]
+    let userForms: [UserForm]?
+    let secretRequests: [SecretRequest]?
     let followups: [Followup]?
     let activeRun: ActiveRun?
     let groupMembers: [Bot]?
@@ -216,6 +218,123 @@ struct Approval: Decodable, Identifiable {
     let toolName: String
     let input: JSONValue?
     let reason: String?
+    let proposedRule: String?
+    let proposedReplaces: String?
+}
+
+enum UserFormValue: Codable, Equatable {
+    case string(String)
+    case bool(Bool)
+    case strings([String])
+
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let b = try? single.decode(Bool.self) {
+            self = .bool(b)
+        } else if let arr = try? single.decode([String].self) {
+            self = .strings(arr)
+        } else if let s = try? single.decode(String.self) {
+            self = .string(s)
+        } else {
+            self = .string("")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var single = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try single.encode(s)
+        case .bool(let b): try single.encode(b)
+        case .strings(let arr): try single.encode(arr)
+        }
+    }
+}
+
+struct UserFormOption: Decodable, Identifiable, Hashable {
+    var id: String { value }
+    let label: String
+    let value: String
+    let description: String?
+}
+
+struct UserFormField: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let type: String
+    let required: Bool?
+    let hint: String?
+    let options: [UserFormOption]?
+    let allowOther: Bool?
+    let defaultValue: UserFormValue?
+}
+
+struct UserForm: Decodable, Identifiable {
+    let id: String
+    let runId: String?
+    let toolCallId: String?
+    let title: String
+    let description: String?
+    let fields: [UserFormField]
+    let status: String
+    let values: [String: UserFormValue]?
+    let expiresAt: String?
+}
+
+struct SecretRequest: Decodable, Identifiable {
+    let id: String
+    let runId: String?
+    let toolCallId: String?
+    let name: String
+    let kind: String
+    let title: String
+    let reason: String
+    let domain: String?
+    let status: String
+    let savedAs: String?
+    let isOpRef: Bool?
+    let opRefPreview: String?
+}
+
+struct InboxApproval: Decodable, Identifiable {
+    let id: String
+    let toolName: String
+    let input: JSONValue?
+    let reason: String?
+    let proposedRule: String?
+    let proposedReplaces: String?
+    let botName: String?
+    let conversationId: String
+    let conversationTitle: String?
+
+    var asApproval: Approval {
+        Approval(id: id, toolName: toolName, input: input, reason: reason, proposedRule: proposedRule, proposedReplaces: proposedReplaces)
+    }
+}
+
+struct InboxForm: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let description: String?
+    let botName: String?
+    let conversationId: String
+    let conversationTitle: String?
+}
+
+struct InboxReview: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let summary: String
+    let path: String?
+    let status: String
+    let botName: String?
+    let conversationId: String
+    let conversationTitle: String?
+}
+
+struct InboxData: Decodable {
+    let approvals: [InboxApproval]?
+    let forms: [InboxForm]?
+    let reviews: [InboxReview]?
 }
 
 struct ActiveRun: Decodable {
@@ -242,6 +361,8 @@ struct RunEvent: Decodable {
     let toolCallId: String?
     let approvalId: String?
     let input: JSONValue?
+    let proposedRule: String?
+    let proposedReplaces: String?
     let activeRun: ActiveRun?
     let pendingApprovals: [Approval]?
     let events: [RunEvent]?

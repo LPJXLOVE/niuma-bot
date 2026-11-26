@@ -68,9 +68,12 @@ final class ChatPage {
     private final Runnable refresh = this::load;
     private final Runnable reconnect = this::resume;
     private String id;
+    private String titleText = "";
     private String conversationBotId;
     private JSONObject run;
     private JSONArray followups = new JSONArray();
+    private JSONArray userForms = new JSONArray();
+    private JSONArray secretRequests = new JSONArray();
     private ArrayList<MediaItem.DisplayMessage> messages = new ArrayList<>();
     private Stream stream;
     private int failures;
@@ -154,11 +157,51 @@ final class ChatPage {
 
     private void updateArtifactsAction() {
         if (id != null && !id.isEmpty()) {
-            String conversationId = id;
-            host.setTopAction("交付物", () -> MediaViewer.showConversationArtifacts(host, api, conversationId));
+            host.setTopAction("更多", this::showConversationMenu);
         } else {
             host.setTopAction(null, null);
         }
+    }
+
+    private void showConversationMenu() {
+        if (id == null || id.isEmpty()) return;
+        String conversationId = id;
+        String[] options = {"对话交付物", "重命名对话", "删除对话"};
+        new AlertDialog.Builder(host)
+                .setTitle("对话操作")
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        MediaViewer.showConversationArtifacts(host, api, conversationId);
+                    } else if (which == 1) {
+                        EditText input = host.field("对话标题", InputType.TYPE_CLASS_TEXT);
+                        input.setText(titleText);
+                        LinearLayout box = host.column();
+                        box.setPadding(host.dp(18), host.dp(12), host.dp(18), host.dp(6));
+                        box.addView(input);
+                        new AlertDialog.Builder(host)
+                                .setTitle("重命名对话")
+                                .setView(box)
+                                .setPositiveButton("保存", (d, w) -> {
+                                    String next = input.getText().toString().trim();
+                                    if (next.isEmpty()) return;
+                                    host.call(() -> api.patch("conversations/" + segment(conversationId), object("title", next)), unused -> {
+                                        titleText = next;
+                                        host.setPageTitle(next);
+                                    });
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    } else if (which == 2) {
+                        new AlertDialog.Builder(host)
+                                .setTitle("删除对话")
+                                .setMessage("确定删除这个对话？删除后无法恢复。")
+                                .setPositiveButton("删除", (d, w) ->
+                                        host.call(() -> api.delete("conversations/" + segment(conversationId)), unused -> host.navigateBack()))
+                                .setNegativeButton("取消", null)
+                                .show();
+                    }
+                })
+                .show();
     }
 
     private void showAttachMenu() {
@@ -400,6 +443,11 @@ final class ChatPage {
         host.call(() -> api.get("conversations/" + segment(id)), detail -> {
             if (loadRevision != revision) return;
             boolean stick = messages.isEmpty() || atBottom();
+            String detailTitle = text(detail, "title");
+            if (!detailTitle.isEmpty()) {
+                titleText = detailTitle;
+                host.setPageTitle(detailTitle);
+            }
             String detailBotId = text(detail, "botId");
             if (!detailBotId.isEmpty()) conversationBotId = detailBotId;
             members.clear();
@@ -409,6 +457,8 @@ final class ChatPage {
                 if (member != null) members.put(text(member, "id"), text(member, "name"));
             }
             messages = MediaItem.extractDisplayMessages(detail.optJSONArray("messages"), conversationBotId, members);
+            userForms = defaultList(detail.optJSONArray("userForms"));
+            secretRequests = defaultList(detail.optJSONArray("secretRequests"));
             if (!receivedSnapshot) {
                 run = detail.optJSONObject("activeRun");
                 replaceApprovals(detail.optJSONArray("pendingApprovals"));
@@ -483,16 +533,30 @@ final class ChatPage {
             case "approval-request":
                 if (active) {
                     String approvalId = text(packet, "approvalId");
-                    approvals.put(approvalId, object("id", approvalId, "toolName", packet.opt("toolName"),
-                            "input", packet.opt("input"), "reason", packet.opt("reason")));
+                    approvals.put(approvalId, object(
+                            "id", approvalId,
+                            "toolName", packet.opt("toolName"),
+                            "input", packet.opt("input"),
+                            "reason", packet.opt("reason"),
+                            "proposedRule", packet.opt("proposedRule"),
+                            "proposedReplaces", packet.opt("proposedReplaces")
+                    ));
                     renderCards();
                     paintStream();
                 }
+                scheduleRefresh(100);
                 return;
             case "approval-resolved":
                 approvals.remove(text(packet, "approvalId"));
                 renderCards();
                 paintStream();
+                scheduleRefresh(100);
+                return;
+            case "user-form-request":
+            case "user-form-resolved":
+            case "secret-request":
+            case "secret-request-resolved":
+                scheduleRefresh(100);
                 return;
             default:
                 if (active && progress(packet) && !renderQueued) {
@@ -654,40 +718,48 @@ final class ChatPage {
             JSONObject followup = followups.optJSONObject(i);
             if (followup == null || text(followup, "status").equals("delivered")) continue;
             String value = text(followup, "text");
+            String fStatus = text(followup, "status");
+            String fid = text(followup, "id");
             List<MediaItem> atts = MediaItem.followupAttachments(followup);
             if (!value.isEmpty() || !atts.isEmpty()) {
-                if (!value.isEmpty()) cards.addView(bubble("等待送达\n" + value, true));
-                else cards.addView(bubble("等待送达", true));
+                String label = "sending".equals(fStatus) ? "正在送达" : "等待送达";
+                cards.addView(bubble(value.isEmpty() ? label : label + "\n" + value, true));
                 if (!atts.isEmpty()) renderDeliverables(cards, atts, true);
+                if ("queued".equals(fStatus) && id != null && !fid.isEmpty()) {
+                    Button recall = host.button("撤回", false, () -> cancelFollowup(fid));
+                    LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
+                    rp.gravity = Gravity.END;
+                    rp.bottomMargin = host.dp(6);
+                    cards.addView(recall, rp);
+                }
             }
         }
+        for (int i = 0; i < userForms.length(); i++) {
+            JSONObject form = userForms.optJSONObject(i);
+            if (form == null) continue;
+            cards.addView(InteractiveCards.buildUserFormCard(host, api, form, this::sendFallbackText, () -> scheduleRefresh(0)));
+        }
+        for (int i = 0; i < secretRequests.length(); i++) {
+            JSONObject req = secretRequests.optJSONObject(i);
+            if (req == null) continue;
+            cards.addView(InteractiveCards.buildSecretRequestCard(host, api, req, () -> scheduleRefresh(0)));
+        }
         for (JSONObject approval : approvals.values()) {
-            LinearLayout card = host.column();
-            card.setPadding(host.dp(12), host.dp(10), host.dp(12), host.dp(10));
-            card.setBackground(host.round(WHITE, 15));
-            card.addView(host.label("待确认 · " + text(approval, "toolName"), 16, INK, true));
-            if (!text(approval, "reason").isEmpty()) {
-                card.addView(host.label(text(approval, "reason"), 14, MUTED, false));
-            }
-            card.addView(host.button("查看操作并审批", false, () -> confirm(approval)));
-            cards.addView(card);
+            String approvalId = text(approval, "id");
+            cards.addView(InteractiveCards.buildApprovalCard(host, approval, null, decision -> resolve(approvalId, decision)));
         }
     }
 
-    private void confirm(JSONObject approval) {
-        String id = text(approval, "id");
-        if (mutating || !approvals.containsKey(id)) return;
-        Object input = approval.opt("input");
-        String details = input == null || input == JSONObject.NULL ? "" : input.toString();
-        AlertDialog dialog = new AlertDialog.Builder(host)
-                .setTitle(text(approval, "toolName"))
-                .setMessage(details.isEmpty() ? "确认是否允许这项操作。" : details)
-                .setPositiveButton("允许一次", (unused, which) -> resolve(id, "approve"))
-                .setNegativeButton("拒绝", (unused, which) -> resolve(id, "deny"))
-                .setNeutralButton("取消", null).create();
-        dialog.show();
-        TextView message = dialog.findViewById(android.R.id.message);
-        if (message != null) message.setTypeface(Typeface.MONOSPACE);
+    private void cancelFollowup(String fid) {
+        if (id == null || mutating) return;
+        String convId = id;
+        host.call(() -> api.delete("conversations/" + segment(convId) + "/followups/" + segment(fid)), unused -> scheduleRefresh(0));
+    }
+
+    private void sendFallbackText(String textValue) {
+        if (id == null || textValue == null || textValue.trim().isEmpty()) return;
+        String convId = id;
+        host.call(() -> api.post("chat", object("conversationId", convId, "text", textValue.trim())), unused -> scheduleRefresh(0));
     }
 
     private void resolve(String id, String decision) {
@@ -697,6 +769,7 @@ final class ChatPage {
             approvals.remove(id);
             busy(false);
             renderCards();
+            scheduleRefresh(100);
         }, error -> { busy(false); host.handle(error); });
     }
 

@@ -146,6 +146,20 @@ final class OpenBotAPI: Sendable {
         return try await perform(request)
     }
 
+    func patch<T: Decodable>(_ path: String, _ body: some Encodable) async throws -> T {
+        var request = try request(path)
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        return try await perform(request)
+    }
+
+    func delete<T: Decodable>(_ path: String) async throws -> T {
+        var request = try request(path)
+        request.httpMethod = "DELETE"
+        return try await perform(request)
+    }
+
     func upload(filename: String, data: Data, mediaType: String) async throws -> Attachment {
         let boundary = "OpenBot-\(UUID().uuidString)"
         var request = try request("uploads")
@@ -342,3 +356,16 @@ struct MessageRequest: Encodable {
 struct MessageResponse: Decodable { let conversationId: String }
 struct ApprovalDecision: Encodable { let decision: String }
 struct ReadNotices: Encodable { let ids: [String] }
+struct TitleUpdate: Encodable { let title: String }
+struct ReviewDecision: Encodable {
+    let decision: String
+    let feedback: String
+}
+struct UserFormSubmission: Encodable {
+    let values: [String: UserFormValue]
+}
+struct SecretSubmission: Encodable {
+    let username: String?
+    let password: String?
+    let value: String?
+}

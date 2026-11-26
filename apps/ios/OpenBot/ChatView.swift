@@ -6,6 +6,7 @@ struct ChatView: View {
     let route: ChatRoute
     let api: OpenBotAPI
     let account: Account
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var chat = ChatState()
     @State private var newConversationID: String?
@@ -18,6 +19,9 @@ struct ChatView: View {
     @State private var photoSelections: [PhotosPickerItem] = []
     @State private var previewItem: DeliverableItem?
     @State private var showArtifacts = false
+    @State private var showRenameAlert = false
+    @State private var renameText = ""
+    @State private var showDeleteConfirm = false
     @State private var mutationInProgress = false
     @State private var messageLimit = 60
     @State private var atLatest = true
@@ -94,23 +98,52 @@ struct ChatView: View {
                     ForEach(chat.followups.filter { $0.status != "delivered" }) { followup in
                         let items = (followup.attachments ?? []).map(DeliverableItem.from(attachment:))
                         if !followup.text.isEmpty || !items.isEmpty {
-                            MessageRow(
-                                message: DisplayMessage(
-                                    id: "followup:\(followup.id)",
-                                    role: "user",
-                                    author: "你 · 等待送达",
-                                    mine: true,
-                                    text: followup.text,
-                                    deliverables: items
-                                ),
-                                api: api,
-                                account: account,
-                                onSelectDeliverable: { previewItem = $0 }
-                            )
+                            VStack(alignment: .trailing, spacing: 4) {
+                                MessageRow(
+                                    message: DisplayMessage(
+                                        id: "followup:\(followup.id)",
+                                        role: "user",
+                                        author: followup.status == "sending" ? "你 · 正在送达" : "你 · 等待送达",
+                                        mine: true,
+                                        text: followup.text,
+                                        deliverables: items
+                                    ),
+                                    api: api,
+                                    account: account,
+                                    onSelectDeliverable: { previewItem = $0 }
+                                )
+                                if followup.status == "queued" {
+                                    Button("撤回") {
+                                        Task { await cancelFollowup(followup.id) }
+                                    }
+                                    .font(.caption)
+                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
+                    ForEach(chat.userForms) { form in
+                        UserFormCardView(
+                            form: form,
+                            api: api,
+                            account: account,
+                            onSendFallback: { fallbackText in
+                                await sendTextMessage(fallbackText)
+                            },
+                            onUpdated: { chat.requestRefresh() }
+                        )
+                    }
+                    ForEach(chat.secretRequests) { req in
+                        SecretRequestCardView(
+                            request: req,
+                            api: api,
+                            account: account,
+                            onUpdated: { chat.requestRefresh() }
+                        )
+                    }
                     ForEach(chat.approvals) { approval in
-                        ApprovalCard(approval: approval) { decision in
+                        ApprovalCardView(approval: approval) { decision in
                             await resolve(approval, decision: decision)
                         }
                     }
@@ -169,15 +202,42 @@ struct ChatView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if conversationID != nil {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         showArtifacts = true
                     } label: {
                         Image(systemName: "doc.on.doc")
                     }
                     .accessibilityLabel("查看对话交付物")
+
+                    Menu {
+                        Button {
+                            renameText = chat.title ?? route.title
+                            showRenameAlert = true
+                        } label: {
+                            Label("重命名对话", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Label("删除对话", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("对话操作")
                 }
             }
+        }
+        .alert("重命名对话", isPresented: $showRenameAlert) {
+            TextField("对话标题", text: $renameText)
+            Button("取消", role: .cancel) {}
+            Button("保存") { Task { await renameConversation() } }
+        }
+        .confirmationDialog("确定删除这个对话？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("删除对话", role: .destructive) { Task { await deleteConversation() } }
+        } message: {
+            Text("删除后无法恢复。")
         }
         .photosPicker(
             isPresented: $showPhotoPicker,
@@ -455,6 +515,45 @@ struct ChatView: View {
         do {
             let _: OK = try await api.post("approvals/\(approval.id)", ApprovalDecision(decision: decision))
             chat.approvals.removeAll { $0.id == approval.id }
+            chat.requestRefresh()
+        } catch { handle(error) }
+    }
+
+    private func sendTextMessage(_ text: String) async {
+        guard let id = conversationID else { return }
+        do {
+            let _: MessageResponse = try await api.post(
+                "chat",
+                MessageRequest(conversationId: id, botId: nil, text: text, attachments: nil)
+            )
+            chat.requestRefresh()
+        } catch { handle(error) }
+    }
+
+    private func cancelFollowup(_ followupId: String) async {
+        guard let id = conversationID else { return }
+        do {
+            let _: OK = try await api.delete("conversations/\(id)/followups/\(followupId)")
+            chat.followups.removeAll { $0.id == followupId }
+            chat.requestRefresh()
+        } catch { handle(error) }
+    }
+
+    private func renameConversation() async {
+        guard let id = conversationID else { return }
+        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            let _: ConversationSummary = try await api.patch("conversations/\(id)", TitleUpdate(title: trimmed))
+            chat.title = trimmed
+        } catch { handle(error) }
+    }
+
+    private func deleteConversation() async {
+        guard let id = conversationID else { return }
+        do {
+            let _: OK = try await api.delete("conversations/\(id)")
+            dismiss()
         } catch { handle(error) }
     }
 
@@ -479,6 +578,8 @@ private final class ChatState {
     var memberNames: [String: String] = [:]
     var followups: [Followup] = []
     var approvals: [Approval] = []
+    var userForms: [UserForm] = []
+    var secretRequests: [SecretRequest] = []
     var run: ActiveRun?
     var liveText = ""
     var tools: [Tool] = []
@@ -499,6 +600,8 @@ private final class ChatState {
             defaultBotId: detail.botId ?? fallbackBotId,
             memberNames: memberNames
         )
+        userForms = detail.userForms ?? []
+        secretRequests = detail.secretRequests ?? []
         if !hasSnapshot {
             run = detail.activeRun
             followups = detail.followups ?? []
@@ -547,9 +650,20 @@ private final class ChatState {
         case "approval-request":
             guard let id = event.approvalId, let tool = event.toolName, run?.id == event.runId,
                   !approvals.contains(where: { $0.id == id }) else { return }
-            approvals.append(Approval(id: id, toolName: tool, input: event.input, reason: event.reason))
+            approvals.append(Approval(
+                id: id,
+                toolName: tool,
+                input: event.input,
+                reason: event.reason,
+                proposedRule: event.proposedRule,
+                proposedReplaces: event.proposedReplaces
+            ))
+            requestRefresh()
         case "approval-resolved":
             approvals.removeAll { $0.id == event.approvalId }
+            requestRefresh()
+        case "user-form-request", "user-form-resolved", "secret-request", "secret-request-resolved":
+            requestRefresh()
         default:
             if run?.id == event.runId { applyProgress(event) }
         }
@@ -660,52 +774,6 @@ private struct MessageRow: View {
     private var markdown: AttributedString {
         (try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(message.text)
-    }
-}
-
-private struct ApprovalCard: View {
-    let approval: Approval
-    let resolve: (String) async -> Void
-    @State private var busy = false
-    @State private var confirm = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Label("待确认操作", systemImage: "exclamationmark.shield").font(.headline)
-            Text(approval.toolName).font(.subheadline.monospaced())
-            if let reason = approval.reason { Text(reason).font(.subheadline) }
-            if let input = approval.input, !input.display.isEmpty {
-                DisclosureGroup("查看操作内容") {
-                    Text(verbatim: input.display)
-                        .font(.footnote.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 4)
-                }
-                .font(.subheadline)
-            }
-            HStack {
-                Button("拒绝", role: .destructive) { decide("deny") }.buttonStyle(.bordered)
-                Button("允许一次") { confirm = true }.buttonStyle(.borderedProminent)
-            }
-            .disabled(busy)
-        }
-        .padding(13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 15))
-        .confirmationDialog("允许 Bot 执行这项操作？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("允许一次") { decide("approve") }
-        } message: {
-            Text(approval.toolName)
-        }
-    }
-
-    private func decide(_ decision: String) {
-        Task {
-            busy = true
-            defer { busy = false }
-            await resolve(decision)
-        }
     }
 }
 

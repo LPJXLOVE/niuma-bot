@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
     private LinearLayout workspace;
     private TextView problem;
     private Button accessAction;
+    private TextView pageHeading;
     private Button topAction;
     private File pendingSaveSource;
     private EditText address;
@@ -137,7 +138,7 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private void navigateBack() {
+    void navigateBack() {
         if (!back.isEmpty()) back.pop().run();
         else finishAfterTransition();
     }
@@ -170,12 +171,14 @@ public final class MainActivity extends Activity {
             TextView heading = label(title, 23, INK, true);
             heading.setMaxLines(1);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            pageHeading = heading;
             top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
             topAction = button("", false, () -> {});
             topAction.setVisibility(View.GONE);
             top.addView(topAction);
             root.addView(top);
         } else {
+            pageHeading = null;
             topAction = null;
         }
         problem = label("", 14, RED, false);
@@ -356,14 +359,17 @@ public final class MainActivity extends Activity {
         root.addView(workspace, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout tabs = row();
         tabs.setBackgroundColor(WHITE);
-        for (String item : new String[] {"对话", "通知", "设置"}) {
+        for (String item : new String[] {"对话", "待办", "设置"}) {
             Button tabButton = button(item, item.equals(tab), () -> home(item));
             tabButton.setSelected(item.equals(tab));
             tabs.addView(tabButton, new LinearLayout.LayoutParams(0, dp(52), 1));
         }
         root.addView(tabs);
         switch (tab) {
-            case "通知": notices(); break;
+            case "待办":
+            case "通知":
+                notices();
+                break;
             case "设置": settings(); break;
             default: bots();
         }
@@ -417,11 +423,55 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.optJSONObject(i);
                 if (item == null) continue;
-                card(content, "•", text(item, "title"), "", item.optBoolean("active") ? "运行中" : "",
-                        () -> openBotChat(bot, text(item, "title"), text(item, "id")));
+                String convId = text(item, "id");
+                String convTitle = text(item, "title");
+                LinearLayout rowCard = card(content, "•", convTitle, "", item.optBoolean("active") ? "运行中" : "",
+                        () -> openBotChat(bot, convTitle, convId));
+                rowCard.setOnLongClickListener(v -> {
+                    manageConversation(bot, convId, convTitle);
+                    return true;
+                });
             }
             if (list.length() == 0) content.addView(label("还没有历史对话。", 15, MUTED, false));
         }, error -> retry(content, error, () -> history(bot)));
+    }
+
+    private void manageConversation(JSONObject bot, String convId, String currentTitle) {
+        String[] options = {"重命名对话", "删除对话"};
+        new AlertDialog.Builder(this)
+                .setTitle(currentTitle)
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        EditText input = field("对话标题", InputType.TYPE_CLASS_TEXT);
+                        input.setText(currentTitle);
+                        LinearLayout box = column();
+                        box.setPadding(dp(18), dp(12), dp(18), dp(6));
+                        box.addView(input);
+                        new AlertDialog.Builder(this)
+                                .setTitle("重命名对话")
+                                .setView(box)
+                                .setPositiveButton("保存", (d, w) -> {
+                                    String next = input.getText().toString().trim();
+                                    if (next.isEmpty()) return;
+                                    OpenBotApi client = api;
+                                    call(() -> client.patch("conversations/" + segment(convId), object("title", next)),
+                                            unused -> history(bot));
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    } else if (which == 1) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("删除对话")
+                                .setMessage("确定删除「" + currentTitle + "」？删除后无法恢复。")
+                                .setPositiveButton("删除", (d, w) -> {
+                                    OpenBotApi client = api;
+                                    call(() -> client.delete("conversations/" + segment(convId)), unused -> history(bot));
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    }
+                })
+                .show();
     }
 
     private void openBotChat(JSONObject bot, String title, String id) {
@@ -437,29 +487,116 @@ public final class MainActivity extends Activity {
 
     private void notices() {
         LinearLayout content = scrollContent(workspace);
-        content.addView(label("正在载入通知…", 15, MUTED, false));
+        content.addView(label("正在载入待办与通知…", 15, MUTED, false));
         OpenBotApi client = api;
-        call(() -> client.array("notifications"), list -> {
+        call(() -> new Object[] {client.get("inbox"), client.array("notifications")}, bundle -> {
             content.removeAllViews();
+            JSONObject inbox = (JSONObject) bundle[0];
+            JSONArray list = (JSONArray) bundle[1];
+
+            JSONArray approvals = inbox.optJSONArray("approvals");
+            JSONArray forms = inbox.optJSONArray("forms");
+            JSONArray reviews = inbox.optJSONArray("reviews");
+            int totalShown = 0;
+
+            if (approvals != null && approvals.length() > 0) {
+                section(content, "待审批（" + approvals.length() + "）");
+                for (int i = 0; i < approvals.length(); i++) {
+                    JSONObject item = approvals.optJSONObject(i);
+                    if (item == null) continue;
+                    totalShown++;
+                    String approvalId = text(item, "id");
+                    String convId = text(item, "conversationId");
+                    String botName = text(item, "botName");
+                    String convTitle = text(item, "conversationTitle");
+                    String sub = botName.isEmpty() ? convTitle : convTitle.isEmpty() ? botName : botName + " · " + convTitle;
+                    LinearLayout cardView = InteractiveCards.buildApprovalCard(this, item, sub, decision ->
+                            call(() -> client.post("approvals/" + segment(approvalId), object("decision", decision)),
+                                    unused -> home("待办")));
+                    if (!convId.isEmpty()) {
+                        cardView.addView(button("进入对话查看上下文", false, () -> {
+                            back.push(() -> home("待办"));
+                            showChat(convTitle.isEmpty() ? botName : convTitle, convId, null);
+                        }));
+                    }
+                    content.addView(cardView);
+                }
+            }
+
+            if (forms != null && forms.length() > 0) {
+                section(content, "待填写问卷（" + forms.length() + "）");
+                for (int i = 0; i < forms.length(); i++) {
+                    JSONObject form = forms.optJSONObject(i);
+                    if (form == null) continue;
+                    totalShown++;
+                    String convId = text(form, "conversationId");
+                    String title = text(form, "title");
+                    String botName = text(form, "botName");
+                    String desc = text(form, "description");
+                    String preview = botName.isEmpty() ? desc : desc.isEmpty() ? botName : botName + " · " + desc;
+                    card(content, "问", title, preview, "去填写", () -> {
+                        if (!convId.isEmpty()) {
+                            back.push(() -> home("待办"));
+                            showChat(text(form, "conversationTitle").isEmpty() ? title : text(form, "conversationTitle"), convId, null);
+                        }
+                    });
+                }
+            }
+
+            if (reviews != null && reviews.length() > 0) {
+                section(content, "待审阅交付（" + reviews.length() + "）");
+                for (int i = 0; i < reviews.length(); i++) {
+                    JSONObject review = reviews.optJSONObject(i);
+                    if (review == null) continue;
+                    totalShown++;
+                    String convId = text(review, "conversationId");
+                    String convTitle = text(review, "conversationTitle");
+                    String title = text(review, "title");
+                    Runnable openChat = convId.isEmpty() ? null : () -> {
+                        back.push(() -> home("待办"));
+                        showChat(convTitle.isEmpty() ? title : convTitle, convId, null);
+                    };
+                    content.addView(InteractiveCards.buildReviewCard(this, client, review, openChat, () -> home("待办")));
+                }
+            }
+
+            JSONArray unreadIds = new JSONArray();
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.optJSONObject(i);
-                if (item == null) continue;
-                card(content, "○", text(item, "title"), text(item, "body"), item.optBoolean("read") ? "" : "未读", () -> {
-                    String conversationId = text(item, "conversationId");
-                    if (!item.optBoolean("read")) {
-                        JSONObject body = object("ids", new JSONArray().put(text(item, "id")));
-                        call(() -> client.post("notifications/read", body), unused -> {
-                            if (conversationId.isEmpty()) home("通知");
-                        });
-                    }
-                    if (!conversationId.isEmpty()) {
-                        back.push(() -> home("通知"));
-                        showChat(text(item, "title"), conversationId, null);
-                    }
-                });
+                if (item != null && !item.optBoolean("read")) unreadIds.put(text(item, "id"));
             }
-            if (list.length() == 0) content.addView(label("暂无通知。", 15, MUTED, false));
-        }, error -> retry(content, error, () -> home("通知")));
+            if (list.length() > 0) {
+                section(content, "通知");
+                if (unreadIds.length() > 0) {
+                    setTopAction("全部已读", () ->
+                            call(() -> client.post("notifications/read", object("ids", unreadIds)), unused -> home("待办")));
+                } else {
+                    setTopAction(null, null);
+                }
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item == null) continue;
+                    totalShown++;
+                    card(content, "○", text(item, "title"), text(item, "body"), item.optBoolean("read") ? "" : "未读", () -> {
+                        String conversationId = text(item, "conversationId");
+                        if (!item.optBoolean("read")) {
+                            JSONObject body = object("ids", new JSONArray().put(text(item, "id")));
+                            call(() -> client.post("notifications/read", body), unused -> {
+                                if (conversationId.isEmpty()) home("待办");
+                            });
+                        }
+                        if (!conversationId.isEmpty()) {
+                            back.push(() -> home("待办"));
+                            showChat(text(item, "title"), conversationId, null);
+                        }
+                    });
+                }
+            } else {
+                setTopAction(null, null);
+            }
+
+            if (totalShown == 0) content.addView(label("暂无待办与通知。", 15, MUTED, false));
+        }, error -> retry(content, error, () -> home("待办")));
     }
 
     private void settings() {
@@ -504,6 +641,12 @@ public final class MainActivity extends Activity {
                 home("对话");
             });
         }).show();
+    }
+
+    void setPageTitle(String title) {
+        if (pageHeading != null && title != null && !title.isEmpty()) {
+            pageHeading.setText(title);
+        }
     }
 
     void setTopAction(String title, Runnable action) {
@@ -709,7 +852,7 @@ public final class MainActivity extends Activity {
         content.addView(view);
     }
 
-    private void card(LinearLayout parent, String icon, String name, String preview, String status, Runnable action) {
+    private LinearLayout card(LinearLayout parent, String icon, String name, String preview, String status, Runnable action) {
         LinearLayout card = row();
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(dp(12), dp(13), dp(12), dp(13));
@@ -740,5 +883,6 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(7);
         parent.addView(card, params);
+        return card;
     }
 }

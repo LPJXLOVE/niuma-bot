@@ -8,7 +8,7 @@ Android 8.0 及以上的原生客户端。使用现有 Niuma Bot 后端，可浏
 2. 打开 Niuma Bot。默认服务器为 `https://openbot.mylover.space`，也可以输入另一台 Niuma Bot 服务器的 HTTPS 地址。
 3. 如果使用了 Cloudflare Access，先点击「验证 Cloudflare Access」，完成后再登录 Niuma Bot。Access 使用内置认证窗口，工作区和对话使用 Android 原生界面。会话凭据由 Android Keystore 中的设备密钥保护。
 
-目前聚焦对话（含图片/视频/文件附件与交付物预览）和普通审批。Bot 管理、问卷、远程桌面及后台推送暂由现有网页提供。
+目前覆盖对话（含图片/视频/文件附件与交付物预览）、交互问卷、凭据安全授权、完整审批与永久规则、统一待办收件箱（审批/问卷/审阅/通知）以及对话重命名与删除。Bot 管理、远程桌面及后台推送暂由现有网页提供。
 
 ## 本地构建
 
