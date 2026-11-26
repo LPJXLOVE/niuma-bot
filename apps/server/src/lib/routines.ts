@@ -44,7 +44,7 @@ export const routineBody = z.object({
   timezone: z.string().default('Asia/Shanghai'),
   prompt: z.string().trim().min(1),
   enabled: z.boolean().default(true),
-  /** 群聊定时任务：每次触发自动在群内新开一个独立期次/话题（不污染主话题历史） */
+  /** 定时任务：每次触发自动新开独立会话/期次（群聊新开子话题，单聊新开独立对话，不污染历史上下文） */
   newTopic: z.boolean().optional(),
 });
 export type RoutineInput = z.infer<typeof routineBody>;
@@ -117,7 +117,7 @@ export async function createRoutine(botId: string, raw: RoutineInput): Promise<R
     .insert(schema.routines)
     .values({ id: newId('rtn'), botId, ...input, cron: input.triggerType === 'cron' ? input.cron.trim() : '', eventSource: input.triggerType === 'event_source' ? input.eventSource : null, webhookKey: input.triggerType === 'webhook' ? encrypt(newWebhookKey()) : null })
     .returning();
-  if (isGroup && newTopic) await setRoutineNewTopic(r.id, true);
+  if (newTopic) await setRoutineNewTopic(r.id, true);
   try {
     await syncRoutine(r);
   } catch (e: any) {
@@ -315,19 +315,22 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, r.botId));
   if (!bot) throw bad('Bot 不存在');
   await takeQuota(r, bot.teamId);
+  const perEvent = opts.source === 'email' || opts.source === 'github';
+  const freshConv = perEvent || (await getRoutineNewTopic(r.id));
+  const stamp = new Date().toLocaleDateString('sv-SE', { timeZone: r.timezone || 'Asia/Shanghai' });
   const res = await startRun({
     botId: r.botId,
-    // 邮件、GitHub 触发每个事件一个对话（可能接连到来）；其他都进同一个对话，方便看历史
-    conversationId: opts.source === 'email' || opts.source === 'github' ? null : r.conversationId,
+    // 邮件、GitHub 或开启「每次触发新开对话」的定时任务，每次新开独立对话，避免上下文无限滚雪球
+    conversationId: freshConv ? null : r.conversationId,
     text,
     trigger: 'routine',
     routineId: r.id,
-    title: opts.title ?? `⏰ ${r.name}`,
+    title: opts.title ?? (!perEvent && freshConv ? `⏰ ${r.name} · ${stamp}` : `⏰ ${r.name}`),
     attachments: opts.attachments,
   });
   await db
     .update(schema.routines)
-    .set({ lastRunAt: new Date(), ...(opts.source === 'email' || opts.source === 'github' ? {} : { conversationId: res.conversationId }), ...(r.triggerType === 'once' && opts.source === 'cron' ? { enabled: false } : {}) })
+    .set({ lastRunAt: new Date(), ...(freshConv ? {} : { conversationId: res.conversationId }), ...(r.triggerType === 'once' && opts.source === 'cron' ? { enabled: false } : {}) })
     .where(eq(schema.routines.id, r.id));
   await pruneHistory(r.id);
   return res;

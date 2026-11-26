@@ -221,7 +221,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
         prompt,
         timezone: e.timezone ?? 'Asia/Shanghai',
         enabled: e.enabled ?? true,
-        ...(isGroup ? { newTopic: !!e.newTopic } : {}),
+        ...(trigger !== 'email' && trigger !== 'github' ? { newTopic: !!e.newTopic } : {}),
       };
       await api(e.id ? `/api/routines/${e.id}` : createUrl, { method: e.id ? 'PATCH' : 'POST', body });
       onSaved();
@@ -339,13 +339,21 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
           <input className="input" placeholder={e.prompt?.trim() ? e.prompt.trim().replace(/\s+/g, ' ').slice(0, 20) : '留空将自动截取任务内容'} value={e.name ?? ''} onChange={(x) => setE({ ...e, name: x.target.value })} />
         </Field>
 
-        {isGroup && (
+        {trigger !== 'email' && trigger !== 'github' && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel px-3 py-2.5">
             <div className="min-w-0">
-              <div className="text-sm font-medium">每次触发自动新开一期</div>
-              <div className="text-xs text-muted">到点自动新建独立期次话题（继承产线设定），不污染主话题历史</div>
+              <div className="text-sm font-medium">{isGroup ? '每次触发自动新开一期' : '每次触发自动新开对话'}</div>
+              <div className="text-xs text-muted">
+                {isGroup
+                  ? '到点自动新建独立期次话题（继承产线设定），不污染主话题历史'
+                  : '到点自动新建独立对话，避免历史上下文越积越重；关闭则持续追加到同一对话'}
+              </div>
             </div>
-            <Switch checked={!!e.newTopic} label="每次触发自动新开一期" onChange={(newTopic) => setE({ ...e, newTopic })} />
+            <Switch
+              checked={!!e.newTopic}
+              label={isGroup ? '每次触发自动新开一期' : '每次触发自动新开对话'}
+              onChange={(newTopic) => setE({ ...e, newTopic })}
+            />
           </div>
         )}
 
@@ -557,7 +565,7 @@ function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-sm font-medium">{r.name}</span>
-            {groupId && r.newTopic && <span className="rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">自动新开一期</span>}
+            {r.newTopic && <span className="rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">{groupId ? '自动新开一期' : '自动新开对话'}</span>}
             <span className="text-xs text-muted">{triggerText(r)}</span>
           </div>
           {r.prompt.trim() !== r.name.trim() && <div className="mt-0.5 line-clamp-2 text-xs text-muted">{r.prompt}</div>}

@@ -13,8 +13,19 @@ export function collect({ prefix, max, stable, base }) {
       return el && el.isConnected ? el : null;
     };
     for (const [id, wr] of reg.byId) if (!wr.deref()) reg.byId.delete(id);
-  } else document.querySelectorAll('[data-ob-ref]').forEach((el) => el.removeAttribute('data-ob-ref'));
-  for (const el of document.querySelectorAll(sel)) {
+  }
+  // 递归进入开放的 Shadow DOM（Web Components、微前端）。闭合的 Shadow DOM 脚本进不去，只能靠截图和坐标
+  const deep = (query, root = document, acc = [], depth = 0) => {
+    for (const el of root.querySelectorAll(query)) acc.push(el);
+    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) deep(query, host.shadowRoot, acc, depth + 1);
+    return acc;
+  };
+  // 每个 frame 只清理、编号自己那一段：主页面是纯数字，iframe 是“序号.”开头。
+  // 微前端的 iframe 里读到的其实是主页面的元素，主页面已经编过号的，iframe 不再重复列出
+  const mine = (v) => (prefix ? v.startsWith(prefix) : /^\d+$/.test(v));
+  if (!stable) for (const el of deep('[data-ob-ref]')) if (mine(el.getAttribute('data-ob-ref') ?? '')) el.removeAttribute('data-ob-ref');
+  for (const el of deep(sel)) {
+    if (!stable && el.hasAttribute?.('data-ob-ref')) continue;
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     const fileInput = el.tagName === 'INPUT' && el.type === 'file';
@@ -50,6 +61,7 @@ export function collect({ prefix, max, stable, base }) {
     out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${extra}`);
     if (n >= max) break;
   }
-  return { elements: out, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '', ...(stable ? { epoch: reg.epoch, fresh } : {}) };
+  const canvases = [...document.querySelectorAll('canvas')].filter((c) => c.clientWidth >= 300 && c.clientHeight >= 200).length;
+  return { elements: out, canvases, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '', ...(stable ? { epoch: reg.epoch, fresh } : {}) };
 }
 

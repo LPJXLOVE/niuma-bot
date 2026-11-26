@@ -25,6 +25,8 @@ export function resultText(d: Delivery) {
   return `【委派结果：${d.fromBotName}】${tag}\n${task}${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId}${childRun} -->`;
 }
 
+export { buildDelegationFailureSummary } from './bot-health.js';
+
 export function combinedText(list: Delivery[], complete = true, remaining?: number) {
   if (list.length === 1 && complete) return resultText(list[0]);
   const ok = list.filter((d) => d.status === 'succeeded').length;

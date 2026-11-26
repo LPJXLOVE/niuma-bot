@@ -19,7 +19,7 @@ import { relatedAgentRoots } from '../lib/bot-files.js';
 import { agentEnv, mcpEnv } from '../lib/safe-env.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
-import { defaultAgentCwd } from '../lib/paths.js';
+import { defaultAgentCwd, isolatedAgentGitCeiling } from '../lib/paths.js';
 import { toolTitle } from './tool-names.js';
 import { bringsExternalContent, markTainted, taintedBy } from '../lib/auto-review.js';
 import { cleanMemory, looksSensitive, renderMemories, trustFor, type MemoryRow } from '../lib/memory.js';
@@ -91,9 +91,9 @@ class Transcript {
 }
 
 /** 提供给 Agent 的团队上下文：角色、长期记忆、技能清单 */
-export function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string, teamMemories: MemoryRow[] = []) {
+export function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string, teamMemories: MemoryRow[] = [], isDefaultScratch = false) {
   return [
-    `你是 Niuma Bot 团队里的「${bot.name}」，用户通过 Niuma Bot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
+    `你是 Niuma Bot 团队里的「${bot.name}」，用户通过 Niuma Bot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。${isDefaultScratch ? '该目录是你专属的隔离工作区，严禁向上级目录或平台宿主源码目录扫描、读取文件或探测宿主环境变量。' : ''}像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 Niuma Bot 的 deliver_files，提交已生成且可读取的文件路径。',
     // 没有原生提问工具的引擎：不要自己猜、也不要只在回复里写问题就往下做，用表单把问题交给用户
     getEngineCapabilities(bot.engine).question.via === 'bridge' ? '需要用户拿主意（有几个方案要选、缺少会明显影响结果的信息）时，调用 Niuma Bot 的 request_user_form 弹出表单，等用户提交后再继续；不要自己猜，也不要只在回复里写个问题就接着往下做。' : '',
@@ -271,7 +271,17 @@ function patchJsonFile(filePath: string, transform: (cur: Record<string, any>) =
 export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey: string; memories: MemoryRow[]; teamMemories?: MemoryRow[]; skills: { id: string; name: string; description: string; content: string }[] }) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
-  const cwd = cfg.cwd || defaultAgentCwd(bot.id);
+  const defaultCwd = defaultAgentCwd(bot.id);
+  const cwd = cfg.cwd?.trim() || defaultCwd;
+  const isDefaultScratch = !cfg.cwd?.trim() || path.resolve(cwd) === path.resolve(defaultCwd);
+  const gitCeiling = isolatedAgentGitCeiling(cwd, isDefaultScratch);
+  const applyGitCeiling = (target: Record<string, string>) => {
+    if (!gitCeiling) return target;
+    target.GIT_CEILING_DIRECTORIES = target.GIT_CEILING_DIRECTORIES
+      ? `${gitCeiling}${path.delimiter}${target.GIT_CEILING_DIRECTORIES}`
+      : gitCeiling;
+    return target;
+  };
   mkdirSync(cwd, { recursive: true });
   // 运行前给暂存工作目录做快照：这次运行删掉、改掉的文件都能恢复（见 lib/workdir-snapshots.ts）；失败不影响运行
   await takeSnapshot(bot, runId).then((r) => { if (!r.ok) console.warn('[snapshot]', bot.id, r.reason); }).catch((e) => console.error('[snapshot] 出错', e?.message ?? e));
@@ -293,7 +303,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const cloud = cfg.cloudComputer !== false;
   const [convMeta] = await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1);
   const canEditTeamMemory = !!bot.isPrimary && ctx.trigger === 'user' && convMeta?.kind !== 'group';
-  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt, opts.teamMemories ?? []);
+  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt, opts.teamMemories ?? [], isDefaultScratch);
 
   // 附件复制到工作目录，并在任务里写明路径
   const attPaths = opts.attachments.length ? await copyToDir(cwd, opts.attachments) : [];
@@ -352,7 +362,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       command,
       args: deepseek ? DEEPSEEK_HARNESS_ARGS : cfg.acpArgs ?? [],
       cwd,
-      env: deepseek ? deepseekHarnessEnv(readOnly) : { ...agentEnv(), ...(extraEnv ?? {}) },
+      env: applyGitCeiling(deepseek ? deepseekHarnessEnv(readOnly) : { ...agentEnv(), ...(extraEnv ?? {}) }),
       prompt,
       model: cfg.model?.trim() || undefined,
       reasoningEffort: deepseek ? cfg.reasoningEffort : undefined,
@@ -753,7 +763,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
 
   // ---------- 启动进程 ----------
   // 不把 Niuma Bot 服务器自己的密钥（加密密钥、数据库地址……）传给 Agent：它执行的命令读得到环境变量
-  const env: Record<string, string> = agentEnv();
+  const env: Record<string, string> = applyGitCeiling(agentEnv());
   delete env.CLAUDECODE; // 避免被识别成嵌套在另一个 Claude Code 会话里
   env.MCP_TOOL_TIMEOUT = String(60 * 60 * 1000); // Claude Code：云电脑工具可能要等审批
   const child = spawn(spec.command, spec.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env });

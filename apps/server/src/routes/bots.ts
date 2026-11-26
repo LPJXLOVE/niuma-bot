@@ -24,6 +24,7 @@ import { listFiles, replaceDir, skillDir } from '../lib/skill-files.js';
 import { purgeSkill } from '../lib/skills.js';
 import { toolTitle } from '../agent/tool-names.js';
 import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
+import { sanitizeAgentModelForEngine } from '../lib/bot-health.js';
 
 const mcpServer = z.union([
   z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional(), disabled: z.boolean().optional() }),
@@ -393,6 +394,19 @@ export async function botRoutes(app: FastifyInstance) {
     }
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
     const { isPrimary, ...rest } = b;
+    // 切换引擎或更新模型时，自动清洗明显跨引擎残留的 agentConfig.model（例如 claude-code 残留 gpt-*）
+    const engineChanged = b.engine !== undefined && b.engine !== current.engine;
+    if (engineChanged || b.agentConfig !== undefined) {
+      const mergedCfg = { ...(current.agentConfig ?? {}), ...(b.agentConfig ?? {}) };
+      const explicitModel = b.agentConfig?.model;
+      const rawModel = engineChanged && explicitModel === undefined ? undefined : mergedCfg.model;
+      const cleanedModel = sanitizeAgentModelForEngine(nextEngine, rawModel);
+      if (cleanedModel !== mergedCfg.model) {
+        if (cleanedModel === undefined) delete mergedCfg.model;
+        else mergedCfg.model = cleanedModel;
+        (rest as any).agentConfig = mergedCfg;
+      }
+    }
     if (Object.keys(rest).length) await db.update(schema.bots).set(rest as any).where(eq(schema.bots.id, req.params.id));
     if (isPrimary) await clearOtherPrimary(req.params.id, tenant(req).teamId);
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, req.params.id));
@@ -630,11 +644,11 @@ export async function botRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
     const rows = await listBotRoutines(req.params.id);
-    return rows.map((r) => withWebhook(r));
+    return Promise.all(rows.map((r) => serializeRoutineWithOpts(r)));
   });
   app.post<{ Params: { id: string } }>('/api/bots/:id/routines', async (req) => {
     await botOf(req, req.params.id);
-    return withWebhook(await createRoutine(req.params.id, routineBody.parse(req.body)));
+    return serializeRoutineWithOpts(await createRoutine(req.params.id, routineBody.parse(req.body)));
   });
   app.patch<{ Params: { rid: string } }>('/api/routines/:rid', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');

@@ -32,7 +32,9 @@ import { engineLabel } from './adapters/types.js';
 import { guardTools } from './guard.js';
 import { userFormTools } from '../lib/user-forms.js';
 import { secretRequestTools } from '../lib/secret-requests.js';
-import { buildPortableHandoff } from '../lib/context-handoff.js';
+import { buildPortableHandoff, shouldRolloverGroupSession } from '../lib/context-handoff.js';
+import { annotateStaleBotReferences } from '../lib/bot-health.js';
+import { buildDelegationFailureSummary } from '../lib/delegation.js';
 import { webSearchTools } from './tools/web-search.js';
 import { localNodeTools } from './tools/local-node.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
@@ -267,7 +269,7 @@ export async function executeRun(runId: string) {
 
     // 上次在别的对话里学到的东西，这次就要用上：先把还没复盘的对话复盘完
     if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
-    const [history, memories, teamMemories, skills, roster] = await Promise.all([
+    const [history, rawMemories, teamMemories, skills, roster] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
       // 最多取 300 条；提示词里按预算放全文或只放标题，其余用 recall 读
       db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'))).orderBy(desc(schema.memories.updatedAt)).limit(300),
@@ -275,6 +277,9 @@ export async function executeRun(runId: string) {
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
       teamRoster(bot),
     ]);
+    // 自动标注记忆中指向已删除成员的 bot_xxx ID，防止盲调 delegate_task 报「Bot 不存在」
+    const activeBotIds = new Set([bot.id, ...roster.map((r) => r.id)]);
+    const memories = annotateStaleBotReferences(rawMemories, activeBotIds);
     // 邮件、Webhook 触发的定时任务：一开始就带着外部内容
     {
       const last = [...history].reverse().find((m) => m.role === 'user');
@@ -297,11 +302,41 @@ export async function executeRun(runId: string) {
       const sessions = conv?.agentSessions ?? {};
       const engineKey = group ? `${activeBot!.id}:${activeBot!.engine}` : `engine:${activeBot!.engine}`;
       // 旧的 agentSessionId / 无引擎后缀的键已由迁移 0026 归入对应引擎，这里不再回退，避免跨引擎误用
-      const sessionId = sessions[engineKey] ?? null;
+      let sessionId: string | null = sessions[engineKey] ?? null;
 
       // 如果没有可续接的本机 CLI 会话（例如中途切换了引擎），或刚从其他引擎切回来，生成结构化的便携式上下文交接摘要
       let priorRecap = '';
-      if (!group && lastUser) {
+      if (group && sessionId) {
+        // 群聊长会话防膨胀：上轮输入 token 超过阈值时自动滚动重开 CLI 会话，靠看板 + 便携摘要无缝续接
+        const [lastSucceeded] = await db
+          .select({ inputTokens: schema.runs.inputTokens })
+          .from(schema.runs)
+          .where(
+            and(
+              eq(schema.runs.conversationId, conversationId),
+              eq(schema.runs.botId, activeBot!.id),
+              eq(schema.runs.status, 'succeeded'),
+            ),
+          )
+          .orderBy(desc(schema.runs.createdAt))
+          .limit(1);
+        if (shouldRolloverGroupSession(lastSucceeded?.inputTokens)) {
+          console.log(
+            `[agent] ${activeBot!.name}：群聊 CLI 会话上轮输入 ${((lastSucceeded!.inputTokens ?? 0) / 1e6).toFixed(2)}M tokens，自动滚动开新会话并注入摘要`,
+          );
+          sessionId = null;
+          await db
+            .update(schema.conversations)
+            .set({ agentSessions: sql`${schema.conversations.agentSessions} - ${engineKey}::text` })
+            .where(eq(schema.conversations.id, conversationId));
+          priorRecap = buildPortableHandoff(history, {
+            botName: activeBot!.name,
+            authorNames: names,
+            fromLabel: '群聊长会话自动压缩续接',
+            beforeSeq: lastUser?.seq,
+          });
+        }
+      } else if (!group && lastUser) {
         if (!sessionId) {
           priorRecap = buildPortableHandoff(history, {
             botName: activeBot!.name,
@@ -343,7 +378,14 @@ export async function executeRun(runId: string) {
           .update(schema.conversations)
           .set({ agentSessions: sql`${schema.conversations.agentSessions} - ${engineKey}::text` })
           .where(eq(schema.conversations.id, conversationId));
-        const recap = !group && lastUser ? buildPortableHandoff(history, { botName: activeBot!.name, fromLabel: override?.handoffFromLabel, beforeSeq: lastUser.seq }) : '';
+        const recap = lastUser
+          ? buildPortableHandoff(history, {
+              botName: activeBot!.name,
+              ...(group ? { authorNames: names } : {}),
+              fromLabel: override?.handoffFromLabel,
+              beforeSeq: lastUser.seq,
+            })
+          : '';
         r = await callAgent(null, recap);
       }
       let seq = await nextSeq(conversationId);
@@ -641,13 +683,26 @@ export async function executeRun(runId: string) {
     }
     if (bot && status !== 'cancelled') {
       const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
-      // 委派任务：把结果送回委派方
+      // 委派任务：把结果送回委派方（失败时自动附带中断前已落盘的文件与最后实质汇报，避免父 Bot 漏查产物）
+      const failureSummary = async () => {
+        const arts = await db
+          .select({ path: schema.artifacts.path })
+          .from(schema.artifacts)
+          .where(eq(schema.artifacts.conversationId, conversationId))
+          .orderBy(desc(schema.artifacts.updatedAt))
+          .limit(12)
+          .catch(() => []);
+        return buildDelegationFailureSummary(error ?? '未知错误', {
+          artifactPaths: arts.map((a) => a.path).filter((p): p is string => !!p),
+          tailMessages: tail,
+        });
+      };
       if (run.fanoutId) {
-        const result = fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content));
-        await completeFanoutTask(run.fanoutId, runId, status === 'succeeded', status === 'succeeded' ? result : (error ?? '未知错误'), startRun).catch((e) => console.error('[fanout]', e));
+        const result = status === 'succeeded' ? fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : await failureSummary();
+        await completeFanoutTask(run.fanoutId, runId, status === 'succeeded', result, startRun).catch((e) => console.error('[fanout]', e));
       } else if (run.parentConversationId && run.parentBotId) {
-        const result = fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content));
-        await deliverDelegation(run, bot.name, status, status === 'succeeded' ? result : (error ?? '未知错误'))
+        const result = status === 'succeeded' ? fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : await failureSummary();
+        await deliverDelegation(run, bot.name, status, result)
           .catch((e) => console.error('[deliver]', e));
       }
       const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';

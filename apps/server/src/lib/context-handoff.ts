@@ -12,11 +12,14 @@
 export interface HandoffMessageRow {
   seq: number;
   role: 'user' | 'assistant' | 'tool';
+  authorBotId?: string | null;
   content: unknown;
 }
 
 export interface PortableHandoffOptions {
   botName: string;
+  /** 群聊场景下 authorBotId → 成员名称映射，避免把其他成员的发言标成当前 Bot */
+  authorNames?: Map<string, string>;
   fromLabel?: string;
   /** 只包含 seq < beforeSeq 的历史消息（通常排除当前刚发出的这条用户消息） */
   beforeSeq?: number;
@@ -24,6 +27,16 @@ export interface PortableHandoffOptions {
   afterSeq?: number;
   maxItems?: number;
   maxChars?: number;
+}
+
+/** 群聊本机 CLI 会话自动滚动阈值：上轮输入超过 4M tokens 时重开会话并注入摘要，防止长群聊滚雪球膨胀 */
+export const GROUP_CLI_SESSION_ROLLOVER_INPUT_TOKENS = 4_000_000;
+
+export function shouldRolloverGroupSession(
+  lastInputTokens: number | null | undefined,
+  threshold = GROUP_CLI_SESSION_ROLLOVER_INPUT_TOKENS,
+): boolean {
+  return typeof lastInputTokens === 'number' && Number.isFinite(lastInputTokens) && lastInputTokens >= threshold;
 }
 
 const DEFAULT_MAX_ITEMS = 24;
@@ -112,9 +125,10 @@ export function buildPortableHandoff(history: HandoffMessageRow[], opts: Portabl
     }
 
     if (m.role === 'assistant') {
+      const speaker = (m.authorBotId && opts.authorNames?.get(m.authorBotId)) || opts.botName;
       const txt = compactHandoffText(extractText(m.content));
       if (txt && !txt.startsWith('⚠️ 任务')) {
-        lines.push(`- [${opts.botName}] ${txt}`);
+        lines.push(`- [${speaker}] ${txt}`);
       }
       for (const tc of extractToolCalls(m.content)) {
         const failed = toolErrors.get(tc.toolCallId) === true;

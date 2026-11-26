@@ -1371,7 +1371,7 @@ export function routineTools(ctx: RunContext): ToolSet {
         cron: z.string().optional(),
         timezone: z.string().optional().describe('IANA 时区，默认 Asia/Shanghai'),
         prompt: z.string().min(1),
-        newTopic: z.boolean().optional().describe('仅群聊有效：每次触发是否自动新开一个独立期次/话题'),
+        newTopic: z.boolean().optional().describe('每次触发是否自动新开独立会话（群聊新开期次话题，单聊新开独立对话；不传则复用原对话）'),
       }),
       execute: async ({ name, trigger, event_source, at, cron, timezone, prompt, newTopic }) => {
         const { createRoutine, describeRoutine, routineBody } = await R();
@@ -1382,7 +1382,7 @@ export function routineTools(ctx: RunContext): ToolSet {
           const convId = g ? g.id : trigger === 'once' ? ctx.conversationId : null;
           const r = await createRoutine(
             ownerBotId,
-            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: convId, timezone: timezone || 'Asia/Shanghai', prompt, ...(g && newTopic !== undefined ? { newTopic } : {}) }),
+            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: convId, timezone: timezone || 'Asia/Shanghai', prompt, ...(newTopic !== undefined ? { newTopic } : {}) }),
           );
           await audit({ teamId: ctx.bot.teamId, actor: who, action: g ? 'group.routine.create' : 'routine.create', target: { type: 'routine', id: r.id }, summary: `${g ? '为群聊' : ''}创建${trigger === 'once' ? '一次性提醒' : '定时任务'}「${name}」`, detail: { runId: ctx.runId, ...(g ? { groupId: g.id } : {}) } });
           return {

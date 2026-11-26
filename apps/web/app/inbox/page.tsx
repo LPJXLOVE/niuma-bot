@@ -872,7 +872,9 @@ export default function InboxPage() {
                               {r.targetKind === 'group' ? `群 · ${r.targetName}` : r.targetName}
                             </Link>
                             {r.newTopic && (
-                              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent">自动新期次</span>
+                              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent">
+                                {r.targetKind === 'group' ? '自动新期次' : '自动新对话'}
+                              </span>
                             )}
                             {r.lastStatus === 'failed' && (
                               <span className="rounded-full bg-err/10 px-1.5 py-0.5 text-[10px] text-err">上次失败</span>

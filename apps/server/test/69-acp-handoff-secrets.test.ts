@@ -13,7 +13,9 @@ after(async () => {
 });
 import { ENGINE_CAPABILITIES, engineLabel, getEngineCapabilities } from '../src/agent/adapters/types.js';
 import { probeAcpCommand, runAcpAgent } from '../src/agent/adapters/acp.js';
-import { buildPortableHandoff, compactHandoffText } from '../src/lib/context-handoff.js';
+import { buildPortableHandoff, compactHandoffText, GROUP_CLI_SESSION_ROLLOVER_INPUT_TOKENS, shouldRolloverGroupSession } from '../src/lib/context-handoff.js';
+import { defaultAgentCwd, isolatedAgentGitCeiling, repoRoot } from '../src/lib/paths.js';
+import { annotateStaleBotReferences, buildDelegationFailureSummary, extractReferencedSkillNames, isModelIncompatibleWithEngine, sanitizeAgentModelForEngine } from '../src/lib/bot-health.js';
 import { clearOpCache, isOpRef, resolveOpRef, testOpRef } from '../src/lib/vault.js';
 import { secretRequestSchema } from '../src/lib/secret-requests.js';
 
@@ -215,6 +217,90 @@ describe('2. 便携式上下文交接（Portable Context Handoff）', () => {
     assert.match(summary, /涉及文件：`apps\/server\/src\/lib\/vault\.ts`/);
     assert.ok(!summary.includes('⚠️ 任务失败'));
     assert.ok(!summary.includes('换成 Codex 继续修'));
+  });
+
+  it('群聊滚动重置阈值判断与多成员发言人标注', () => {
+    assert.equal(shouldRolloverGroupSession(null), false);
+    assert.equal(shouldRolloverGroupSession(undefined), false);
+    assert.equal(shouldRolloverGroupSession(GROUP_CLI_SESSION_ROLLOVER_INPUT_TOKENS - 1), false);
+    assert.equal(shouldRolloverGroupSession(GROUP_CLI_SESSION_ROLLOVER_INPUT_TOKENS), true);
+    assert.equal(shouldRolloverGroupSession(19_790_000), true);
+
+    const names = new Map([
+      ['bot_a', '公众号助手'],
+      ['bot_b', '公众号文案'],
+    ]);
+    const summary = buildPortableHandoff(
+      [
+        { seq: 1, role: 'user', content: { role: 'user', content: '开始制作' } },
+        { seq: 2, role: 'assistant', authorBotId: 'bot_a', content: { role: 'assistant', content: '已完成选题调研' } },
+        { seq: 3, role: 'assistant', authorBotId: 'bot_b', content: { role: 'assistant', content: '已完成初稿写入 copy/' } },
+        { seq: 4, role: 'user', content: { role: 'user', content: '上传' } },
+      ],
+      { botName: '公众号助手', authorNames: names, fromLabel: '群聊长会话自动压缩续接', beforeSeq: 4 },
+    );
+    assert.match(summary, /\[公众号助手\] 已完成选题调研/);
+    assert.match(summary, /\[公众号文案\] 已完成初稿写入 copy\//);
+    assert.ok(!summary.includes('上传'));
+  });
+
+  it('isolatedAgentGitCeiling 仅隔离仓库内部的默认暂存工作目录', () => {
+    const scratch = defaultAgentCwd('bot_test_iso');
+    const expected = scratch.startsWith(repoRoot + path.sep) ? path.dirname(scratch) : undefined;
+    assert.equal(isolatedAgentGitCeiling(scratch, true), expected);
+    // 用户显式配置的目录（包括指向仓库根本身）不被拦截
+    assert.equal(isolatedAgentGitCeiling(scratch, false), undefined);
+    assert.equal(isolatedAgentGitCeiling(repoRoot, true), undefined);
+    assert.equal(isolatedAgentGitCeiling('/tmp/external-project', true), undefined);
+  });
+
+  it('委派失败回调自动附带遗留产物清单与最后实质汇报', () => {
+    const out = buildDelegationFailureSummary('claude 退出码 143', {
+      artifactPaths: ['/workspace/episodes/2026-11-26/final/video.mp4'],
+      tailMessages: [
+        {
+          role: 'assistant',
+          content: {
+            role: 'assistant',
+            content: [
+              { type: 'tool-call', toolName: 'Write', input: { file_path: '/workspace/episodes/2026-11-26/qa/report.md' } },
+              { type: 'text', text: '今天这期已经做完，配音使用 IndexTTS，QA 全部通过。' },
+            ],
+          },
+        },
+        { role: 'assistant', content: { role: 'assistant', content: '⚠️ 任务失败：claude 退出码 143' } },
+      ],
+    });
+    assert.match(out, /claude 退出码 143/);
+    assert.match(out, /\/workspace\/episodes\/2026-11-26\/final\/video\.mp4/);
+    assert.match(out, /\/workspace\/episodes\/2026-11-26\/qa\/report\.md/);
+    assert.match(out, /今天这期已经做完/);
+    assert.match(out, /先核验这些文件是否齐备/);
+    assert.equal(buildDelegationFailureSummary('网络超时', {}), '网络超时');
+  });
+
+  it('配置健康巡检工具：跨引擎模型清洗、斜杠技能提取与失效 Bot ID 附注', () => {
+    assert.equal(isModelIncompatibleWithEngine('claude-code', 'gpt-6.1-sol'), true);
+    assert.equal(isModelIncompatibleWithEngine('claude-code', 'opus'), false);
+    assert.equal(isModelIncompatibleWithEngine('codex', 'claude-sonnet-4'), true);
+    assert.equal(isModelIncompatibleWithEngine('codex', 'gpt-6.1-sol'), false);
+    assert.equal(sanitizeAgentModelForEngine('claude-code', 'gpt-6.1-sol'), undefined);
+    assert.equal(sanitizeAgentModelForEngine('claude-code', 'opus'), 'opus');
+
+    assert.deepEqual(
+      extractReferencedSkillNames('按科技博主流程与 /科技短视频出片 技能执行，目录在 /workspace/episodes/2026-11-26/final/'),
+      ['科技短视频出片'],
+    );
+
+    const annotated = annotateStaleBotReferences(
+      [
+        { id: 'm1', content: '委派给 bot_1nq43ef16o0w37o4 剪辑', kind: 'feedback', updatedAt: new Date() },
+        { id: 'm2', content: '委派给 bot_ezdh560sdbfvnf3j 剪辑', kind: 'feedback', updatedAt: new Date() },
+      ],
+      new Set(['bot_ezdh560sdbfvnf3j']),
+    );
+    assert.match(annotated[0].content, /已不在当前团队/);
+    assert.doesNotMatch(annotated[1].content, /已不在当前团队/);
   });
 });
 
