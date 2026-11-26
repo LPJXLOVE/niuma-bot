@@ -262,7 +262,7 @@ const transfer = TRANSFER.filter((t) => t.name !== 'copy_from_cloud' || OPENBOT_
 const local = [...STATIC.filter((t) => t.name !== 'approve' || OPENBOT_ENGINE === 'claude-code'), ...(OPENBOT_CLOUD === '1' && remoteTools.some((t) => t.name.startsWith('cloud_') || t.description.startsWith('【云电脑】')) ? transfer : [])];
 const byName = new Map(local.map((t) => [t.name, t]));
 
-const server = new Server({ name: 'openbot', version: '0.2.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'niuma_bot', version: '0.2.0' }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [...local.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })), ...remoteTools],

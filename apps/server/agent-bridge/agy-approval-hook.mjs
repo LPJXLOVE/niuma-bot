@@ -77,7 +77,7 @@ async function main() {
   }
 
   // Niuma Bot 自己的 MCP 工具（云电脑、记忆等）在服务端已按规则审批，不需要再问一遍
-  if ((name === 'call_mcp_tool' && args?.ServerName === 'openbot') || name.startsWith('mcp_openbot_')) {
+  if ((name === 'call_mcp_tool' && (args?.ServerName === 'niuma_bot' || args?.ServerName === 'openbot')) || name.startsWith('mcp_niuma_bot_') || name.startsWith('mcp_openbot_')) {
     reply({ decision: 'auto_approve' });
     return;
   }

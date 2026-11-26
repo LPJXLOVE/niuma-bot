@@ -16,6 +16,7 @@ describe('自动审核：规则', () => {
     assert.ok(!bringsExternalContent('browser_fill_secret', {}));
     assert.ok(bringsExternalContent('web_search', { query: 'x' }));
     assert.ok(bringsExternalContent('mcp__notion__search', {}));
+    assert.ok(!bringsExternalContent('mcp__niuma_bot__remember', {}));
     assert.ok(!bringsExternalContent('mcp__openbot__remember', {}));
     assert.ok(bringsExternalContent('bash', { command: 'curl -s https://example.com' }));
     assert.ok(!bringsExternalContent('bash', { command: 'ls -la && cat a.txt' }));

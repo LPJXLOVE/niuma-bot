@@ -4,7 +4,7 @@ import type { Decision } from './policy.js';
 /** 这些工具的结果里有外部内容 */
 export function bringsExternalContent(tool: string, input: any): boolean {
   if (tool.startsWith('browser_') && tool !== 'browser_fill_secret') return true;
-  if (tool.startsWith('mcp__') && !tool.startsWith('mcp__openbot__')) return true;
+  if (tool.startsWith('mcp__') && !tool.startsWith('mcp__niuma_bot__') && !tool.startsWith('mcp__openbot__')) return true;
   if (['web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'cloud_task'].includes(tool)) return true;
   if (tool === 'bash' || tool === 'cloud_bash' || tool === 'Bash') {
     // 按 ; && | 换行拆开逐段看，免得一段本机访问掩护另一段 git pull
