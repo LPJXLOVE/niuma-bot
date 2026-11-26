@@ -487,3 +487,63 @@ it('顺序接力模式（收口流水线）：无 @ 时按成员顺序自动逐�
   assert.deepEqual(afterSwitch, [b1.id], '切回自由协作模式后，无 @ 仅由协调者响应');
   assert.equal(conv3.groupProject?.mode, undefined);
 });
+
+it('主 Bot 团队记忆管理与护栏：单聊可增改删团队记忆、拦敏感词、群聊内禁止改团队记忆', async () => {
+  const { c } = await newTeam('主 Bot 团队记忆测试');
+  const p = await mockProvider(c);
+  const primary = await c.ok<{ id: string }>('POST', '/api/bots', { name: '总管', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto', isPrimary: true });
+  const helper = await c.ok<{ id: string }>('POST', '/api/bots', { name: '助手', providerId: p.id, modelId: 'mock-1', approvalMode: 'auto' });
+
+  // 1. 主 Bot 在 1v1 单聊中新增团队记忆 + 同标题更新 + 删除
+  const r1 = await c.ok<{ conversationId: string }>('POST', '/api/chat', {
+    botId: primary.id,
+    text: `调用工具 save_team_memory ${JSON.stringify({ title: '对外署名', content: '所有对外文章统一署名为「杰森的AI工具集」', type: 'feedback' })}`,
+  });
+  const out1 = lastToolOutput(await waitRun(c, r1.conversationId));
+  assert.equal(out1.ok, true);
+  assert.ok(out1.id);
+  const list1 = await c.ok<any[]>('GET', '/api/team-memories');
+  assert.equal(list1.length, 1);
+  assert.equal(list1[0].title, '对外署名');
+
+  // 同标题自动覆盖更新
+  await c.ok('POST', '/api/chat', {
+    conversationId: r1.conversationId,
+    text: `调用工具 save_team_memory ${JSON.stringify({ title: '对外署名', content: '统一署名为「杰森的AI工具集」，禁用旧名', type: 'feedback' })}`,
+  });
+  const out2 = lastToolOutput(await waitRun(c, r1.conversationId));
+  assert.equal(out2.ok, true);
+  assert.equal(out2.updated, true);
+  const list2 = await c.ok<any[]>('GET', '/api/team-memories');
+  assert.equal(list2.length, 1);
+  assert.match(list2[0].content, /禁用旧名/);
+
+  // 2. 拦截含密钥的敏感内容
+  await c.ok('POST', '/api/chat', {
+    conversationId: r1.conversationId,
+    text: `调用工具 save_team_memory ${JSON.stringify({ title: '密钥', content: 'OpenAI key 是 sk-1234567890abcdefghijklmnop' })}`,
+  });
+  const outSensitive = lastToolOutput(await waitRun(c, r1.conversationId));
+  assert.equal(outSensitive.ok, false);
+  assert.match(outSensitive.error, /密码或密钥/);
+
+  // 3. 群聊内禁止直接修改全团队记忆
+  const group = await c.ok<{ id: string }>('POST', '/api/groups', { title: '测试群', botIds: [primary.id, helper.id] });
+  await c.ok('POST', '/api/chat', {
+    conversationId: group.id,
+    text: `调用工具 save_team_memory ${JSON.stringify({ title: '群细节', content: '这个群用 /workspace/tmp' })}`,
+  });
+  const outGroup = lastToolOutput(await waitRun(c, group.id));
+  assert.equal(outGroup.ok, false);
+  assert.match(outGroup.error, /群聊中不能直接修改全团队记忆/);
+
+  // 4. 删除团队记忆
+  await c.ok('POST', '/api/chat', {
+    conversationId: r1.conversationId,
+    text: `调用工具 delete_team_memory ${JSON.stringify({ id: out1.id })}`,
+  });
+  const outDel = lastToolOutput(await waitRun(c, r1.conversationId));
+  assert.equal(outDel.ok, true);
+  const list3 = await c.ok<any[]>('GET', '/api/team-memories');
+  assert.equal(list3.length, 0);
+});

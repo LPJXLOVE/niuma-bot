@@ -134,7 +134,8 @@ export function buildContext(bot: RunContext['bot'], cwd: string, memories: Memo
           '- 要给用户看的数据、图表、对比用 canvas_write 发布成 Canvas（React 页面，会在聊天旁边打开）；静态报告可以用 publish_page 发布成网页',
         ].join('\n')
       : '',
-    '## 记忆与技能\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 Niuma Bot 的 remember 工具（MCP 服务 openbot）存下来；需要查阅索引里的旧记忆用 recall；过时或错误的记忆用 forget 删除（用户手动记忆只读）。用户让你把一套可复用流程存成技能时，调用 save_skill（MCP 服务 openbot），这样设置页也能看到和共享。remember 工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。',
+    '## 记忆与技能\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 Niuma Bot 的 remember 工具（MCP 服务 openbot）存下来；需要查阅索引里的旧记忆用 recall；过时或错误的记忆用 forget 删除（用户手动记忆只读）。用户让你把一套可复用流程存成技能时，调用 save_skill（MCP 服务 openbot），这样设置页也能看到和共享。remember 工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。' +
+      (bot.isPrimary ? '\n（主 Bot 专属）当用户在单聊里明确要求全团队所有 Bot 共同遵守某项长期共识、品牌口径或红线时，可用 save_team_memory / delete_team_memory 维护全团队共享记忆（先 recall 查已有条目，切勿把单个任务或单个群的局部细节写进团队记忆）。' : ''),
     query ? skillMatchHint(skills, query, 'external') : '',
   ]
     .filter(Boolean)
@@ -142,11 +143,20 @@ export function buildContext(bot: RunContext['bot'], cwd: string, memories: Memo
 }
 
 /** Niuma Bot 的 MCP 桥（审批、记忆），只对本次运行有效 */
-function openbotBridge(runId: string, cwd: string, cloud: boolean, engine: string, readOnly = false) {
+function openbotBridge(runId: string, cwd: string, cloud: boolean, engine: string, readOnly = false, canEditTeamMemory = false) {
   return {
     command: process.execPath,
     args: [path.resolve(here, '../../agent-bridge/approval-mcp.mjs')],
-    env: { OPENBOT_API: `http://127.0.0.1:${config.apiPort}`, OPENBOT_RUN_ID: runId, OPENBOT_TOKEN: approvalToken(runId), OPENBOT_CWD: cwd, OPENBOT_CLOUD: cloud ? '1' : '0', OPENBOT_ENGINE: engine, OPENBOT_READONLY: readOnly ? '1' : '0' },
+    env: {
+      OPENBOT_API: `http://127.0.0.1:${config.apiPort}`,
+      OPENBOT_RUN_ID: runId,
+      OPENBOT_TOKEN: approvalToken(runId),
+      OPENBOT_CWD: cwd,
+      OPENBOT_CLOUD: cloud ? '1' : '0',
+      OPENBOT_ENGINE: engine,
+      OPENBOT_READONLY: readOnly ? '1' : '0',
+      OPENBOT_TEAM_MEMORY: canEditTeamMemory ? '1' : '0',
+    },
   };
 }
 
@@ -281,6 +291,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const emit = (e: Parameters<typeof publish>[1]) => publish(conversationId, e);
   // Agent 一直在本机运行；云电脑只是通过 MCP 提供的一组工具
   const cloud = cfg.cloudComputer !== false;
+  const [convMeta] = await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1);
+  const canEditTeamMemory = !!bot.isPrimary && ctx.trigger === 'user' && convMeta?.kind !== 'group';
   const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt, opts.teamMemories ?? []);
 
   // 附件复制到工作目录，并在任务里写明路径
@@ -300,7 +312,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const extraEnv = deepseek ? undefined : await resolveSecretRefs(bot.teamId, cfg.acpEnv).catch((e: any) => {
       throw new Error(`解析 ACP 环境变量失败：${e?.message ?? e}`);
     });
-    const bridge = openbotBridge(runId, cwd, cloud, bot.engine, readOnly);
+    const bridge = openbotBridge(runId, cwd, cloud, bot.engine, readOnly, canEditTeamMemory);
     const mcpServers: Array<
       | { name: string; command: string; args?: string[]; env?: Array<{ name: string; value: string }> }
       | { type: 'http'; name: string; url: string; headers?: Array<{ name: string; value: string }> }
@@ -396,7 +408,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
     const sandbox = ctx.trigger === 'exchange' ? 'read-only' : (cfg.sandbox ?? 'workspace-write');
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
     // Niuma Bot 的工具（remember）通过 MCP 提供给 Codex
-    const bridge = openbotBridge(runId, cwd, cloud, bot.engine, sandbox === 'read-only');
+    const bridge = openbotBridge(runId, cwd, cloud, bot.engine, sandbox === 'read-only', canEditTeamMemory);
     const mcpArgs = [
       '-c', `mcp_servers.openbot.command=${JSON.stringify(bridge.command)}`,
       '-c', `mcp_servers.openbot.args=${JSON.stringify(bridge.args)}`,
@@ -505,9 +517,10 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
         'copy_to_cloud',
         ...(convKind?.kind === 'group' ? ['board_update', 'handoff', 'ask_members'] : []),
         ...(bot.isPrimary ? ['list_bots', 'delegate_task', 'create_group'] : []),
+        ...(canEditTeamMemory ? ['save_team_memory', 'delete_team_memory'] : []),
       ].map((n) => [n, { eager: true }]),
     );
-    mcpServers.openbot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange'), timeoutSeconds: 3600, tools: eagerTools };
+    mcpServers.openbot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange', canEditTeamMemory), timeoutSeconds: 3600, tools: eagerTools };
 
     cleanups.push(
       patchJsonFile(path.join(cwd, '.agents', 'mcp_config.json'), (cur) => ({
@@ -664,7 +677,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       }
     }
     // Niuma Bot 的工具（remember，以及非全自动时的审批）
-    mcpServers.openbot = openbotBridge(runId, cwd, cloud, bot.engine);
+    mcpServers.openbot = openbotBridge(runId, cwd, cloud, bot.engine, false, canEditTeamMemory);
     // Niuma Bot 的工具自己会按规则审批，Claude Code 不用再问一遍
     args.push('--allowedTools', 'mcp__openbot');
     // 委派关系里其他本机 Agent 的工作目录：读得到对方交回 / 交来的文件

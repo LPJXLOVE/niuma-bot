@@ -26,7 +26,7 @@ export function EngineOverrideBar({
   override: ConversationOverride;
   disabled?: boolean;
   onOpenPicker: () => void;
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
 }) {
   const [resetting, setResetting] = useState(false);
 
@@ -34,7 +34,7 @@ export function EngineOverrideBar({
     setResetting(true);
     try {
       await api(`/api/conversations/${conversationId}/engine`, { method: 'PATCH', body: { reset: true } });
-      onChanged();
+      await onChanged();
     } finally {
       setResetting(false);
     }
@@ -74,7 +74,7 @@ export function EngineSwitcherDialog({
   conversationId: string;
   bot: Bot;
   override: ConversationOverride | null | undefined;
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
 }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [agents, setAgents] = useState<LocalAgent[]>([]);
@@ -107,8 +107,8 @@ export function EngineSwitcherDialog({
     setError('');
     try {
       await api(`/api/conversations/${conversationId}/engine`, { method: 'PATCH', body });
+      await onChanged();
       onClose();
-      onChanged();
     } catch (e: any) {
       setError(e?.message || '切换失败');
     } finally {

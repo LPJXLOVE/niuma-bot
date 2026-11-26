@@ -126,6 +126,43 @@ export async function internalRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /** 本机 Agent 主 Bot 通过 MCP 工具保存/更新全团队共享记忆 */
+  app.post('/api/internal/team-memories/save', async (req, reply) => {
+    const b = z.object({
+      runId: z.string(),
+      token: z.string(),
+      id: z.string().optional(),
+      content: z.string().trim().min(1).max(2000),
+      title: z.string().max(100).optional(),
+      type: z.enum(['user', 'feedback', 'project', 'reference']).optional(),
+    }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const { saveTeamMemoryForBot } = await import('../lib/team-memory.js');
+    return saveTeamMemoryForBot(
+      { botId: bot.id, botName: bot.name, teamId: bot.teamId, isPrimary: !!bot.isPrimary, trigger: run.trigger, conversationId: run.conversationId, runId: run.id },
+      { id: b.id, content: b.content, title: b.title, type: b.type },
+    );
+  });
+
+  /** 本机 Agent 主 Bot 通过 MCP 工具删除全团队共享记忆 */
+  app.post('/api/internal/team-memories/delete', async (req, reply) => {
+    const b = z.object({ runId: z.string(), token: z.string(), id: z.string().min(1) }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const { deleteTeamMemoryForBot } = await import('../lib/team-memory.js');
+    return deleteTeamMemoryForBot(
+      { botId: bot.id, botName: bot.name, teamId: bot.teamId, isPrimary: !!bot.isPrimary, trigger: run.trigger, conversationId: run.conversationId, runId: run.id },
+      b.id,
+    );
+  });
+
   /** 本机 Agent 通过 MCP 工具 save_skill 保存/更新可复用流程到 Niuma Bot 技能库 */
   app.post('/api/internal/skills/save', async (req, reply) => {
     const b = z.object({

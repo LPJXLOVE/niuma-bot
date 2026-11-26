@@ -12,7 +12,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-const { OPENBOT_API, OPENBOT_RUN_ID, OPENBOT_TOKEN, OPENBOT_CWD, OPENBOT_CLOUD, OPENBOT_ENGINE, OPENBOT_READONLY } = process.env;
+const { OPENBOT_API, OPENBOT_RUN_ID, OPENBOT_TOKEN, OPENBOT_CWD, OPENBOT_CLOUD, OPENBOT_ENGINE, OPENBOT_READONLY, OPENBOT_TEAM_MEMORY } = process.env;
 const WORKDIR = OPENBOT_CWD || process.cwd();
 const MAX_TRANSFER = 50 * 1024 * 1024;
 const LONG = 31 * 60 * 1000; // 等审批 / 长命令
@@ -139,6 +139,46 @@ const STATIC = [
       return res.ok && j.ok !== false ? text(`已删除记忆：${id}`) : text(`删除失败：${j.error ?? res.status}`, true);
     },
   },
+  ...(OPENBOT_TEAM_MEMORY === '1'
+    ? [
+        {
+          name: 'save_team_memory',
+          description:
+            '【主 Bot 专属】新增或更新全团队共享记忆（团队内所有 Bot 每次运行都会看到）。仅当用户在单聊里明确要求全团队共同遵守某项长期共识、品牌口径或红线时调用；个人偏好用 remember，群产线 SOP/目录用 board_update(project)。传 id 可更新已有条目，同标题会自动更新。',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '可选：既有团队记忆 ID（先用 recall 查询 scope="team"）' },
+              content: { type: 'string', minLength: 1, maxLength: 2000 },
+              title: { type: 'string', maxLength: 100 },
+              type: { type: 'string', enum: ['user', 'feedback', 'project', 'reference'] },
+            },
+            required: ['content'],
+          },
+          async call({ id, content, title, type }) {
+            const res = await post('/api/internal/team-memories/save', { ...(id ? { id } : {}), content, ...(title ? { title } : {}), ...(type ? { type } : {}) });
+            const j = await res.json().catch(() => ({}));
+            return res.ok && j.ok !== false
+              ? text(`已${j.updated ? '更新' : '保存'}全团队记忆（${j.id}）：${content}`)
+              : text(`保存失败：${j.error ?? res.status}`, true);
+          },
+        },
+        {
+          name: 'delete_team_memory',
+          description: '【主 Bot 专属】删除一条已过时或错误的全团队共享记忆（先用 recall 找到 scope="team" 的 id；仅在用户明确要求删除时调用）。',
+          inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string', minLength: 1 } },
+            required: ['id'],
+          },
+          async call({ id }) {
+            const res = await post('/api/internal/team-memories/delete', { id });
+            const j = await res.json().catch(() => ({}));
+            return res.ok && j.ok !== false ? text(`已删除全团队记忆：${id}`) : text(`删除失败：${j.error ?? res.status}`, true);
+          },
+        },
+      ]
+    : []),
   {
     name: 'save_skill',
     description: '把一套可复用的做事流程保存或更新到 Niuma Bot 技能库（设置页可见、可共享给团队，之后可用 /技能名 调用）。用户让你“存成技能 / 记住这个流程”时调用。',

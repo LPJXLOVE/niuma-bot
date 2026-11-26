@@ -606,6 +606,55 @@ export function memoryTools(ctx: RunContext): ToolSet {
         return { ok: true };
       },
     }),
+    ...(ctx.bot.isPrimary && ctx.trigger === 'user' ? {
+      save_team_memory: tool({
+        description:
+          '【主 Bot 专属】新增或更新「全团队共享记忆」（团队内所有 Bot 每次对话都会自动看到）。'
+          + '仅当用户在单聊里明确要求全团队所有 Bot 共同遵守某个长期事实、品牌口径、规范或红线时调用。'
+          + '注意三层边界：个人偏好/经验用 remember；某个协作群的目录/SOP 用 board_update(project)；只有全团队通用的全局共识才用 save_team_memory。'
+          + '传 id 可更新已有条目（先 recall 查 id）；同标题会自动覆盖更新。绝不能写入密码或密钥。',
+        inputSchema: z.object({
+          id: z.string().optional().describe('可选：要更新的既有团队记忆 ID（先用 recall 查看 scope="team" 的条目）'),
+          content: z.string().min(1).max(2000).describe('清晰简洁的事实或规范，不超过 500 字'),
+          title: z.string().max(100).optional().describe('40 字以内的一句话标题'),
+          type: z.enum(['user', 'feedback', 'project', 'reference']).optional().describe('记忆类型'),
+        }),
+        execute: async ({ id, content, title, type }) => {
+          const { saveTeamMemoryForBot } = await import('../../lib/team-memory.js');
+          return saveTeamMemoryForBot(
+            {
+              botId: ctx.bot.id,
+              botName: ctx.bot.name,
+              teamId: ctx.bot.teamId,
+              isPrimary: !!ctx.bot.isPrimary,
+              trigger: ctx.trigger,
+              conversationId: ctx.conversationId,
+              runId: ctx.runId,
+            },
+            { id, content, title, type },
+          );
+        },
+      }),
+      delete_team_memory: tool({
+        description: '【主 Bot 专属】删除一条已经过时或错误的全团队共享记忆（先用 recall 找到 scope="team" 的 id；仅在用户明确要求删除时调用）。',
+        inputSchema: z.object({ id: z.string().min(1).describe('团队记忆 ID（如 tmem_...）') }),
+        execute: async ({ id }) => {
+          const { deleteTeamMemoryForBot } = await import('../../lib/team-memory.js');
+          return deleteTeamMemoryForBot(
+            {
+              botId: ctx.bot.id,
+              botName: ctx.bot.name,
+              teamId: ctx.bot.teamId,
+              isPrimary: !!ctx.bot.isPrimary,
+              trigger: ctx.trigger,
+              conversationId: ctx.conversationId,
+              runId: ctx.runId,
+            },
+            id,
+          );
+        },
+      }),
+    } : {}),
   };
 }
 

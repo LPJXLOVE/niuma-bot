@@ -8,7 +8,8 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar, AvatarPicker } from '@/components/avatar';
 import { ApprovalRules, NaturalRules } from '@/components/approval-rules';
-import { XIcon } from '@/components/icons';
+import { ExpandIcon, XIcon } from '@/components/icons';
+import { Markdown } from '@/components/markdown';
 import { AgentModelPicker } from '@/components/agent-model-picker';
 import { ModelPicker } from '@/components/model-picker';
 import { Choice, Field, Section, Segmented, Toggle } from '@/components/settings-ui';
@@ -26,7 +27,7 @@ export const settingsTab = (t: string | null | undefined): Tab | undefined => {
 };
 
 /** Bot 设置：在对话右侧的面板里打开（和 Canvas、云电脑画面、资料库一样），不再是单独的整页 */
-export function BotSettings({ id, initialTab, onClose }: { id: string; initialTab?: string; onClose: () => void }) {
+export function BotSettings({ id, initialTab, onClose, onUpdated }: { id: string; initialTab?: string; onClose: () => void; onUpdated?: (bot: Bot) => void }) {
   const confirmDelete = useDeleteConfirmation();
   const router = useRouter();
   const [bot, setBot] = useState<Bot | null>(null);
@@ -76,6 +77,7 @@ export function BotSettings({ id, initialTab, onClose }: { id: string; initialTa
     try {
       const updated = await api<Bot>(`/api/bots/${id}`, { method: 'PATCH', body });
       setBot(updated);
+      onUpdated?.(updated);
       refreshSidebar();
       return updated;
     } catch (e: any) {
@@ -357,6 +359,9 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
   }
 
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [roleExpanded, setRoleExpanded] = useState(false);
+  const [roleDraft, setRoleDraft] = useState('');
+  const [rolePreview, setRolePreview] = useState(false);
   const [acpProbing, setAcpProbing] = useState(false);
   const [acpProbeResult, setAcpProbeResult] = useState<{ ok: boolean; text: string } | null>(null);
   const approvalOptions = [
@@ -394,19 +399,115 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
             <AvatarPicker value={f.avatar} onChange={(avatar) => setF({ ...f, avatar })} />
           </div>
         )}
-        <label className="block">
+        <div className="block">
           <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="label mb-0">角色说明</span>
-            <span className="text-[11px] tabular-nums text-muted">{f.role.length} 字</span>
+            <label htmlFor={`bot-role-${bot.id}`} className="label mb-0">角色说明</label>
+            <div className="flex items-center gap-2 text-[11px] text-muted">
+              <span className="tabular-nums">{f.role.length} 字</span>
+              {f.role.length > 2000 && (
+                <span className="rounded-full bg-warn-soft px-1.5 py-0.2 text-[10px] text-warn" title="角色说明会随每轮对话发送，过长时建议把操作步骤拆到「技能」里">
+                  偏长
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => { setRoleDraft(f.role); setRolePreview(!!f.role.trim()); setRoleExpanded(true); }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-muted transition hover:bg-hover hover:text-fg"
+                title="在大窗口中阅读或编辑完整角色说明"
+              >
+                <ExpandIcon className="size-3" />
+                <span>展开全文</span>
+              </button>
+            </div>
           </div>
           <textarea
-            className="input min-h-20 resize-y text-sm leading-relaxed"
-            rows={3}
+            id={`bot-role-${bot.id}`}
+            className="input min-h-20 max-h-36 resize-y text-sm leading-relaxed"
+            rows={4}
             value={f.role}
             placeholder="描述职责与输出习惯，例如：负责行业调研，结论放最前面并附来源链接。"
             onChange={(e) => setF({ ...f, role: e.target.value })}
           />
-        </label>
+        </div>
+        {roleExpanded && (
+          <Dialog
+            title={`角色说明 · ${f.name || bot.name}`}
+            className="max-w-3xl"
+            dismissOnBackdrop={roleDraft === f.role}
+            onClose={() => setRoleExpanded(false)}
+            footer={
+              <>
+                <span className="mr-auto text-xs text-muted tabular-nums">
+                  {roleDraft.length} 字 · {roleDraft.split('\n').length} 行
+                  {roleDraft.length > 2000 ? '（建议将长流程拆到「技能」中以节省每轮 Token）' : ''}
+                </span>
+                <button type="button" className="btn py-1.5 text-xs" onClick={() => setRoleExpanded(false)}>
+                  {roleDraft === f.role ? '关闭' : '取消'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary py-1.5 text-xs"
+                  disabled={saving || (roleDraft === f.role && !dirty)}
+                  onClick={async () => {
+                    const nextForm = { ...f, role: roleDraft };
+                    setF(nextForm);
+                    setSaving(true);
+                    const body = formPayload(nextForm);
+                    const cur = bot.agentConfig ?? {};
+                    body.agentConfig = { ...body.agentConfig, connectors: cur.connectors, mcpToolPolicy: cur.mcpToolPolicy, oneAtATime: cur.oneAtATime };
+                    const updated = await patch(body);
+                    setSaving(false);
+                    if (updated) {
+                      setF(updated);
+                      setBase(updated);
+                      setSaved(true);
+                      setTimeout(() => setSaved(false), 1800);
+                      setRoleExpanded(false);
+                    }
+                  }}
+                >
+                  {saving ? '保存中…' : '保存'}
+                </button>
+              </>
+            }
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex rounded-full border border-line bg-bg p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setRolePreview(true)}
+                    className={`rounded-full px-3 py-1 transition ${rolePreview ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
+                  >
+                    预览
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRolePreview(false)}
+                    className={`rounded-full px-3 py-1 transition ${!rolePreview ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
+                  >
+                    编辑
+                  </button>
+                </div>
+                <span className="text-[11px] text-muted">支持 Markdown 标题与列表，便于梳理复杂角色规范</span>
+              </div>
+              {rolePreview ? (
+                <div className="h-[58vh] overflow-y-auto rounded-2xl border border-line bg-bg/50 p-4 text-sm">
+                  {roleDraft.trim() ? <Markdown text={roleDraft} /> : <p className="text-muted">还没有填写角色说明。</p>}
+                </div>
+              ) : (
+                <textarea
+                  data-dialog-focus
+                  aria-label="角色说明全文"
+                  className="input h-[58vh] resize-none text-sm leading-7"
+                  value={roleDraft}
+                  placeholder="描述职责、工作流、输出格式与边界限制…"
+                  onChange={(e) => setRoleDraft(e.target.value)}
+                />
+              )}
+            </div>
+          </Dialog>
+        )}
         <details className="group border-t border-line pt-3">
           <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
             <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>主 Bot、通知与邮箱</span>

@@ -13,6 +13,7 @@ import { Composer } from '@/components/composer';
 import { EngineOverrideBar, EngineSwitcherDialog } from '@/components/engine-switcher';
 import { ConversationLibrary } from '@/components/conversation-library';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
+import { Markdown } from '@/components/markdown';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { MessageList, ThreadSkeleton, UserBubble } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
@@ -445,7 +446,14 @@ function BotChatPage({ botId }: { botId: string }) {
           >
             <span className="hidden shrink-0 min-[360px]:block"><Avatar id={bot.id} emoji={bot.avatar} size={28} /></span>
             <span className="truncate text-sm font-medium">{bot.name}</span>
-            {bot.engine !== 'model' && <span className="hidden shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted md:inline">{ENGINE_LABEL[bot.engine]}</span>}
+            {(() => {
+              const activeEngine = currentDetail?.engineOverride?.engine ?? bot.engine;
+              return activeEngine !== 'model' ? (
+                <span className="hidden shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted md:inline">
+                  {ENGINE_LABEL[activeEngine]}
+                </span>
+              ) : null;
+            })()}
             <GearIcon className={`size-3.5 shrink-0 transition ${settings.open ? 'text-accent' : 'text-muted/60 group-hover:text-fg'}`} />
             <span className="pointer-events-none absolute top-full left-1/2 z-30 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-fg px-2 py-1 text-[11px] font-normal text-bg opacity-0 shadow-soft transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
               Bot 设置
@@ -710,7 +718,7 @@ function BotChatPage({ botId }: { botId: string }) {
     )}
     {settings.open && !screen.open && !canvasId && (
       <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(46vw,640px)] lg:shrink-0 lg:border-l lg:border-line">
-        <BotSettings key={botId} id={botId} initialTab={settings.tab} onClose={closeSettings} />
+        <BotSettings key={botId} id={botId} initialTab={settings.tab} onClose={closeSettings} onUpdated={setBot} />
       </div>
     )}
     {canvasId && (
@@ -793,6 +801,7 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [outputs, setOutputs] = useState<Artifact[]>([]);
   const [ws, setWs] = useState<WorkstationData | null>(null);
+  const [roleOpen, setRoleOpen] = useState(false);
   useEffect(() => {
     let alive = true;
     api<GroupInfo[]>('/api/groups')
@@ -832,7 +841,38 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
         )}
       </div>
       <div className="mt-0.5 text-xs text-muted">{ENGINE_LABEL[bot.engine]}</div>
-      <p className="mt-1.5 max-w-md text-sm text-muted">{bot.role ? bot.role.slice(0, 120) + (bot.role.length > 120 ? '…' : '') : '发送消息开始对话。'}</p>
+      {bot.role ? (() => {
+        const plain = bot.role
+          .replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, '')
+          .replace(/\*\*|__|~~|`/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return roleOpen ? (
+          <div className="mt-2.5 w-full max-w-lg rounded-2xl border border-line bg-panel p-3.5 text-left">
+            <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted">
+              <span>角色说明</span>
+              <div className="flex items-center gap-2.5">
+                <button type="button" onClick={() => onSettings('基本设置')} className="text-accent hover:underline">编辑</button>
+                <button type="button" onClick={() => setRoleOpen(false)} className="hover:text-fg">收起</button>
+              </div>
+            </div>
+            <div className="max-h-64 overflow-y-auto text-xs leading-relaxed text-fg/90">
+              <Markdown text={bot.role} />
+            </div>
+          </div>
+        ) : (
+          <div className="mt-1.5 flex max-w-md flex-col items-center gap-1">
+            <p className="line-clamp-2 text-sm leading-relaxed text-muted">{plain}</p>
+            {(bot.role.length > 70 || bot.role.includes('\n')) && (
+              <button type="button" onClick={() => setRoleOpen(true)} className="text-xs text-accent hover:underline">
+                展开完整说明
+              </button>
+            )}
+          </div>
+        );
+      })() : (
+        <p className="mt-1.5 max-w-md text-sm text-muted">发送消息开始对话。</p>
+      )}
       {!botReady(bot) && (
         <button type="button" onClick={() => onSettings()} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</button>
       )}
