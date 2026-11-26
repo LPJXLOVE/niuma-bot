@@ -23,6 +23,7 @@ import { deliveryTools, pageTools, sandboxTools, teamTools, vaultTools } from '.
 import { getEngineCapabilities } from './adapters/types.js';
 import { userFormTools } from '../lib/user-forms.js';
 import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
+import { SECRET_REQUEST_TOOL, secretRequestTools } from '../lib/secret-requests.js';
 
 /** 和本机 CLI 自带工具同名的，加 cloud_ 前缀，避免模型分不清是在 Mac 上还是在云电脑上执行 */
 const RENAME: Record<string, string> = { bash: 'cloud_bash', read_file: 'cloud_read_file', write_file: 'cloud_write_file', list_files: 'cloud_list_files' };
@@ -160,6 +161,7 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
 async function bridgeTeamTools(ctx: RunContext) {
   // 没有原生提问工具的引擎（Codex、DeepSeek Harness、通用 ACP）：通过桥提供表单工具，靠指令引导模型在需要用户拿主意时使用
   const form: ToolSet = getEngineCapabilities(ctx.bot.engine).question.via === 'bridge' ? userFormTools(ctx, { notify: true }) : {};
+  const secretReq: ToolSet = ctx.trigger !== 'exchange' ? secretRequestTools(ctx) : {};
   let groupSet: ToolSet = {};
   if (ctx.trigger !== 'exchange') {
     const [[conv], [run]] = await Promise.all([
@@ -173,8 +175,8 @@ async function bridgeTeamTools(ctx: RunContext) {
   }
   const groupNames = new Set(Object.keys(groupSet));
   return Object.fromEntries(
-    Object.entries({ ...teamTools(ctx), ...groupSet, ...deliveryTools(ctx), ...form } as ToolSet).filter(([name]) =>
-      name !== 'get_current_time' && (name === USER_FORM_TOOL || groupNames.has(name) || !ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))),
+    Object.entries({ ...teamTools(ctx), ...groupSet, ...deliveryTools(ctx), ...form, ...secretReq } as ToolSet).filter(([name]) =>
+      name !== 'get_current_time' && (name === USER_FORM_TOOL || name === SECRET_REQUEST_TOOL || groupNames.has(name) || !ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))),
   );
 }
 
