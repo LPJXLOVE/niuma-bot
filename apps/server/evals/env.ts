@@ -22,7 +22,7 @@ export const evalEnv = (): Record<string, string> => ({
   WEB_ORIGIN: 'http://localhost:3200',
   WEB_URL: 'http://localhost:3200',
   SANDBOX_DRIVER: 'docker',
-  SANDBOX_IMAGE: 'openbot-sandbox:latest',
+  SANDBOX_IMAGE: 'niumabot-sandbox:latest',
   SANDBOX_PREFIX: E.sandboxPrefix,
   RUN_MIGRATIONS: '1',
   WORKER_CONCURRENCY: '4',

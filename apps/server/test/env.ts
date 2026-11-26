@@ -45,7 +45,7 @@ export const serverEnv = (): Record<string, string> => ({
   WEB_ORIGIN: 'http://localhost:3100',
   WEB_URL: 'http://localhost:3100',
   SANDBOX_DRIVER: 'docker',
-  SANDBOX_IMAGE: 'openbot-sandbox:latest',
+  SANDBOX_IMAGE: 'niumabot-sandbox:latest',
   SANDBOX_PREFIX: T.sandboxPrefix,
   RUN_MIGRATIONS: '1',
   WORKER_CONCURRENCY: '4',

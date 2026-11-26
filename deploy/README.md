@@ -9,7 +9,7 @@
                     ├── /api/*  ─▶ api（REST / SSE / 远程画面 WebSocket）
                     └── 其他     ─▶ web（Next.js）
 api / worker ─▶ postgres、redis
-worker ──docker.sock──▶ 云电脑容器（openbot-sandbox，加入同一个内部网络，不对外暴露端口）
+worker ──docker.sock──▶ 云电脑容器（niumabot-sandbox，加入同一个内部网络，不对外暴露端口）
 ```
 
 ## 准备

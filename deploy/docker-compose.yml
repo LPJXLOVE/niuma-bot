@@ -3,7 +3,7 @@ name: openbot-prod
 
 x-server: &server
   build: { context: .., dockerfile: apps/server/Dockerfile }
-  image: openbot-server:latest
+  image: niumabot-server:latest
   restart: unless-stopped
   depends_on:
     postgres: { condition: service_healthy }
@@ -20,7 +20,7 @@ x-server: &server
     API_PORT: 4000
     COOKIE_SECURE: '1'
     SANDBOX_DRIVER: docker
-    SANDBOX_IMAGE: openbot-sandbox:latest
+    SANDBOX_IMAGE: niumabot-sandbox:latest
     SANDBOX_NETWORK: ${COMPOSE_NETWORK:-openbot-prod-net}
     SANDBOX_PREFIX: ${SANDBOX_PREFIX:-openbot-prod-sandbox}
     WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
@@ -57,7 +57,7 @@ services:
   # 只负责构建“云电脑”镜像，构建完就退出
   sandbox-image:
     build: { context: ../sandbox }
-    image: openbot-sandbox:latest
+    image: niumabot-sandbox:latest
     command: ['true']
     entrypoint: []
     restart: 'no'
@@ -81,7 +81,7 @@ services:
 
   web:
     build: { context: .., dockerfile: apps/web/Dockerfile }
-    image: openbot-web:latest
+    image: niumabot-web:latest
     restart: unless-stopped
 
   caddy:

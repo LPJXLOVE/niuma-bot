@@ -16,7 +16,7 @@ export interface SandboxImageStatus {
 
 export type BuildState = 'idle' | 'running' | 'done' | 'error' | 'cancelled';
 
-export const imageName = () => process.env.SANDBOX_IMAGE || 'openbot-sandbox:latest';
+export const imageName = () => process.env.SANDBOX_IMAGE || 'niumabot-sandbox:latest';
 
 /** 云电脑镜像的构建上下文：安装包自带的 bundle/sandbox；源码运行时用仓库里的 sandbox/ */
 export function findSandboxSource(): string | null {

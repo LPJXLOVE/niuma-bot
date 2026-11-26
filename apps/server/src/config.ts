@@ -13,7 +13,7 @@ export const config = {
   apiHost: env('API_HOST', '127.0.0.1'),
   webOrigin: env('WEB_ORIGIN', 'http://localhost:3000'),
   sandboxDriver: env('SANDBOX_DRIVER', 'docker') as 'docker' | 'local',
-  sandboxImage: env('SANDBOX_IMAGE', 'openbot-sandbox:latest'),
+  sandboxImage: env('SANDBOX_IMAGE', 'niumabot-sandbox:latest'),
   /** 同时“真正在跑”的任务数；等待审批的任务不占名额 */
   workerConcurrency: Number(env('WORKER_CONCURRENCY', '4')),
   /** 发给模型的上下文预算（估算 token），超过后压缩较早的对话 */

@@ -10,7 +10,7 @@
     "dev:desktop": "npm run dev -w @openbot/desktop",
     "dist:desktop": "npm run dist -w @openbot/desktop",
     "db:push": "npm run db:push -w @openbot/server",
-    "sandbox:build": "docker build -t openbot-sandbox:latest ./sandbox",
+    "sandbox:build": "docker build -t niumabot-sandbox:latest ./sandbox",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {

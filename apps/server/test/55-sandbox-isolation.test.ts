@@ -1,14 +1,14 @@
 /**
  * 云电脑里 Bot 之间的隔离（同一个容器，每个 Bot 一个 Linux 用户）。
  * 直接起一个沙箱容器测，不依赖 API 和数据库；没有 Docker 或镜像是旧版（不支持隔离）就跳过。
- * 镜像：SANDBOX_IMAGE（默认 openbot-sandbox:latest）。
+ * 镜像：SANDBOX_IMAGE（默认 niumabot-sandbox:latest）。
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 
-const IMAGE = process.env.SANDBOX_IMAGE || 'openbot-sandbox:latest';
+const IMAGE = process.env.SANDBOX_IMAGE || 'niumabot-sandbox:latest';
 const NAME = `openbot-iso-test-${randomBytes(4).toString('hex')}`;
 const TOKEN = randomBytes(12).toString('hex');
 let base = '';
