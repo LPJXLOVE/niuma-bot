@@ -135,7 +135,7 @@ export function buildContext(bot: RunContext['bot'], cwd: string, memories: Memo
         ].join('\n')
       : '',
     '## 记忆与技能\n用户说“记住…”“以后都…”，或你发现了用户长期适用的偏好、约定时，调用 Niuma Bot 的 remember 工具（MCP 服务 openbot）存下来；需要查阅索引里的旧记忆用 recall；过时或错误的记忆用 forget 删除（用户手动记忆只读）。用户让你把一套可复用流程存成技能时，调用 save_skill（MCP 服务 openbot），这样设置页也能看到和共享。remember 工具不可用时，在回复末尾单独一行写 <remember>要记住的内容</remember>。' +
-      (bot.isPrimary ? '\n（主 Bot 专属）当用户在单聊里明确要求全团队所有 Bot 共同遵守某项长期共识、品牌口径或红线时，可用 save_team_memory / delete_team_memory 维护全团队共享记忆（先 recall 查已有条目，切勿把单个任务或单个群的局部细节写进团队记忆）。' : ''),
+      (bot.isPrimary ? '\n（主 Bot 专属）在 1v1 单聊里：当用户明确要求全团队共同遵守某项长期共识或红线时，可用 save_team_memory / delete_team_memory 维护全团队记忆；当用户明确要求调整某位团队成员的名称、头像或岗位职责（role）时，可用 update_bot 修改（不能修改审批/沙箱/工作目录/MCP 等安全配置）。' : ''),
     query ? skillMatchHint(skills, query, 'external') : '',
   ]
     .filter(Boolean)
@@ -527,7 +527,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
         'copy_to_cloud',
         'request_secret',
         ...(convKind?.kind === 'group' ? ['board_update', 'handoff', 'ask_members'] : []),
-        ...(bot.isPrimary ? ['list_bots', 'delegate_task', 'create_group'] : []),
+        ...(bot.isPrimary ? ['list_bots', 'delegate_task', 'create_group', 'update_bot'] : []),
         ...(canEditTeamMemory ? ['save_team_memory', 'delete_team_memory'] : []),
       ].map((n) => [n, { eager: true }]),
     );

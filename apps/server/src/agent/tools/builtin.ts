@@ -1057,6 +1057,33 @@ export function teamTools(ctx: RunContext): ToolSet {
           }
         },
       }),
+      update_bot: tool({
+        description:
+          '（主 Bot 专属，仅限用户 1v1 单聊）修改团队中某位 Bot 的业务设定：名称、头像或岗位职责（role）。'
+          + '不能修改审批模式、沙箱权限、工作目录、MCP 或删除 Bot（这些安全设置只能由用户在设置页调整）。'
+          + '修改前建议先调用 list_bots 确认目标成员 ID 与当前职责，修改后向用户汇报改了哪些字段。',
+        inputSchema: z.object({
+          target: z.string().trim().min(1).describe('目标成员的 Bot ID（如 bot_xxx）或团队内唯一的名称'),
+          name: z.string().trim().min(1).max(60).optional().describe('可选：新名称'),
+          avatar: z.string().trim().min(1).max(16).optional().describe('可选：新头像（emoji）'),
+          role: z.string().max(16_000).optional().describe('可选：新的完整岗位职责说明（会替换原 role）'),
+        }),
+        execute: async ({ target, name, avatar, role }) => {
+          const { updateBotByPrimary } = await import('../../lib/bot-update.js');
+          return updateBotByPrimary(
+            {
+              botId: ctx.bot.id,
+              botName: ctx.bot.name,
+              teamId: ctx.bot.teamId,
+              isPrimary: !!ctx.bot.isPrimary,
+              trigger: ctx.trigger,
+              conversationId: ctx.conversationId,
+              runId: ctx.runId,
+            },
+            { target, name, avatar, role },
+          );
+        },
+      }),
     } : {}),
     delegate_task: tool({
       description:

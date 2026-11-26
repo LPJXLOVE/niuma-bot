@@ -300,6 +300,13 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
       return { action: 'ask', reason: '会把文件上传到网站' };
     case 'create_bot':
       return { action: 'ask', reason: '将在当前团队新增一位 Bot' };
+    case 'update_bot': {
+      const fields = [input?.name !== undefined && '名称', input?.avatar !== undefined && '头像', input?.role !== undefined && '岗位职责'].filter(Boolean).join('、');
+      return {
+        action: 'ask',
+        reason: `将修改成员${input?.target ? `「${String(input.target).slice(0, 40)}」` : ''}的${fields || '设定'}`,
+      };
+    }
     case 'create_group': {
       const count = Array.isArray(input?.botIds) ? input.botIds.length : 0;
       const start = input?.openingMessage ? '，并立即发出开场消息启动讨论' : '';

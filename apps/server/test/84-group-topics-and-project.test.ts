@@ -546,4 +546,28 @@ it('主 Bot 团队记忆管理与护栏：单聊可增改删团队记忆、拦�
   assert.equal(outDel.ok, true);
   const list3 = await c.ok<any[]>('GET', '/api/team-memories');
   assert.equal(list3.length, 0);
+
+  // 5. 主 Bot 在 1v1 单聊中修改队友名称、头像与岗位职责（安全字段不可修改）
+  await c.ok('POST', '/api/chat', {
+    conversationId: r1.conversationId,
+    text: `调用工具 update_bot ${JSON.stringify({ target: helper.id, name: '视频剪辑师', avatar: '🎬', role: '专职竖屏短视频剪辑与后期制作' })}`,
+  });
+  const outUpd = lastToolOutput(await waitRun(c, r1.conversationId));
+  assert.equal(outUpd.ok, true);
+  assert.deepEqual(outUpd.changed, ['名称', '头像', '岗位职责']);
+  const botsAfter = await c.ok<any[]>('GET', '/api/bots');
+  const updatedHelper = botsAfter.find((b) => b.id === helper.id);
+  assert.equal(updatedHelper.name, '视频剪辑师');
+  assert.equal(updatedHelper.avatar, '🎬');
+  assert.equal(updatedHelper.role, '专职竖屏短视频剪辑与后期制作');
+  assert.equal(updatedHelper.approvalMode, 'auto');
+
+  // 6. 群聊中禁止主 Bot 直接修改成员设定
+  await c.ok('POST', '/api/chat', {
+    conversationId: group.id,
+    text: `调用工具 update_bot ${JSON.stringify({ target: helper.id, name: '不应成功' })}`,
+  });
+  const outUpdGroup = lastToolOutput(await waitRun(c, group.id));
+  assert.equal(outUpdGroup.ok, false);
+  assert.match(outUpdGroup.error, /群聊中不能直接修改成员设定/);
 });
