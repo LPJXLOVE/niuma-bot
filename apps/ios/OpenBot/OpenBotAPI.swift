@@ -8,9 +8,9 @@ enum APIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidAddress: "请输入一个 HTTPS 服务器地址。"
-        case .invalidResponse: "这个地址没有返回 OpenBot API 响应。"
+        case .invalidResponse: "这个地址没有返回 Niuma Bot API 响应。"
         case .accessRequired: "请先完成 Cloudflare Access 验证。"
-        case .sessionExpired: "OpenBot 登录已过期，请重新登录。"
+        case .sessionExpired: "Niuma Bot 登录已过期，请重新登录。"
         case .keychain: "无法访问 iPhone 钥匙串。"
         case .server(let code, let message): message ?? "服务器返回 HTTP \(code)。"
         }

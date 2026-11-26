@@ -166,8 +166,8 @@ struct SignInView: View {
                             .font(.system(size: 35, weight: .semibold))
                             .foregroundStyle(.tint)
                             .accessibilityHidden(true)
-                        Text("OpenBot").font(.largeTitle.bold())
-                        Text("连接你的 OpenBot 服务器").foregroundStyle(.secondary)
+                        Text("Niuma Bot").font(.largeTitle.bold())
+                        Text("连接你的 Niuma Bot 服务器").foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 10)
                     .listRowBackground(Color.clear)
@@ -191,11 +191,11 @@ struct SignInView: View {
                 if let auth = account.auth {
                     if auth.needsSetup {
                         Section {
-                            Text("请先在网页版初始化 OpenBot。")
+                            Text("请先在网页版初始化 Niuma Bot。")
                             if let url = account.api?.address.url { Link("打开服务器", destination: url) }
                         }
                     } else {
-                        Section("OpenBot 账号") {
+                        Section("Niuma Bot 账号") {
                             TextField("邮箱", text: $email)
                                 .keyboardType(.emailAddress)
                                 .textContentType(.username)

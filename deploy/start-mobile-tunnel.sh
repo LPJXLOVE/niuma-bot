@@ -22,7 +22,7 @@ for port in 3001 3080 3090; do
 done
 
 probe() { curl --noproxy '*' --fail --silent --max-time 2 "$@" >/dev/null; }
-probe http://127.0.0.1:4000/api/health || fail "The OpenBot API is unavailable at 127.0.0.1:4000. Start your local OpenBot services first."
+probe http://127.0.0.1:4000/api/health || fail "The Niuma Bot API is unavailable at 127.0.0.1:4000. Start your local Niuma Bot services first."
 
 bin_dir="$PWD/data/mobile-tunnel/bin"
 mkdir -p "$bin_dir"
@@ -113,12 +113,12 @@ wait_ready() {
 
 HOSTNAME=127.0.0.1 PORT=3001 node "$web_dir/server.js" &
 pids+=("$!")
-wait_ready 'OpenBot web' "$!" http://127.0.0.1:3001/manifest.webmanifest 20
+wait_ready 'Niuma Bot web' "$!" http://127.0.0.1:3001/manifest.webmanifest 20
 caddy run --config deploy/Caddyfile.local-tunnel --adapter caddyfile &
 pids+=("$!")
 wait_ready 'Caddy' "$!" http://127.0.0.1:3080/api/health 10 -H "Host: $hostname"
 probe -H "Host: $hostname" http://127.0.0.1:3080/manifest.webmanifest ||
-  fail "Caddy could not reach the OpenBot web process."
+  fail "Caddy could not reach the Niuma Bot web process."
 
 cloudflared tunnel --protocol http2 --no-autoupdate --metrics 127.0.0.1:3090 run --token-file "$temp_dir/tunnel.token" &
 pids+=("$!")

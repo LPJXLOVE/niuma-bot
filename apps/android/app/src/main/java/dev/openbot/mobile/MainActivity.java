@@ -191,10 +191,10 @@ public final class MainActivity extends Activity {
         back.clear();
         page(null);
         LinearLayout content = scrollContent(root);
-        TextView heading = label("OpenBot", 38, INK, true);
+        TextView heading = label("Niuma Bot", 38, INK, true);
         heading.setPadding(0, dp(30), 0, dp(8));
         content.addView(heading);
-        content.addView(label("连接你的 OpenBot 服务器", 16, MUTED, false));
+        content.addView(label("连接你的 Niuma Bot 服务器", 16, MUTED, false));
         section(content, "服务器");
         address = field("服务器 HTTPS 地址", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setText(server);
@@ -239,9 +239,9 @@ public final class MainActivity extends Activity {
 
     private void renderLogin(boolean needsSetup) {
         loginForm.removeAllViews();
-        section(loginForm, "OpenBot 账号");
+        section(loginForm, "Niuma Bot 账号");
         if (needsSetup) {
-            loginForm.addView(label("请先在网页版初始化 OpenBot。", 15, MUTED, false));
+            loginForm.addView(label("请先在网页版初始化 Niuma Bot。", 15, MUTED, false));
             return;
         }
         email = field("邮箱", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);

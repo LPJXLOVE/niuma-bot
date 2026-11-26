@@ -74,7 +74,7 @@ final class OpenBotApi {
         } catch (IllegalArgumentException ignored) {
             // Treat invalid and unsupported addresses alike.
         }
-        throw new IllegalArgumentException("请输入 OpenBot 服务器的 HTTPS 地址。");
+        throw new IllegalArgumentException("请输入 Niuma Bot 服务器的 HTTPS 地址。");
     }
 
     String url(String path) {
@@ -289,7 +289,7 @@ final class OpenBotApi {
             throw new Failure(code, true, false, "请完成 Cloudflare Access 验证。");
         }
         if (code == 401 && !login) {
-            throw new Failure(code, false, true, "OpenBot 会话已过期，请重新登录。");
+            throw new Failure(code, false, true, "Niuma Bot 会话已过期，请重新登录。");
         }
         String contentType = connection.getContentType();
         String mime = contentType == null ? "" : contentType.split(";", 2)[0].trim();
@@ -306,7 +306,7 @@ final class OpenBotApi {
     }
 
     private static IOException invalidResponse() {
-        return new IOException("这个地址没有返回 OpenBot API 响应。");
+        return new IOException("这个地址没有返回 Niuma Bot API 响应。");
     }
 
     static String cookie(String header, String name) {

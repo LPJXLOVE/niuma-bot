@@ -712,7 +712,7 @@ private struct ApprovalCard: View {
 #Preview {
     NavigationStack {
         ChatView(
-            route: ChatRoute(title: "OpenBot", botID: "preview"),
+            route: ChatRoute(title: "Niuma Bot", botID: "preview"),
             api: OpenBotAPI(address: try! ServerAddress(Account.defaultServer)),
             account: Account()
         )

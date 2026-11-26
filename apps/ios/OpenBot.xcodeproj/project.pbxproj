@@ -114,7 +114,7 @@
                 ENABLE_PREVIEWS = YES;
                 GENERATE_INFOPLIST_FILE = YES;
                 "INFOPLIST_FILE[sdk=iphonesimulator*]" = "Simulator-Info.plist";
-                INFOPLIST_KEY_CFBundleDisplayName = OpenBot;
+                INFOPLIST_KEY_CFBundleDisplayName = "Niuma Bot";
                 INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
                 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
                 INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -137,7 +137,7 @@
                 ENABLE_PREVIEWS = YES;
                 GENERATE_INFOPLIST_FILE = YES;
                 "INFOPLIST_FILE[sdk=iphonesimulator*]" = "Simulator-Info.plist";
-                INFOPLIST_KEY_CFBundleDisplayName = OpenBot;
+                INFOPLIST_KEY_CFBundleDisplayName = "Niuma Bot";
                 INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
                 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
                 INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
