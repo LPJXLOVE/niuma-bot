@@ -3,13 +3,15 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { api, mediaUrl, type Artifact } from '@/lib/api';
+import { translate, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { PreviewConversationContext } from './markdown-preview';
 
 type BotFileSource = { botId: string; path: string };
 
 class FileUnavailable extends Error {
   constructor(readonly status: number) {
-    super('无法读取文件。文件可能已被移走，或当前没有访问权限。');
+    super(translate(chatMessages, 'preview.fileUnavailable'));
   }
 }
 
@@ -30,7 +32,7 @@ async function readHtml(src: string, signal: AbortSignal) {
       bytes += value.byteLength;
       if (bytes > MAX_PREVIEW_BYTES) {
         await reader.cancel();
-        throw new Error('文件超过 30 MB，请下载后阅读。');
+        throw new Error(translate(chatMessages, 'preview.htmlTooLarge'));
       }
       text += decoder.decode(value, { stream: true });
     }
@@ -70,8 +72,8 @@ export function HtmlPreview({
   name,
   src,
   downloadSrc,
-  downloadLabel = '下载文件',
-  backLabel = '返回聊天',
+  downloadLabel,
+  backLabel,
   source,
   onClose,
 }: {
@@ -83,6 +85,9 @@ export function HtmlPreview({
   source?: BotFileSource;
   onClose: () => void;
 }) {
+  const tc = useMessages(chatMessages);
+  const resolvedDownloadLabel = downloadLabel ?? tc('preview.downloadFile');
+  const resolvedBackLabel = backLabel ?? tc('preview.backToChat');
   const dialog = useRef<HTMLDialogElement>(null);
   const conversationId = useContext(PreviewConversationContext);
   const botId = source?.botId;
@@ -123,7 +128,7 @@ export function HtmlPreview({
     };
     read().then(
       (content) => { if (!abort.signal.aborted) setResult(content); },
-      (error) => { if (!abort.signal.aborted) setResult({ error: error instanceof Error ? error.message : '无法加载预览' }); },
+      (error) => { if (!abort.signal.aborted) setResult({ error: error instanceof Error ? error.message : tc('preview.loadFailed') }); },
     );
     return () => abort.abort();
   }, [src, conversationId, botId, path]);
@@ -140,7 +145,7 @@ export function HtmlPreview({
     >
       <div className="flex h-full flex-col">
         <header className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-3 sm:gap-3">
-          <button type="button" className="btn shrink-0" onClick={onClose}>{backLabel}</button>
+          <button type="button" className="btn shrink-0" onClick={onClose}>{resolvedBackLabel}</button>
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
           <div className="inline-flex shrink-0 rounded-full border border-line bg-bg p-0.5 text-xs">
             <button
@@ -148,14 +153,14 @@ export function HtmlPreview({
               onClick={() => setView('preview')}
               className={`rounded-full px-2.5 py-0.5 transition ${view === 'preview' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
             >
-              预览
+              {tc('preview.tabPreview')}
             </button>
             <button
               type="button"
               onClick={() => setView('source')}
               className={`rounded-full px-2.5 py-0.5 transition ${view === 'source' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
             >
-              源码
+              {tc('preview.tabSource')}
             </button>
           </div>
           {view === 'preview' && (
@@ -165,14 +170,14 @@ export function HtmlPreview({
                 onClick={() => setViewport('desktop')}
                 className={`rounded-full px-2.5 py-0.5 transition ${viewport === 'desktop' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
               >
-                宽屏
+                {tc('preview.viewportDesktop')}
               </button>
               <button
                 type="button"
                 onClick={() => setViewport('mobile')}
                 className={`rounded-full px-2.5 py-0.5 transition ${viewport === 'mobile' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
               >
-                手机
+                {tc('preview.viewportMobile')}
               </button>
             </div>
           )}
@@ -181,17 +186,17 @@ export function HtmlPreview({
             href={resolved ? mediaUrl(resolved.botId, resolved.path, true) : downloadSrc}
             download={name}
           >
-            {downloadLabel}
+            {resolvedDownloadLabel}
           </a>
         </header>
 
         <div className="flex min-h-0 flex-1 justify-center overflow-auto bg-bg">
           {!result ? (
-            <p role="status" className="px-4 py-6 text-sm text-muted">正在加载文件…</p>
+            <p role="status" className="px-4 py-6 text-sm text-muted">{tc('preview.loadingFile')}</p>
           ) : 'error' in result ? (
             <p role="alert" className="px-4 py-6 text-sm text-err">{result.error}</p>
           ) : !result.text.trim() ? (
-            <p className="px-4 py-6 text-sm text-muted">这个文件是空的</p>
+            <p className="px-4 py-6 text-sm text-muted">{tc('preview.emptyFile')}</p>
           ) : view === 'source' ? (
             <div className="w-full max-w-4xl px-4 py-6 sm:px-8">
               <pre className="overflow-auto whitespace-pre-wrap rounded-2xl border border-line bg-panel p-4 font-mono text-xs leading-relaxed text-fg">

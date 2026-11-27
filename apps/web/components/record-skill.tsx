@@ -1,12 +1,16 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { Dialog } from './dialog';
 
 interface Draft { name: string; description: string; content: string; steps: number }
 
 /** 录制按钮：开始后用户在云电脑里操作，停止后生成技能草稿，确认后存到 Bot */
 export function RecordSkill({ botId, onStart, onSaved }: { botId: string; onStart: () => void; onSaved?: () => void }) {
+  const { t } = useI18n();
+  const m = useMessages(botSettingsMessages);
   const [rec, setRec] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -64,36 +68,36 @@ export function RecordSkill({ botId, onStart, onSaved }: { botId: string; onStar
   return (
     <>
       {rec ? (
-        <button className="flex shrink-0 items-center gap-1.5 rounded-full bg-err/10 px-2.5 py-1 text-xs font-medium text-err" onClick={stop} disabled={busy} title="停止录制并生成技能">
+        <button className="flex shrink-0 items-center gap-1.5 rounded-full bg-err/10 px-2.5 py-1 text-xs font-medium text-err" onClick={stop} disabled={busy} title={m('recordSkill.stopTitle')}>
           <span className="size-2 animate-pulse rounded-full bg-err" />
-          {mmss} 停止
+          {m('recordSkill.stopLabel', { time: mmss })}
         </button>
       ) : (
-        <button className="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover" onClick={start} disabled={busy} title="录一段操作，教会 Bot 做这件事">
+        <button className="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover" onClick={start} disabled={busy} title={m('recordSkill.startTitle')}>
           <span className="size-2 rounded-full bg-err" />
-          录制
+          {m('recordSkill.startLabel')}
         </button>
       )}
       {!draft && err && <span className="max-w-40 truncate text-xs text-err" title={err}>{err}</span>}
       {draft && (
-        <Dialog title="把这段操作存成技能"
-          description={`录到 ${draft.steps} 个步骤。密码等敏感输入由 Bot 执行时从保险箱读取。`}
+        <Dialog title={m('recordSkill.dialogTitle')}
+          description={m('recordSkill.dialogDesc', { steps: draft.steps })}
           className="max-w-2xl"
           busy={busy}
           onClose={() => { setDraft(null); setErr(null); }}
           footer={<>
-            <button className="btn" disabled={busy} onClick={() => { setDraft(null); setErr(null); }}>放弃</button>
-            <button className="btn-primary" onClick={save} disabled={busy || !draft.name.trim()}>{busy ? '保存中…' : '保存技能'}</button>
+            <button className="btn" disabled={busy} onClick={() => { setDraft(null); setErr(null); }}>{m('recordSkill.discard')}</button>
+            <button className="btn-primary" onClick={save} disabled={busy || !draft.name.trim()}>{busy ? t('saving') : m('recordSkill.saveBtn')}</button>
           </>}
         >
           <fieldset className="grid gap-3" disabled={busy}>
-            <label className="text-sm">名称
+            <label className="text-sm">{m('recordSkill.nameLabel')}
               <input className="input mt-1 w-full" data-dialog-focus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             </label>
-            <label className="text-sm">什么时候用
+            <label className="text-sm">{m('recordSkill.whenLabel')}
               <input className="input mt-1 w-full" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
             </label>
-            <label className="flex min-h-0 flex-1 flex-col text-sm">步骤（可以修改）
+            <label className="flex min-h-0 flex-1 flex-col text-sm">{m('recordSkill.stepsLabel')}
               <textarea className="input mt-1 min-h-64 flex-1 font-mono text-xs" value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} />
             </label>
             {err && <p role="alert" className="text-sm text-err">{err}</p>}

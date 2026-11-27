@@ -13,27 +13,40 @@ import { SlackSettings } from '@/components/slack-settings';
 import { ImessageSettings } from '@/components/imessage-settings';
 import { DigestSettings } from '@/components/digest-settings';
 import { PageHeader } from '@/components/shell';
-import { api, MEMORY_KIND_LABEL, TEAM_ROLE_LABEL, type AuthState, type MemoryKind, type TeamRole } from '@/lib/api';
+import { api, memoryKindLabel, teamRoleLabel, type AuthState, type MemoryKind, type TeamRole } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface Member { userId: string; email: string; role: TeamRole; joinedAt: string }
 interface TeamMemory { id: string; content: string; kind: MemoryKind | null; title: string | null; createdAt: string; updatedAt: string }
 
-const TEAM_TABS = ['成员', '共享记忆', '消息渠道', '浏览器扩展', '邮箱', '每日简报', '团队'] as const;
-type TeamTab = (typeof TEAM_TABS)[number];
+const TEAM_TABS = [
+  { id: '\u6210\u5458', key: 'team.tab.members' as const },
+  { id: '\u5171\u4eab\u8bb0\u5fc6', key: 'team.tab.memories' as const },
+  { id: '\u6d88\u606f\u6e20\u9053', key: 'team.tab.channels' as const },
+  { id: '\u6d4f\u89c8\u5668\u6269\u5c55', key: 'team.tab.extension' as const },
+  { id: '\u90ae\u7bb1', key: 'team.tab.mailbox' as const },
+  { id: '\u6bcf\u65e5\u7b80\u62a5', key: 'team.tab.digest' as const },
+  { id: '\u56e2\u961f', key: 'team.tab.general' as const },
+] as const;
+type TeamTab = (typeof TEAM_TABS)[number]['id'];
+const MEMORY_KINDS: MemoryKind[] = ['user', 'feedback', 'project', 'reference'];
 
 export default function TeamPage() {
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const confirmDelete = useDeleteConfirmation();
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [name, setName] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [tab, setTabState] = useState<TeamTab>('成员');
+  const [tab, setTabState] = useState<TeamTab>(TEAM_TABS[0].id);
   const [addingMember, setAddingMember] = useState(false);
 
   // 页签记在地址栏，刷新和分享链接都能回到同一个页签
   useEffect(() => {
-    const t = new URLSearchParams(window.location.search).get('tab');
-    if (t && (TEAM_TABS as readonly string[]).includes(t)) setTabState(t as TeamTab);
+    const qTab = new URLSearchParams(window.location.search).get('tab');
+    if (qTab && TEAM_TABS.some((x) => x.id === qTab)) setTabState(qTab as TeamTab);
   }, []);
   const setTab = (t: TeamTab) => {
     setTabState(t);
@@ -62,7 +75,7 @@ export default function TeamPage() {
   if (!auth) return null;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="团队设置" />
+      <PageHeader title={t('team.title')} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-5 px-4 py-6">
           <div className="flex items-center justify-between gap-3">
@@ -70,29 +83,27 @@ export default function TeamPage() {
               {auth.team && <TeamAvatar id={auth.team.id} size={42} />}
               <div className="min-w-0">
                 <h1 className="truncate text-lg font-semibold">{auth.team?.name}</h1>
-                <div className="text-xs text-muted">{members.length} 位成员 · {role ? TEAM_ROLE_LABEL[role] : ''}</div>
+                <div className="text-xs text-muted">{t('team.memberSummary', { n: members.length, role: role ? teamRoleLabel(role, locale) : '' })}</div>
               </div>
             </div>
-            {tab === '成员' && isAdmin && (
+            {tab === TEAM_TABS[0].id && isAdmin && (
               <button type="button" className="btn-primary h-8 shrink-0 px-3 text-xs" onClick={() => setAddingMember(true)}>
-                <PlusIcon className="size-3.5" /> 添加成员
+                <PlusIcon className="size-3.5" /> {t('team.addMember')}
               </button>
             )}
           </div>
 
-          <div className="-mx-4 overflow-x-auto px-4">
-            <div className="flex w-fit gap-1 rounded-full bg-hover p-1">
-              {TEAM_TABS.map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setTab(t)}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition ${tab === t ? 'bg-panel font-medium shadow-soft' : 'text-muted hover:text-fg'}`}
-                >
-                  {t}
-                  {t === '成员' && <span className="rounded-full bg-fg/8 px-1.5 text-[11px] tabular-nums text-muted">{members.length}</span>}
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-wrap gap-1 rounded-2xl bg-hover p-1">
+            {TEAM_TABS.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm whitespace-nowrap transition ${tab === item.id ? 'bg-panel font-medium shadow-soft' : 'text-muted hover:text-fg'}`}
+              >
+                {t(item.key)}
+                {item.id === TEAM_TABS[0].id && <span className="rounded-full bg-fg/8 px-1.5 text-[11px] tabular-nums text-muted">{members.length}</span>}
+              </button>
+            ))}
           </div>
 
           {msg && (
@@ -101,7 +112,7 @@ export default function TeamPage() {
             </div>
           )}
 
-          {tab === '成员' && (
+          {tab === TEAM_TABS[0].id && (
             <>
               {isAdmin && <DesktopInvite teamName={auth.team?.name} />}
               <div className="card divide-y divide-line overflow-hidden">
@@ -111,31 +122,31 @@ export default function TeamPage() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm">
                         {m.email}
-                        {m.userId === auth.user?.id && <span className="ml-1 text-xs text-muted">（我）</span>}
+                        {m.userId === auth.user?.id && <span className="ml-1 text-xs text-muted">{t('team.me')}</span>}
                       </div>
-                      <div className="text-[11px] text-muted">{new Date(m.joinedAt).toLocaleDateString('zh-CN')} 加入</div>
+                      <div className="text-[11px] text-muted">{t('team.joinedAt', { date: new Date(m.joinedAt).toLocaleDateString(locale) })}</div>
                     </div>
                     {isOwner && m.userId !== auth.user?.id ? (
                       <select
                         className="input h-8 w-auto py-0 text-xs"
                         value={m.role}
-                        onChange={(e) => act(() => api(`/api/teams/current/members/${m.userId}`, { method: 'PATCH', body: { role: e.target.value } }), '已更新成员角色')}
+                        onChange={(e) => act(() => api(`/api/teams/current/members/${m.userId}`, { method: 'PATCH', body: { role: e.target.value } }), t('team.roleUpdated'))}
                       >
-                        {(['owner', 'admin', 'member'] as TeamRole[]).map((r) => <option key={r} value={r}>{TEAM_ROLE_LABEL[r]}</option>)}
+                        {(['owner', 'admin', 'member'] as TeamRole[]).map((r) => <option key={r} value={r}>{teamRoleLabel(r, locale)}</option>)}
                       </select>
                     ) : (
-                      <span className="rounded-full bg-hover px-2 py-0.5 text-xs text-muted">{TEAM_ROLE_LABEL[m.role]}</span>
+                      <span className="rounded-full bg-hover px-2 py-0.5 text-xs text-muted">{teamRoleLabel(m.role, locale)}</span>
                     )}
                     {isAdmin && m.userId !== auth.user?.id && !(m.role === 'owner' && !isOwner) && (
                       <button
                         className="text-xs text-muted opacity-65 transition hover:text-err group-hover/row:opacity-100"
                         onClick={async () => {
-                          if (await confirmDelete({ title: `移除成员 ${m.email}？`, confirmLabel: '移除' })) {
-                            await act(() => api(`/api/teams/current/members/${m.userId}`, { method: 'DELETE' }), '已移除成员');
+                          if (await confirmDelete({ title: t('team.removeMemberTitle', { email: m.email }), confirmLabel: tc('remove') })) {
+                            await act(() => api(`/api/teams/current/members/${m.userId}`, { method: 'DELETE' }), t('team.memberRemoved'));
                           }
                         }}
                       >
-                        移除
+                        {tc('remove')}
                       </button>
                     )}
                   </div>
@@ -151,79 +162,79 @@ export default function TeamPage() {
             </>
           )}
 
-          {tab === '共享记忆' && <TeamMemoriesPanel />}
-          {tab === '消息渠道' && <Channels isAdmin={isAdmin} />}
-          {tab === '浏览器扩展' && (isAdmin ? <BrowserExtensionSettings /> : <div className="card p-4 text-sm text-muted">只有团队管理员可以配对浏览器扩展。</div>)}
-          {tab === '邮箱' && (
+          {tab === TEAM_TABS[1].id && <TeamMemoriesPanel />}
+          {tab === TEAM_TABS[2].id && <Channels isAdmin={isAdmin} />}
+          {tab === TEAM_TABS[3].id && (isAdmin ? <BrowserExtensionSettings /> : <div className="card p-4 text-sm text-muted">{t('team.extAdminOnly')}</div>)}
+          {tab === TEAM_TABS[4].id && (
             isAdmin ? (
               <div className="card space-y-3 p-4 sm:p-5">
-                <p className="text-xs text-muted">用于邮件触发任务及 Bot 专属邮箱，密码请填写授权码或应用专用密码。</p>
+                <p className="text-xs text-muted">{t('team.mailboxDesc')}</p>
                 <MailboxSettings embedded />
               </div>
             ) : (
-              <div className="card p-5 text-center text-sm text-muted">仅管理员可配置团队邮箱</div>
+              <div className="card p-5 text-center text-sm text-muted">{t('team.mailboxAdminOnly')}</div>
             )
           )}
-          {tab === '每日简报' && (
+          {tab === TEAM_TABS[5].id && (
             <div className="card space-y-3 p-4 sm:p-5">
-              <p className="text-xs text-muted">主 Bot 每日汇总各 Bot 的完成情况、失败记录与待确认项，不消耗模型额度。</p>
+              <p className="text-xs text-muted">{t('team.digestDesc')}</p>
               <DigestSettings isAdmin={isAdmin} embedded />
             </div>
           )}
 
-          {tab === '团队' && (
+          {tab === TEAM_TABS[6].id && (
             <>
               <div className="card space-y-2.5 p-4 sm:p-5">
-                <div className="label">团队名称</div>
+                <div className="label">{t('team.nameLabel')}</div>
                 <div className="flex gap-2">
                   <input className="input" value={name} disabled={!isAdmin} onChange={(e) => setName(e.target.value)} />
                   {isAdmin && (
                     <button
                       className="btn-primary shrink-0 px-3.5 text-xs"
                       disabled={!name.trim() || name === auth.team?.name}
-                      onClick={() => act(() => api('/api/teams/current', { method: 'PATCH', body: { name } }), '团队名称已更新')}
+                      onClick={() => act(() => api('/api/teams/current', { method: 'PATCH', body: { name } }), t('team.nameUpdated'))}
                     >
-                      保存
+                      {tc('save')}
                     </button>
                   )}
                 </div>
-                <p className="text-xs text-muted">Bot、对话、模型、凭据与云电脑均归属当前团队。</p>
+                <p className="text-xs text-muted">{t('team.nameHint')}</p>
               </div>
               <div className="card space-y-3 border-err/25 p-4 sm:p-5">
-                <div className="text-sm font-semibold text-err">危险操作</div>
+                <div className="text-sm font-semibold text-err">{t('team.dangerZone')}</div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="text-sm">
-                    <div className="font-medium">退出团队</div>
-                    <div className="text-xs text-muted">退出后需管理员重新邀请方可加入</div>
+                    <div className="font-medium">{t('team.leaveTeam')}</div>
+                    <div className="text-xs text-muted">{t('team.leaveDesc')}</div>
                   </div>
                   <button
                     className="btn-danger h-8 px-3 text-xs"
                     onClick={async () => {
-                      if (!await confirmDelete({ title: `退出「${auth.team?.name}」？`, description: '退出后需管理员重新邀请才能再次加入。', confirmLabel: '退出' })) return;
+                      if (!await confirmDelete({ title: t('team.leaveConfirmTitle', { name: auth.team?.name ?? '' }), description: t('team.leaveConfirmDesc'), confirmLabel: t('team.leaveBtn') })) return;
                       await act(async () => { await api(`/api/teams/current/members/${auth.user!.id}`, { method: 'DELETE' }); window.location.href = '/'; });
                     }}
                   >
-                    退出
+                    {t('team.leaveBtn')}
                   </button>
                 </div>
                 {isOwner && (
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
                     <div className="text-sm">
-                      <div className="font-medium">删除团队</div>
-                      <div className="text-xs text-muted">永久删除所有 Bot、对话、模型配置、凭据和设置，无法恢复</div>
+                      <div className="font-medium">{t('team.deleteTeam')}</div>
+                      <div className="text-xs text-muted">{t('team.deleteTeamDesc')}</div>
                     </div>
                     <button
                       className="btn-danger h-8 px-3 text-xs"
                       onClick={async () => {
                         if (!auth.team || !await confirmDelete({
-                          title: '删除团队？',
-                          description: '所有 Bot、对话、模型配置、凭据和设置将永久删除，无法恢复。',
+                          title: t('team.deleteTeamConfirmTitle'),
+                          description: t('team.deleteTeamConfirmDesc'),
                           matchText: auth.team.name,
                         })) return;
                         await act(async () => { await api('/api/teams/current', { method: 'DELETE' }); window.location.href = '/'; });
                       }}
                     >
-                      删除
+                      {tc('delete')}
                     </button>
                   </div>
                 )}
@@ -240,45 +251,48 @@ export default function TeamPage() {
 
 type ChannelId = 'feishu' | 'slack' | 'telegram' | 'imessage';
 interface ChannelStatus { state: 'on' | 'off' | 'warn'; text: string }
-const CHANNELS: { id: ChannelId; name: string; desc: string; color: string }[] = [
-  { id: 'feishu', name: '飞书', desc: '私聊与群聊 @ 调用，支持卡片审批', color: '#3370ff' },
-  { id: 'slack', name: 'Slack', desc: '私聊与频道 @ 调用，支持按钮审批', color: '#611f69' },
-  { id: 'telegram', name: 'Telegram', desc: '收发消息、图片与文件，支持按钮审批', color: '#229ed9' },
-  { id: 'imessage', name: 'iMessage', desc: '通过短信交互，回复「允许」即可审批', color: '#34c759' },
+const CHANNELS: { id: ChannelId; nameKey?: keyof typeof pagesMessages & string; name?: string; descKey: keyof typeof pagesMessages & string; color: string }[] = [
+  { id: 'feishu', nameKey: 'team.channel.feishu.name', descKey: 'team.channel.feishu.desc', color: '#3370ff' },
+  { id: 'slack', name: 'Slack', descKey: 'team.channel.slack.desc', color: '#611f69' },
+  { id: 'telegram', name: 'Telegram', descKey: 'team.channel.telegram.desc', color: '#229ed9' },
+  { id: 'imessage', name: 'iMessage', descKey: 'team.channel.imessage.desc', color: '#34c759' },
 ];
 
-async function channelStatus(id: ChannelId): Promise<ChannelStatus> {
+type TranslateFn = ReturnType<typeof useMessages<typeof pagesMessages>>;
+
+async function channelStatus(id: ChannelId, t: TranslateFn): Promise<ChannelStatus> {
   try {
     if (id === 'feishu') {
       const s = await api<any>('/api/feishu');
-      if (!s.configured) return { state: 'off', text: '未连接' };
-      return s.lastError || s.connection?.error ? { state: 'warn', text: '需处理' } : { state: 'on', text: s.connection?.connected === false ? '连接中' : '已连接' };
+      if (!s.configured) return { state: 'off', text: t('team.channel.disconnected') };
+      return s.lastError || s.connection?.error ? { state: 'warn', text: t('team.channel.needsAttention') } : { state: 'on', text: s.connection?.connected === false ? t('team.channel.connecting') : t('team.channel.connected') };
     }
     if (id === 'slack') {
       const s = await api<any>('/api/slack');
-      if (!s.configured) return { state: 'off', text: '未连接' };
-      return s.lastError ? { state: 'warn', text: '需处理' } : { state: 'on', text: s.connected ? '已连接' : '连接中' };
+      if (!s.configured) return { state: 'off', text: t('team.channel.disconnected') };
+      return s.lastError ? { state: 'warn', text: t('team.channel.needsAttention') } : { state: 'on', text: s.connected ? t('team.channel.connected') : t('team.channel.connecting') };
     }
     if (id === 'telegram') {
       const s = await api<any>('/api/telegram');
-      if (!s.configured) return { state: 'off', text: '未连接' };
-      return s.lastError ? { state: 'warn', text: '需处理' } : { state: 'on', text: `@${s.botUsername ?? ''}` };
+      if (!s.configured) return { state: 'off', text: t('team.channel.disconnected') };
+      return s.lastError ? { state: 'warn', text: t('team.channel.needsAttention') } : { state: 'on', text: `@${s.botUsername ?? ''}` };
     }
     const s = await api<any>('/api/imessage');
-    if (!s.supported) return { state: 'off', text: '仅 macOS' };
-    if (!s.enabled) return { state: 'off', text: '未开启' };
-    return s.readable ? { state: 'on', text: `已开启 · ${s.links?.length ?? 0} 人绑定` } : { state: 'warn', text: '缺少权限' };
+    if (!s.supported) return { state: 'off', text: t('team.channel.macOnly') };
+    if (!s.enabled) return { state: 'off', text: t('team.channel.disabled') };
+    return s.readable ? { state: 'on', text: t('team.channel.imEnabled', { n: s.links?.length ?? 0 }) } : { state: 'warn', text: t('team.channel.noPerm') };
   } catch {
     return { state: 'off', text: '—' };
   }
 }
 
 function Channels({ isAdmin }: { isAdmin: boolean }) {
+  const t = useMessages(pagesMessages);
   const [open, setOpen] = useState<ChannelId | null>(null);
   const [status, setStatus] = useState<Partial<Record<ChannelId, ChannelStatus>>>({});
   const refresh = useCallback(() => {
-    for (const c of CHANNELS) channelStatus(c.id).then((st) => setStatus((s) => ({ ...s, [c.id]: st })));
-  }, []);
+    for (const c of CHANNELS) channelStatus(c.id, t).then((st) => setStatus((s) => ({ ...s, [c.id]: st })));
+  }, [t]);
   useEffect(() => { refresh(); }, [refresh]);
   const dot = { on: 'bg-ok', off: 'bg-muted/40', warn: 'bg-warn' } as const;
   return (
@@ -286,13 +300,14 @@ function Channels({ isAdmin }: { isAdmin: boolean }) {
       {CHANNELS.map((c) => {
         const st = status[c.id];
         const isOpen = open === c.id;
+        const cName = c.nameKey ? t(c.nameKey) : c.name!;
         return (
           <div key={c.id}>
             <button className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-hover/50" onClick={() => { setOpen(isOpen ? null : c.id); if (isOpen) refresh(); }} aria-expanded={isOpen}>
-              <BrandIcon id={c.id} name={c.name} color={c.color} size={36} />
+              <BrandIcon id={c.id} name={cName} color={c.color} size={36} />
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">{c.name}</span>
-                <span className="block truncate text-xs text-muted">{c.desc}</span>
+                <span className="block text-sm font-medium">{cName}</span>
+                <span className="block truncate text-xs text-muted">{t(c.descKey)}</span>
               </span>
               {st && (
                 <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted">
@@ -319,6 +334,8 @@ function Channels({ isAdmin }: { isAdmin: boolean }) {
 
 /** 桌面端邀请链接：成员点开后桌面应用会自动填好服务器地址（仍需本人确认后才连接） */
 function DesktopInvite({ teamName }: { teamName?: string }) {
+  const { t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const [copied, setCopied] = useState(false);
   const link = typeof window === 'undefined'
     ? ''
@@ -329,21 +346,23 @@ function DesktopInvite({ teamName }: { teamName?: string }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      window.prompt('复制这条邀请链接', link);
+      window.prompt(t('team.desktopInvite.prompt'), link);
     }
   }
   return (
     <div className="card mb-3 flex items-center gap-3 px-4 py-3">
       <div className="min-w-0 flex-1">
-        <div className="text-sm">桌面端邀请链接</div>
-        <div className="truncate text-xs text-muted">发给成员，点开后桌面应用会自动填好本服务器的地址。</div>
+        <div className="text-sm">{t('team.desktopInvite.title')}</div>
+        <div className="truncate text-xs text-muted">{t('team.desktopInvite.desc')}</div>
       </div>
-      <button type="button" className="btn-primary h-8 shrink-0 px-3 text-xs" onClick={copy}>{copied ? '已复制' : '复制链接'}</button>
+      <button type="button" className="btn-primary h-8 shrink-0 px-3 text-xs" onClick={copy}>{copied ? tc('copied') : t('team.desktopInvite.copyBtn')}</button>
     </div>
   );
 }
 
 function AddMemberDialog({ isOwner, onClose, onDone }: { isOwner: boolean; onClose: () => void; onDone: (msg: string) => void }) {
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'member' | 'admin'>('member');
@@ -357,7 +376,7 @@ function AddMemberDialog({ isOwner, onClose, onDone }: { isOwner: boolean; onClo
     setError(null);
     try {
       const r = await api<{ created: boolean }>('/api/teams/current/members', { method: 'POST', body: { email: email.trim(), password: password || undefined, role } });
-      onDone(r.created ? `已创建账号 ${email.trim()} 并加入团队，请将初始密码告知对方` : `${email.trim()} 已加入团队`);
+      onDone(r.created ? t('team.addMember.created', { email: email.trim() }) : t('team.addMember.added', { email: email.trim() }));
     } catch (err: any) {
       setError(err.message);
       setSaving(false);
@@ -366,34 +385,34 @@ function AddMemberDialog({ isOwner, onClose, onDone }: { isOwner: boolean; onClo
 
   return (
     <Dialog
-      title="添加成员"
-      description="若邮箱尚未注册，将自动创建账号，请设置初始密码。"
+      title={t('team.addMember')}
+      description={t('team.addMember.desc')}
       onClose={onClose}
       busy={saving}
       footer={
         <>
-          <button type="button" className="btn" disabled={saving} onClick={onClose}>取消</button>
+          <button type="button" className="btn" disabled={saving} onClick={onClose}>{tc('cancel')}</button>
           <button type="submit" form="add-member-form" className="btn-primary" disabled={saving || !email.trim()}>
-            {saving ? '添加中…' : '添加'}
+            {saving ? t('team.addMember.adding') : tc('add')}
           </button>
         </>
       }
     >
       <form id="add-member-form" className="space-y-3" onSubmit={submit}>
         <label className="block">
-          <span className="label">邮箱</span>
+          <span className="label">{t('team.addMember.email')}</span>
           <input className="input" data-dialog-focus type="email" placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </label>
         <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
           <label className="block">
-            <span className="label">初始密码（仅新账号需要）</span>
-            <input className="input" type="password" placeholder="已有账号可留空" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <span className="label">{t('team.addMember.password')}</span>
+            <input className="input" type="password" placeholder={t('team.addMember.passwordPlaceholder')} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </label>
           <label className="block">
-            <span className="label">角色</span>
+            <span className="label">{t('team.addMember.role')}</span>
             <select className="input w-full sm:w-28" value={role} onChange={(e) => setRole(e.target.value as 'member' | 'admin')}>
-              <option value="member">成员</option>
-              {isOwner && <option value="admin">管理员</option>}
+              <option value="member">{teamRoleLabel('member', locale)}</option>
+              {isOwner && <option value="admin">{teamRoleLabel('admin', locale)}</option>}
             </select>
           </label>
         </div>
@@ -404,6 +423,8 @@ function AddMemberDialog({ isOwner, onClose, onDone }: { isOwner: boolean; onClo
 }
 
 function TeamMemoriesPanel() {
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const [list, setList] = useState<TeamMemory[]>([]);
   const [text, setText] = useState('');
   const [kind, setKind] = useState<MemoryKind | ''>('user');
@@ -425,7 +446,7 @@ function TeamMemoriesPanel() {
       setText('');
       load();
     } catch (e: any) {
-      setError(e?.message ?? '添加失败');
+      setError(e?.message ?? t('team.memory.addFailed'));
     }
   }
 
@@ -437,23 +458,23 @@ function TeamMemoriesPanel() {
       setEditingId(null);
       load();
     } catch (e: any) {
-      setError(e?.message ?? '保存失败');
+      setError(e?.message ?? t('team.memory.saveFailed'));
     }
   }
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-muted">全员 Bot 共享且只读，适合存放通用规范、偏好与公共资料路径。</p>
+      <p className="text-xs text-muted">{t('team.memory.desc')}</p>
       <div className="flex gap-2">
-        <select className="input w-auto shrink-0 text-xs" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title="记忆类型">
-          <option value="">类型</option>
-          {(Object.keys(MEMORY_KIND_LABEL) as MemoryKind[]).map((k) => (
-            <option key={k} value={k}>{MEMORY_KIND_LABEL[k]}</option>
+        <select className="input w-auto shrink-0 text-xs" value={kind} onChange={(e) => setKind(e.target.value as MemoryKind | '')} title={t('team.memory.kindTitle')}>
+          <option value="">{t('team.memory.kindDefault')}</option>
+          {MEMORY_KINDS.map((k) => (
+            <option key={k} value={k}>{memoryKindLabel(k, locale)}</option>
           ))}
         </select>
         <input
           className="input min-w-0 flex-1 text-sm"
-          placeholder="例如：所有对外报告结论先行，使用简洁中文（回车添加）"
+          placeholder={t('team.memory.placeholder')}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -463,11 +484,11 @@ function TeamMemoriesPanel() {
             }
           }}
         />
-        <button className="btn-primary shrink-0 px-3 text-xs" disabled={!text.trim()} onClick={() => void add()}>添加</button>
+        <button className="btn-primary shrink-0 px-3 text-xs" disabled={!text.trim()} onClick={() => void add()}>{tc('add')}</button>
       </div>
       {error && <div className="text-xs text-err">{error}</div>}
       {list.length === 0 ? (
-        <div className="card p-5 text-center text-sm text-muted">暂无共享记忆，也可在任意 Bot 的「记忆」中点「共享」添加。</div>
+        <div className="card p-5 text-center text-sm text-muted">{t('team.memory.empty')}</div>
       ) : (
         <div className="card divide-y divide-line overflow-hidden">
           {list.map((m) => (
@@ -476,9 +497,9 @@ function TeamMemoriesPanel() {
                 <div className="space-y-2">
                   <div className="flex gap-2">
                     <select className="input w-auto shrink-0 text-xs" value={editKind} onChange={(e) => setEditKind(e.target.value as MemoryKind | '')}>
-                      <option value="">类型</option>
-                      {(Object.keys(MEMORY_KIND_LABEL) as MemoryKind[]).map((k) => (
-                        <option key={k} value={k}>{MEMORY_KIND_LABEL[k]}</option>
+                      <option value="">{t('team.memory.kindDefault')}</option>
+                      {MEMORY_KINDS.map((k) => (
+                        <option key={k} value={k}>{memoryKindLabel(k, locale)}</option>
                       ))}
                     </select>
                     <input
@@ -494,14 +515,14 @@ function TeamMemoriesPanel() {
                     />
                   </div>
                   <div className="flex gap-2">
-                    <button className="btn-primary h-7 px-3 text-xs" onClick={() => void saveEdit(m.id)}>保存</button>
-                    <button className="btn h-7 px-3 text-xs" onClick={() => setEditingId(null)}>取消</button>
+                    <button className="btn-primary h-7 px-3 text-xs" onClick={() => void saveEdit(m.id)}>{tc('save')}</button>
+                    <button className="btn h-7 px-3 text-xs" onClick={() => setEditingId(null)}>{tc('cancel')}</button>
                   </div>
                 </div>
               ) : (
                 <div className="flex items-start gap-2.5">
                   <div className="min-w-0 flex-1 whitespace-pre-wrap text-sm">
-                    {m.kind && <span className="mr-1.5 rounded-full bg-hover px-2 py-0.5 align-middle text-[11px] font-medium text-muted">{MEMORY_KIND_LABEL[m.kind]}</span>}
+                    {m.kind && <span className="mr-1.5 rounded-full bg-hover px-2 py-0.5 align-middle text-[11px] font-medium text-muted">{memoryKindLabel(m.kind, locale)}</span>}
                     {m.content}
                   </div>
                   <div className="flex shrink-0 items-center gap-2 pt-0.5 text-[11px] text-muted">
@@ -509,13 +530,13 @@ function TeamMemoriesPanel() {
                       className="opacity-65 transition hover:text-fg group-hover/mem:opacity-100"
                       onClick={() => { setEditingId(m.id); setEditText(m.content); setEditKind(m.kind ?? ''); }}
                     >
-                      编辑
+                      {tc('edit')}
                     </button>
                     <button
                       className="opacity-65 transition hover:text-err group-hover/mem:opacity-100"
                       onClick={async () => { await api(`/api/team-memories/${m.id}`, { method: 'DELETE' }); load(); }}
                     >
-                      删除
+                      {tc('delete')}
                     </button>
                   </div>
                 </div>

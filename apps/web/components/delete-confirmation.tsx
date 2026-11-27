@@ -1,6 +1,8 @@
 'use client';
 
 import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode } from 'react';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { shellMessages } from '@/lib/i18n/locales/shell';
 import { Dialog } from './dialog';
 import { TrashIcon } from './icons';
 
@@ -47,6 +49,8 @@ export function DeleteConfirmationProvider({ children }: { children: ReactNode }
 }
 
 function DeleteDialog({ options, finish }: { options: DeleteOptions; finish: (confirmed: boolean) => void }) {
+  const { t: tc } = useI18n();
+  const t = useMessages(shellMessages);
   const [typed, setTyped] = useState('');
   const formId = useId();
   const requiresInput = options.matchText !== undefined;
@@ -59,7 +63,7 @@ function DeleteDialog({ options, finish }: { options: DeleteOptions; finish: (co
       className="max-w-md"
       onClose={() => finish(false)}
       footer={<>
-        <button className="btn" type="button" data-dialog-focus={!requiresInput ? '' : undefined} onClick={() => finish(false)}>取消</button>
+        <button className="btn" type="button" data-dialog-focus={!requiresInput ? '' : undefined} onClick={() => finish(false)}>{tc('cancel')}</button>
         <button
           className="btn-danger border-err/30"
           type={requiresInput ? 'submit' : 'button'}
@@ -67,7 +71,7 @@ function DeleteDialog({ options, finish }: { options: DeleteOptions; finish: (co
           disabled={!canConfirm}
           onClick={requiresInput ? undefined : () => finish(true)}
         >
-          {options.confirmLabel ?? '删除'}
+          {options.confirmLabel ?? tc('delete')}
         </button>
       </>}
     >
@@ -76,7 +80,7 @@ function DeleteDialog({ options, finish }: { options: DeleteOptions; finish: (co
         if (canConfirm) finish(true);
       }}>
         <label className="block space-y-2">
-          <span className="block text-sm">输入「{options.matchText}」以确认</span>
+          <span className="block text-sm">{t('delete.typeToConfirm', { text: options.matchText! })}</span>
           <input className="input" data-dialog-focus autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
         </label>
       </form>}

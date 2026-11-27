@@ -1,6 +1,8 @@
 'use client';
 
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useMessages } from '@/lib/i18n';
+import { shellMessages } from '@/lib/i18n/locales/shell';
 import { XIcon } from './icons';
 
 export function Dialog({ title, description, icon, children, footer, className = 'max-w-lg', onClose, busy, dismissOnBackdrop }: {
@@ -14,6 +16,7 @@ export function Dialog({ title, description, icon, children, footer, className =
   busy?: boolean;
   dismissOnBackdrop?: boolean;
 }) {
+  const t = useMessages(shellMessages);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -47,7 +50,7 @@ export function Dialog({ title, description, icon, children, footer, className =
             <h2 id={titleId} className="text-base leading-6 font-semibold wrap-anywhere">{title}</h2>
             {description && <p id={descriptionId} className="mt-1 max-h-[min(35dvh,16rem)] overflow-y-auto text-sm wrap-anywhere whitespace-pre-line text-muted">{description}</p>}
           </div>
-          <button type="button" className="icon-btn -mt-1 -mr-1 disabled:opacity-50" aria-label="关闭对话框" disabled={busy} onClick={onClose}>
+          <button type="button" className="icon-btn -mt-1 -mr-1 disabled:opacity-50" aria-label={t('dialog.close')} disabled={busy} onClick={onClose}>
             <XIcon className="size-4" />
           </button>
         </header>

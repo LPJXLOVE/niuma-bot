@@ -5,6 +5,8 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AssetTabs } from '@/components/asset-tabs';
 import { PageHeader } from '@/components/shell';
 import { api, groupTopicHref } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface FileSource {
   artifactId: string;
@@ -45,6 +47,8 @@ export default function FilesPage() {
 }
 
 function FilesBrowser() {
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const searchParams = useSearchParams();
   const initialPath = searchParams.get('path') || '/workspace';
   const selectPath = searchParams.get('select') || '';
@@ -61,7 +65,7 @@ function FilesBrowser() {
     const isHtml = /\.html?$/i.test(it.name);
     const maxBytes = isHtml ? 20 * 1024 * 1024 : 2 * 1024 * 1024;
     if (it.size > maxBytes || /\.(png|jpe?g|gif|webp|mp4|mov|webm|mp3|wav|pdf|zip|gz)$/i.test(it.name)) {
-      setPreview({ path: full, content: '（二进制或过大的文件，暂不支持文本预览）', source: it.source });
+      setPreview({ path: full, content: t('files.binaryPreview'), source: it.source });
       return;
     }
     try {
@@ -70,7 +74,7 @@ function FilesBrowser() {
     } catch (e: any) {
       setError(e.message);
     }
-  }, []);
+  }, [t]);
 
   const load = useCallback(async (p: string) => {
     setLoading(true);
@@ -112,22 +116,22 @@ function FilesBrowser() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="资产库" right={<AssetTabs />} />
+      <PageHeader title={t('assets.title')} right={<AssetTabs />} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
           <div>
-            <h1 className="text-xl font-semibold">云电脑文件</h1>
-            <p className="text-muted">所有 Bot 与协作群共享的工作目录。已归档产出自动标注来源，可直接跳回原对话让 Bot 修改。</p>
+            <h1 className="text-xl font-semibold">{t('files.title')}</h1>
+            <p className="text-muted">{t('files.desc')}</p>
           </div>
           <div className="flex items-center gap-2">
-            <button className="btn" onClick={() => load(parent)} disabled={path === '/'}>↑ 上一级</button>
+            <button className="btn" onClick={() => load(parent)} disabled={path === '/'}>{t('files.parentDir')}</button>
             <code className="min-w-0 flex-1 truncate rounded bg-code px-2 py-1.5 text-xs">{path}</code>
-            <button className="btn" onClick={() => load(path)}>刷新</button>
+            <button className="btn" onClick={() => load(path)}>{tc('refresh')}</button>
           </div>
-          {error && <div className="text-err">{error.includes('sandbox') || error.includes('fetch') ? `执行环境未就绪：${error}` : error}</div>}
+          {error && <div className="text-err">{error.includes('sandbox') || error.includes('fetch') ? t('files.envNotReady', { error }) : error}</div>}
           <div className="card divide-y divide-line">
-            {loading && <div className="p-3 text-muted">加载中…（首次访问会启动云电脑，需要几秒）</div>}
-            {!loading && items.length === 0 && <div className="p-3 text-muted">空目录</div>}
+            {loading && <div className="p-3 text-muted">{t('files.loadingHint')}</div>}
+            {!loading && items.length === 0 && <div className="p-3 text-muted">{t('files.emptyDir')}</div>}
             {items.map((it) => {
               const full = `${path.replace(/\/$/, '')}/${it.name}`;
               const highlighted = selectPath === full || preview?.path === full;
@@ -145,9 +149,9 @@ function FilesBrowser() {
                     <Link
                       href={`/g/${it.groupProject.id}`}
                       className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-accent hover:brightness-95"
-                      title={`协作群共享目录：${it.groupProject.title}`}
+                      title={t('files.groupDirTitle', { title: it.groupProject.title })}
                     >
-                      产线 · {it.groupProject.title}
+                      {t('files.groupDirBadge', { title: it.groupProject.title })}
                     </Link>
                   )}
                   {it.source && (
@@ -155,21 +159,21 @@ function FilesBrowser() {
                       <Link
                         href={href}
                         className="shrink-0 rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted transition hover:text-accent"
-                        title={`查看产出对话：${it.source.conversationTitle || ''}`}
+                        title={t('files.sourceConvTitle', { title: it.source.conversationTitle || '' })}
                       >
                         {it.source.conversationKind === 'group' && it.source.groupTitle
-                          ? `群 · ${it.source.groupTitle}`
-                          : it.source.botName || '来源对话'}
+                          ? t('usage.groupPrefix', { name: it.source.groupTitle })
+                          : it.source.botName || t('files.sourceConv')}
                         {' →'}
                       </Link>
                     ) : (
                       <span className="shrink-0 rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted">
-                        {it.source.botName || '已归档'}
+                        {it.source.botName || t('files.archived')}
                       </span>
                     )
                   )}
                   <span className="hidden shrink-0 text-xs text-muted sm:block">
-                    {it.modified ? new Date(it.modified).toLocaleString('zh-CN') : ''}
+                    {it.modified ? new Date(it.modified).toLocaleString(locale) : ''}
                   </span>
                   <span className="w-20 shrink-0 text-right text-xs text-muted">{it.type === 'file' ? fmtSize(it.size) : ''}</span>
                 </div>
@@ -188,23 +192,23 @@ function FilesBrowser() {
                         onClick={() => setHtmlMode('render')}
                         className={`rounded-full px-2.5 py-0.5 transition ${htmlMode === 'render' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
                       >
-                        渲染预览
+                        {t('files.renderPreview')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setHtmlMode('source')}
                         className={`rounded-full px-2.5 py-0.5 transition ${htmlMode === 'source' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
                       >
-                        源码
+                        {t('files.sourceCode')}
                       </button>
                     </div>
                   )}
                   {previewHref && (
                     <Link href={previewHref} className="font-medium text-accent hover:underline">
-                      去原对话修改 →
+                      {t('files.editInConv')}
                     </Link>
                   )}
-                  <button className="text-muted hover:text-fg" onClick={() => setPreview(null)}>关闭</button>
+                  <button className="text-muted hover:text-fg" onClick={() => setPreview(null)}>{tc('close')}</button>
                 </div>
               </div>
               {/\.html?$/i.test(preview.path) && htmlMode === 'render' ? (

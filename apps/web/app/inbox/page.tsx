@@ -9,6 +9,8 @@ import { AudioPlayer, BotFile, ImageCard, VideoCard } from '@/components/media';
 import { describeCron } from '@/components/routines';
 import { UserFormCard } from '@/components/user-form';
 import { isProcessArtifact } from '@/lib/artifact-view';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { groupMessages } from '@/lib/i18n/locales/group';
 
 interface InboxApproval extends Approval {
   botId: string;
@@ -158,19 +160,12 @@ interface TeamRoutine {
   lastError: string | null;
 }
 
-const ROUTINE_TRIGGER_LABEL: Record<TeamRoutine['triggerType'], string> = {
-  cron: '定时',
-  once: '一次性',
-  webhook: 'Webhook',
-  email: '邮件触发',
-  github: 'GitHub',
-  event_source: '条件触发',
-};
-
 const convHref = (botId: string, convId: string, kind?: string, rootGroupId?: string | null) =>
   kind === 'group' ? groupTopicHref(rootGroupId || convId, convId) : `/b/${botId}?c=${convId}`;
 
 function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(groupMessages);
   const [askChanges, setAskChanges] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
@@ -178,7 +173,7 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
 
   async function decide(decision: 'approve' | 'changes') {
     if (decision === 'changes' && !feedback.trim()) {
-      setError('请写下需要修改的地方');
+      setError(t('inbox.changesRequired'));
       return;
     }
     setBusy(true);
@@ -187,7 +182,7 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
       await api(`/api/reviews/${r.id}`, { method: 'POST', body: { decision, feedback } });
       onDone();
     } catch (e: any) {
-      setError(e?.message ?? '提交失败');
+      setError(e?.message ?? t('inbox.submitFailed'));
     } finally {
       setBusy(false);
     }
@@ -200,10 +195,10 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
           <Avatar id={r.botId} emoji={r.botAvatar} size={24} />
           <span className="font-medium text-sm">{r.botName}</span>
           <span className="truncate text-xs text-muted">· {r.conversationTitle}</span>
-          <span className="shrink-0 text-xs text-muted">· {relTime(r.createdAt)}</span>
+          <span className="shrink-0 text-xs text-muted">· {relTime(r.createdAt, locale)}</span>
         </div>
         <Link href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)} className="shrink-0 text-xs text-accent hover:underline">
-          查看对话 →
+          {t('inbox.viewConversation')}
         </Link>
       </div>
       <div>
@@ -217,18 +212,18 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
       )}
       {r.pageId && (
         <Link href={`/pages/${r.pageId}`} className="inline-block text-xs text-accent hover:underline">
-          打开网页成果 →
+          {t('inbox.openWebResult')}
         </Link>
       )}
       {r.url && (
         <a href={r.url} target="_blank" rel="noreferrer" className="inline-block text-xs text-accent hover:underline">
-          打开链接 ↗
+          {t('inbox.openLink')}
         </a>
       )}
       {askChanges && (
         <textarea
           className="input min-h-20 resize-y text-sm"
-          placeholder="写下需要修改的具体意见（例如：第 2 段节奏偏慢、封面字号再大一点）"
+          placeholder={t('inbox.changesPlaceholder')}
           value={feedback}
           onChange={(e) => setFeedback(e.target.value)}
           autoFocus
@@ -237,19 +232,19 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
       {error && <div className="text-xs text-err">{error}</div>}
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <button type="button" className="btn-primary h-8 px-3 text-xs" disabled={busy} onClick={() => decide('approve')}>
-          {busy ? '提交中…' : '通过'}
+          {busy ? t('inbox.submitting') : t('inbox.approve')}
         </button>
         {!askChanges ? (
           <button type="button" className="btn h-8 px-3 text-xs" disabled={busy} onClick={() => setAskChanges(true)}>
-            提出修改意见
+            {t('inbox.requestChanges')}
           </button>
         ) : (
           <>
             <button type="button" className="btn-danger h-8 px-3 text-xs" disabled={busy} onClick={() => decide('changes')}>
-              发送修改意见
+              {t('inbox.sendChanges')}
             </button>
             <button type="button" className="btn h-8 px-3 text-xs" disabled={busy} onClick={() => { setAskChanges(false); setError(null); }}>
-              取消
+              {tc('cancel')}
             </button>
           </>
         )}
@@ -339,6 +334,8 @@ interface DeliveryGroup {
 }
 
 function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
+  const { locale } = useI18n();
+  const t = useMessages(groupMessages);
   const [expanded, setExpanded] = useState(false);
   const primary = g.items
     .filter((d) => !isInboxProcessItem(d))
@@ -367,7 +364,7 @@ function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
           </span>
           {isGroup ? (
             <>
-              <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">群</span>
+              <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">{t('inbox.groupBadge')}</span>
               <span className="truncate font-medium text-fg">{g.conversationTitle}</span>
             </>
           ) : (
@@ -376,16 +373,16 @@ function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
               <span className="truncate text-muted">· {g.conversationTitle}</span>
             </>
           )}
-          <span className="shrink-0 text-muted">· {relTime(g.updatedAt)}</span>
+          <span className="shrink-0 text-muted">· {relTime(g.updatedAt, locale)}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2.5">
           {firstDir && (
             <Link href={`/files?path=${encodeURIComponent(firstDir)}`} className="text-muted hover:text-fg">
-              目录
+              {t('inbox.folder')}
             </Link>
           )}
           <Link href={convHref(g.botId, g.conversationId, g.conversationKind, g.rootGroupId)} className="text-accent hover:underline">
-            {isGroup ? '进入群聊 →' : '进入对话 →'}
+            {isGroup ? t('inbox.enterGroup') : t('inbox.enterConversation')}
           </Link>
         </div>
       </div>
@@ -410,10 +407,10 @@ function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
             className="text-[11px] text-muted transition hover:text-fg"
           >
             {expanded
-              ? '收起其余文件'
+              ? t('inbox.collapseFiles')
               : primary.length > 0 && process.length === hiddenCount
-                ? `展开 ${process.length} 个过程文件`
-                : `展开其余 ${hiddenCount} 项（共 ${g.items.length} 项）`}
+                ? t('inbox.expandProcessFiles', { count: process.length })
+                : t('inbox.expandRemaining', { hidden: hiddenCount, total: g.items.length })}
           </button>
         </div>
       )}
@@ -422,6 +419,8 @@ function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
 }
 
 export default function InboxPage() {
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(groupMessages);
   const [data, setData] = useState<InboxData | null>(null);
   const [routines, setRoutines] = useState<TeamRoutine[]>([]);
   const [routineBusyId, setRoutineBusyId] = useState<string | null>(null);
@@ -438,11 +437,11 @@ export default function InboxPage() {
       setRoutines(Array.isArray(rs) ? rs : []);
       setError(null);
     } catch (e: any) {
-      setError(e?.message ?? '加载失败');
+      setError(e?.message ?? t('inbox.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -462,7 +461,7 @@ export default function InboxPage() {
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
-      setError(e?.message ?? '处理失败');
+      setError(e?.message ?? t('inbox.actionFailed'));
     }
   }
 
@@ -473,7 +472,7 @@ export default function InboxPage() {
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
-      setError(e?.message ?? '处理失败');
+      setError(e?.message ?? t('inbox.actionFailed'));
     }
   }
 
@@ -484,7 +483,7 @@ export default function InboxPage() {
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
-      setError(e?.message ?? '重试启动失败');
+      setError(e?.message ?? t('inbox.rerunFailed'));
     } finally {
       setRoutineBusyId(null);
     }
@@ -496,7 +495,7 @@ export default function InboxPage() {
       await api(`/api/routines/${r.id}`, { method: 'PATCH', body: { enabled: !r.enabled } });
       await load();
     } catch (e: any) {
-      setError(e?.message ?? '切换自动化状态失败');
+      setError(e?.message ?? t('inbox.toggleRoutineFailed'));
     } finally {
       setRoutineBusyId(null);
     }
@@ -508,7 +507,7 @@ export default function InboxPage() {
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
-      setError(e?.message ?? '流水线续跑失败');
+      setError(e?.message ?? t('inbox.resumeFactoryFailed'));
     }
   }
 
@@ -550,17 +549,17 @@ export default function InboxPage() {
         <header className="flex items-center justify-between gap-3">
           <div>
             <h1 className="flex items-center gap-2 text-xl font-semibold">
-              <span>待我处理</span>
-              <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] font-normal text-muted">指挥台</span>
+              <span>{t('inbox.title')}</span>
+              <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] font-normal text-muted">{t('inbox.commandCenter')}</span>
               {pendingTotal > 0 && (
                 <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn tabular-nums">
                   {pendingTotal}
                 </span>
               )}
             </h1>
-            <p className="mt-0.5 text-xs text-muted">团队实时运行态、待办决策、自动化总控与近期交付</p>
+            <p className="mt-0.5 text-xs text-muted">{t('inbox.subtitle')}</p>
           </div>
-          <button type="button" className="icon-btn" title="刷新" aria-label="刷新" onClick={() => void load()}>
+          <button type="button" className="icon-btn" title={tc('refresh')} aria-label={tc('refresh')} onClick={() => void load()}>
             <RefreshIcon className="size-4" />
           </button>
         </header>
@@ -568,18 +567,18 @@ export default function InboxPage() {
         {data?.todayStats && (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-xl border border-line bg-panel px-3 py-2">
-              <div className="text-[11px] text-muted">今日任务</div>
+              <div className="text-[11px] text-muted">{t('inbox.statTodayRuns')}</div>
               <div className="mt-0.5 text-base font-semibold tabular-nums">
                 {data.todayStats.runs}
-                {data.todayStats.failed > 0 && <span className="ml-1.5 text-xs font-normal text-err">({data.todayStats.failed} 失败)</span>}
+                {data.todayStats.failed > 0 && <span className="ml-1.5 text-xs font-normal text-err">{t('inbox.statFailed', { count: data.todayStats.failed })}</span>}
               </div>
             </div>
             <div className="rounded-xl border border-line bg-panel px-3 py-2">
-              <div className="text-[11px] text-muted">正在执行</div>
+              <div className="text-[11px] text-muted">{t('inbox.statActive')}</div>
               <div className="mt-0.5 text-base font-semibold tabular-nums text-accent">{data.activeRuns?.length ?? 0}</div>
             </div>
             <div className="rounded-xl border border-line bg-panel px-3 py-2">
-              <div className="text-[11px] text-muted">今日 Token</div>
+              <div className="text-[11px] text-muted">{t('inbox.statTodayTokens')}</div>
               <div className="mt-0.5 text-base font-semibold tabular-nums">
                 {data.todayStats.totalTokens >= 1_000_000
                   ? `${(data.todayStats.totalTokens / 1_000_000).toFixed(1)}M`
@@ -590,8 +589,8 @@ export default function InboxPage() {
             </div>
             <Link href="/usage" className="rounded-xl border border-line bg-panel px-3 py-2 transition hover:border-accent/40 hover:bg-hover/40">
               <div className="flex items-center justify-between text-[11px] text-muted">
-                <span>今日费用</span>
-                <span>明细 →</span>
+                <span>{t('inbox.statTodayCost')}</span>
+                <span>{t('inbox.statDetails')}</span>
               </div>
               <div className="mt-0.5 text-base font-semibold tabular-nums">
                 {data.todayStats.costUsd !== null ? `$${data.todayStats.costUsd.toFixed(2)}` : '—'}
@@ -601,7 +600,7 @@ export default function InboxPage() {
         )}
 
         {(data?.healthAlerts?.length ?? 0) > 0 && (
-          <section aria-label="系统健康提醒" className="space-y-1.5">
+          <section aria-label={t('inbox.healthAlerts')} className="space-y-1.5">
             {data!.healthAlerts!.map((alert, idx) => (
               <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-err/25 bg-err/5 px-3.5 py-2 text-xs">
                 <div className="min-w-0 flex-1">
@@ -609,7 +608,7 @@ export default function InboxPage() {
                   {alert.detail && <span className="ml-2 text-muted">{alert.detail}</span>}
                 </div>
                 <Link href={alert.href} className="shrink-0 font-medium text-accent hover:underline">
-                  去修复 →
+                  {t('inbox.fixNow')}
                 </Link>
               </div>
             ))}
@@ -617,10 +616,10 @@ export default function InboxPage() {
         )}
 
         {(data?.activeRuns?.length ?? 0) > 0 && (
-          <section aria-label="正在运行" className="space-y-2">
+          <section aria-label={t('inbox.runningSection')} className="space-y-2">
             <h2 className="flex items-center gap-1.5 text-xs font-medium text-accent">
               <span className="size-1.5 animate-pulse rounded-full bg-accent" />
-              正在运行（{data!.activeRuns!.length}）
+              {t('inbox.runningCount', { count: data!.activeRuns!.length })}
             </h2>
             <div className="grid gap-2 sm:grid-cols-2">
               {data!.activeRuns!.map((r) => (
@@ -632,13 +631,13 @@ export default function InboxPage() {
                   <Avatar id={r.botId} emoji={r.botAvatar} size={24} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium text-fg">
-                      {r.conversationKind === 'group' ? `群 · ${r.conversationTitle}` : r.botName}
+                      {r.conversationKind === 'group' ? t('inbox.groupPrefix', { title: r.conversationTitle }) : r.botName}
                     </div>
                     <div className="truncate text-[11px] text-muted">
-                      {r.status === 'waiting_approval' ? '等待你确认' : r.status === 'queued' ? '排队中' : `${r.botName} 执行中`} · {relTime(r.createdAt)}
+                      {r.status === 'waiting_approval' ? t('inbox.waitingApproval') : r.status === 'queued' ? t('inbox.queued') : t('inbox.botRunning', { name: r.botName })} · {relTime(r.createdAt, locale)}
                     </div>
                   </div>
-                  <span className="shrink-0 text-accent">查看 →</span>
+                  <span className="shrink-0 text-accent">{t('inbox.view')}</span>
                 </Link>
               ))}
             </div>
@@ -648,7 +647,7 @@ export default function InboxPage() {
         {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
 
         {loading && !data ? (
-          <div className="py-12 text-center text-sm text-muted">加载中…</div>
+          <div className="py-12 text-center text-sm text-muted">{tc('loading')}</div>
         ) : (
           <>
             {pendingTotal === 0 && (
@@ -656,13 +655,13 @@ export default function InboxPage() {
                 <span className="flex size-6 items-center justify-center rounded-full bg-ok/15 text-ok">
                   <CheckIcon className="size-3.5" />
                 </span>
-                <span>没有待处理事项</span>
+                <span>{t('inbox.emptyPending')}</span>
               </div>
             )}
 
             {data && (data.forms?.length ?? 0) > 0 && (
-              <section aria-label="待你填写" className="space-y-3">
-                <h2 className="text-xs font-medium text-muted">待你填写 · {data.forms!.length}</h2>
+              <section aria-label={t('inbox.pendingForms')} className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.pendingForms')} · {data.forms!.length}</h2>
                 <div className="space-y-3">
                   {data.forms!.map((f) => (
                     <div key={f.id} className="space-y-1.5">
@@ -671,10 +670,10 @@ export default function InboxPage() {
                           <Avatar id={f.botId} emoji={f.botAvatar} size={18} />
                           <span className="font-medium text-fg">{f.botName}</span>
                           <span className="truncate">· {f.conversationTitle}</span>
-                          {f.createdAt && <span className="shrink-0">· {relTime(f.createdAt)}</span>}
+                          {f.createdAt && <span className="shrink-0">· {relTime(f.createdAt, locale)}</span>}
                         </div>
                         <Link href={convHref(f.botId, f.conversationId, f.conversationKind, f.rootGroupId)} className="shrink-0 text-accent hover:underline">
-                          进入对话 →
+                          {t('inbox.enterConversation')}
                         </Link>
                       </div>
                       <UserFormCard
@@ -692,8 +691,8 @@ export default function InboxPage() {
             )}
 
             {data && data.approvals.length > 0 && (
-              <section aria-label="待你批准" className="space-y-3">
-                <h2 className="text-xs font-medium text-muted">待你批准 · {data.approvals.length}</h2>
+              <section aria-label={t('inbox.pendingApprovals')} className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.pendingApprovals')} · {data.approvals.length}</h2>
                 <div className="space-y-3">
                   {data.approvals.map((a) => (
                     <div key={a.id} className="space-y-1.5">
@@ -702,10 +701,10 @@ export default function InboxPage() {
                           <Avatar id={a.botId} emoji={a.botAvatar} size={18} />
                           <span className="font-medium text-fg">{a.botName}</span>
                           <span className="truncate">· {a.conversationTitle}</span>
-                          {a.createdAt && <span className="shrink-0">· {relTime(a.createdAt)}</span>}
+                          {a.createdAt && <span className="shrink-0">· {relTime(a.createdAt, locale)}</span>}
                         </div>
                         <Link href={convHref(a.botId, a.conversationId, a.conversationKind, a.rootGroupId)} className="shrink-0 text-accent hover:underline">
-                          进入对话 →
+                          {t('inbox.enterConversation')}
                         </Link>
                       </div>
                       <ApprovalCard a={a} who={a.botName} onDecide={(d) => void decideApproval(a.id, d)} />
@@ -716,8 +715,8 @@ export default function InboxPage() {
             )}
 
             {data && data.reviews.length > 0 && (
-              <section aria-label="待你审阅" className="space-y-3">
-                <h2 className="text-xs font-medium text-muted">待你审阅 · {data.reviews.length}</h2>
+              <section aria-label={t('inbox.pendingReviews')} className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.pendingReviews')} · {data.reviews.length}</h2>
                 <div className="space-y-3">
                   {data.reviews.map((r) => (
                     <ReviewItem
@@ -734,8 +733,8 @@ export default function InboxPage() {
             )}
 
             {data && (data.memories?.length ?? 0) > 0 && (
-              <section aria-label="待你确认的记忆" className="space-y-3">
-                <h2 className="text-xs font-medium text-muted">待你确认的记忆 · {data.memories!.length}</h2>
+              <section aria-label={t('inbox.pendingMemories')} className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.pendingMemories')} · {data.memories!.length}</h2>
                 <div className="space-y-2.5">
                   {data.memories!.map((m) => (
                     <div key={m.id} className="rounded-2xl border border-line bg-panel p-4 space-y-2">
@@ -744,11 +743,11 @@ export default function InboxPage() {
                           <Avatar id={m.botId} emoji={m.botAvatar} size={20} />
                           <span className="font-medium text-fg">{m.botName}</span>
                           {m.trustNote && <span className="truncate text-warn">· {m.trustNote}</span>}
-                          <span className="shrink-0 text-muted">· {relTime(m.createdAt)}</span>
+                          <span className="shrink-0 text-muted">· {relTime(m.createdAt, locale)}</span>
                         </div>
                         {m.conversationId && (
                           <Link href={convHref(m.botId, m.conversationId)} className="shrink-0 text-accent hover:underline">
-                            查看对话 →
+                            {t('inbox.viewConversation')}
                           </Link>
                         )}
                       </div>
@@ -756,10 +755,10 @@ export default function InboxPage() {
                       <p className="text-sm leading-relaxed text-fg/90 whitespace-pre-wrap">{m.content}</p>
                       <div className="flex items-center gap-2 pt-0.5">
                         <button type="button" onClick={() => void decideMemory(m.id, 'approve')} className="btn-primary h-8 px-3 text-xs">
-                          信任并生效
+                          {t('inbox.approveMemory')}
                         </button>
                         <button type="button" onClick={() => void decideMemory(m.id, 'delete')} className="btn h-8 px-3 text-xs text-muted hover:text-err">
-                          丢弃
+                          {t('inbox.discardMemory')}
                         </button>
                       </div>
                     </div>
@@ -769,8 +768,8 @@ export default function InboxPage() {
             )}
 
             {data && (data.failedRoutines?.length ?? 0) > 0 && (
-              <section aria-label="异常定时任务" className="space-y-3">
-                <h2 className="text-xs font-medium text-muted">异常定时任务 · {data.failedRoutines!.length}</h2>
+              <section aria-label={t('inbox.failedRoutines')} className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.failedRoutines')} · {data.failedRoutines!.length}</h2>
                 <div className="space-y-2.5">
                   {data.failedRoutines!.map((r) => (
                     <div key={r.routineId} className="rounded-2xl border border-err/25 bg-panel p-4 space-y-2">
@@ -779,16 +778,16 @@ export default function InboxPage() {
                           <Avatar id={r.botId} emoji={r.botAvatar} size={20} />
                           <span className="font-medium text-fg">{r.botName}</span>
                           <span className="truncate font-medium text-err">· {r.routineName}</span>
-                          <span className="shrink-0 text-muted">· {relTime(r.failedAt)}</span>
+                          <span className="shrink-0 text-muted">· {relTime(r.failedAt, locale)}</span>
                         </div>
                         <Link href={convHref(r.botId, r.conversationId)} className="shrink-0 text-accent hover:underline">
-                          查看对话 →
+                          {t('inbox.viewConversation')}
                         </Link>
                       </div>
                       <p className="line-clamp-2 text-xs text-muted">{r.error}</p>
                       <div className="flex items-center gap-2 pt-0.5">
                         <button type="button" onClick={() => void rerunRoutine(r.routineId)} className="btn-primary h-8 px-3 text-xs">
-                          立即重跑
+                          {t('inbox.rerunNow')}
                         </button>
                       </div>
                     </div>
@@ -798,31 +797,35 @@ export default function InboxPage() {
             )}
 
             {data && (data.failedFactories?.length ?? 0) > 0 && (
-              <section aria-label="异常流水线" className="space-y-3">
-                <h2 className="text-xs font-medium text-muted">异常流水线 · {data.failedFactories!.length}</h2>
+              <section aria-label={t('inbox.failedFactories')} className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.failedFactories')} · {data.failedFactories!.length}</h2>
                 <div className="space-y-2.5">
                   {data.failedFactories!.map((f) => (
                     <div key={f.runId} className="rounded-2xl border border-err/25 bg-panel p-4 space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="font-medium text-fg">流水线「{f.factoryName}」</span>
-                          <span className="truncate font-medium text-err">· 停在第 {f.currentStep}/{f.totalSteps} 步{f.botName ? `（${f.botName}）` : ''}</span>
-                          <span className="shrink-0 text-muted">· {relTime(f.failedAt)}</span>
+                          <span className="font-medium text-fg">{t('inbox.factoryTitle', { name: f.factoryName })}</span>
+                          <span className="truncate font-medium text-err">
+                            {f.botName
+                              ? t('inbox.stoppedAtStepWithBot', { current: f.currentStep, total: f.totalSteps, bot: f.botName })
+                              : t('inbox.stoppedAtStep', { current: f.currentStep, total: f.totalSteps })}
+                          </span>
+                          <span className="shrink-0 text-muted">· {relTime(f.failedAt, locale)}</span>
                         </div>
                         {f.botId && f.conversationId ? (
                           <Link href={convHref(f.botId, f.conversationId)} className="shrink-0 text-accent hover:underline">
-                            查看该步对话 →
+                            {t('inbox.viewStepConversation')}
                           </Link>
                         ) : (
                           <Link href="/factories" className="shrink-0 text-accent hover:underline">
-                            查看流水线 →
+                            {t('inbox.viewFactories')}
                           </Link>
                         )}
                       </div>
                       <p className="line-clamp-2 text-xs text-muted">{f.error}</p>
                       <div className="flex items-center gap-2 pt-0.5">
                         <button type="button" onClick={() => void resumeFactory(f.runId)} className="btn-primary h-8 px-3 text-xs">
-                          从失败步继续 →
+                          {t('inbox.resumeFromFailedStep')}
                         </button>
                       </div>
                     </div>
@@ -832,10 +835,10 @@ export default function InboxPage() {
             )}
 
             {deliveryGroups.length > 0 && (
-              <section aria-label="近期交付" className="space-y-3 pt-1">
+              <section aria-label={t('inbox.recentDeliveries')} className="space-y-3 pt-1">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-medium text-muted">近期交付 · {deliveryGroups.length}</h2>
-                  <Link href="/results" className="text-xs text-muted hover:text-fg">全部成果 →</Link>
+                  <h2 className="text-xs font-medium text-muted">{t('inbox.recentDeliveries')} · {deliveryGroups.length}</h2>
+                  <Link href="/results" className="text-xs text-muted hover:text-fg">{t('inbox.allResults')}</Link>
                 </div>
                 <div className="space-y-3">
                   {deliveryGroups.map((g) => <DeliveryGroupCard key={g.key} g={g} />)}
@@ -844,21 +847,21 @@ export default function InboxPage() {
             )}
 
             {routines.length > 0 && (
-              <section aria-label="全团队自动化" className="space-y-2.5 pt-1">
+              <section aria-label={t('inbox.teamRoutines')} className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="flex items-center gap-2 text-xs font-medium text-muted">
-                    <span>全团队自动化</span>
+                    <span>{t('inbox.teamRoutines')}</span>
                     <span className="rounded-full bg-hover px-1.5 py-0.5 text-[10px] tabular-nums text-muted">
-                      开启 {routines.filter((r) => r.enabled).length} / {routines.length}
+                      {t('inbox.enabledCount', { enabled: routines.filter((r) => r.enabled).length, total: routines.length })}
                     </span>
                   </h2>
-                  <Link href="/usage" className="text-xs text-muted hover:text-fg">查看用量归因 →</Link>
+                  <Link href="/usage" className="text-xs text-muted hover:text-fg">{t('inbox.viewUsage')}</Link>
                 </div>
                 <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
                   {routines.map((r) => {
                     const busy = routineBusyId === r.id;
                     const scheduleText =
-                      r.triggerType === 'cron' && r.cron ? describeCron(r.cron) : ROUTINE_TRIGGER_LABEL[r.triggerType];
+                      r.triggerType === 'cron' && r.cron ? describeCron(r.cron) : t(`inbox.trigger.${r.triggerType}`);
                     return (
                       <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
                         <div className="min-w-0 flex-1 space-y-0.5">
@@ -869,23 +872,23 @@ export default function InboxPage() {
                               href={r.targetKind === 'group' ? `/g/${r.targetId}` : `/b/${r.targetId}`}
                               className="rounded-full bg-hover px-2 py-0.5 text-[10px] text-muted transition hover:text-fg"
                             >
-                              {r.targetKind === 'group' ? `群 · ${r.targetName}` : r.targetName}
+                              {r.targetKind === 'group' ? t('inbox.groupPrefix', { title: r.targetName }) : r.targetName}
                             </Link>
                             {r.newTopic && (
                               <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent">
-                                {r.targetKind === 'group' ? '自动新期次' : '自动新对话'}
+                                {r.targetKind === 'group' ? t('inbox.autoNewTopic') : t('inbox.autoNewChat')}
                               </span>
                             )}
                             {r.lastStatus === 'failed' && (
-                              <span className="rounded-full bg-err/10 px-1.5 py-0.5 text-[10px] text-err">上次失败</span>
+                              <span className="rounded-full bg-err/10 px-1.5 py-0.5 text-[10px] text-err">{t('inbox.lastFailed')}</span>
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted">
                             <span>{scheduleText}</span>
                             {r.enabled && r.nextRunAt && (
-                              <span>· 下次 {new Date(r.nextRunAt).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                              <span>{t('inbox.nextRun', { time: new Date(r.nextRunAt).toLocaleString(locale, { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</span>
                             )}
-                            {r.lastRunAt && <span>· 上次 {relTime(r.lastRunAt)}</span>}
+                            {r.lastRunAt && <span>{t('inbox.lastRun', { time: relTime(r.lastRunAt, locale) })}</span>}
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
@@ -895,7 +898,7 @@ export default function InboxPage() {
                             onClick={() => void rerunRoutine(r.id)}
                             className="rounded-lg border border-line px-2 py-1 text-[11px] text-fg transition hover:bg-hover disabled:opacity-45"
                           >
-                            {busy ? '处理中…' : '试跑'}
+                            {busy ? t('inbox.processing') : t('inbox.testRun')}
                           </button>
                           <button
                             type="button"
@@ -903,7 +906,7 @@ export default function InboxPage() {
                             onClick={() => void toggleRoutine(r)}
                             className="text-[11px] text-muted transition hover:text-fg disabled:opacity-45"
                           >
-                            {r.enabled ? '暂停' : '启用'}
+                            {r.enabled ? t('inbox.pause') : tc('enable')}
                           </button>
                         </div>
                       </div>

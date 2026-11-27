@@ -8,6 +8,7 @@ export default defineConfig({
     baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000',
     channel: process.env.CI ? undefined : 'chrome',
     headless: true,
+    locale: 'zh-CN',
     viewport: { width: 1280, height: 800 },
   },
 });

@@ -5,6 +5,8 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from '@/lib/push';
 import { MeContext, TeamIdContext } from './me';
 import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { shellMessages } from '@/lib/i18n/locales/shell';
 import { TeamSwitcher } from './team-switcher';
 import { Inbox } from './inbox';
 import { Avatar } from './avatar';
@@ -59,6 +61,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
 /** 先确认登录，再渲染应用（避免未登录时发出一堆请求、页面闪一下） */
 function AppShell({ children }: { children: React.ReactNode }) {
+  const t = useMessages(shellMessages);
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
@@ -81,12 +84,14 @@ function AppShell({ children }: { children: React.ReactNode }) {
       })
       .catch(() => setOffline(true));
   }, []);
-  if (offline) return <div className="flex h-dvh items-center justify-center p-6 text-center text-muted">无法连接 Niuma Bot 服务，请确认后端已启动后刷新页面。</div>;
+  if (offline) return <div className="flex h-dvh items-center justify-center p-6 text-center text-muted">{t('shell.serviceOffline')}</div>;
   if (!auth?.user) return <div className="flex h-dvh items-center justify-center"><span className="size-6 animate-spin rounded-full border-2 border-line border-t-accent" /></div>;
   return <DeleteConfirmationProvider><SignedInShell me={auth.user} auth={auth}>{children}</SignedInShell></DeleteConfirmationProvider>;
 }
 
 function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: SessionUser; auth: AuthState }) {
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(shellMessages);
   const confirmDelete = useDeleteConfirmation();
   const path = usePathname();
   const [bots, setBots] = useState<BotOverview[] | null>(null);
@@ -176,12 +181,12 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   const setPref = useCallback(async (id: string, patch: Partial<Record<'pinned' | 'muted' | 'archived', boolean>>) => {
     try {
       setPrefs(await api<SidebarPrefs>('/api/sidebar-prefs', { method: 'POST', body: { id, ...patch } }));
-      if (patch.archived) notice('已归档，可以在侧栏最下面找回');
+      if (patch.archived) notice(t('shell.archivedNotice'));
     } catch (e: any) {
       notice(e.message);
     }
-  }, [notice]);
-  const ctx = { prefs, setPref, router, reload: load, notice, confirmDelete };
+  }, [notice, t]);
+  const ctx = { prefs, setPref, router, reload: load, notice, confirmDelete, locale };
 
   // 快捷键：Ctrl+1～9 切换到侧栏里的第几个 Bot；⌘⇧O（Ctrl+Shift+O）给当前 Bot 开新对话
   useEffect(() => {
@@ -217,18 +222,18 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
               <TeamSwitcher auth={auth} />
               <div className="ml-auto flex gap-0.5">
                 <Suspense><Inbox incoming={incoming} pendingCount={inboxCount} /></Suspense>
-                <button className="icon-btn max-md:size-11" onClick={() => setQuery('')} aria-label="搜索"><SearchIcon /></button>
+                <button className="icon-btn max-md:size-11" onClick={() => setQuery('')} aria-label={tc('search')}><SearchIcon /></button>
                 <div className="relative">
-                  <button className="icon-btn max-md:size-11" onClick={() => setNewMenu(!newMenu)} title="新建" aria-label="新建" aria-expanded={newMenu}><PlusIcon /></button>
+                  <button className="icon-btn max-md:size-11" onClick={() => setNewMenu(!newMenu)} title={t('shell.new')} aria-label={t('shell.new')} aria-expanded={newMenu}><PlusIcon /></button>
                   {newMenu && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setNewMenu(false)} />
                       <div className="absolute top-10 right-0 z-40 w-40 rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
                         <Link href="/new" onClick={() => setNewMenu(false)} className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent">
-                          <PlusIcon aria-hidden="true" className="size-4 shrink-0 text-muted" />新建 Bot
+                          <PlusIcon aria-hidden="true" className="size-4 shrink-0 text-muted" />{t('shell.newBot')}
                         </Link>
                         <Link href="/groups/new" onClick={() => setNewMenu(false)} className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent">
-                          <GroupChatIcon className="size-[18px] shrink-0 text-accent" />新建群聊
+                          <GroupChatIcon className="size-[18px] shrink-0 text-accent" />{t('shell.newGroup')}
                         </Link>
                       </div>
                     </>
@@ -239,16 +244,16 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
           ) : (
             <div className="flex flex-1 items-center gap-1 rounded-full bg-hover px-3 py-1.5">
               <SearchIcon className="size-4 text-muted" />
-              <input autoFocus className="min-w-0 flex-1 bg-transparent outline-none" placeholder="搜索 Bot 或消息" value={query} onChange={(e) => setQuery(e.target.value)} />
-              <button onClick={() => setQuery(null)} aria-label="关闭搜索" className="text-muted"><XIcon className="size-4" /></button>
+              <input autoFocus className="min-w-0 flex-1 bg-transparent outline-none" placeholder={t('shell.searchPlaceholder')} value={query} onChange={(e) => setQuery(e.target.value)} />
+              <button onClick={() => setQuery(null)} aria-label={t('shell.closeSearch')} className="text-muted"><XIcon className="size-4" /></button>
             </div>
           )}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
-          {offline && <div className="m-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">无法连接后端服务，请确认 API 已启动。</div>}
+          {offline && <div className="m-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">{t('shell.backendOffline')}</div>}
           {isHome && filtered?.length === 0 && shownGroups.length === 0 && (
-            <p className="px-3 py-8 text-center text-sm text-muted md:hidden">{q ? '没有匹配的对话' : '还没有对话。点右上角的新建按钮开始。'}</p>
+            <p className="px-3 py-8 text-center text-sm text-muted md:hidden">{q ? t('shell.noMatchingChats') : t('shell.noChatsYet')}</p>
           )}
           {!q && inboxCount > 0 && !path.startsWith('/inbox') && (
             <Link
@@ -257,14 +262,14 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
             >
               <span className="flex items-center gap-1.5">
                 <span className="size-1.5 rounded-full bg-warn" />
-                <span>{inboxCount} 项待处理</span>
+                <span>{t('shell.pendingCount', { count: inboxCount })}</span>
               </span>
-              <span>处理 →</span>
+              <span>{t('shell.handleAction')}</span>
             </Link>
           )}
           {shownGroups.length > 0 && (
             <>
-              <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted">群聊</div>
+              <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted">{t('shell.groups')}</div>
               <Suspense
                 fallback={shownGroups.map((g) => (
                   <GroupRow key={g.id} g={g} active={g.id === activeGroup} prefs={prefs} openMenu={(x, y) => setMenu({ x, y, items: groupMenu(g, ctx) })} />
@@ -277,7 +282,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
                   openMenu={(g, x, y) => setMenu({ x, y, items: groupMenu(g, ctx) })}
                 />
               </Suspense>
-              <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted">Bot</div>
+              <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium text-muted">{t('shell.bots')}</div>
             </>
           )}
           {filtered?.map((b) => (
@@ -287,7 +292,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
             <div className="pt-2">
               <button className="flex w-full items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-muted hover:text-fg" onClick={() => setShowArchived(!showArchived)}>
                 <span className={`transition ${showArchived ? 'rotate-90' : ''}`}>›</span>
-                已归档 {archivedBots.length + archivedGroups.length}
+                {t('shell.archivedCount', { count: archivedBots.length + archivedGroups.length })}
               </button>
               {showArchived && (
                 <div className="opacity-80">
@@ -309,10 +314,10 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
         </MeContext.Provider>
       </main>
       {!isChat && (
-        <nav aria-label="主导航" className="app-bottom-inset relative z-20 grid shrink-0 grid-cols-4 border-t border-line bg-panel px-2 md:hidden">
-          <MobileTab href="/" active={isHome} icon={<GroupChatIcon className="size-5" />}>对话</MobileTab>
-          <MobileTab href="/inbox" active={path === '/inbox'} icon={<ListIcon className="size-5" />} count={inboxCount}>待处理</MobileTab>
-          <MobileTab href="/results" active={path === '/results' || path.startsWith('/pages/')} icon={<GridIcon className="size-5" />}>成果</MobileTab>
+        <nav aria-label={t('shell.mainNav')} className="app-bottom-inset relative z-20 grid shrink-0 grid-cols-4 border-t border-line bg-panel px-2 md:hidden">
+          <MobileTab href="/" active={isHome} icon={<GroupChatIcon className="size-5" />}>{t('shell.tabChats')}</MobileTab>
+          <MobileTab href="/inbox" active={path === '/inbox'} icon={<ListIcon className="size-5" />} count={inboxCount}>{t('shell.tabInbox')}</MobileTab>
+          <MobileTab href="/results" active={path === '/results' || path.startsWith('/pages/')} icon={<GridIcon className="size-5" />}>{t('shell.tabResults')}</MobileTab>
           <AppMenu me={me} auth={auth} mobile />
         </nav>
       )}
@@ -338,18 +343,19 @@ function MobileTab({ href, active, icon, count = 0, children }: { href: string; 
 /** 子页面通用的顶部栏（模型、文件、设置等） */
 export function PageHeader({ title, back = '/', right }: { title: React.ReactNode; back?: string; right?: React.ReactNode }) {
   const path = usePathname();
+  const { t: tc } = useI18n();
   const inSettings = isSettingsPath(path);
   if (inSettings && !right) {
     return (
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 md:hidden">
-        <Link href={back} className="icon-btn size-11" aria-label="返回"><BackIcon /></Link>
+        <Link href={back} className="icon-btn size-11" aria-label={tc('back')}><BackIcon /></Link>
         <div className="min-w-0 flex-1 truncate font-semibold">{title}</div>
       </header>
     );
   }
   return (
     <header className={`flex shrink-0 items-center gap-2 border-b border-line px-3 ${inSettings ? 'h-14 md:h-11 md:border-b-0 md:px-4 md:pt-2' : 'h-14'}`}>
-      <Link href={back} className="icon-btn size-11 md:hidden" aria-label="返回"><BackIcon /></Link>
+      <Link href={back} className="icon-btn size-11 md:hidden" aria-label={tc('back')}><BackIcon /></Link>
       <div className={`min-w-0 flex-1 truncate font-semibold ${inSettings ? 'md:sr-only' : ''}`}>{title}</div>
       {right}
     </header>

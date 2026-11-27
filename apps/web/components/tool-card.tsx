@@ -3,6 +3,8 @@ import { DelegationCard } from './delegation-card';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, findMediaPaths, kindOf, toolLabel } from '@/lib/api';
+import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { BotContext, BotFile, MediaGallery, useBotId } from './media';
 import { PageCard } from './page-card';
 import { CanvasChip } from './canvas-panel';
@@ -10,9 +12,9 @@ import { CheckIcon, ChevronIcon, CopyIcon, GroupChatIcon, XIcon } from './icons'
 import { Tooltip } from './tooltip';
 import { ReviewCard } from './review-card';
 import { Markdown } from './markdown';
-import type { ReturnedDelegation } from './delegation-result';
+import { delegationStatusLabel, type ReturnedDelegation } from './delegation-result';
 
-export function summarize(name: string, input: any): string {
+export function summarize(name: string, input: any, locale: Locale = getLocale()): string {
   if (!input || typeof input !== 'object') return '';
   if (name === 'bash') return input.command;
   if (name === 'browser_navigate') return input.url;
@@ -27,7 +29,7 @@ export function summarize(name: string, input: any): string {
   if (name === 'remember') return input.content;
   if (name === 'use_skill' || name === 'save_skill' || name === 'install_skill' || name === 'create_routine' || name === 'create_bot') return input.name;
   if (name === 'publish_page' || name === 'canvas_write' || name === 'create_group') return input.title;
-  if (name === 'canvas_edit') return `${input.edits?.length ?? 0} 处修改`;
+  if (name === 'canvas_edit') return translate(chatMessages, 'tool.canvasEdits', { n: input.edits?.length ?? 0 }, locale);
   if (name === 'ask_bot') return input.question;
   return '';
 }
@@ -46,7 +48,7 @@ const firstLine = (s: unknown) =>
     .filter(Boolean);
 
 /** 这一步失败了吗、为什么：命令看退出码和最后的报错，其他看 error 字段 */
-export function failureOf(output: unknown, isError?: boolean): string | null {
+export function failureOf(output: unknown, isError?: boolean, locale: Locale = getLocale()): string | null {
   // 本机 Agent 的工具结果存成 JSON 文字：先解析
   let o = output as any;
   if (typeof o === 'string' && o.trimStart().startsWith('{')) {
@@ -56,17 +58,17 @@ export function failureOf(output: unknown, isError?: boolean): string | null {
       // 不是 JSON，按文字处理
     }
   }
-  if (o?.denied) return '未获批准';
+  if (o?.denied) return translate(chatMessages, 'tool.denied', undefined, locale);
   if (o && typeof o === 'object') {
-    if (o.timedOut) return '超时';
+    if (o.timedOut) return translate(chatMessages, 'tool.timedOut', undefined, locale);
     if (typeof o.exitCode === 'number' && o.exitCode !== 0) {
       const lines = firstLine(o.stderr || o.output || o.stdout);
       const msg = lines.reverse().find((l) => /error|fail|denied|not found|no such|cannot|无法|错误|失败/i.test(l)) ?? lines[0];
-      return `退出码 ${o.exitCode}${msg ? ` · ${msg}` : ''}`;
+      return `${translate(chatMessages, 'tool.exitCode', { code: o.exitCode }, locale)}${msg ? ` · ${msg}` : ''}`;
     }
-    if (typeof o.error === 'string') return firstLine(o.error)[0] ?? '失败';
+    if (typeof o.error === 'string') return firstLine(o.error)[0] ?? translate(chatMessages, 'tool.failed', undefined, locale);
   }
-  if (isError) return firstLine(typeof o === 'string' ? o : JSON.stringify(o ?? ''))[0]?.slice(0, 200) ?? '失败';
+  if (isError) return firstLine(typeof o === 'string' ? o : JSON.stringify(o ?? ''))[0]?.slice(0, 200) ?? translate(chatMessages, 'tool.failed', undefined, locale);
   return null;
 }
 
@@ -89,13 +91,14 @@ export async function copyText(text: string) {
   ta.select();
   const ok = document.execCommand('copy');
   ta.remove();
-  if (!ok) throw new Error('复制失败');
+  if (!ok) throw new Error(translate(chatMessages, 'tool.copyFailed'));
 }
 
 /** 复制按钮：只有图标，悬停提示「复制」，复制后短暂变成对勾 */
-export function CopyButton({ text, label = '复制', className = '' }: { text: string; label?: string; className?: string }) {
+export function CopyButton({ text, label, className = '' }: { text: string; label?: string; className?: string }) {
+  const { t } = useI18n();
   const [done, setDone] = useState(false);
-  const tip = done ? '已复制' : label;
+  const tip = done ? t('copied') : (label ?? t('copy'));
   return (
     <Tooltip label={tip} open={done}>
       <button
@@ -188,31 +191,40 @@ export const hasUndo = (output: unknown) => !!undoOf(output)?.id;
 
 /** 删除前备份过的命令：显示备份了什么，可以一键撤销（把文件搬回原处） */
 function UndoChip({ output }: { output: unknown }) {
+  const { isEn } = useI18n();
+  const tc = useMessages(chatMessages);
   const u = undoOf(output);
   const [state, setState] = useState<{ busy?: boolean; done?: string; error?: string }>({});
   if (!u?.id || !Array.isArray(u.items) || !u.items.length) return null;
-  const names = u.items.map((i) => i.path.replace(/^\/workspace\//, '')).slice(0, 3).join('、') + (u.items.length > 3 ? ` 等 ${u.items.length} 项` : '');
+  const sep = isEn ? ', ' : '、';
+  const names = u.items.map((i) => i.path.replace(/^\/workspace\//, '')).slice(0, 3).join(sep) + (u.items.length > 3 ? tc('tool.undoMore', { n: u.items.length }) : '');
   async function restore() {
     setState({ busy: true });
     try {
       const r = await api<{ restored: { path: string; renamed: boolean }[] }>(`/api/undo/${u!.id}`, { method: 'POST' });
       const renamed = r.restored.filter((x) => x.renamed).length;
-      setState({ done: `已恢复 ${r.restored.length} 项${renamed ? `（${renamed} 项原处已有同名文件，恢复到旁边的 .restored-… ）` : ''}` });
+      setState({
+        done: renamed
+          ? tc('tool.undoRestoredRenamed', { n: r.restored.length, renamed })
+          : tc('tool.undoRestored', { n: r.restored.length }),
+      });
     } catch (e: any) {
-      setState({ error: e?.message ?? '撤销失败' });
+      setState({ error: e?.message ?? tc('tool.undoFailed') });
     }
   }
   return (
     <div className="mt-0.5 mb-1 ml-7 flex flex-wrap items-center gap-x-2 text-xs text-muted">
-      <span className="min-w-0 truncate" title={u.items.map((i) => i.path).join('\n')}>删除前已备份：{names}</span>
+      <span className="min-w-0 truncate" title={u.items.map((i) => i.path).join('\n')}>{tc('tool.backedUpBeforeDelete', { names })}</span>
       {state.done ? <span className="text-ok">{state.done}</span> : state.error ? <span className="text-err">{state.error}</span> : (
-        <button className="rounded-md px-1.5 py-0.5 text-accent hover:bg-hover disabled:opacity-50" disabled={state.busy} onClick={restore}>{state.busy ? '恢复中…' : '撤销删除'}</button>
+        <button className="rounded-md px-1.5 py-0.5 text-accent hover:bg-hover disabled:opacity-50" disabled={state.busy} onClick={restore}>{state.busy ? tc('tool.restoring') : tc('tool.undoDelete')}</button>
       )}
     </div>
   );
 }
 
 export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pending, full, extrasOnly, deliveryShown, delegationResult }: { name: string; input: unknown; output?: unknown; isError?: boolean; pending?: boolean; full?: FullSource; extrasOnly?: boolean; deliveryShown?: boolean; delegationResult?: ReturnedDelegation }) {
+  const { locale, isEn } = useI18n();
+  const tc = useMessages(chatMessages);
   // 这次工具调用是不是在眼前发生的（刚从「执行中」变成「完成」）：是的话 Canvas 自动在侧边打开
   const wasPending = useRef(false);
   if (pending) wasPending.current = true;
@@ -252,18 +264,19 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
     }
     if (raw && typeof raw === 'object') newGroup = raw;
   }
-  const failure = pending ? null : failureOf(output, isError);
-  const summary = shortenPaths(summarize(name, input) ?? '');
+  const failure = pending ? null : failureOf(output, isError, locale);
+  const summary = shortenPaths(summarize(name, input, locale) ?? '');
   const media = pending ? [] : producedMedia(name, input as any, output, !failure);
+  const sep = isEn ? ', ' : '、';
   return (
     <div className="max-w-[min(680px,85%)]">
       {!extrasOnly && <button onClick={toggle} className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2 pl-1 text-[13px] text-muted transition hover:bg-hover hover:text-fg">
         <span className={`flex size-5 shrink-0 items-center justify-center rounded-full ${pending ? '' : failure ? 'bg-err/10 text-err' : 'bg-accent-soft text-accent'}`}>
           {pending ? <span className="size-3 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /> : failure ? <XIcon className="size-3" /> : <CheckIcon className="size-3" />}
         </span>
-        <span className="shrink-0 font-medium">{toolLabel(name)}</span>
+        <span className="shrink-0 font-medium">{toolLabel(name, locale)}</span>
         {resolvedDelegation && <span className="min-w-0 truncate">{resolvedDelegation.name}</span>}
-        {resolvedDelegation && <span className={`shrink-0 text-xs ${resolvedDelegation.status === '失败' ? 'text-err' : 'text-muted'}`}>{resolvedDelegation.status}</span>}
+        {resolvedDelegation && <span className={`shrink-0 text-xs ${resolvedDelegation.status === '失败' ? 'text-err' : 'text-muted'}`}>{delegationStatusLabel(resolvedDelegation.status, locale)}</span>}
         {summary && !resolvedDelegation && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}
         <ChevronIcon className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} />
       </button>}
@@ -281,11 +294,11 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       )}
       {Array.isArray(delivered?.files) && delivered.files.length > 0 && (
         <div className="mt-1 mb-1 ml-6 space-y-1">
-          <div className="text-xs text-muted">已交付 {delivered.files.length} 个文件</div>
+          <div className="text-xs text-muted">{tc('tool.deliveredCount', { n: delivered.files.length })}</div>
           <div className="flex flex-wrap gap-2">
             {delivered.files.map((file) => <BotFile key={file.id} path={file.path} ownerId={file.botId} compact />)}
           </div>
-          {!!delivered.unavailable?.length && <div className="text-xs text-err">{delivered.unavailable.length} 个文件无法读取</div>}
+          {!!delivered.unavailable?.length && <div className="text-xs text-err">{tc('turn.unavailableFiles', { n: delivered.unavailable.length })}</div>}
         </div>
       )}
       {name === 'request_review' && (output as any)?.reviewId && <ReviewCard id={(output as any).reviewId} />}
@@ -295,12 +308,12 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
             <CheckIcon className="size-3.5 shrink-0 text-ok" />
             <span className="truncate font-medium" title={newBot.name}>{newBot.name ?? 'Bot'}</span>
           </span>
-          <span className="shrink-0 text-xs text-muted">{newBot.created ? '已创建' : '已有同名 Bot'}</span>
-          {!newBot.ready && <span className="shrink-0 text-xs text-warn">待配置模型</span>}
+          <span className="shrink-0 text-xs text-muted">{newBot.created ? tc('tool.botCreated') : tc('tool.botExists')}</span>
+          {!newBot.ready && <span className="shrink-0 text-xs text-warn">{tc('tool.modelPending')}</span>}
           <span className="inline-flex shrink-0 items-center gap-2 text-xs">
-            {newBot.ready && <Link href={`/b/${newBot.botId}`} className="rounded-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">打开对话</Link>}
+            {newBot.ready && <Link href={`/b/${newBot.botId}`} className="rounded-sm font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">{tc('tool.openChat')}</Link>}
             <Link href={`/b/${newBot.botId}?settings=基本设置`} className={`rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-accent ${newBot.ready ? 'text-muted hover:text-fg' : 'font-medium text-accent'}`}>
-              {newBot.ready ? '设置' : '去设置'}
+              {newBot.ready ? tc('tool.settings') : tc('tool.goSettings')}
             </Link>
           </span>
         </div>
@@ -309,18 +322,18 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
         <div className="my-1 flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-panel px-3 py-2 text-[13px]">
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <GroupChatIcon className="size-4 shrink-0 text-accent" />
-            <span className="truncate font-medium" title={newGroup.title}>{newGroup.title ?? '群聊'}</span>
+            <span className="truncate font-medium" title={newGroup.title}>{newGroup.title ?? tc('tool.groupFallback')}</span>
           </span>
           {Array.isArray(newGroup.members) && newGroup.members.length > 0 && (
-            <span className="min-w-0 truncate text-xs text-muted" title={newGroup.members.map((m) => m.name).join('、')}>
-              {newGroup.members.map((m) => m.name).join('、')}
+            <span className="min-w-0 truncate text-xs text-muted" title={newGroup.members.map((m) => m.name).join(sep)}>
+              {newGroup.members.map((m) => m.name).join(sep)}
             </span>
           )}
-          {newGroup.routine && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent" title={newGroup.routine.trigger}>已设定时</span>}
-          {newGroup.started && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent">已启动讨论</span>}
-          {!!newGroup.unreadyMembers?.length && <span className="shrink-0 text-xs text-warn">部分成员待配置模型</span>}
+          {newGroup.routine && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent" title={newGroup.routine.trigger}>{tc('tool.routineSet')}</span>}
+          {newGroup.started && <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent">{tc('tool.discussionStarted')}</span>}
+          {!!newGroup.unreadyMembers?.length && <span className="shrink-0 text-xs text-warn">{tc('tool.someModelsPending')}</span>}
           <Link href={`/g/${newGroup.groupId}`} className="ml-auto shrink-0 rounded-sm text-xs font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
-            进入群聊 →
+            {tc('tool.enterGroupArrow')}
           </Link>
         </div>
       )}
@@ -338,12 +351,12 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
         <div className={`mt-1 mb-2 ml-6 space-y-2 text-xs ${resolvedDelegation ? 'border-l border-line pl-2.5' : 'rounded-2xl border border-line bg-panel p-3'}`}>
           {resolvedDelegation && <DelegationResultBody result={resolvedDelegation} />}
           <div>
-            <div className="flex items-center justify-between"><span className="label">输入</span><CopyButton text={pretty(input)} /></div>
+            <div className="flex items-center justify-between"><span className="label">{tc('tool.input')}</span><CopyButton text={pretty(input)} /></div>
             <pre className="max-h-60 overflow-auto rounded-lg bg-code p-2 font-mono whitespace-pre-wrap">{pretty(input)}</pre>
           </div>
           {output !== undefined && (
             <div>
-              <div className="flex items-center justify-between"><span className="label">输出</span><CopyButton text={pretty(output)} /></div>
+              <div className="flex items-center justify-between"><span className="label">{tc('tool.output')}</span><CopyButton text={pretty(output)} /></div>
               <pre className="max-h-80 overflow-auto rounded-lg bg-code p-2 font-mono whitespace-pre-wrap">{pretty(output)}</pre>
             </div>
           )}
@@ -354,12 +367,13 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
 }
 
 export function DelegationResultBody({ result }: { result: ReturnedDelegation }) {
+  const tc = useMessages(chatMessages);
   const currentBotId = useBotId();
   const href = result.botId && result.conversationId ? `/b/${result.botId}?c=${result.conversationId}` : undefined;
   return (
     <div className="space-y-1 [overflow-wrap:anywhere]">
       {result.text && <BotContext.Provider value={result.botId ?? currentBotId}><Markdown text={result.text} /></BotContext.Provider>}
-      {href && <Link href={href} className="inline-block text-accent hover:underline">查看子对话 →</Link>}
+      {href && <Link href={href} className="inline-block text-accent hover:underline">{tc('tool.viewSubthreadArrow')}</Link>}
     </div>
   );
 }
@@ -380,6 +394,8 @@ function readTeammateAnswer(output: unknown): TeammateAnswer | null {
 }
 
 export function TeammateAnswers({ replies }: { replies: { id: string; output?: unknown; full?: FullSource }[] }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
   const [open, setOpen] = useState(false);
   const groupId = useId();
   const answers = replies.flatMap(({ id, output, full }, index) => {
@@ -389,11 +405,11 @@ export function TeammateAnswers({ replies }: { replies: { id: string; output?: u
   if (!answers.length) return null;
 
   return (
-    <section aria-label="队友回答" className="my-1 max-w-[min(680px,85%)]">
+    <section aria-label={tc('tool.teammateAnswers')} className="my-1 max-w-[min(680px,85%)]">
       <button type="button" aria-expanded={open} aria-controls={groupId} onClick={() => setOpen(!open)}
         className="group inline-flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
-        <span>队友回答 · {answers.length} 条</span>
-        <span className="group-hover:underline">{open ? '收起' : '查看'}</span>
+        <span>{tc('tool.teammateAnswersCount', { n: answers.length })}</span>
+        <span className="group-hover:underline">{open ? t('collapse') : tc('page.view')}</span>
       </button>
       <div id={groupId} hidden={!open} className="mt-1 divide-y divide-line rounded-xl border border-line bg-panel">
         {open && answers.map(({ key, answer, full }) => <AskAnswer key={key} initial={answer} full={full} single={answers.length === 1} />)}
@@ -403,6 +419,8 @@ export function TeammateAnswers({ replies }: { replies: { id: string; output?: u
 }
 
 function AskAnswer({ initial, full, single }: { initial: TeammateAnswer; full?: FullSource; single: boolean }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState<TeammateAnswer | null>(null);
   const detailId = useId();
@@ -424,17 +442,17 @@ function AskAnswer({ initial, full, single }: { initial: TeammateAnswer; full?: 
   return (
     <div className="px-3.5 py-2.5 text-[13px]">
       <div className="flex items-center gap-2 text-muted">
-        <span className="min-w-0 truncate"><span className="font-medium text-fg">{from ?? '队友'}</span> 回答</span>
+        <span className="min-w-0 truncate"><span className="font-medium text-fg">{from ?? tc('tool.teammateFallback')}</span>{tc('tool.answeredBy')}</span>
         {!single && <button type="button" aria-expanded={expanded} aria-controls={detailId}
           className="ml-auto shrink-0 rounded-sm text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
           onClick={() => setExpanded(!expanded)}>
-          {expanded ? '收起' : '展开回答'}
+          {expanded ? t('collapse') : tc('tool.expandAnswer')}
         </button>}
       </div>
       <div id={detailId} hidden={!showDetails}>
         {showDetails && <div className="mt-2 space-y-2 border-t border-line pt-2">
           <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{answer}</div>
-          {href && <Link href={href} className="inline-block text-xs text-accent hover:underline">查看问答 →</Link>}
+          {href && <Link href={href} className="inline-block text-xs text-accent hover:underline">{tc('tool.viewExchangeArrow')}</Link>}
         </div>}
       </div>
     </div>

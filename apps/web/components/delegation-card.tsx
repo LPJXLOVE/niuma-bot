@@ -2,6 +2,8 @@
 import Link from 'next/link';
 import { useEffect, useId, useState } from 'react';
 import { api, toolLabel } from '@/lib/api';
+import { translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { Avatar } from './avatar';
 import { StopIcon } from './icons';
 import { summarize } from './tool-card';
@@ -15,16 +17,20 @@ interface Brief {
   lastTool: { name: string; input: unknown } | null;
 }
 
-const LABEL = { queued: '排队中', running: '正在做', waiting_approval: '等你批准' } as const;
+const LABEL_KEY = { queued: 'delegation.queued', running: 'delegation.running', waiting_approval: 'delegation.waitingApproval' } as const;
 const TONE = { queued: 'text-muted', running: 'text-accent', waiting_approval: 'text-warn' } as const;
-const isActive = (status: Brief['status']): status is keyof typeof LABEL => Object.hasOwn(LABEL, status);
+const isActive = (status: Brief['status']): status is keyof typeof LABEL_KEY => Object.hasOwn(LABEL_KEY, status);
 
-function elapsed(from: string, to: string | null) {
+function elapsed(from: string, to: string | null, locale: Locale) {
   const s = Math.max(0, Math.round(((to ? new Date(to).getTime() : Date.now()) - new Date(from).getTime()) / 1000));
-  return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
+  if (s < 60) return translate(chatMessages, 'delegation.elapsedSec', { s }, locale);
+  if (s < 3600) return translate(chatMessages, 'delegation.elapsedMinSec', { m: Math.floor(s / 60), s: s % 60 }, locale);
+  return translate(chatMessages, 'delegation.elapsedHourMin', { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) }, locale);
 }
 
 export function DelegationToggle({ open, controls, onClick }: { open: boolean; controls: string; onClick: () => void }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
   return (
     <button
       type="button"
@@ -33,7 +39,7 @@ export function DelegationToggle({ open, controls, onClick }: { open: boolean; c
       className="shrink-0 whitespace-nowrap rounded-sm px-1 py-1 text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
       onClick={onClick}
     >
-      {open ? '收起' : '展开任务'}
+      {open ? t('collapse') : tc('delegation.expandTask')}
     </button>
   );
 }
@@ -43,6 +49,8 @@ export function DelegationToggle({ open, controls, onClick }: { open: boolean; c
  * 可以直接停止或点进去看。
  */
 export function DelegationCard({ runId, botId, conversationId, name, task, onOpenTask }: { runId?: string; botId: string; conversationId: string; name?: string; task?: string; onOpenTask?: () => void }) {
+  const { locale, isEn } = useI18n();
+  const tc = useMessages(chatMessages);
   const [brief, setBrief] = useState<Brief | null>(null);
   const [, tick] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -87,7 +95,7 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
       <div className="ml-6">
         <div className="flex items-center gap-1">
           <Link href={href} className="inline-flex items-center gap-1.5 py-1 text-xs text-accent hover:underline">
-            已交给 {name} <span aria-hidden="true">→</span>
+            {tc('delegation.assignedTo', { name: name ?? '' })}<span aria-hidden="true">→</span>
           </Link>
           {toggle}
         </div>
@@ -97,9 +105,9 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
   }
   if (!isActive(brief.status)) return null;
   const step = brief.waitingApproval
-    ? `${toolLabel(brief.waitingApproval.toolName)}，需要你批准`
+    ? tc('delegation.needsApprovalStep', { action: toolLabel(brief.waitingApproval.toolName, locale) })
     : brief.status === 'running' && brief.lastTool
-      ? `${toolLabel(brief.lastTool.name)} ${summarize(brief.lastTool.name, brief.lastTool.input) ?? ''}`.trim()
+      ? `${toolLabel(brief.lastTool.name, locale)} ${summarize(brief.lastTool.name, brief.lastTool.input, locale) ?? ''}`.trim()
       : '';
   const approval = brief.waitingApproval;
   const decide = async (decision: 'approve' | 'deny') => {
@@ -109,7 +117,8 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
     setBrief(await api<Brief>(`/api/runs/${brief.id}/brief`).catch(() => brief));
     setDeciding(false);
   };
-  const what = approval ? summarize(approval.toolName, approval.input as any) : '';
+  const what = approval ? summarize(approval.toolName, approval.input as any, locale) : '';
+  const colon = isEn ? ': ' : '：';
   return (
     <div className="ml-6 max-w-md border-l border-line">
     <div className="flex items-center gap-2.5 px-3 py-2">
@@ -117,15 +126,15 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5 text-[13px]">
           <span className="truncate font-medium">{brief.botName}</span>
-          <span className={`shrink-0 text-xs ${TONE[brief.status]}`}>{brief.waitingForInput ? '等待补充信息' : LABEL[brief.status]}</span>
-          <span className="ml-auto shrink-0 text-[11px] text-muted tabular-nums">{elapsed(brief.createdAt, brief.finishedAt)}</span>
+          <span className={`shrink-0 text-xs ${TONE[brief.status]}`}>{brief.waitingForInput ? tc('delegation.waitingInput') : tc(LABEL_KEY[brief.status])}</span>
+          <span className="ml-auto shrink-0 text-[11px] text-muted tabular-nums">{elapsed(brief.createdAt, brief.finishedAt, locale)}</span>
         </div>
         {step && <div className={`truncate text-xs ${brief.waitingApproval ? 'text-warn' : 'text-muted'}`} title={step}>{step}</div>}
       </div>
       <button
           type="button"
-          title="停止这个任务"
-          aria-label="停止这个任务"
+          title={tc('delegation.stopTask')}
+          aria-label={tc('delegation.stopTask')}
           disabled={stopping}
           className="icon-btn size-7 shrink-0 text-muted hover:text-err"
           onClick={async () => {
@@ -137,18 +146,18 @@ export function DelegationCard({ runId, botId, conversationId, name, task, onOpe
         >
           <StopIcon className="size-3" />
       </button>
-      <Link href={href} className="shrink-0 rounded-full px-2 py-1 text-xs text-accent hover:bg-hover">查看 →</Link>
+      <Link href={href} className="shrink-0 rounded-full px-2 py-1 text-xs text-accent hover:bg-hover">{tc('welcome.viewArrow')}</Link>
       {toggle}
     </div>
     {details}
     {approval && (
       // 子任务在等批准：不用点进去，就在这里处理
       <div className="border-t border-line px-3 py-2 text-xs">
-        <div className="text-warn">{brief.botName} 想{toolLabel(approval.toolName)}{what ? `：${what}` : ''}</div>
+        <div className="text-warn">{tc('delegation.wantsAction', { bot: brief.botName, action: toolLabel(approval.toolName, locale) })}{what ? `${colon}${what}` : ''}</div>
         {approval.reason && <div className="mt-0.5 text-muted">{approval.reason}</div>}
         <div className="mt-1.5 flex gap-1.5">
-          <button type="button" disabled={deciding} className="rounded-full bg-accent px-3 py-1 text-white hover:brightness-95 disabled:opacity-50" onClick={() => decide('approve')}>批准</button>
-          <button type="button" disabled={deciding} className="rounded-full border border-line px-3 py-1 hover:bg-hover disabled:opacity-50" onClick={() => decide('deny')}>拒绝</button>
+          <button type="button" disabled={deciding} className="rounded-full bg-accent px-3 py-1 text-white hover:brightness-95 disabled:opacity-50" onClick={() => decide('approve')}>{tc('delegation.approve')}</button>
+          <button type="button" disabled={deciding} className="rounded-full border border-line px-3 py-1 hover:bg-hover disabled:opacity-50" onClick={() => decide('deny')}>{tc('delegation.deny')}</button>
         </div>
       </div>
     )}

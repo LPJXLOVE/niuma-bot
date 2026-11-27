@@ -1,3 +1,6 @@
+import { getLocale, translate, type Locale } from './i18n/core';
+import { commonMessages } from './i18n/locales/common';
+
 /** API 地址：生产环境和网页同域（Caddy 转发 /api），开发环境是 http://localhost:4000 */
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '';
 
@@ -36,6 +39,7 @@ export interface SessionUser { id: string; email: string; role: 'owner' | 'membe
 export interface TeamInfo { id: string; name: string; role: TeamRole }
 export interface AuthState { needsSetup: boolean; user: SessionUser | null; team?: TeamInfo | null; teams?: TeamInfo[] }
 export const TEAM_ROLE_LABEL: Record<TeamRole, string> = { owner: '所有者', admin: '管理员', member: '成员' };
+export const teamRoleLabel = (role: TeamRole, locale: Locale = getLocale()) => translate(commonMessages, `role.${role}`, undefined, locale);
 
 // ---------- 类型 ----------
 export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'anthropic' | 'openai';
@@ -65,6 +69,7 @@ export interface EngineCapabilities {
 }
 export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor: string; installed: boolean; version: string | null; path: string | null; models: AgentModel[]; defaultModel: string | null; auth?: LocalAgentAuth; capabilities?: EngineCapabilities }
 export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', 'deepseek-harness': 'DeepSeek Harness', acp: 'ACP 通用引擎' };
+export const engineLabel = (engine: Engine, locale: Locale = getLocale()) => translate(commonMessages, `engine.${engine}`, undefined, locale);
 
 export interface ApprovalRule { effect: 'allow' | 'ask'; tool: string; pattern?: string }
 
@@ -175,6 +180,7 @@ export interface ConversationDetail extends Conversation {
 export interface Memory { id: string; content: string; createdAt: string; updatedAt?: string; source?: 'user' | 'bot' | 'reflection'; conversationId?: string | null; kind?: MemoryKind | null; title?: string | null; trust?: 'trusted' | 'pending'; trustNote?: string | null }
 export type MemoryKind = 'user' | 'feedback' | 'project' | 'reference'
 export const MEMORY_KIND_LABEL: Record<MemoryKind, string> = { user: '关于用户', feedback: '做法反馈', project: '项目进展', reference: '外部资源' }
+export const memoryKindLabel = (kind: MemoryKind, locale: Locale = getLocale()) => translate(commonMessages, `memoryKind.${kind}`, undefined, locale);
 export interface SkillFile { path: string; size: number }
 export interface Skill {
   id: string; name: string; description: string; content: string; botId?: string; createdAt?: string;
@@ -211,7 +217,11 @@ export const TOOL_LABELS: Record<string, string> = {
   transfer_task: '转交任务', request_user_form: '请求补充信息', AskUserQuestion: '向你提问', request_secret: '请求提供凭据',
   save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能', list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务',
 };
-export const toolLabel = (n: string) => TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
+export const toolLabel = (n: string, locale: Locale = getLocale()) => {
+  const key = `tool.${n}` as keyof typeof commonMessages;
+  if (key in commonMessages) return translate(commonMessages, key, undefined, locale);
+  return TOOL_LABELS[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
+};
 
 export interface BotOverview {
   id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; engine: Engine; busy: boolean; waiting: boolean; unread: number;
@@ -221,19 +231,20 @@ export interface BotOverview {
 /** 通知侧栏刷新（发送消息、任务结束、修改 Bot 后调用） */
 export const refreshSidebar = () => window.dispatchEvent(new Event('openbot:refresh'));
 
-export function relTime(iso: string): string {
+export function relTime(iso: string, locale: Locale = getLocale()): string {
   const d = new Date(iso);
   const now = new Date();
   const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
-  if (days === 0) return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-  if (days === 1) return '昨天';
-  if (days < 7) return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+  if (days === 0) return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (days === 1) return translate(commonMessages, 'yesterday', undefined, locale);
+  if (days < 7) return translate(commonMessages, `weekday.${d.getDay()}` as keyof typeof commonMessages, undefined, locale);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 /** Bot 是否已经可以工作（本机 Agent 不需要模型服务商） */
 export const botReady = (b: { engine: Engine; modelId: string | null }) => b.engine !== 'model' || !!b.modelId;
-export const botSubtitle = (b: { engine: Engine; modelId: string | null }) => (b.engine === 'model' ? (b.modelId ?? '未配置模型') : ENGINE_LABEL[b.engine]);
+export const botSubtitle = (b: { engine: Engine; modelId: string | null }, locale: Locale = getLocale()) =>
+  (b.engine === 'model' ? (b.modelId ?? translate(commonMessages, 'noModelConfigured', undefined, locale)) : engineLabel(b.engine, locale));
 
 // ---------- 多媒体 ----------
 export interface Attachment { id: string; name: string; mediaType: string; size: number }
@@ -249,7 +260,7 @@ export async function uploadFiles(files: File[]): Promise<Attachment[]> {
   for (const f of files) fd.append('file', f, f.name);
   const res = await fetch(`${API_URL}/api/uploads`, { method: 'POST', body: fd, credentials: 'include' });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json?.error ?? `上传失败 HTTP ${res.status}`);
+  if (!res.ok) throw new Error(json?.error ?? translate(commonMessages, 'uploadFailed', { status: res.status }));
   return json;
 }
 

@@ -4,6 +4,8 @@ import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { Switch } from '@/components/settings-ui';
 import { CopyButton } from '@/components/tool-card';
 import { api, type Bot } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface SlackState {
   configured: boolean; teamName?: string; defaultBotId?: string | null; notify?: boolean; connected?: boolean; lastError?: string | null;
@@ -24,6 +26,8 @@ const MANIFEST = JSON.stringify(
 
 /** 团队设置 · Slack：管理员连接应用；成员绑定个人 Slack 账号 */
 export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedded?: boolean }) {
+  const { t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const confirmDelete = useDeleteConfirmation();
   const [st, setSt] = useState<SlackState | null>(null);
   const [bots, setBots] = useState<Bot[]>([]);
@@ -69,7 +73,7 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
     setMsg(null);
     try {
       const r = await api<{ teamName: string }>('/api/slack', { method: 'PUT', body: { botToken: f.botToken || undefined, appToken: f.appToken || undefined } });
-      setMsg({ ok: true, text: `已连接工作区「${r.teamName}」` });
+      setMsg({ ok: true, text: t('slack.connected', { name: r.teamName }) });
       setEditing(false);
       setF({ botToken: '', appToken: '' });
       await load();
@@ -83,7 +87,7 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
   const patch = (body: object) => api('/api/slack', { method: 'PUT', body }).then(load).catch((e) => setMsg({ ok: false, text: e.message }));
 
   async function disconnect() {
-    if (!await confirmDelete({ title: '断开 Slack 应用？', description: '断开后所有成员的 Slack 绑定将同步解除。', confirmLabel: '断开' })) return;
+    if (!await confirmDelete({ title: t('slack.disconnectTitle'), description: t('slack.disconnectDesc'), confirmLabel: t('channel.disconnect') })) return;
     setMsg(null);
     try {
       await api('/api/slack', { method: 'DELETE' });
@@ -110,25 +114,25 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="text-sm font-medium text-fg">{st.teamName}</span>
                 {st.connected
-                  ? <span className="text-ok">已连接</span>
-                  : <span className="text-muted">连接中…</span>}
+                  ? <span className="text-ok">{t('channel.connected')}</span>
+                  : <span className="text-muted">{t('channel.connecting')}</span>}
                 <div className="ml-auto flex items-center gap-2.5">
-                  <button type="button" className="text-muted hover:text-fg" onClick={() => setEditing(true)}>修改</button>
-                  <button type="button" className="text-muted hover:text-err" onClick={() => void disconnect()}>断开</button>
+                  <button type="button" className="text-muted hover:text-fg" onClick={() => setEditing(true)}>{t('channel.modify')}</button>
+                  <button type="button" className="text-muted hover:text-err" onClick={() => void disconnect()}>{t('channel.disconnect')}</button>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-2.5 text-xs">
                 <label className="flex items-center gap-2 text-muted">
-                  <span>默认 Bot</span>
+                  <span>{t('channel.defaultBot')}</span>
                   <select className="input h-7 w-auto py-0 text-xs text-fg" value={st.defaultBotId ?? ''} onChange={(e) => void patch({ defaultBotId: e.target.value || null })}>
-                    <option value="">主 Bot</option>
+                    <option value="">{t('channel.primaryBot')}</option>
                     {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </select>
                 </label>
                 <div className="flex items-center gap-2 text-muted">
-                  <span>推送任务通知</span>
-                  <Switch checked={!!st.notify} label="推送任务通知到 Slack" onChange={(notify) => void patch({ notify })} />
+                  <span>{t('channel.pushNotify')}</span>
+                  <Switch checked={!!st.notify} label={t('slack.pushAria')} onChange={(notify) => void patch({ notify })} />
                 </div>
               </div>
             </>
@@ -137,37 +141,37 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
           {showForm && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted">使用 Socket Mode 长连接，无需公网地址。</span>
+                <span className="text-xs text-muted">{t('slack.socketHint')}</span>
                 <button type="button" className="shrink-0 text-xs text-accent hover:underline" onClick={() => setGuide(!guide)}>
-                  {guide ? '收起步骤' : '查看配置步骤'}
+                  {guide ? t('channel.hideGuide') : t('channel.showGuide')}
                 </button>
               </div>
               {guide && (
                 <ol className="list-decimal space-y-1.5 rounded-xl bg-panel p-3 pl-7 text-xs text-muted">
-                  <li>打开 <a className="text-accent underline" href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noreferrer">api.slack.com/apps</a> → Create New App → From a manifest，选择工作区后粘贴下方配置：
+                  <li>{t('slack.guide1Before')}<a className="text-accent underline" href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noreferrer">api.slack.com/apps</a>{t('slack.guide1After')}
                     <div className="relative mt-1.5">
                       <pre className="max-h-40 overflow-auto rounded-lg bg-code p-2.5 text-[11px]">{MANIFEST}</pre>
                       <div className="absolute top-1 right-1"><CopyButton text={MANIFEST} /></div>
                     </div>
                   </li>
-                  <li>Basic Information → App-Level Tokens → Generate，勾选 <code className="rounded bg-code px-1">connections:write</code>，获取 <code className="rounded bg-code px-1">xapp-</code> 应用令牌。</li>
-                  <li>Install App → 安装到工作区，获取 <code className="rounded bg-code px-1">xoxb-</code> Bot 令牌。</li>
+                  <li>{t('slack.guide2Before')}<code className="rounded bg-code px-1">connections:write</code>{t('slack.guide2Mid')}<code className="rounded bg-code px-1">xapp-</code>{t('slack.guide2After')}</li>
+                  <li>{t('slack.guide3Before')}<code className="rounded bg-code px-1">xoxb-</code>{t('slack.guide3After')}</li>
                 </ol>
               )}
               <div className="grid gap-2 sm:grid-cols-2">
-                <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? 'Bot 令牌 xoxb-…（留空不修改）' : 'Bot 令牌 xoxb-…'} value={f.botToken} onChange={(e) => setF({ ...f, botToken: e.target.value.trim() })} />
-                <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? '应用令牌 xapp-…（留空不修改）' : '应用令牌 xapp-…'} value={f.appToken} onChange={(e) => setF({ ...f, appToken: e.target.value.trim() })} />
+                <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? t('slack.botTokenKeep') : t('slack.botToken')} value={f.botToken} onChange={(e) => setF({ ...f, botToken: e.target.value.trim() })} />
+                <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? t('slack.appTokenKeep') : t('slack.appToken')} value={f.appToken} onChange={(e) => setF({ ...f, appToken: e.target.value.trim() })} />
               </div>
               <div className="flex gap-2">
                 <button type="button" className="btn-primary h-8 px-3 text-xs" disabled={busy || (!st.configured && (!f.botToken || !f.appToken))} onClick={() => void save()}>
-                  {busy ? '验证中…' : '保存并连接'}
+                  {busy ? t('channel.verifying') : t('channel.saveConnect')}
                 </button>
-                {editing && <button type="button" className="btn h-8 px-3 text-xs" onClick={() => setEditing(false)}>取消</button>}
+                {editing && <button type="button" className="btn h-8 px-3 text-xs" onClick={() => setEditing(false)}>{tc('cancel')}</button>}
               </div>
             </div>
           )}
 
-          {st.lastError && <div className="text-xs text-err">连接异常：{st.lastError}</div>}
+          {st.lastError && <div className="text-xs text-err">{t('channel.connError', { error: st.lastError })}</div>}
         </div>
       )}
 
@@ -175,7 +179,7 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
         <div className="space-y-2">
           {mine ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-              <span className="font-medium text-fg">已绑定我的 Slack</span>
+              <span className="font-medium text-fg">{t('slack.boundMine')}</span>
               <button
                 type="button"
                 className="ml-auto text-muted hover:text-err"
@@ -184,7 +188,7 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
                   void load();
                 }}
               >
-                解绑
+                {t('channel.unbind')}
               </button>
             </div>
           ) : (
@@ -196,13 +200,13 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
                   try { setCode((await api<{ code: string }>('/api/slack/link-code', { method: 'POST' })).code); } catch (e: any) { setMsg({ ok: false, text: e.message }); }
                 }}
               >
-                绑定我的 Slack
+                {t('slack.bindBtn')}
               </button>
               {code && (
                 <div className="space-y-1.5 rounded-xl border border-dashed border-line p-3 text-xs">
                   <div className="flex items-center justify-between gap-2 text-muted">
-                    <span>在 Slack 中私聊 Niuma Bot 发送以下口令</span>
-                    <span>10 分钟内有效，绑定后自动更新</span>
+                    <span>{t('slack.dmInstruction')}</span>
+                    <span>{t('channel.codeValid')}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <code className="rounded bg-code px-1.5 py-0.5 font-mono select-all">link {code}</code>
@@ -213,11 +217,11 @@ export function SlackSettings({ isAdmin, embedded }: { isAdmin: boolean; embedde
             </div>
           )}
           {isAdmin && !!st.links?.length && (
-            <div className="text-[11px] text-muted">已绑定成员（{st.links.length}）：{st.links.map((l) => l.email).join('、')}</div>
+            <div className="text-[11px] text-muted">{t('channel.linkedMembers', { n: st.links.length, list: st.links.map((l) => l.email).join(tc('activity.listSep')) })}</div>
           )}
         </div>
       ) : (
-        !isAdmin && <p className="text-xs text-muted">请联系团队管理员配置 Slack 应用。</p>
+        !isAdmin && <p className="text-xs text-muted">{t('slack.askAdmin')}</p>
       )}
 
       {msg && <div className={`rounded-lg px-3 py-2 text-xs ${msg.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{msg.text}</div>}

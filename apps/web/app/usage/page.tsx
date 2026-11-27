@@ -5,7 +5,9 @@ import { Avatar } from '@/components/avatar';
 import { ImageLimit } from '@/components/image-limit';
 import { PageHeader } from '@/components/shell';
 import { fmtDuration, fmtPct, fmtTokens, UsageChart, type DayUsage } from '@/components/usage-chart';
-import { api, ENGINE_LABEL, type AuthState, type Engine, type Provider } from '@/lib/api';
+import { api, engineLabel, type AuthState, type Engine, type Provider } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface BotUsageRow {
   id: string;
@@ -114,22 +116,24 @@ interface Usage {
   images?: { count: number; costUsd: number | null; daily: Record<string, number>; byBot: Record<string, { count: number; costUsd: number | null }>; tests: number };
 }
 
-const TRIGGER_LABEL: Record<string, { label: string; bg?: boolean }> = {
-  user: { label: '主对话' },
-  group: { label: '群聊协作' },
-  routine: { label: '定时任务' },
-  delegate: { label: '委派子任务' },
-  callback: { label: '委派回流' },
-  email: { label: '邮件触发' },
-  exchange: { label: 'Bot 问答' },
-  factory: { label: '流水线' },
-  cloud: { label: '云电脑子任务', bg: true },
-  reflect: { label: '后台复盘与审核', bg: true },
+const TRIGGER_META: Record<string, { key: keyof typeof pagesMessages & string; bg?: boolean }> = {
+  user: { key: 'usage.trigger.user' },
+  group: { key: 'usage.trigger.group' },
+  routine: { key: 'usage.trigger.routine' },
+  delegate: { key: 'usage.trigger.delegate' },
+  callback: { key: 'usage.trigger.callback' },
+  email: { key: 'usage.trigger.email' },
+  exchange: { key: 'usage.trigger.exchange' },
+  factory: { key: 'usage.trigger.factory' },
+  cloud: { key: 'usage.trigger.cloud', bg: true },
+  reflect: { key: 'usage.trigger.reflect', bg: true },
 };
 
 type BotSortKey = 'tokens' | 'runs' | 'failed' | 'inputTokens' | 'cacheRate' | 'outputTokens' | 'costUsd';
 
 export default function UsagePage() {
+  const { locale, t: tc } = useI18n();
+  const tr = useMessages(pagesMessages);
   const [days, setDays] = useState(30);
   const [botId, setBotId] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<BotSortKey>('tokens');
@@ -190,27 +194,27 @@ export default function UsagePage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="用量统计" />
+      <PageHeader title={tr('usage.title')} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
           {error && <p role="alert" className="text-sm text-err">{error}</p>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-              <span>按北京时间任务开始日统计，含后台模型消耗；费用仅含已上报部分。</span>
+              <span>{tr('usage.subtitle')}</span>
               {selectedBot && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">
-                  <span>已筛选：{selectedBot.name}</span>
-                  <button onClick={() => setBotId(null)} className="hover:underline" aria-label="清除筛选">×</button>
+                  <span>{tr('usage.filteredBy', { name: selectedBot.name })}</span>
+                  <button onClick={() => setBotId(null)} className="hover:underline" aria-label={tr('usage.clearFilter')}>×</button>
                 </span>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <button onClick={load} disabled={loading} className="rounded-full px-2.5 py-1 text-xs text-muted hover:bg-hover hover:text-fg disabled:opacity-50">
-                {loading ? '刷新中…' : '刷新'}
+                {loading ? tr('usage.refreshing') : tc('refresh')}
               </button>
               <div className="flex gap-0.5 rounded-full bg-hover p-0.5 text-xs">
                 {[7, 30, 90].map((d) => (
-                  <button key={d} onClick={() => setDays(d)} className={`rounded-full px-2.5 py-1 ${days === d ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`}>{d} 天</button>
+                  <button key={d} onClick={() => setDays(d)} className={`rounded-full px-2.5 py-1 ${days === d ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`}>{tr('usage.days', { d })}</button>
                 ))}
               </div>
             </div>
@@ -218,22 +222,22 @@ export default function UsagePage() {
           {t && (
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Stat
-                label="任务"
+                label={tr('usage.stat.runs')}
                 value={t.runs.toLocaleString()}
-                sub={rate === null ? '还没有任务' : `成功率 ${rate}% · 失败 ${t.failed}${avgDur ? ` · 均耗 ${avgDur}` : ''}`}
+                sub={rate === null ? tr('usage.stat.noRuns') : `${tr('usage.stat.runSub', { rate, failed: t.failed })}${avgDur ? tr('usage.stat.avgDurSuffix', { dur: avgDur }) : ''}`}
               />
               <Stat
-                label="输入 token"
+                label={tr('usage.stat.inputTokens')}
                 value={fmtTokens(t.inputTokens)}
-                sub={`缓存 ${fmtTokens(t.cachedInputTokens ?? 0)} (${fmtPct(t.cachedInputTokens ?? 0, t.inputTokens)})`}
+                sub={tr('usage.stat.cacheSub', { cached: fmtTokens(t.cachedInputTokens ?? 0), pct: fmtPct(t.cachedInputTokens ?? 0, t.inputTokens) })}
               />
               <Stat
-                label="输出 token"
+                label={tr('usage.stat.outputTokens')}
                 value={fmtTokens(t.outputTokens)}
-                sub={t.wastedTokens ? `${t.outputTokens.toLocaleString()} · 失败/取消 ${fmtTokens(t.wastedTokens)}` : t.outputTokens.toLocaleString()}
+                sub={t.wastedTokens ? tr('usage.stat.wastedSub', { out: t.outputTokens.toLocaleString(), wasted: fmtTokens(t.wastedTokens) }) : t.outputTokens.toLocaleString()}
               />
               <Stat
-                label={t.estimatedCostUsd != null && t.estimatedCostUsd !== t.costUsd ? '估算总费用' : '已上报费用'}
+                label={t.estimatedCostUsd != null && t.estimatedCostUsd !== t.costUsd ? tr('usage.stat.estCost') : tr('usage.stat.reportedCost')}
                 value={
                   t.estimatedCostUsd != null && t.estimatedCostUsd !== t.costUsd
                     ? `~$${t.estimatedCostUsd.toFixed(2)}`
@@ -241,8 +245,8 @@ export default function UsagePage() {
                 }
                 sub={
                   t.estimatedCostUsd != null && t.estimatedCostUsd !== t.costUsd
-                    ? `${t.costUsd !== null ? `已上报 $${t.costUsd.toFixed(2)} · ` : ''}含常见模型单价估算`
-                    : t.costUnreportedRuns ? `${t.costUnreportedRuns} 条用量记录未包含费用` : '以服务商账单为准'
+                    ? `${t.costUsd !== null ? tr('usage.stat.reportedPrefix', { cost: t.costUsd.toFixed(2) }) : ''}${tr('usage.stat.estCostSub')}`
+                    : t.costUnreportedRuns ? tr('usage.stat.unreportedRuns', { n: t.costUnreportedRuns }) : tr('usage.stat.providerBillNote')
                 }
               />
             </div>
@@ -256,17 +260,17 @@ export default function UsagePage() {
 
           {!!u?.images?.count && (
             <div className="card flex flex-wrap items-center gap-x-6 gap-y-1 p-4">
-              <div><div className="text-xs text-muted">图片生成（近 {u.days} 天）</div><div className="text-2xl font-semibold tabular-nums">{u.images.count} <span className="text-sm font-normal text-muted">张</span></div></div>
+              <div><div className="text-xs text-muted">{tr('usage.images.title', { days: u.days })}</div><div className="text-2xl font-semibold tabular-nums">{u.images.count} <span className="text-sm font-normal text-muted">{tr('usage.images.unit')}</span></div></div>
               <div className="text-sm text-muted">
-                {u.images.costUsd === null ? <>没有填单张估价，所以不显示花费（在 <a className="underline" href="/models?tab=image">模型 · 图片模型</a> 里填）</> : <>估算花费 <b className="text-fg">${u.images.costUsd.toFixed(2)}</b>（按你填的单张价格，以服务商账单为准）</>}
-                {u.images.tests > 0 && <> · 其中设置页试生成 {u.images.tests} 张</>}
+                {u.images.costUsd === null ? <>{tr('usage.images.noPriceBefore')}<a className="underline" href="/models?tab=image">{tr('usage.images.noPriceLink')}</a>{tr('usage.images.noPriceAfter')}</> : <>{tr('usage.images.estBefore')}<b className="text-fg">${u.images.costUsd.toFixed(2)}</b>{tr('usage.images.estAfter')}</>}
+                {u.images.tests > 0 && <>{tr('usage.images.testsNote', { n: u.images.tests })}</>}
               </div>
             </div>
           )}
 
           <div className="card p-4">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="font-medium">每日用量趋势{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+              <div className="font-medium">{tr('usage.trend.title')}{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
             </div>
             {u ? <UsageChart data={u.daily} imagesDaily={u.images?.daily} /> : <div className="h-56" />}
           </div>
@@ -274,19 +278,19 @@ export default function UsagePage() {
           {!!u?.byModel?.length && (
             <div className="card overflow-hidden">
               <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
-                <div className="font-medium">按模型{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
-                <div className="text-xs text-muted">未上报费用的常见模型按官方公开单价估算（带 ~ 标记）</div>
+                <div className="font-medium">{tr('usage.byModel.title')}{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+                <div className="text-xs text-muted">{tr('usage.byModel.hint')}</div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[560px] text-sm">
                   <thead className="text-xs text-muted">
                     <tr>
-                      <th className="px-4 py-2 text-left font-medium">模型</th>
-                      <th className="px-3 py-2 text-right font-medium">任务</th>
-                      <th className="px-3 py-2 text-right font-medium">输入</th>
-                      <th className="px-3 py-2 text-right font-medium">缓存率</th>
-                      <th className="px-3 py-2 text-right font-medium">输出</th>
-                      <th className="px-4 py-2 text-right font-medium">费用</th>
+                      <th className="px-4 py-2 text-left font-medium">{tr('usage.col.model')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.runs')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.input')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.cacheRate')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.output')}</th>
+                      <th className="px-4 py-2 text-right font-medium">{tr('usage.col.cost')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -300,7 +304,7 @@ export default function UsagePage() {
                           <td className="px-3 py-2 text-right tabular-nums">{fmtTokens(m.inputTokens)}</td>
                           <td className="px-3 py-2 text-right tabular-nums text-muted">{fmtPct(m.cachedInputTokens, m.inputTokens)}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{fmtTokens(m.outputTokens)}</td>
-                          <td className="px-4 py-2 text-right tabular-nums text-muted" title={isEst && m.costUsd !== null ? `已上报 $${m.costUsd.toFixed(2)}` : undefined}>{displayCost}</td>
+                          <td className="px-4 py-2 text-right tabular-nums text-muted" title={isEst && m.costUsd !== null ? tr('usage.reportedTooltip', { cost: m.costUsd.toFixed(2) }) : undefined}>{displayCost}</td>
                         </tr>
                       );
                     })}
@@ -313,28 +317,28 @@ export default function UsagePage() {
           {!!u?.byTrigger?.length && (
             <div className="card p-4">
               <div className="mb-3 flex items-baseline justify-between gap-2">
-                <div className="font-medium">按来源分布{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
-                <div className="text-xs text-muted">区分主对话、定时任务与后台消耗</div>
+                <div className="font-medium">{tr('usage.byTrigger.title')}{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+                <div className="text-xs text-muted">{tr('usage.byTrigger.hint')}</div>
               </div>
               <div className="space-y-2.5">
                 {u.byTrigger.map((row) => {
                   const total = row.inputTokens + row.outputTokens;
                   const pct = triggerTotalTokens > 0 ? Math.round((total / triggerTotalTokens) * 100) : 0;
-                  const meta = TRIGGER_LABEL[row.trigger] ?? { label: row.trigger };
+                  const meta = TRIGGER_META[row.trigger];
                   return (
                     <div key={row.trigger} className="space-y-1">
                       <div className="flex flex-wrap items-center gap-x-2 text-xs">
-                        <span className="font-medium text-fg">{meta.label}</span>
-                        {meta.bg && <span className="rounded-full bg-hover px-1.5 text-[10px] text-muted">后台</span>}
-                        <span className="text-muted tabular-nums">{row.runs} 次</span>
+                        <span className="font-medium text-fg">{meta ? tr(meta.key) : row.trigger}</span>
+                        {meta?.bg && <span className="rounded-full bg-hover px-1.5 text-[10px] text-muted">{tr('usage.trigger.bgBadge')}</span>}
+                        <span className="text-muted tabular-nums">{tr('usage.trigger.runsCount', { n: row.runs })}</span>
                         <span className="ml-auto text-muted tabular-nums">
                           {fmtTokens(total)} ({pct}%)
-                          {row.inputTokens > 0 && ` · 缓存 ${fmtPct(row.cachedInputTokens, row.inputTokens)}`}
+                          {row.inputTokens > 0 && tr('usage.trigger.cacheInline', { pct: fmtPct(row.cachedInputTokens, row.inputTokens) })}
                           {row.costUsd !== null && ` · $${row.costUsd.toFixed(2)}`}
                         </span>
                       </div>
                       <div className="h-1.5 overflow-hidden rounded-full bg-hover">
-                        <div className="h-full rounded-full" style={{ width: `${Math.max(pct, total > 0 ? 2 : 0)}%`, background: meta.bg ? 'var(--series-2)' : 'var(--series-1)' }} />
+                        <div className="h-full rounded-full" style={{ width: `${Math.max(pct, total > 0 ? 2 : 0)}%`, background: meta?.bg ? 'var(--series-2)' : 'var(--series-1)' }} />
                       </div>
                     </div>
                   );
@@ -345,22 +349,22 @@ export default function UsagePage() {
 
           <div className="card overflow-hidden">
             <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
-              <div className="font-medium">按 Bot</div>
-              <div className="text-xs text-muted">点击某一行可筛选上方趋势与分布</div>
+              <div className="font-medium">{tr('usage.byBot.title')}</div>
+              <div className="text-xs text-muted">{tr('usage.byBot.hint')}</div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-sm">
                 <thead className="text-xs text-muted">
                   <tr>
                     <th className="px-4 py-2 text-left font-medium">Bot</th>
-                    <SortTh label="任务" active={sortKey === 'runs'} asc={sortAsc} onClick={() => toggleSort('runs')} />
-                    <SortTh label="失败" active={sortKey === 'failed'} asc={sortAsc} onClick={() => toggleSort('failed')} />
-                    <SortTh label="输入" active={sortKey === 'inputTokens'} asc={sortAsc} onClick={() => toggleSort('inputTokens')} />
-                    <SortTh label="缓存率" active={sortKey === 'cacheRate'} asc={sortAsc} onClick={() => toggleSort('cacheRate')} />
-                    <SortTh label="输出" active={sortKey === 'outputTokens'} asc={sortAsc} onClick={() => toggleSort('outputTokens')} />
-                    <th className="px-3 py-2 text-right font-medium">均耗</th>
-                    {!!u?.images?.count && <th className="px-3 py-2 text-right font-medium">图片</th>}
-                    <SortTh label="费用" active={sortKey === 'costUsd'} asc={sortAsc} onClick={() => toggleSort('costUsd')} className="px-4" />
+                    <SortTh label={tr('usage.col.runs')} active={sortKey === 'runs'} asc={sortAsc} onClick={() => toggleSort('runs')} />
+                    <SortTh label={tr('usage.col.failed')} active={sortKey === 'failed'} asc={sortAsc} onClick={() => toggleSort('failed')} />
+                    <SortTh label={tr('usage.col.input')} active={sortKey === 'inputTokens'} asc={sortAsc} onClick={() => toggleSort('inputTokens')} />
+                    <SortTh label={tr('usage.col.cacheRate')} active={sortKey === 'cacheRate'} asc={sortAsc} onClick={() => toggleSort('cacheRate')} />
+                    <SortTh label={tr('usage.col.output')} active={sortKey === 'outputTokens'} asc={sortAsc} onClick={() => toggleSort('outputTokens')} />
+                    <th className="px-3 py-2 text-right font-medium">{tr('usage.col.avgDur')}</th>
+                    {!!u?.images?.count && <th className="px-3 py-2 text-right font-medium">{tr('usage.col.images')}</th>}
+                    <SortTh label={tr('usage.col.cost')} active={sortKey === 'costUsd'} asc={sortAsc} onClick={() => toggleSort('costUsd')} className="px-4" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -376,7 +380,7 @@ export default function UsagePage() {
                           <span className="flex items-center gap-2">
                             <Avatar id={b.id} emoji={b.avatar} size={24} />
                             <span className="truncate font-medium">{b.name}</span>
-                            <span className="shrink-0 rounded-full bg-hover px-1.5 text-[10px] text-muted">{ENGINE_LABEL[b.engine]}</span>
+                            <span className="shrink-0 rounded-full bg-hover px-1.5 text-[10px] text-muted">{engineLabel(b.engine, locale)}</span>
                           </span>
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">{b.runs}</td>
@@ -402,20 +406,20 @@ export default function UsagePage() {
           {!!u?.byGroup?.length && (
             <div className="card overflow-hidden">
               <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
-                <div className="font-medium">按协作群（产线）{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
-                <div className="text-xs text-muted">汇总该群全部期次的消耗</div>
+                <div className="font-medium">{tr('usage.byGroup.title')}{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+                <div className="text-xs text-muted">{tr('usage.byGroup.hint')}</div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[600px] text-sm">
                   <thead className="text-xs text-muted">
                     <tr>
-                      <th className="px-4 py-2 text-left font-medium">协作群</th>
-                      <th className="px-3 py-2 text-right font-medium">活跃期次</th>
-                      <th className="px-3 py-2 text-right font-medium">任务</th>
-                      <th className="px-3 py-2 text-right font-medium">失败</th>
-                      <th className="px-3 py-2 text-right font-medium">总 Token</th>
-                      <th className="px-3 py-2 text-right font-medium">缓存率</th>
-                      <th className="px-4 py-2 text-right font-medium">费用</th>
+                      <th className="px-4 py-2 text-left font-medium">{tr('usage.byGroup.colGroup')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.byGroup.colTopics')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.runs')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.failed')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.totalTokens')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.cacheRate')}</th>
+                      <th className="px-4 py-2 text-right font-medium">{tr('usage.col.cost')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -425,13 +429,13 @@ export default function UsagePage() {
                         <tr key={g.id} className="hover:bg-hover">
                           <td className="max-w-[280px] px-4 py-2">
                             <Link href={`/g/${g.id}`} className="block truncate font-medium hover:text-accent">
-                              {g.title || '未命名群聊'}
+                              {g.title || tr('usage.byGroup.untitled')}
                             </Link>
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums text-muted">{g.topicCount}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{g.runs}</td>
                           <td className={`px-3 py-2 text-right tabular-nums ${g.failed ? 'text-err' : 'text-muted'}`}>{g.failed}</td>
-                          <td className="px-3 py-2 text-right tabular-nums" title={`输入 ${g.inputTokens.toLocaleString()} · 输出 ${g.outputTokens.toLocaleString()}`}>{fmtTokens(total)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums" title={tr('usage.tokensTooltip', { in: g.inputTokens.toLocaleString(), out: g.outputTokens.toLocaleString() })}>{fmtTokens(total)}</td>
                           <td className="px-3 py-2 text-right tabular-nums text-muted">{fmtPct(g.cachedInputTokens, g.inputTokens)}</td>
                           <td className="px-4 py-2 text-right tabular-nums text-muted">{g.costUsd === null ? '—' : `$${g.costUsd.toFixed(2)}`}</td>
                         </tr>
@@ -446,18 +450,18 @@ export default function UsagePage() {
           {!!u?.byRoutine?.length && (
             <div className="card overflow-hidden">
               <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
-                <div className="font-medium">按自动化任务{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
-                <Link href="/inbox" className="text-xs text-muted hover:text-fg">在待我处理中管理 →</Link>
+                <div className="font-medium">{tr('usage.byRoutine.title')}{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+                <Link href="/inbox" className="text-xs text-muted hover:text-fg">{tr('usage.byRoutine.manageLink')}</Link>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[600px] text-sm">
                   <thead className="text-xs text-muted">
                     <tr>
-                      <th className="px-4 py-2 text-left font-medium">自动化任务</th>
-                      <th className="px-3 py-2 text-right font-medium">触发次数</th>
-                      <th className="px-3 py-2 text-right font-medium">失败</th>
-                      <th className="px-3 py-2 text-right font-medium">总 Token</th>
-                      <th className="px-4 py-2 text-right font-medium">费用</th>
+                      <th className="px-4 py-2 text-left font-medium">{tr('usage.byRoutine.colName')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.byRoutine.colTriggers')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.failed')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.totalTokens')}</th>
+                      <th className="px-4 py-2 text-right font-medium">{tr('usage.col.cost')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -471,13 +475,13 @@ export default function UsagePage() {
                               <span className={`inline-block size-1.5 shrink-0 rounded-full ${rt.enabled ? 'bg-ok' : 'bg-muted/40'}`} />
                               <span className="truncate font-medium">{rt.name}</span>
                               <span className="shrink-0 rounded-full bg-hover px-1.5 text-[10px] text-muted">
-                                {rt.targetKind === 'group' ? `群 · ${rt.targetName}` : rt.targetName}
+                                {rt.targetKind === 'group' ? tr('usage.groupPrefix', { name: rt.targetName }) : rt.targetName}
                               </span>
                             </Link>
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums">{rt.runs}</td>
                           <td className={`px-3 py-2 text-right tabular-nums ${rt.failed ? 'text-err' : 'text-muted'}`}>{rt.failed}</td>
-                          <td className="px-3 py-2 text-right tabular-nums" title={`输入 ${rt.inputTokens.toLocaleString()} · 输出 ${rt.outputTokens.toLocaleString()}`}>{fmtTokens(total)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums" title={tr('usage.tokensTooltip', { in: rt.inputTokens.toLocaleString(), out: rt.outputTokens.toLocaleString() })}>{fmtTokens(total)}</td>
                           <td className="px-4 py-2 text-right tabular-nums text-muted">{rt.costUsd === null ? '—' : `$${rt.costUsd.toFixed(2)}`}</td>
                         </tr>
                       );
@@ -491,18 +495,18 @@ export default function UsagePage() {
           {!!u?.topConversations?.length && (
             <div className="card overflow-hidden">
               <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
-                <div className="font-medium">高消耗对话 Top {u.topConversations.length}{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
-                <div className="text-xs text-muted">点击可直接打开对话排查</div>
+                <div className="font-medium">{tr('usage.topConv.title', { n: u.topConversations.length })}{selectedBot ? ` · ${selectedBot.name}` : ''}</div>
+                <div className="text-xs text-muted">{tr('usage.topConv.hint')}</div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[600px] text-sm">
                   <thead className="text-xs text-muted">
                     <tr>
-                      <th className="px-4 py-2 text-left font-medium">对话</th>
-                      <th className="px-3 py-2 text-right font-medium">任务</th>
-                      <th className="px-3 py-2 text-right font-medium">总 Token</th>
-                      <th className="px-3 py-2 text-right font-medium">缓存率</th>
-                      <th className="px-4 py-2 text-right font-medium">费用</th>
+                      <th className="px-4 py-2 text-left font-medium">{tr('usage.topConv.colConv')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.runs')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.totalTokens')}</th>
+                      <th className="px-3 py-2 text-right font-medium">{tr('usage.col.cacheRate')}</th>
+                      <th className="px-4 py-2 text-right font-medium">{tr('usage.col.cost')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -514,12 +518,12 @@ export default function UsagePage() {
                           <td className="max-w-[320px] px-4 py-2">
                             <Link href={href} className="flex items-center gap-2 hover:text-accent">
                               <Avatar id={c.botId} emoji={c.botAvatar} size={20} />
-                              <span className="truncate font-medium">{c.title || '未命名对话'}</span>
+                              <span className="truncate font-medium">{c.title || tr('usage.topConv.untitled')}</span>
                               <span className="shrink-0 text-xs text-muted">{c.botName}</span>
                             </Link>
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums">{c.runs}</td>
-                          <td className="px-3 py-2 text-right tabular-nums" title={`输入 ${c.inputTokens.toLocaleString()} · 输出 ${c.outputTokens.toLocaleString()}`}>{fmtTokens(total)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums" title={tr('usage.tokensTooltip', { in: c.inputTokens.toLocaleString(), out: c.outputTokens.toLocaleString() })}>{fmtTokens(total)}</td>
                           <td className="px-3 py-2 text-right tabular-nums text-muted">{fmtPct(c.cachedInputTokens, c.inputTokens)}</td>
                           <td className="px-4 py-2 text-right tabular-nums text-muted">{c.costUsd === null ? '—' : `$${c.costUsd.toFixed(2)}`}</td>
                         </tr>
@@ -540,11 +544,16 @@ interface CollabKind {
   kind: string; runs: number; userRuns: number; reworkRuns: number; regenerateRuns: number; correctionRuns: number; reworkRate: number | null;
   achieved: number; partial: number; failed: number; rated: number; ratedCoverage: number | null; achievedRate: number | null; avgBillableTokens: number;
 }
-const KIND_LABEL: Record<string, string> = { direct: '私聊', group: '群聊', thread: '群聊子线程' };
+const KIND_KEYS: Record<string, keyof typeof pagesMessages & string> = {
+  direct: 'usage.collab.kind.direct',
+  group: 'usage.collab.kind.group',
+  thread: 'usage.collab.kind.thread',
+};
 const pctOf = (v: number | null) => (v === null ? '—' : `${Math.round(v * 100)}%`);
 
 /** 协作效果：私聊和群聊的返工率、目标达成对比。达成率只来自用户的明确评价，覆盖率低时仅供参考 */
 function CollabStats({ days }: { days: number }) {
+  const tr = useMessages(pagesMessages);
   const [rows, setRows] = useState<CollabKind[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -555,27 +564,27 @@ function CollabStats({ days }: { days: number }) {
   return (
     <div className="card overflow-hidden">
       <div className="px-4 pt-3">
-        <div className="text-sm font-medium">协作效果（近 {days} 天）</div>
-        <p className="mt-0.5 text-xs text-muted">返工 = 点了重新生成，或完成后很快被纠正（后者按措辞判断，可能有误差）。达成率只统计你评价过（👍/👎、看板任务完成）的任务，评价覆盖率低时请勿据此下结论。</p>
+        <div className="text-sm font-medium">{tr('usage.collab.title', { days })}</div>
+        <p className="mt-0.5 text-xs text-muted">{tr('usage.collab.desc')}</p>
       </div>
       <table className="mt-2 w-full text-sm">
         <thead className="text-xs text-muted">
           <tr className="border-b border-line">
-            <th className="px-4 py-2 text-left font-medium">类型</th>
-            <th className="px-3 py-2 text-right font-medium">用户发起</th>
-            <th className="px-3 py-2 text-right font-medium">返工率</th>
-            <th className="px-3 py-2 text-right font-medium">达成率</th>
-            <th className="px-3 py-2 text-right font-medium">评价覆盖</th>
-            <th className="px-4 py-2 text-right font-medium">平均计费 token</th>
+            <th className="px-4 py-2 text-left font-medium">{tr('usage.collab.colType')}</th>
+            <th className="px-3 py-2 text-right font-medium">{tr('usage.collab.colUserRuns')}</th>
+            <th className="px-3 py-2 text-right font-medium">{tr('usage.collab.colRework')}</th>
+            <th className="px-3 py-2 text-right font-medium">{tr('usage.collab.colAchieved')}</th>
+            <th className="px-3 py-2 text-right font-medium">{tr('usage.collab.colCoverage')}</th>
+            <th className="px-4 py-2 text-right font-medium">{tr('usage.collab.colAvgTokens')}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((k) => (
             <tr key={k.kind} className="border-b border-line last:border-0">
-              <td className="px-4 py-2">{KIND_LABEL[k.kind] ?? k.kind}</td>
+              <td className="px-4 py-2">{KIND_KEYS[k.kind] ? tr(KIND_KEYS[k.kind]) : k.kind}</td>
               <td className="px-3 py-2 text-right tabular-nums">{k.userRuns}</td>
-              <td className="px-3 py-2 text-right tabular-nums" title={`重新生成 ${k.regenerateRuns} · 纠正 ${k.correctionRuns}`}>{pctOf(k.reworkRate)}</td>
-              <td className="px-3 py-2 text-right tabular-nums" title={`达成 ${k.achieved} · 部分 ${k.partial} · 未达成 ${k.failed}`}>{pctOf(k.achievedRate)}</td>
+              <td className="px-3 py-2 text-right tabular-nums" title={tr('usage.collab.reworkTooltip', { regen: k.regenerateRuns, corr: k.correctionRuns })}>{pctOf(k.reworkRate)}</td>
+              <td className="px-3 py-2 text-right tabular-nums" title={tr('usage.collab.achievedTooltip', { a: k.achieved, p: k.partial, f: k.failed })}>{pctOf(k.achievedRate)}</td>
               <td className="px-3 py-2 text-right tabular-nums text-muted">{pctOf(k.ratedCoverage)}</td>
               <td className="px-4 py-2 text-right tabular-nums text-muted">{fmtTokens(k.avgBillableTokens)}</td>
             </tr>
@@ -609,6 +618,8 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 
 /** 本月额度：进度条 + 管理员可修改 */
 function Quota({ month, isAdmin, onSaved }: { month: Usage['month']; isAdmin: boolean; onSaved: () => void }) {
+  const { t: tc } = useI18n();
+  const tr = useMessages(pagesMessages);
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState(month.limit ? String(month.limit) : '');
   const [err, setErr] = useState<string | null>(null);
@@ -627,12 +638,12 @@ function Quota({ month, isAdmin, onSaved }: { month: Usage['month']; isAdmin: bo
   return (
     <div className="card p-4">
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="font-medium">本月用量</span>
+        <span className="font-medium">{tr('usage.quota.title')}</span>
         <span className="text-sm tabular-nums">{month.usedTokens.toLocaleString()}{month.limit ? ` / ${month.limit.toLocaleString()} token` : ' token'}</span>
-        {!month.limit && <span className="text-xs text-muted">· 未设置额度</span>}
-        {pct >= 100 && <span className="text-xs font-medium text-err">⚠️ 已达上限，新任务会被拒绝</span>}
-        {pct >= 80 && pct < 100 && <span className="text-xs font-medium text-warn">⚠️ 已用 {Math.round(pct)}%</span>}
-        {isAdmin && !editing && <button className="ml-auto text-xs text-accent" onClick={() => setEditing(true)}>{month.limit ? '修改额度' : '设置额度'}</button>}
+        {!month.limit && <span className="text-xs text-muted">{tr('usage.quota.noLimit')}</span>}
+        {pct >= 100 && <span className="text-xs font-medium text-err">{tr('usage.quota.exceeded')}</span>}
+        {pct >= 80 && pct < 100 && <span className="text-xs font-medium text-warn">{tr('usage.quota.nearLimit', { pct: Math.round(pct) })}</span>}
+        {isAdmin && !editing && <button className="ml-auto text-xs text-accent" onClick={() => setEditing(true)}>{month.limit ? tr('usage.quota.edit') : tr('usage.quota.set')}</button>}
       </div>
       {month.limit && (
         <div className="mt-2 h-2 overflow-hidden rounded-full bg-hover" role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
@@ -641,11 +652,11 @@ function Quota({ month, isAdmin, onSaved }: { month: Usage['month']; isAdmin: bo
       )}
       {editing && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input className="input w-48 tabular-nums" inputMode="numeric" placeholder="例如 5000000" value={val} onChange={(e) => setVal(e.target.value.replace(/\D/g, ''))} />
-          <span className="text-xs text-muted">token / 月</span>
-          <button className="btn-primary" disabled={!val} onClick={() => save(Number(val))}>保存</button>
-          {month.limit && <button className="btn" onClick={() => save(null)}>取消额度</button>}
-          <button className="btn" onClick={() => setEditing(false)}>取消</button>
+          <input className="input w-48 tabular-nums" inputMode="numeric" placeholder={tr('usage.quota.placeholder')} value={val} onChange={(e) => setVal(e.target.value.replace(/\D/g, ''))} />
+          <span className="text-xs text-muted">{tr('usage.quota.unit')}</span>
+          <button className="btn-primary" disabled={!val} onClick={() => save(Number(val))}>{tc('save')}</button>
+          {month.limit && <button className="btn" onClick={() => save(null)}>{tr('usage.quota.clear')}</button>}
+          <button className="btn" onClick={() => setEditing(false)}>{tc('cancel')}</button>
           {err && <span className="text-xs text-err">{err}</span>}
         </div>
       )}

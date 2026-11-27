@@ -2,6 +2,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { kindOf, mediaUrl, type MediaKind } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import {
   AudioWaveIcon,
   ChevronIcon,
@@ -86,6 +88,8 @@ export function Lightbox({
   initialIndex?: number;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
   const list = useMemo<LightboxItem[]>(
     () => (items && items.length > 0 ? items : [{ src, name, kind, downloadSrc }]),
     [items, src, name, kind, downloadSrc],
@@ -175,8 +179,8 @@ export function Lightbox({
                 className="flex size-7 cursor-pointer items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white disabled:opacity-35"
                 onClick={() => setScale((s) => Math.max(0.5, +(s - 0.25).toFixed(2)))}
                 disabled={scale <= 0.5}
-                aria-label="缩小"
-                title="缩小（-）"
+                aria-label={tc('media.zoomOut')}
+                title={tc('media.zoomOutTitle')}
               >
                 <ZoomOutIcon className="size-4" />
               </button>
@@ -184,7 +188,7 @@ export function Lightbox({
                 type="button"
                 className="min-w-11 cursor-pointer rounded-full px-1.5 py-0.5 text-center text-xs tabular-nums text-white/85 transition hover:bg-white/15"
                 onClick={() => setScale(1)}
-                title="重置缩放（0）"
+                title={tc('media.resetZoomTitle')}
               >
                 {Math.round(scale * 100)}%
               </button>
@@ -193,8 +197,8 @@ export function Lightbox({
                 className="flex size-7 cursor-pointer items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white disabled:opacity-35"
                 onClick={() => setScale((s) => Math.min(3, +(s + 0.25).toFixed(2)))}
                 disabled={scale >= 3}
-                aria-label="放大"
-                title="放大（+）"
+                aria-label={tc('media.zoomIn')}
+                title={tc('media.zoomInTitle')}
               >
                 <ZoomInIcon className="size-4" />
               </button>
@@ -205,8 +209,8 @@ export function Lightbox({
             target="_blank"
             rel="noreferrer"
             className="flex size-8 items-center justify-center rounded-full bg-white/10 text-white/85 transition hover:bg-white/20 hover:text-white"
-            aria-label="新窗口打开"
-            title="新窗口打开"
+            aria-label={tc('canvas.openNewWindow')}
+            title={tc('canvas.openNewWindow')}
           >
             <ExternalIcon className="size-4" />
           </a>
@@ -214,18 +218,18 @@ export function Lightbox({
             href={currentDownload}
             download
             className="flex h-8 items-center gap-1.5 rounded-full bg-white/12 px-3 text-xs font-medium text-white transition hover:bg-white/22"
-            aria-label="下载"
-            title="下载"
+            aria-label={t('download')}
+            title={t('download')}
           >
             <DownloadIcon className="size-3.5" />
-            <span className="hidden sm:inline">下载</span>
+            <span className="hidden sm:inline">{t('download')}</span>
           </a>
           <button
             type="button"
             onClick={onClose}
             className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
-            aria-label="关闭"
-            title="关闭（Esc）"
+            aria-label={t('close')}
+            title={tc('media.closeEsc')}
           >
             <XIcon className="size-4" />
           </button>
@@ -243,7 +247,7 @@ export function Lightbox({
               move(-1);
             }}
             className="absolute left-3 z-10 flex size-10 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/15 backdrop-blur-sm transition hover:bg-black/80 disabled:pointer-events-none disabled:opacity-25 sm:left-5"
-            aria-label="上一个"
+            aria-label={tc('media.prev')}
           >
             <ChevronIcon className="size-5 rotate-180" />
           </button>
@@ -296,7 +300,7 @@ export function Lightbox({
               move(1);
             }}
             className="absolute right-3 z-10 flex size-10 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/15 backdrop-blur-sm transition hover:bg-black/80 disabled:pointer-events-none disabled:opacity-25 sm:right-5"
-            aria-label="下一个"
+            aria-label={tc('media.next')}
           >
             <ChevronIcon className="size-5" />
           </button>
@@ -364,6 +368,7 @@ export function AudioPlayer({
   extraActions?: ReactNode;
   onError?: () => void;
 }) {
+  const tc = useMessages(chatMessages);
   const audioRef = useRef<HTMLAudioElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -454,7 +459,7 @@ export function AudioPlayer({
         <button
           type="button"
           onClick={togglePlay}
-          aria-label={playing ? `暂停 ${name}` : `播放 ${name}`}
+          aria-label={playing ? tc('media.pauseName', { name }) : tc('media.playName', { name })}
           className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white shadow-xs transition hover:brightness-95 active:scale-95"
         >
           {waiting ? (
@@ -480,7 +485,7 @@ export function AudioPlayer({
             ref={trackRef}
             role="slider"
             tabIndex={0}
-            aria-label={`${name} 播放进度`}
+            aria-label={tc('media.progressAria', { name })}
             aria-valuemin={0}
             aria-valuemax={Math.round(duration)}
             aria-valuenow={Math.round(currentTime)}
@@ -543,7 +548,7 @@ export function AudioPlayer({
               <button
                 type="button"
                 onClick={cycleRate}
-                title="切换播放倍速"
+                title={tc('media.playbackSpeed')}
                 className={`cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums transition hover:bg-hover hover:text-fg ${
                   rate !== 1 ? 'bg-accent-soft text-accent' : 'text-muted'
                 }`}
@@ -554,8 +559,8 @@ export function AudioPlayer({
                 <button
                   type="button"
                   onClick={toggleMute}
-                  aria-label={muted ? '取消静音' : '静音'}
-                  title={muted ? '取消静音' : '静音'}
+                  aria-label={muted ? tc('media.unmute') : tc('media.mute')}
+                  title={muted ? tc('media.unmute') : tc('media.mute')}
                   className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg"
                 >
                   {muted ? <VolumeMuteIcon className="size-3.5" /> : <VolumeIcon className="size-3.5" />}
@@ -566,8 +571,8 @@ export function AudioPlayer({
                 <a
                   href={downloadSrc}
                   download
-                  aria-label={`下载 ${name}`}
-                  title={`下载 ${name}`}
+                  aria-label={tc('media.downloadName', { name })}
+                  title={tc('media.downloadName', { name })}
                   className="flex size-6 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg"
                 >
                   <DownloadIcon className="size-3.5" />
@@ -603,6 +608,7 @@ export function VideoCard({
   maxHeightClass?: string;
   onError?: () => void;
 }) {
+  const tc = useMessages(chatMessages);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [duration, setDuration] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -640,8 +646,8 @@ export function VideoCard({
               videoRef.current?.pause();
               setTheater(true);
             }}
-            aria-label={`放大播放 ${name}`}
-            title="剧场模式放大播放"
+            aria-label={tc('media.theaterAria', { name })}
+            title={tc('media.theaterTitle')}
             className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white opacity-0 ring-1 ring-white/15 backdrop-blur-xs transition group-hover/video:opacity-100 focus-visible:opacity-100 hover:bg-black/80 max-md:opacity-90"
           >
             <ExpandIcon className="size-3.5" />
@@ -658,8 +664,8 @@ export function VideoCard({
             <a
               href={dl}
               download
-              aria-label={`下载 ${name}`}
-              title={`下载 ${name}`}
+              aria-label={tc('media.downloadName', { name })}
+              title={tc('media.downloadName', { name })}
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg"
             >
               <DownloadIcon className="size-3.5" />
@@ -698,6 +704,7 @@ export function ImageCard({
   onOpen?: () => void;
   onError?: () => void;
 }) {
+  const tc = useMessages(chatMessages);
   const [zoom, setZoom] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const dl = downloadSrc ?? src;
@@ -749,8 +756,8 @@ export function ImageCard({
             <button
               type="button"
               onClick={open}
-              aria-label={`放大查看 ${name}`}
-              title="放大查看"
+              aria-label={tc('media.zoomViewAria', { name })}
+              title={tc('media.zoomView')}
               className="pointer-events-auto flex size-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/15 backdrop-blur-xs transition hover:bg-black/75"
             >
               <ZoomInIcon className="size-3.5" />
@@ -758,8 +765,8 @@ export function ImageCard({
             <a
               href={dl}
               download
-              aria-label={`下载 ${name}`}
-              title={`下载 ${name}`}
+              aria-label={tc('media.downloadName', { name })}
+              title={tc('media.downloadName', { name })}
               onClick={(e) => e.stopPropagation()}
               className="pointer-events-auto flex size-7 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/15 backdrop-blur-xs transition hover:bg-black/75"
             >
@@ -794,6 +801,8 @@ function PdfCard({
   downloadSrc?: string;
   compact?: boolean;
 }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
   const [expanded, setExpanded] = useState(false);
   const dl = downloadSrc ?? src;
 
@@ -811,8 +820,8 @@ function PdfCard({
             type="button"
             onClick={() => setExpanded(true)}
             className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted transition hover:bg-hover hover:text-fg"
-            aria-label={`放大预览 ${name}`}
-            title="放大预览"
+            aria-label={tc('media.expandPreviewAria', { name })}
+            title={tc('media.expandPreview')}
           >
             <ExpandIcon className="size-3.5" />
           </button>
@@ -821,8 +830,8 @@ function PdfCard({
             target="_blank"
             rel="noreferrer"
             className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-hover hover:text-fg"
-            aria-label="新窗口打开"
-            title="新窗口打开"
+            aria-label={tc('canvas.openNewWindow')}
+            title={tc('canvas.openNewWindow')}
           >
             <ExternalIcon className="size-3.5" />
           </a>
@@ -830,8 +839,8 @@ function PdfCard({
             href={dl}
             download
             className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-hover hover:text-fg"
-            aria-label={`下载 ${name}`}
-            title="下载"
+            aria-label={tc('media.downloadName', { name })}
+            title={t('download')}
           >
             <DownloadIcon className="size-3.5" />
           </a>
@@ -855,13 +864,13 @@ function PdfCard({
                 <span className="rounded-md bg-err/10 px-1.5 py-0.5 text-[10px] font-bold text-err">PDF</span>
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</span>
                 <a href={dl} download className="btn h-8 px-3 text-xs">
-                  <DownloadIcon className="size-3.5" /> 下载
+                  <DownloadIcon className="size-3.5" /> {t('download')}
                 </a>
                 <button
                   type="button"
                   onClick={() => setExpanded(false)}
                   className="icon-btn"
-                  aria-label="关闭"
+                  aria-label={t('close')}
                 >
                   <XIcon className="size-4" />
                 </button>
@@ -915,6 +924,7 @@ export function MediaPreview({
   verifyPath?: boolean;
   onImageOpen?: () => void;
 }) {
+  const tc = useMessages(chatMessages);
   const k = kind ?? kindOf(name);
   const [zoom, setZoom] = useState(false);
   const [broken, setBroken] = useState(false);
@@ -925,18 +935,18 @@ export function MediaPreview({
   if (k === 'markdown')
     return (
       <>
-        <FileChip name={name} onOpen={() => setZoom(true)} note="预览 Markdown" />
+        <FileChip name={name} onOpen={() => setZoom(true)} note={tc('media.previewMarkdown')} />
         {zoom && <MarkdownPreview name={name} src={src} downloadSrc={downloadSrc ?? src} source={source} onClose={() => setZoom(false)} />}
       </>
     );
   if (k === 'html')
     return (
       <>
-        <FileChip name={name} onOpen={() => setZoom(true)} note="预览 HTML" />
+        <FileChip name={name} onOpen={() => setZoom(true)} note={tc('media.previewHtml')} />
         {zoom && <HtmlPreview name={name} src={src} downloadSrc={downloadSrc ?? src} source={source} onClose={() => setZoom(false)} />}
       </>
     );
-  if (broken) return <FileChip name={name} href={downloadSrc ?? src} note="无法预览" />;
+  if (broken) return <FileChip name={name} href={downloadSrc ?? src} note={tc('media.cannotPreview')} />;
   if (k === 'image')
     return (
       <ImageCard
@@ -995,6 +1005,7 @@ export function FileChip({
   size?: number;
   onOpen?: () => void;
 }) {
+  const tc = useMessages(chatMessages);
   const rawExt = name.includes('.') ? name.split('.').pop()?.toUpperCase().slice(0, 4) ?? 'FILE' : 'FILE';
   const tone = fileBadgeTone(rawExt);
   const body = (
@@ -1005,7 +1016,7 @@ export function FileChip({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13.5px] font-medium leading-tight">{name}</span>
         <span className="mt-0.5 block truncate text-xs text-muted">
-          {note ?? (size ? fmtSize(size) : href ? '点击下载' : '')}
+          {note ?? (size ? fmtSize(size) : href ? tc('media.clickToDownload') : '')}
         </span>
       </span>
       {href && !onOpen && (

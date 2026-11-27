@@ -4,7 +4,9 @@ import { Suspense, useEffect, useState } from 'react';
 import { Avatar } from '@/components/avatar';
 import { describeCron } from '@/components/routines';
 import { PageHeader } from '@/components/shell';
-import { api, ENGINE_LABEL, refreshSidebar, type Bot } from '@/lib/api';
+import { api, engineLabel, refreshSidebar, type Bot } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { groupMessages } from '@/lib/i18n/locales/group';
 
 interface GroupTemplate {
   id: string;
@@ -30,6 +32,8 @@ export default function NewGroupPage() {
 function NewGroupForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { locale } = useI18n();
+  const t = useMessages(groupMessages);
   const [bots, setBots] = useState<Bot[]>([]);
   const [templates, setTemplates] = useState<GroupTemplate[]>([]);
   const [activeTpl, setActiveTpl] = useState<GroupTemplate | null>(null);
@@ -55,7 +59,7 @@ function NewGroupForm() {
 
   function applyTemplate(tpl: GroupTemplate) {
     setActiveTpl(tpl);
-    setTitle(tpl.name.replace(/\s*模板$/, ''));
+    setTitle(tpl.name.replace(/\s*(?:模板|Template)$/i, ''));
     setMode(tpl.mode);
     setWorkdir(tpl.workdir ?? '');
     setSop(tpl.sop ?? '');
@@ -88,7 +92,7 @@ function NewGroupForm() {
         : undefined;
       const g = await api<{ id: string }>('/api/groups', {
         method: 'POST',
-        body: { title: title.trim() || names.join('、'), botIds: sel, ...(project ? { project } : {}) },
+        body: { title: title.trim() || names.join(t('board.listSep')), botIds: sel, ...(project ? { project } : {}) },
       });
       if (withRoutine && activeTpl?.routine) {
         await api(`/api/groups/${g.id}/routines`, {
@@ -115,15 +119,13 @@ function NewGroupForm() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="新建协作群" />
+      <PageHeader title={t('newGroup.pageTitle')} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl space-y-5 px-4 py-8">
           <div className="text-center">
-            <h1 className="text-2xl font-semibold">让几个 Bot 一起干活</h1>
+            <h1 className="text-2xl font-semibold">{t('newGroup.heading')}</h1>
             <p className="mt-1 text-sm text-muted">
-              {mode === 'relay'
-                ? '选 2～6 个 Bot。每次发消息或定时触发，系统按所选顺序自动逐棒接力；随时仍可 @ 某位成员单独沟通。'
-                : '选 2～6 个 Bot。第一个选中的是协调者：没有 @ 点名时由它回答和分派，成员之间可以互相交接。'}
+              {mode === 'relay' ? t('newGroup.relaySubtitle') : t('newGroup.discussSubtitle')}
             </p>
           </div>
 
@@ -131,37 +133,37 @@ function NewGroupForm() {
           {templates.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs text-muted">
-                <span className="font-medium">从产线模板快速创建（可选）</span>
+                <span className="font-medium">{t('newGroup.fromTemplate')}</span>
                 {activeTpl && (
                   <button type="button" className="text-accent hover:underline" onClick={() => setActiveTpl(null)}>
-                    清除已选模板
+                    {t('newGroup.clearTemplate')}
                   </button>
                 )}
               </div>
               <div className="grid gap-2 sm:grid-cols-3">
-                {templates.map((t) => {
-                  const selected = activeTpl?.id === t.id;
+                {templates.map((tpl) => {
+                  const selected = activeTpl?.id === tpl.id;
                   return (
                     <div
-                      key={t.id}
-                      onClick={() => applyTemplate(t)}
+                      key={tpl.id}
+                      onClick={() => applyTemplate(tpl)}
                       className={`group relative cursor-pointer rounded-xl border p-3 text-left transition ${
                         selected ? 'border-accent bg-accent-soft/50' : 'border-line bg-panel hover:border-accent/40 hover:bg-hover/40'
                       }`}
                     >
                       <div className="flex items-center gap-1.5 pr-4">
-                        <span className="truncate text-xs font-medium text-fg">{t.name}</span>
-                        {t.mode === 'relay' && (
-                          <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] text-accent">接力</span>
+                        <span className="truncate text-xs font-medium text-fg">{tpl.name}</span>
+                        {tpl.mode === 'relay' && (
+                          <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] text-accent">{t('chat.relayBadge')}</span>
                         )}
                       </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted">{t.description}</p>
-                      {!t.builtin && (
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted">{tpl.description}</p>
+                      {!tpl.builtin && (
                         <button
                           type="button"
-                          title="删除自定义模板"
-                          aria-label={`删除模板 ${t.name}`}
-                          onClick={(e) => { e.stopPropagation(); void removeTemplate(t.id); }}
+                          title={t('newGroup.deleteCustomTemplate')}
+                          aria-label={t('newGroup.deleteTemplateAria', { name: tpl.name })}
+                          onClick={(e) => { e.stopPropagation(); void removeTemplate(tpl.id); }}
                           className="absolute top-2 right-2 rounded px-1 text-xs text-muted opacity-0 transition hover:text-err group-hover:opacity-100"
                         >
                           ×
@@ -181,24 +183,24 @@ function NewGroupForm() {
               onClick={() => setMode('discuss')}
               className={`rounded-xl border px-3.5 py-2.5 text-left transition ${mode === 'discuss' ? 'border-accent bg-accent-soft/50' : 'border-line bg-panel hover:bg-hover'}`}
             >
-              <div className="text-sm font-medium text-fg">自由协作</div>
-              <div className="mt-0.5 text-xs text-muted">协调者主导，按需分工与讨论</div>
+              <div className="text-sm font-medium text-fg">{t('board.modeDiscuss')}</div>
+              <div className="mt-0.5 text-xs text-muted">{t('newGroup.discussModeDesc')}</div>
             </button>
             <button
               type="button"
               onClick={() => setMode('relay')}
               className={`rounded-xl border px-3.5 py-2.5 text-left transition ${mode === 'relay' ? 'border-accent bg-accent-soft/50' : 'border-line bg-panel hover:bg-hover'}`}
             >
-              <div className="text-sm font-medium text-fg">顺序接力（产线）</div>
-              <div className="mt-0.5 text-xs text-muted">按成员顺序 1 → N 自动接力</div>
+              <div className="text-sm font-medium text-fg">{t('newGroup.relayModeTitle')}</div>
+              <div className="mt-0.5 text-xs text-muted">{t('newGroup.relayModeDesc')}</div>
             </button>
           </div>
 
           <label className="block">
-            <span className="label">群聊名称（可选）</span>
+            <span className="label">{t('newGroup.nameLabel')}</span>
             <input
               className="input"
-              placeholder={names.join(' → ') || (mode === 'relay' ? '例如：每日情报到出稿产线' : '例如：产品调研小组')}
+              placeholder={names.join(' → ') || (mode === 'relay' ? t('newGroup.namePlaceholderRelay') : t('newGroup.namePlaceholderDiscuss'))}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -206,9 +208,9 @@ function NewGroupForm() {
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs text-muted">
-              <span>选择 2～6 个成员</span>
+              <span>{t('newGroup.selectMembers')}</span>
               {activeTpl?.roles?.length ? (
-                <span>建议分工：{activeTpl.roles.map((r) => r.label).join(' → ')}</span>
+                <span>{t('newGroup.suggestedRoles', { roles: activeTpl.roles.map((r) => r.label).join(' → ') })}</span>
               ) : null}
             </div>
             <div className="card divide-y divide-line">
@@ -220,13 +222,13 @@ function NewGroupForm() {
                     <Avatar id={b.id} emoji={b.avatar} size={36} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{b.name}</span>
-                      <span className="block truncate text-xs text-muted">{ENGINE_LABEL[b.engine]}{b.role ? ` · ${b.role}` : ''}</span>
+                      <span className="block truncate text-xs text-muted">{engineLabel(b.engine, locale)}{b.role ? ` · ${b.role}` : ''}</span>
                     </span>
                     {i >= 0 && mode === 'relay' && (
-                      <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent">第 {i + 1} 棒</span>
+                      <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent">{t('chat.relayLeg', { n: i + 1 })}</span>
                     )}
                     {i === 0 && mode === 'discuss' && (
-                      <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent">协调者</span>
+                      <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent">{t('chat.coordinator')}</span>
                     )}
                     {i > 0 && mode === 'discuss' && <span className="text-xs text-muted">#{i + 1}</span>}
                   </label>
@@ -238,7 +240,7 @@ function NewGroupForm() {
           {(mode === 'relay' || sop || workdir) && (
             <div className="space-y-3 rounded-2xl border border-line bg-panel/60 p-4">
               <label className="block">
-                <span className="label">共享工作目录（可选）</span>
+                <span className="label">{t('newGroup.workdirLabel')}</span>
                 <input
                   className="input font-mono text-xs"
                   placeholder="/workspace/projects/..."
@@ -247,10 +249,10 @@ function NewGroupForm() {
                 />
               </label>
               <label className="block">
-                <span className="label">群级 SOP / 各棒职责（可选，建群后也可随时编辑）</span>
+                <span className="label">{t('newGroup.sopLabel')}</span>
                 <textarea
                   className="input min-h-24 text-sm"
-                  placeholder="例如：&#10;1. 情报员：收集今日热点并给出 3 个选题&#10;2. 编辑：选定 1 个选题撰写初稿&#10;3. 设计师：制作 16:9 封面图"
+                  placeholder={t('newGroup.sopPlaceholder')}
                   value={sop}
                   onChange={(e) => setSop(e.target.value)}
                 />
@@ -259,8 +261,9 @@ function NewGroupForm() {
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-fg">
                   <input type="checkbox" checked={withRoutine} onChange={(e) => setWithRoutine(e.target.checked)} />
                   <span>
-                    同时创建定时任务「{activeTpl.routine.name}」（{describeCron(activeTpl.routine.cron)}
-                    {activeTpl.routine.newTopic ? ' · 自动新开期次' : ''}）
+                    {activeTpl.routine.newTopic
+                      ? t('newGroup.withRoutineNewTopic', { name: activeTpl.routine.name, schedule: describeCron(activeTpl.routine.cron) })
+                      : t('newGroup.withRoutine', { name: activeTpl.routine.name, schedule: describeCron(activeTpl.routine.cron) })}
                   </span>
                 </label>
               )}
@@ -270,10 +273,12 @@ function NewGroupForm() {
           {err && <div className="text-err">{err}</div>}
           <button className="btn-primary w-full py-2.5" disabled={sel.length < 2 || creating} onClick={create}>
             {creating
-              ? '创建中…'
+              ? t('chat.creating')
               : sel.length < 2
-                ? '至少选 2 个 Bot'
-                : `创建${mode === 'relay' ? '顺序接力' : ''}协作群（${sel.length} 个 Bot）`}
+                ? t('newGroup.minTwoBots')
+                : mode === 'relay'
+                  ? t('newGroup.createRelayBtn', { count: sel.length })
+                  : t('newGroup.createDiscussBtn', { count: sel.length })}
           </button>
         </div>
       </div>

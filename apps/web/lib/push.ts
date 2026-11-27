@@ -1,5 +1,7 @@
 'use client';
 import { api } from './api';
+import { translate } from './i18n/core';
+import { commonMessages } from './i18n/locales/common';
 
 export const pushSupported = () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
@@ -20,9 +22,9 @@ export async function currentSubscription() {
 }
 
 export async function enablePush() {
-  if (!pushSupported()) throw new Error('这个浏览器不支持系统通知（iPhone 需要先「添加到主屏幕」再从主屏幕打开）');
+  if (!pushSupported()) throw new Error(translate(commonMessages, 'pushNotSupported'));
   const perm = await Notification.requestPermission();
-  if (perm !== 'granted') throw new Error('没有获得通知权限：请在浏览器的网站设置里允许通知');
+  if (perm !== 'granted') throw new Error(translate(commonMessages, 'pushPermissionDenied'));
   const reg = (await registerSW()) ?? (await navigator.serviceWorker.ready);
   await navigator.serviceWorker.ready;
   const { publicKey } = await api<{ publicKey: string }>('/api/push/key');

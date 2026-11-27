@@ -2,6 +2,8 @@
 
 import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 
 export type CloudCopy = { botId: string; path: string; sourcePath: string };
 export const cloudCopyKey = (botId: string, path: string) => JSON.stringify([botId, path]);
@@ -44,18 +46,19 @@ export function CloudCopiesProvider({ conversationId, children }: { conversation
 }
 
 export function CloudUploadAction({ path, failure, upload }: { path: string; failure?: string; upload: () => Promise<void> }) {
+  const tc = useMessages(chatMessages);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(failure);
 
   return (
     <div className="flex max-w-[min(680px,95%)] flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line px-2.5 py-1.5 text-xs">
       <span className="min-w-0 max-w-full truncate font-medium" title={path}>{path.split('/').pop()}</span>
-      <span className={error ? 'text-err' : 'text-muted'}>{error ? `云端交付失败 · ${error}` : '仅保存在本机'}</span>
+      <span className={error ? 'text-err' : 'text-muted'}>{error ? tc('cloud.deliveryFailed', { error }) : tc('cloud.localOnly')}</span>
       <button type="button" className="shrink-0 text-accent hover:underline disabled:opacity-50" disabled={busy} onClick={async () => {
         setBusy(true);
-        try { await upload(); } catch (e) { setError(e instanceof Error ? e.message : '请稍后重试'); }
+        try { await upload(); } catch (e) { setError(e instanceof Error ? e.message : tc('turn.retryLater')); }
         finally { setBusy(false); }
-      }}>{busy ? '正在上传…' : error ? '重试上传' : '上传到云电脑'}</button>
+      }}>{busy ? tc('cloud.uploading') : error ? tc('turn.retryUpload') : tc('cloud.uploadToCloud')}</button>
     </div>
   );
 }

@@ -1,12 +1,16 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface BrowserInfo { id: string; name: string; profiles: { id: string; name: string }[] }
 interface Site { site: string; cookies: number }
 
 /** 从本机浏览器导入登录状态：选网站 → 解密（macOS 会弹窗请你授权）→ 写进云电脑的浏览器 */
 export function ChromeImport() {
+  const { t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const [browsers, setBrowsers] = useState<BrowserInfo[] | null>(null);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState('');
@@ -39,7 +43,12 @@ export function ChromeImport() {
     setMsg(null);
     try {
       const r = await api<{ sites: number; added: number; failed: number }>('/api/chrome-import', { method: 'POST', body: { browser, profile, sites: [...picked] } });
-      setMsg({ ok: true, text: `已导入 ${r.sites} 个网站的登录状态（${r.added} 条${r.failed ? `，${r.failed} 条没能导入` : ''}）。云电脑里的 Bot 现在可以直接用这些网站了。` });
+      setMsg({
+        ok: true,
+        text: r.failed
+          ? t('chromeImport.importedWithFail', { sites: r.sites, added: r.added, failed: r.failed })
+          : t('chromeImport.imported', { sites: r.sites, added: r.added }),
+      });
       setPicked(new Set());
     } catch (e: any) {
       setMsg({ ok: false, text: e.message });
@@ -53,10 +62,10 @@ export function ChromeImport() {
     <div className="card p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-sm font-medium">同步本机浏览器登录态</div>
-          <div className="mt-0.5 text-xs text-muted">将 {browsers.map((b) => b.name).join(' / ')} 中已登录的网站直接同步到云电脑，免重复登录</div>
+          <div className="text-sm font-medium">{t('chromeImport.title')}</div>
+          <div className="mt-0.5 text-xs text-muted">{t('chromeImport.desc', { browsers: browsers.map((b) => b.name).join(' / ') })}</div>
         </div>
-        {!open && <button className="btn h-8 shrink-0 px-3 text-xs" onClick={() => setOpen(true)}>选择网站</button>}
+        {!open && <button className="btn h-8 shrink-0 px-3 text-xs" onClick={() => setOpen(true)}>{t('chromeImport.selectSites')}</button>}
       </div>
       {open && (
         <div className="mt-3 space-y-3">
@@ -64,10 +73,10 @@ export function ChromeImport() {
             <select className="input w-auto" value={choice} onChange={(e) => setChoice(e.target.value)}>
               {browsers.flatMap((b) => b.profiles.map((p) => <option key={`${b.id}::${p.id}`} value={`${b.id}::${p.id}`}>{b.name} · {p.name}</option>))}
             </select>
-            <input className="input min-w-40 flex-1" placeholder="搜索网站" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input min-w-40 flex-1" placeholder={t('chromeImport.searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {!sites ? (
-            <div className="text-sm text-muted">读取中…</div>
+            <div className="text-sm text-muted">{t('chromeImport.reading')}</div>
           ) : (
             <div className="max-h-72 overflow-y-auto rounded-xl border border-line">
               {shown.map((s) => (
@@ -77,14 +86,14 @@ export function ChromeImport() {
                   <span className="text-xs text-muted tabular-nums">{s.cookies}</span>
                 </label>
               ))}
-              {shown.length === 0 && <div className="p-3 text-sm text-muted">没有匹配的网站</div>}
+              {shown.length === 0 && <div className="p-3 text-sm text-muted">{t('chromeImport.noMatches')}</div>}
             </div>
           )}
-          <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">导入后，团队里所有 Bot 都能以你的身份访问这些网站。只选需要的；银行、支付类网站建议不要导入。导入时 macOS 会弹窗请你授权读取浏览器的密钥。</p>
+          <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{t('chromeImport.warning')}</p>
           {msg && <div className={`rounded-lg px-3 py-2 text-sm ${msg.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{msg.text}</div>}
           <div className="flex gap-2">
-            <button className="btn-primary" disabled={!picked.size || busy} onClick={run}>{busy ? '导入中…（请留意系统弹窗）' : `导入 ${picked.size || ''} 个网站`}</button>
-            <button className="btn" onClick={() => { setOpen(false); setMsg(null); }}>收起</button>
+            <button className="btn-primary" disabled={!picked.size || busy} onClick={run}>{busy ? t('chromeImport.importing') : picked.size ? t('chromeImport.importBtn', { n: picked.size }) : t('chromeImport.importBtnEmpty')}</button>
+            <button className="btn" onClick={() => { setOpen(false); setMsg(null); }}>{tc('collapse')}</button>
           </div>
         </div>
       )}

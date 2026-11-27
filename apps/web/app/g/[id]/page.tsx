@@ -17,7 +17,7 @@ import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import {
   api,
-  ENGINE_LABEL,
+  engineLabel,
   groupTopicHref,
   refreshSidebar,
   relTime,
@@ -32,6 +32,8 @@ import {
 import { BotContext } from '@/components/media';
 import { GroupWorkspace, type WorkspaceTab } from '@/components/group-board';
 import { useConversationRun } from '@/lib/conversation-run';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { groupMessages } from '@/lib/i18n/locales/group';
 
 /** 群聊：多个 Bot 和你在同一个协作空间里，支持按期次/话题独立推进 */
 export default function GroupChatPage() {
@@ -53,6 +55,8 @@ function GroupChatRoute() {
 function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; id: string; openNewTopic?: boolean }) {
   const router = useRouter();
   const confirmDelete = useDeleteConfirmation();
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(groupMessages);
   const [d, setD] = useState<ConversationDetail | null>(null);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [learned, setLearned] = useState<LearnedMemory[]>([]);
@@ -145,13 +149,13 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const members = d?.groupMembers ?? [];
   const speakers = useMemo(() => new Map<string, Speaker>(members.map((m) => [m.id, m])), [members]);
   const lb = liveBot ? speakers.get(liveBot) : undefined;
-  const runInfo: RunInfo = { bot: lb, avatarSize: 22, startedAt: run?.createdAt, queued: run?.status === 'queued', waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? toolLabel(approvals[0].toolName) : null };
+  const runInfo: RunInfo = { bot: lb, avatarSize: 22, startedAt: run?.createdAt, queued: run?.status === 'queued', waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? toolLabel(approvals[0].toolName, locale) : null };
 
   const rootGroupId = d?.rootGroupId ?? topicsData?.rootGroupId ?? routeGroupId;
   const groupTitle = d?.rootGroupTitle ?? topicsData?.rootTitle ?? d?.title ?? '';
   const topics = topicsData?.topics ?? [];
   const currentTopic = topics.find((t) => t.id === id);
-  const currentTopicLabel = currentTopic ? (currentTopic.isRoot ? '综合（主话题）' : currentTopic.title) : d?.isTopic ? d.title : '综合（主话题）';
+  const currentTopicLabel = currentTopic ? (currentTopic.isRoot ? t('chat.mainTopic') : currentTopic.title) : d?.isTopic ? d.title : t('chat.mainTopic');
 
   const switchTopic = (topicId: string) => {
     setTopicMenuOpen(false);
@@ -171,7 +175,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
 
   const removeTopic = async (topic: GroupTopic) => {
     if (topic.isRoot) return;
-    const ok = await confirmDelete({ title: `删除话题「${topic.title}」？`, description: '这个话题里的消息和看板会一起删除，不影响群内其他期次。' });
+    const ok = await confirmDelete({ title: t('chat.deleteTopicTitle', { title: topic.title }), description: t('chat.deleteTopicDesc') });
     if (!ok) return;
     await api(`/api/conversations/${topic.id}`, { method: 'DELETE' });
     setTopicMenuOpen(false);
@@ -207,14 +211,14 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
 
   if (error && !d) return (
     <div className="p-4">
-      <Link href="/" className="icon-btn size-11 md:hidden" aria-label="返回"><BackIcon /></Link>
+      <Link href="/" className="icon-btn size-11 md:hidden" aria-label={tc('back')}><BackIcon /></Link>
       <p className="p-2 text-err">{error}</p>
     </div>
   );
 
-  const openWorkspaceTab = (t: WorkspaceTab) => {
+  const openWorkspaceTab = (tab: WorkspaceTab) => {
     setCanvasId(null);
-    setWorkspaceTab(t);
+    setWorkspaceTab(tab);
     setWorkspaceOpen(true);
     setSettings(false);
   };
@@ -226,12 +230,12 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     <div className="flex h-full min-h-0">
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between gap-2 bg-gradient-to-b from-bg via-bg/90 to-transparent px-3">
-        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:hidden" aria-label="返回"><BackIcon /></Link>
+        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:hidden" aria-label={tc('back')}><BackIcon /></Link>
         {d && (
           <div className="pointer-events-auto relative flex min-w-0 flex-1 items-center justify-center">
             <button
               type="button"
-              aria-label="切换期次或话题"
+              aria-label={t('chat.switchTopic')}
               aria-expanded={topicMenuOpen}
               onClick={() => { setTopicMenuOpen((v) => !v); setSettings(false); setRenamingTopicId(null); }}
               className="flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-full border border-line bg-panel py-1 pr-2.5 pl-1.5 shadow-soft transition hover:bg-hover md:min-h-9 md:pr-3"
@@ -241,8 +245,8 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               </span>
               <span className="truncate font-medium">{groupTitle}</span>
               {(topicsData?.project ?? d.groupProject)?.mode === 'relay' && (
-                <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent" title="顺序接力模式：按成员顺序自动逐棒推进">
-                  接力
+                <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent" title={t('chat.relayTooltip')}>
+                  {t('chat.relayBadge')}
                 </span>
               )}
               {(topics.length > 1 || d.isTopic) && (
@@ -259,72 +263,72 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
                 <div className="fixed inset-0 z-20" onClick={() => { setTopicMenuOpen(false); setRenamingTopicId(null); }} />
                 <div className="absolute top-full left-1/2 z-30 mt-2 w-80 max-w-[calc(100vw-24px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
                   <div className="flex items-center justify-between px-2.5 py-1.5">
-                    <span className="text-xs font-medium text-muted">群内期次 / 话题（按最近活跃）</span>
+                    <span className="text-xs font-medium text-muted">{t('chat.topicsHeader')}</span>
                     <button
                       type="button"
                       onClick={() => { setTopicMenuOpen(false); setNewTopicOpen(true); }}
                       className="inline-flex cursor-pointer items-center gap-0.5 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent hover:brightness-95"
                     >
-                      <PlusIcon className="size-3" /> 新开一期
+                      <PlusIcon className="size-3" /> {t('chat.newTopicShort')}
                     </button>
                   </div>
                   <div className="max-h-72 space-y-0.5 overflow-y-auto">
-                    {(topics.length ? topics : [{ id: rootGroupId, title: groupTitle, isRoot: true, goal: '', taskDone: 0, taskTotal: 0, messageCount: d.messages.length, busy: !!runId, preview: '', createdAt: d.updatedAt, updatedAt: d.updatedAt }]).map((t) => {
-                      const active = t.id === id;
-                      const isRenaming = renamingTopicId === t.id;
+                    {(topics.length ? topics : [{ id: rootGroupId, title: groupTitle, isRoot: true, goal: '', taskDone: 0, taskTotal: 0, messageCount: d.messages.length, busy: !!runId, preview: '', createdAt: d.updatedAt, updatedAt: d.updatedAt }]).map((topic) => {
+                      const active = topic.id === id;
+                      const isRenaming = renamingTopicId === topic.id;
                       return (
-                        <div key={t.id} className={`group/topic flex items-center gap-1 rounded-xl px-2 py-1.5 transition ${active ? 'bg-active' : 'hover:bg-hover'}`}>
+                        <div key={topic.id} className={`group/topic flex items-center gap-1 rounded-xl px-2 py-1.5 transition ${active ? 'bg-active' : 'hover:bg-hover'}`}>
                           {isRenaming ? (
                             <input
                               autoFocus
                               className="input h-7 flex-1 text-xs"
                               value={renameDraft}
                               onChange={(e) => setRenameDraft(e.target.value)}
-                              onBlur={() => void saveTopicTitle(t)}
+                              onBlur={() => void saveTopicTitle(topic)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void saveTopicTitle(t);
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void saveTopicTitle(topic);
                                 if (e.key === 'Escape') setRenamingTopicId(null);
                               }}
                             />
                           ) : (
                             <button
                               type="button"
-                              onClick={() => switchTopic(t.id)}
+                              onClick={() => switchTopic(topic.id)}
                               className="min-w-0 flex-1 cursor-pointer text-left"
                             >
                               <div className="flex items-center gap-1.5">
-                                {t.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />}
+                                {topic.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />}
                                 <span className={`truncate text-[13px] ${active ? 'font-semibold text-fg' : 'text-fg/90'}`}>
-                                  {t.isRoot ? '综合（主话题）' : t.title}
+                                  {topic.isRoot ? t('chat.mainTopic') : topic.title}
                                 </span>
-                                {t.taskTotal > 0 && (
+                                {topic.taskTotal > 0 && (
                                   <span className="shrink-0 rounded-full bg-panel px-1.5 text-[10px] tabular-nums text-muted">
-                                    {t.taskDone}/{t.taskTotal}
+                                    {topic.taskDone}/{topic.taskTotal}
                                   </span>
                                 )}
                               </div>
                               <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
-                                <span className="min-w-0 flex-1 truncate">{t.goal || t.preview || '暂无消息'}</span>
-                                <span className="shrink-0">{relTime(t.updatedAt)}</span>
+                                <span className="min-w-0 flex-1 truncate">{topic.goal || topic.preview || t('chat.noMessages')}</span>
+                                <span className="shrink-0">{relTime(topic.updatedAt, locale)}</span>
                               </div>
                             </button>
                           )}
-                          {!t.isRoot && !isRenaming && (
+                          {!topic.isRoot && !isRenaming && (
                             <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover/topic:opacity-100 max-md:opacity-100">
                               <button
                                 type="button"
-                                aria-label={`重命名话题 ${t.title}`}
-                                title="重命名话题"
-                                onClick={() => { setRenamingTopicId(t.id); setRenameDraft(t.title); }}
+                                aria-label={t('chat.renameTopicAria', { title: topic.title })}
+                                title={t('chat.renameTopic')}
+                                onClick={() => { setRenamingTopicId(topic.id); setRenameDraft(topic.title); }}
                                 className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-panel hover:text-fg"
                               >
                                 <EditIcon className="size-3.5" />
                               </button>
                               <button
                                 type="button"
-                                aria-label={`删除话题 ${t.title}`}
-                                title="删除话题"
-                                onClick={() => void removeTopic(t)}
+                                aria-label={t('chat.deleteTopicAria', { title: topic.title })}
+                                title={t('chat.deleteTopic')}
+                                onClick={() => void removeTopic(topic)}
                                 className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-panel hover:text-err"
                               >
                                 <TrashIcon className="size-3.5" />
@@ -345,8 +349,8 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
             <button
               type="button"
               className="icon-btn max-md:size-11"
-              title="新开一期话题"
-              aria-label="新开一期话题"
+              title={t('chat.newTopicAction')}
+              aria-label={t('chat.newTopicAction')}
               onClick={() => { setNewTopicOpen(true); setTopicMenuOpen(false); setSettings(false); }}
             >
               <PlusIcon className="size-4" />
@@ -356,8 +360,8 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
             <button
               type="button"
               className={`icon-btn max-md:size-11 ${!canvasId && (workspaceOpen === null ? 'lg:bg-active' : workspaceOpen ? 'bg-active' : '')}`}
-              title="群聊看板与工作区"
-              aria-label="群聊看板"
+              title={t('chat.workspaceTitle')}
+              aria-label={t('chat.boardAria')}
               aria-expanded={canvasId ? false : workspaceOpen ?? undefined}
               onClick={() => {
                 if (canvasId) {
@@ -374,7 +378,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               <ListIcon />
             </button>
           )}
-          <button type="button" className="icon-btn max-md:size-11" title="群聊设置" aria-label="群聊设置" onClick={() => { setSettings(!settings); setTopicMenuOpen(false); }}>
+          <button type="button" className="icon-btn max-md:size-11" title={t('chat.groupSettings')} aria-label={t('chat.groupSettings')} onClick={() => { setSettings(!settings); setTopicMenuOpen(false); }}>
             <GearIcon />
           </button>
         </div>
@@ -397,38 +401,38 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
             <div className="flex flex-col items-center pt-[8vh] pb-6 text-center">
               <div className="flex -space-x-3">{members.map((m) => <span key={m.id} className="rounded-full ring-4 ring-bg"><Avatar id={m.id} emoji={m.avatar} size={56} /></span>)}</div>
               <div className="mt-3 text-xl font-semibold">{d.isTopic ? d.title : groupTitle}</div>
-              {d.isTopic && <div className="mt-0.5 text-xs text-muted">所属群聊：{groupTitle}（已自动继承产线项目设定与成员分工）</div>}
+              {d.isTopic && <div className="mt-0.5 text-xs text-muted">{t('chat.topicBelongsTo', { title: groupTitle })}</div>}
               <p className="mt-1.5 max-w-md text-muted">
-                直接发消息由「{members[0]?.name}」统筹回答；用 <b>@名字</b> 点名某个成员（可以点多个，依次发言）。成员之间会在需要时互相交接。
+                {t('chat.emptyIntroBefore', { name: members[0]?.name ?? '' })}<b>{t('chat.emptyIntroMention')}</b>{t('chat.emptyIntroAfter')}
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => fillRef.current?.('请先明确这一期的目标，拆解任务分工并更新到看板。', 'replace')}
+                  onClick={() => fillRef.current?.(t('chat.quickGoalPrompt'), 'replace')}
                   className="cursor-pointer rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-muted transition hover:bg-hover hover:text-fg"
                 >
-                  制定目标并分工
+                  {t('chat.quickGoal')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setNewTopicOpen(true)}
                   className="cursor-pointer rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-muted transition hover:bg-hover hover:text-fg"
                 >
-                  ＋ 新开一期话题
+                  {t('chat.quickNewTopic')}
                 </button>
                 <button
                   type="button"
                   onClick={() => openWorkspaceTab('routines')}
                   className="cursor-pointer rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-muted transition hover:bg-hover hover:text-fg"
                 >
-                  配置定时例会
+                  {t('chat.quickRoutines')}
                 </button>
                 <button
                   type="button"
                   onClick={() => openWorkspaceTab('members')}
                   className="cursor-pointer rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-muted transition hover:bg-hover hover:text-fg"
                 >
-                  查看成员与职责
+                  {t('chat.quickMembers')}
                 </button>
               </div>
             </div>
@@ -450,13 +454,13 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
                 onResume={!runId ? (prompt) => send(`${prefix}${prompt}`) : undefined}
                 onRetry={!runId ? () => {
                   if (prefix) {
-                    send(`${prefix}请重新尝试并完成上一轮因中断未完成的任务。`);
+                    send(`${prefix}${t('chat.retryPrompt')}`);
                     return;
                   }
                   const last = [...d.messages].reverse().find((m) => m.role === 'user');
                   const c = last?.content.content;
-                  const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
-                  if (t.trim()) send(t.trim());
+                  const txt = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
+                  if (txt.trim()) send(txt.trim());
                 } : undefined}
                 onFormFallbackSend={(text) => send(text)}
               />
@@ -482,7 +486,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
       </div>
 
       <Composer
-        name={d ? `${d.isTopic ? d.title : groupTitle}（@ 点名成员）` : ''}
+        name={d ? t('chat.composerName', { name: d.isTopic ? d.title : groupTitle }) : ''}
         disabled={!d}
         running={!!runId}
         onSend={send}
@@ -497,7 +501,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     {workspaceOpen !== false && !canvasId && d && (
       <>
         {workspaceOpen === true && (
-          <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={() => setWorkspaceOpen(false)} aria-label="关闭工作区背景" />
+          <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={() => setWorkspaceOpen(false)} aria-label={t('chat.closeWorkspaceBackdrop')} />
         )}
         <div className={`mobile-panel fixed inset-y-0 right-0 z-40 w-full max-w-[420px] border-l border-line shadow-soft lg:static lg:z-auto lg:w-[372px] lg:shrink-0 lg:shadow-none xl:w-[400px] ${workspaceOpen === null ? 'hidden lg:block' : ''}`}>
           <GroupWorkspace
@@ -554,7 +558,9 @@ function NewTopicDialog({
   onClose: () => void;
   onCreated: (topicId: string) => void;
 }) {
-  const [title, setTitle] = useState(`第 ${nextIndex} 期`);
+  const { t: tc } = useI18n();
+  const t = useMessages(groupMessages);
+  const [title, setTitle] = useState(() => t('chat.defaultTopicTitle', { n: nextIndex }));
   const [goal, setGoal] = useState('');
   const [openingMessage, setOpeningMessage] = useState('');
   const [saving, setSaving] = useState(false);
@@ -575,7 +581,7 @@ function NewTopicDialog({
       });
       onCreated(res.topic.id);
     } catch (e: any) {
-      setErr(e?.message ?? '创建失败');
+      setErr(e?.message ?? t('chat.createFailed'));
     } finally {
       setSaving(false);
     }
@@ -583,41 +589,41 @@ function NewTopicDialog({
 
   return (
     <Dialog
-      title="新开一期 / 新话题"
+      title={t('chat.newTopicDialogTitle')}
       className="max-w-md"
       onClose={onClose}
       busy={saving}
       footer={
         <>
-          <button type="button" className="btn" disabled={saving} onClick={onClose}>取消</button>
+          <button type="button" className="btn" disabled={saving} onClick={onClose}>{tc('cancel')}</button>
           <button type="button" className="btn-primary" disabled={saving || !title.trim()} onClick={() => void submit()}>
-            {saving ? '创建中…' : '创建并进入'}
+            {saving ? t('chat.creating') : t('chat.createAndEnter')}
           </button>
         </>
       }
     >
       <div className="space-y-3 text-sm">
         <p className="text-xs text-muted">
-          新话题自动继承本群成员与「产线项目设定」（共享目录、SOP、API 说明），同时拥有干净的对话上下文、独立看板和交付物列表。
+          {t('chat.newTopicDesc')}
         </p>
         <label className="block">
-          <span className="label">期次 / 话题名称</span>
+          <span className="label">{t('chat.topicNameLabel')}</span>
           <input
             data-dialog-focus
             className="input"
-            placeholder="例如：第 2 期 · MCP 实战教程"
+            placeholder={t('chat.topicNamePlaceholder')}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && title.trim()) void submit(); }}
           />
         </label>
         <label className="block">
-          <span className="label">本期目标（可选）</span>
-          <input className="input" placeholder="写入本期看板的目标" value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <span className="label">{t('chat.topicGoalLabel')}</span>
+          <input className="input" placeholder={t('chat.topicGoalPlaceholder')} value={goal} onChange={(e) => setGoal(e.target.value)} />
         </label>
         <label className="block">
-          <span className="label">开场指令（可选，填写后会立即启动协作）</span>
-          <textarea className="input min-h-[72px] resize-y" placeholder="例如：制作新的一期，先核对选题并更新看板" value={openingMessage} onChange={(e) => setOpeningMessage(e.target.value)} />
+          <span className="label">{t('chat.openingMessageLabel')}</span>
+          <textarea className="input min-h-[72px] resize-y" placeholder={t('chat.openingMessagePlaceholder')} value={openingMessage} onChange={(e) => setOpeningMessage(e.target.value)} />
         </label>
         {err && <div className="text-xs text-err">{err}</div>}
       </div>
@@ -627,6 +633,8 @@ function NewTopicDialog({
 
 function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onDeleted }: { rootGroupId: string; rootTitle: string; detail: ConversationDetail; onClose: () => void; onChanged: () => void; onDeleted: () => void }) {
   const confirmDelete = useDeleteConfirmation();
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(groupMessages);
   const [title, setTitle] = useState(rootTitle);
   const [bots, setBots] = useState<Bot[]>([]);
   const [sel, setSel] = useState<string[]>(detail.members ?? []);
@@ -672,13 +680,13 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
       <div className="pointer-events-auto fixed inset-0 z-30" onClick={onClose} />
       <div className="pointer-events-auto absolute top-14 left-1/2 z-40 w-88 max-w-[calc(100vw-24px)] -translate-x-1/2 space-y-3 rounded-2xl border border-line bg-panel p-4 shadow-soft">
         <label className="block">
-          <span className="label">群聊名称</span>
+          <span className="label">{t('chat.groupNameLabel')}</span>
           <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
         </label>
         <div>
           <div className="mb-1 flex items-center justify-between">
-            <span className="label mb-0">成员（{sel.length}/6，至少 2 个）</span>
-            <span className="text-[11px] text-muted">{isRelay ? '按此顺序逐棒接力' : '协调者负责统筹'}</span>
+            <span className="label mb-0">{t('chat.membersCount', { count: sel.length })}</span>
+            <span className="text-[11px] text-muted">{isRelay ? t('chat.relayOrderHint') : t('chat.coordinatorHint')}</span>
           </div>
           <div className="max-h-60 space-y-1 overflow-y-auto">
             {orderedBots.map((b) => {
@@ -692,30 +700,30 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
                     <Avatar id={b.id} emoji={b.avatar} size={24} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm">{b.name}</span>
-                      <span className="block truncate text-[11px] text-muted">{ENGINE_LABEL[b.engine]}</span>
+                      <span className="block truncate text-[11px] text-muted">{engineLabel(b.engine, locale)}</span>
                     </span>
                   </label>
                   {checked && (
                     <div className="flex shrink-0 items-center gap-1">
                       {isRelay ? (
-                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">第 {idx + 1} 棒</span>
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">{t('chat.relayLeg', { n: idx + 1 })}</span>
                       ) : isCoord ? (
-                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">协调者</span>
+                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">{t('chat.coordinator')}</span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setCoordinator(b.id)}
                           className="inline-flex cursor-pointer items-center gap-0.5 rounded-full border border-line bg-panel px-2 py-0.5 text-[10px] text-muted transition hover:bg-hover hover:text-fg"
                         >
-                          <StarIcon className="size-2.5" /> 协调者
+                          <StarIcon className="size-2.5" /> {t('chat.coordinator')}
                         </button>
                       )}
                       {sel.length > 1 && (
                         <div className="flex items-center gap-0.5">
                           <button
                             type="button"
-                            aria-label={`上移 ${b.name}`}
-                            title="上移顺序"
+                            aria-label={t('chat.moveUpAria', { name: b.name })}
+                            title={t('chat.moveUpTitle')}
                             disabled={idx === 0}
                             onClick={() => moveMember(b.id, -1)}
                             className="flex size-5 items-center justify-center rounded border border-line text-[10px] text-muted transition hover:bg-panel hover:text-fg disabled:opacity-30"
@@ -724,8 +732,8 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
                           </button>
                           <button
                             type="button"
-                            aria-label={`下移 ${b.name}`}
-                            title="下移顺序"
+                            aria-label={t('chat.moveDownAria', { name: b.name })}
+                            title={t('chat.moveDownTitle')}
                             disabled={idx === sel.length - 1}
                             onClick={() => moveMember(b.id, 1)}
                             className="flex size-5 items-center justify-center rounded border border-line text-[10px] text-muted transition hover:bg-panel hover:text-fg disabled:opacity-30"
@@ -744,13 +752,13 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
         {err && <div className="text-xs text-err">{err}</div>}
         <div className="flex gap-2">
           <button type="button" className="btn-primary flex-1" onClick={() => void save()} disabled={saving || sel.length < 2 || sel.length > 6 || !title.trim()}>
-            {saving ? '保存中…' : '保存'}
+            {saving ? tc('saving') : tc('save')}
           </button>
           <button
             type="button"
             className="btn text-xs"
             disabled={tplSaved}
-            title="把当前群的模式、SOP、工作目录、成员与定时任务保存为可复用产线模板"
+            title={t('chat.saveTemplateTitle')}
             onClick={async () => {
               setErr(null);
               try {
@@ -761,19 +769,19 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
               }
             }}
           >
-            {tplSaved ? '已存模板 ✓' : '存为模板'}
+            {tplSaved ? t('chat.templateSaved') : t('chat.saveAsTemplate')}
           </button>
           <button
             type="button"
             className="btn-danger"
             onClick={async () => {
-              if (await confirmDelete({ title: '删除整个群聊？', description: '全部话题消息、看板和群聊定时任务都会一起删除。' })) {
+              if (await confirmDelete({ title: t('chat.deleteGroupTitle'), description: t('chat.deleteGroupDesc') })) {
                 await api(`/api/conversations/${rootGroupId}`, { method: 'DELETE' });
                 onDeleted();
               }
             }}
           >
-            删除
+            {tc('delete')}
           </button>
         </div>
       </div>

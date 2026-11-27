@@ -3,6 +3,8 @@
  * 「看了 3 个网页 · 运行了 2 条命令 · 改了 4 个文件」，而不是一串工具名。
  */
 import { toolLabel } from './api';
+import { getLocale, translate, type Locale } from './i18n/core';
+import { commonMessages } from './i18n/locales/common';
 
 type ToolStep = { name: string; input: unknown; output?: unknown; failed?: boolean };
 
@@ -32,13 +34,14 @@ function shortHost(u: unknown): string | null {
 }
 
 /** 识别常见命令意图，把“运行了 N 条命令”变成更直观的人话 */
-function commandLabel(cmds: ToolStep[]): string {
-  const texts = cmds.map((t) => String(((t.input ?? {}) as any).command ?? '').trim()).filter(Boolean);
-  if (texts.length && texts.every((c) => /\b(ffmpeg|ffprobe)\b/.test(c))) return '处理音视频';
-  if (texts.length && texts.every((c) => /\b(npm test|pnpm test|vitest|jest|pytest|playwright|node\s+--test)\b/.test(c))) return '运行测试';
-  if (texts.length && texts.every((c) => /\b(npm run build|tsc\b|next build|cargo build)\b/.test(c))) return '构建检查';
-  if (texts.length && texts.every((c) => /^git\s+/.test(c))) return 'Git 操作';
-  return cmds.length === 1 ? '执行命令' : `执行 ${cmds.length} 条命令`;
+function commandLabel(cmds: ToolStep[], locale: Locale): string {
+  const t = (k: keyof typeof commonMessages & string, vars?: Record<string, string | number>) => translate(commonMessages, k, vars, locale);
+  const texts = cmds.map((s) => String(((s.input ?? {}) as any).command ?? '').trim()).filter(Boolean);
+  if (texts.length && texts.every((c) => /\b(ffmpeg|ffprobe)\b/.test(c))) return t('activity.media');
+  if (texts.length && texts.every((c) => /\b(npm test|pnpm test|vitest|jest|pytest|playwright|node\s+--test)\b/.test(c))) return t('activity.tests');
+  if (texts.length && texts.every((c) => /\b(npm run build|tsc\b|next build|cargo build)\b/.test(c))) return t('activity.build');
+  if (texts.length && texts.every((c) => /^git\s+/.test(c))) return t('activity.git');
+  return cmds.length === 1 ? t('activity.cmdOne') : t('activity.cmdMany', { n: cmds.length });
 }
 
 /** 改了哪些文件（去重） */
@@ -53,85 +56,88 @@ export function writtenPaths(tools: ToolStep[]): string[] {
   return [...out];
 }
 
-export function activityParts(rawTools: ToolStep[]): string[] {
-  const tools = rawTools.filter((t) => !isInternalNoise(t));
+export function activityParts(rawTools: ToolStep[], locale: Locale = getLocale()): string[] {
+  const t = (k: keyof typeof commonMessages & string, vars?: Record<string, string | number>) => translate(commonMessages, k, vars, locale);
+  const sep = t('activity.listSep');
+  const tools = rawTools.filter((s) => !isInternalNoise(s));
   // Codex 的「操作电脑」是 cua_repl 这个 MCP 服务
   const isComputer = (name: string) => COMPUTER.has(name) || name.startsWith('mcp__cua_repl__');
-  const n = (set: Set<string>) => tools.filter((t) => (set === COMPUTER ? isComputer(t.name) : set.has(t.name))).length;
+  const n = (set: Set<string>) => tools.filter((s) => (set === COMPUTER ? isComputer(s.name) : set.has(s.name))).length;
   const parts: string[] = [];
   const searches = n(SEARCH);
-  const pageSteps = tools.filter((t) => PAGE.has(t.name));
+  const pageSteps = tools.filter((s) => PAGE.has(s.name));
   const browse = n(BROWSE);
-  if (searches) parts.push(searches === 1 ? '网页搜索' : `搜索 ${searches} 次`);
+  if (searches) parts.push(searches === 1 ? t('activity.searchOne') : t('activity.searchMany', { n: searches }));
   if (pageSteps.length) {
-    const hosts = [...new Set(pageSteps.map((t) => shortHost(((t.input ?? {}) as any).url)).filter((h): h is string => !!h))];
-    parts.push(hosts.length === 1 ? `访问 ${hosts[0]}` : `访问 ${pageSteps.length} 个网页`);
-  } else if (browse) parts.push('操作浏览器');
-  const cmdSteps = tools.filter((t) => CMD.has(t.name));
-  if (cmdSteps.length) parts.push(commandLabel(cmdSteps));
+    const hosts = [...new Set(pageSteps.map((s) => shortHost(((s.input ?? {}) as any).url)).filter((h): h is string => !!h))];
+    parts.push(hosts.length === 1 ? t('activity.visitHost', { host: hosts[0] }) : t('activity.visitMany', { n: pageSteps.length }));
+  } else if (browse) parts.push(t('activity.browse'));
+  const cmdSteps = tools.filter((s) => CMD.has(s.name));
+  if (cmdSteps.length) parts.push(commandLabel(cmdSteps, locale));
   const writes = writtenPaths(tools).length;
-  if (writes) parts.push(`修改 ${writes} 个文件`);
-  const readPaths = new Set(tools.filter((t) => READ.has(t.name)).map((t) => {
-    const i = (t.input ?? {}) as any;
-    return String(i.path ?? i.file_path ?? i.pattern ?? t.name);
+  if (writes) parts.push(writes === 1 ? t('activity.writeOneFile') : t('activity.writeFiles', { n: writes }));
+  const readPaths = new Set(tools.filter((s) => READ.has(s.name)).map((s) => {
+    const i = (s.input ?? {}) as any;
+    return String(i.path ?? i.file_path ?? i.pattern ?? s.name);
   }));
   // 已有 2 项以上更高信号动作（改文件/跑命令/逛网页）时，不再用“查阅文件”占位置
-  if (readPaths.size && parts.length < 2) parts.push(`查阅 ${readPaths.size} 处文件`);
-  const team = tools.filter((t) => TEAM.has(t.name));
+  if (readPaths.size && parts.length < 2) parts.push(readPaths.size === 1 ? t('activity.readOneFile') : t('activity.readFiles', { n: readPaths.size }));
+  const team = tools.filter((s) => TEAM.has(s.name));
   if (team.length) {
     // 派给谁：优先用结果里的名字（委派时传的常常是 ID）
-    const nameOf = (t: ToolStep) => {
-      let o: any = t.output;
+    const nameOf = (s: ToolStep) => {
+      let o: any = s.output;
       // 工具结果可能包了一层 { type: 'text', value: '<JSON>' }
       if (o && typeof o === 'object' && o.type === 'text' && typeof o.value === 'string') o = o.value;
       if (typeof o === 'string') { try { o = JSON.parse(o); } catch { o = null; } }
-      const i = (t.input ?? {}) as any;
+      const i = (s.input ?? {}) as any;
       return o?.delegatedTo ?? (i.botId && !String(i.botId).startsWith('bot_') ? i.botId : '') ?? i.to ?? '';
     };
     const who = [...new Set(team.map(nameOf).filter(Boolean))];
-    parts.push(who.length ? `请 ${who.slice(0, 2).join('、')} 帮忙` : `派出 ${team.length} 个任务`);
+    parts.push(who.length ? t('activity.delegateTo', { who: who.slice(0, 2).join(sep) }) : t('activity.delegateMany', { n: team.length }));
   }
   // 问了谁（ask_bot）
-  const asks = tools.filter((t) => ASK.has(t.name));
+  const asks = tools.filter((s) => ASK.has(s.name));
   if (asks.length) {
-    const names = [...new Set(asks.map((t) => {
-      let o: any = t.output;
+    const names = [...new Set(asks.map((s) => {
+      let o: any = s.output;
       if (o && typeof o === 'object' && o.type === 'text' && typeof o.value === 'string') o = o.value;
       if (typeof o === 'string') { try { o = JSON.parse(o); } catch { o = null; } }
-      const i = (t.input ?? {}) as any;
+      const i = (s.input ?? {}) as any;
       return o?.from ?? (i.botId && !String(i.botId).startsWith('bot_') ? i.botId : '');
     }).filter(Boolean))];
-    parts.push(names.length ? `问了 ${names.slice(0, 2).join('、')}` : `问了队友 ${asks.length} 次`);
+    parts.push(names.length ? t('activity.askWho', { who: names.slice(0, 2).join(sep) }) : t('activity.askMany', { n: asks.length }));
   }
-  if (n(COMPUTER)) parts.push('操作了电脑');
+  if (n(COMPUTER)) parts.push(t('activity.computer'));
   const mails = n(new Set(['send_email']));
-  if (mails) parts.push(`发了 ${mails} 封邮件`);
-  if (n(new Set(['publish_page']))) parts.push('发布了网页');
-  if (n(new Set(['canvas_write', 'canvas_edit']))) parts.push('更新了 Canvas');
-  if (n(new Set(['generate_image']))) parts.push('生成了图片');
+  if (mails) parts.push(mails === 1 ? t('activity.emailOne') : t('activity.emailMany', { n: mails }));
+  if (n(new Set(['publish_page']))) parts.push(t('activity.publishPage'));
+  if (n(new Set(['canvas_write', 'canvas_edit']))) parts.push(t('activity.updateCanvas'));
+  if (n(new Set(['generate_image']))) parts.push(t('activity.generateImage'));
   const mem = n(new Set(['remember', 'forget']));
-  if (mem) parts.push(`更新了 ${mem} 条记忆`);
+  if (mem) parts.push(mem === 1 ? t('activity.updateMemoryOne') : t('activity.updateMemoryMany', { n: mem }));
   // 连接器：用了哪些应用
-  const apps = [...new Set(tools.filter((t) => t.name.startsWith('mcp__') && !isComputer(t.name)).map((t) => t.name.split('__')[1]))];
-  if (apps.length) parts.push(`用了 ${apps.slice(0, 2).join('、')}${apps.length > 2 ? ' 等' : ''}`);
+  const apps = [...new Set(tools.filter((s) => s.name.startsWith('mcp__') && !isComputer(s.name)).map((s) => s.name.split('__')[1]))];
+  if (apps.length) parts.push(apps.length > 2 ? t('activity.usedAppsMore', { apps: apps.slice(0, 2).join(sep) }) : t('activity.usedApps', { apps: apps.slice(0, 2).join(sep) }));
   // 其余没归类的
   const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'canvas_read', 'remember', 'forget'].includes(name);
-  const other = [...new Set(tools.filter((t) => !known(t.name)).map((t) => toolLabel(t.name)))];
-  if (other.length) parts.push(other.slice(0, 2).join('、'));
+  const other = [...new Set(tools.filter((s) => !known(s.name)).map((s) => toolLabel(s.name, locale)))];
+  if (other.length) parts.push(other.slice(0, 2).join(sep));
   return parts;
 }
 
 /** 运行失败的原始错误 → 一句能看懂的原因和建议 */
-export function friendlyError(raw: string): string {
+export function friendlyError(raw: string, locale: Locale = getLocale()): string {
+  const t = (k: keyof typeof commonMessages & string) => translate(commonMessages, k, undefined, locale);
   const e = raw || '';
-  if (/Bot 已被删除/.test(e)) return 'Bot 已被删除';
-  if (/\b401\b|unauthorized|invalid[_ ]api[_ ]key|authentication|api key/i.test(e)) return '模型的 API 密钥无效或已过期，到「模型」设置里检查一下';
-  if (/\b429\b|rate.?limit|quota|insufficient|余额|额度/i.test(e)) return '模型服务的额度或频率到上限了，稍后再试，或换一个模型';
-  if (/model_not_found|model.{0,40}(not exist|not found|does not exist|unknown|invalid)|supported (api )?model names|you passed/i.test(e)) return '这个模型名不对或已经下线，到 Bot 设置里换一个模型';
-  if (/context.?length|too long|maximum context|token limit|prompt is too long/i.test(e)) return '对话太长，超出了模型能处理的长度；可以开个新对话继续';
-  if (/timed? ?out|timeout|ETIMEDOUT|didn'?t (start )?respond/i.test(e)) return '模型太久没有回应，可以再试一次';
-  if (/ECONNREFUSED|ENOTFOUND|fetch failed|network|socket hang up|ECONNRESET/i.test(e)) return '连不上模型服务，检查网络或服务地址';
-  if (/\b5\d\d\b|overloaded|internal server error|bad gateway|service unavailable/i.test(e)) return '模型服务那边暂时出错了，稍后再试';
-  if (/ENOENT|command not found|not logged in|login/i.test(e)) return '本机的 Codex / Claude Code / Antigravity 没装好或没登录';
-  return '运行时出错了';
+  if (/Bot 已被删除/.test(e)) return t('err.botDeleted');
+  if (/\b401\b|unauthorized|invalid[_ ]api[_ ]key|authentication|api key/i.test(e)) return t('err.invalidApiKey');
+  if (/\b429\b|rate.?limit|quota|insufficient|余额|额度/i.test(e)) return t('err.rateLimit');
+  if (/model_not_found|model.{0,40}(not exist|not found|does not exist|unknown|invalid)|supported (api )?model names|you passed/i.test(e)) return t('err.modelNotFound');
+  if (/context.?length|too long|maximum context|token limit|prompt is too long/i.test(e)) return t('err.contextLength');
+  if (/timed? ?out|timeout|ETIMEDOUT|didn'?t (start )?respond/i.test(e)) return t('err.timeout');
+  if (/ECONNREFUSED|ENOTFOUND|fetch failed|network|socket hang up|ECONNRESET/i.test(e)) return t('err.network');
+  if (/\b5\d\d\b|overloaded|internal server error|bad gateway|service unavailable/i.test(e)) return t('err.serverError');
+  if (/ENOENT|command not found|not logged in|login/i.test(e)) return t('err.localAgent');
+  return t('err.generic');
 }

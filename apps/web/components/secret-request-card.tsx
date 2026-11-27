@@ -2,14 +2,18 @@
 import { useState } from 'react';
 import { KeyIcon } from '@/components/icons';
 import { api, type SecretRequest } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 
-const KIND_LABEL: Record<SecretRequest['kind'], string> = {
-  token: 'API 密钥 / 令牌',
-  login: '网站登录凭据',
-  note: '敏感信息',
+const KIND_KEY: Record<SecretRequest['kind'], 'secret.kind.token' | 'secret.kind.login' | 'secret.kind.note'> = {
+  token: 'secret.kind.token',
+  login: 'secret.kind.login',
+  note: 'secret.kind.note',
 };
 
 export function SecretRequestCard({ request }: { request: SecretRequest }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
   const [sent, setSent] = useState<SecretRequest>();
   const current = sent ?? request;
   const [mode, setMode] = useState<'value' | 'op'>('value');
@@ -34,9 +38,9 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
         method: 'POST',
         body: { ref },
       });
-      setTestMsg({ ok: true, text: `读取成功（${res.masked ?? '***'}）` });
+      setTestMsg({ ok: true, text: tc('secret.testOk', { masked: res.masked ?? '***' }) });
     } catch (e: any) {
-      setTestMsg({ ok: false, text: e?.message || '读取失败' });
+      setTestMsg({ ok: false, text: e?.message || tc('secret.testFail') });
     } finally {
       setTesting(false);
     }
@@ -57,7 +61,7 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
       setPassword('');
       setValue('');
     } catch (err: any) {
-      setError(err?.message || '保存失败，请重试');
+      setError(err?.message || tc('secret.saveFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -71,7 +75,7 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
       const res = await api<SecretRequest>(`/api/secret-requests/${current.id}/deny`, { method: 'POST' });
       setSent(res);
     } catch (err: any) {
-      setError(err?.message || '操作失败');
+      setError(err?.message || tc('secret.opFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -87,7 +91,7 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-semibold">{current.title}</span>
             <span className="rounded-full bg-hover px-2 py-0.5 font-mono text-[11px] text-muted">{current.name}</span>
-            <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted">{KIND_LABEL[current.kind]}</span>
+            <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted">{tc(KIND_KEY[current.kind])}</span>
           </div>
           <p className="mt-1 text-xs text-muted">{current.reason}</p>
         </div>
@@ -95,17 +99,17 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
 
       {current.status === 'approved' && (
         <div className="mt-3 rounded-xl bg-ok/10 px-3 py-2 text-xs text-ok">
-          已安全保存到团队保险箱（<span className="font-mono">{current.savedAs ?? current.name}</span>
-          {current.isOpRef ? ` · 1Password 引用 ${current.opRefPreview ?? ''}` : ''}），明文未进入对话历史。
+          {tc('secret.savedPrefix')}<span className="font-mono">{current.savedAs ?? current.name}</span>
+          {current.isOpRef ? tc('secret.savedOpRef', { preview: current.opRefPreview ?? '' }) : ''}{tc('secret.savedSuffix')}
         </div>
       )}
 
       {current.status === 'denied' && (
-        <div className="mt-3 rounded-xl bg-hover px-3 py-2 text-xs text-muted">已拒绝提供该凭据。</div>
+        <div className="mt-3 rounded-xl bg-hover px-3 py-2 text-xs text-muted">{tc('secret.denied')}</div>
       )}
 
       {current.status === 'expired' && (
-        <div className="mt-3 rounded-xl bg-hover px-3 py-2 text-xs text-muted">该凭据请求已过期。</div>
+        <div className="mt-3 rounded-xl bg-hover px-3 py-2 text-xs text-muted">{tc('secret.expired')}</div>
       )}
 
       {current.status === 'pending' && (
@@ -117,24 +121,24 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
                 onClick={() => { setMode('value'); setTestMsg(null); }}
                 className={`rounded-full px-2.5 py-0.5 transition ${mode === 'value' ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}
               >
-                直接输入
+                {tc('secret.modeDirect')}
               </button>
               <button
                 type="button"
                 onClick={() => { setMode('op'); setTestMsg(null); }}
                 className={`rounded-full px-2.5 py-0.5 transition ${mode === 'op' ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}
               >
-                1Password 引用 (op://)
+                {tc('secret.modeOp')}
               </button>
             </div>
-            <span className="text-[11px] text-muted">明文加密入库，不会进入对话上下文</span>
+            <span className="text-[11px] text-muted">{tc('secret.encryptedHint')}</span>
           </div>
 
           {current.kind === 'login' && (
             <div className="space-y-2">
               <input
                 className="input h-9 text-xs"
-                placeholder="用户名 / 邮箱（或 op://vault/item/username）"
+                placeholder={tc('secret.usernamePlaceholder')}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoComplete="off"
@@ -143,7 +147,7 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
                 <input
                   className="input h-9 flex-1 font-mono text-xs"
                   type={mode === 'op' ? 'text' : 'password'}
-                  placeholder={mode === 'op' ? 'op://Private/GitHub/password' : '输入密码'}
+                  placeholder={mode === 'op' ? 'op://Private/GitHub/password' : tc('secret.passwordPlaceholder')}
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setTestMsg(null); }}
                   autoComplete="new-password"
@@ -155,7 +159,7 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
                     onClick={testOp}
                     className="btn-ghost h-9 shrink-0 px-3 text-xs"
                   >
-                    {testing ? '测试中…' : '测试读取'}
+                    {testing ? tc('secret.testing') : tc('secret.testRead')}
                   </button>
                 )}
               </div>
@@ -167,7 +171,7 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
               <input
                 className="input h-9 flex-1 font-mono text-xs"
                 type={mode === 'op' ? 'text' : 'password'}
-                placeholder={mode === 'op' ? 'op://Private/Stripe/api_key' : '输入 API Key / 令牌内容'}
+                placeholder={mode === 'op' ? 'op://Private/Stripe/api_key' : tc('secret.tokenPlaceholder')}
                 value={value}
                 onChange={(e) => { setValue(e.target.value); setTestMsg(null); }}
                 autoComplete="off"
@@ -179,7 +183,7 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
                   onClick={testOp}
                   className="btn-ghost h-9 shrink-0 px-3 text-xs"
                 >
-                  {testing ? '测试中…' : '测试读取'}
+                  {testing ? tc('secret.testing') : tc('secret.testRead')}
                 </button>
               )}
             </div>
@@ -192,10 +196,10 @@ export function SecretRequestCard({ request }: { request: SecretRequest }) {
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <button type="button" disabled={submitting} onClick={deny} className="btn-ghost h-8 px-3 text-xs">
-              拒绝
+              {tc('secret.deny')}
             </button>
             <button type="submit" disabled={submitting} className="btn-primary h-8 px-3.5 text-xs">
-              {submitting ? '保存中…' : '安全保存并继续'}
+              {submitting ? t('saving') : tc('secret.saveAndContinue')}
             </button>
           </div>
         </form>

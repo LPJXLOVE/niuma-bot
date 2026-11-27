@@ -5,11 +5,14 @@ import { useContext, useEffect, useState } from 'react';
 import { TeamAvatar } from '@/components/avatar';
 import { TeamIdContext } from '@/components/me';
 import { api, type BotOverview, type Provider } from '@/lib/api';
+import { useMessages } from '@/lib/i18n';
+import { shellMessages } from '@/lib/i18n/locales/shell';
 
 /** 桌面端首页：自动进入最近的 Bot；没有 Bot 时显示引导 */
 export default function Home() {
   const router = useRouter();
   const teamId = useContext(TeamIdContext);
+  const t = useMessages(shellMessages);
   const [state, setState] = useState<{ bots: BotOverview[]; providers: Provider[] } | null>(null);
 
   useEffect(() => {
@@ -36,11 +39,11 @@ export default function Home() {
         <div className="flex justify-center">
           <TeamAvatar id={teamId} size={64} />
         </div>
-        <h1 className="mt-4 text-xl font-semibold">开始使用 Niuma Bot</h1>
-        <p className="mt-1 text-sm text-muted">接入模型，创建你的第一个 Bot。</p>
+        <h1 className="mt-4 text-xl font-semibold">{t('home.title')}</h1>
+        <p className="mt-1 text-sm text-muted">{t('home.subtitle')}</p>
         <div className="mt-6 space-y-2 text-left">
-          <Step n={1} done={state.providers.length > 0} href="/models" title="配置模型（可选）" desc="支持 DeepSeek、Claude、OpenAI、Ollama 等，也可直接使用本机 Agent" />
-          <Step n={2} done={false} href="/new" title="创建 Bot" desc="选择模板或从空白开始" />
+          <Step n={1} done={state.providers.length > 0} href="/models" title={t('home.step1Title')} desc={t('home.step1Desc')} />
+          <Step n={2} done={false} href="/new" title={t('home.step2Title')} desc={t('home.step2Desc')} />
         </div>
       </div>
     </div>

@@ -1,8 +1,10 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
-import { kindOf, mediaUrl, toolLabel, type RunStat, type SecretRequest, type UserForm } from '@/lib/api';
+import { kindOf, mediaUrl, type RunStat, type SecretRequest, type UserForm } from '@/lib/api';
+import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { AudioPlayer, BotFile, FileChip, ImageCard, Lightbox, useBotId, VideoCard, type LightboxItem } from './media';
-import type { ReturnedDelegation } from './delegation-result';
+import { delegationStatusLabel, type ReturnedDelegation } from './delegation-result';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { UserFormCard } from './user-form';
 import { SecretRequestCard } from './secret-request-card';
@@ -34,19 +36,21 @@ export function hasCheckpointProgress(steps: Step[]): boolean {
   return process.some((s) => s.kind === 'tool');
 }
 
-export function buildResumePrompt(steps: Step[]): string {
+export function buildResumePrompt(steps: Step[], locale: Locale = getLocale()): string {
+  const tc = (key: keyof typeof chatMessages & string, vars?: Record<string, string | number>) => translate(chatMessages, key, vars, locale);
+  const sep = locale === 'en' ? ', ' : '、';
   const { process } = splitFinal(steps);
   const plan = extractPlan(process);
-  const lines = ['上一轮任务中途中断，请从断点继续完成剩余工作，不要重复已完成且结果完好的步骤（先检查已有文件或状态再继续）：'];
+  const lines = [tc('turn.resumeIntro')];
   if (plan?.length) {
     const done = plan.filter((p) => p.status === 'done').map((p) => p.text);
     const remaining = plan.filter((p) => p.status !== 'done').map((p) => p.text);
-    if (done.length) lines.push(`已完成阶段：${done.join('、')}`);
-    if (remaining.length) lines.push(`待完成阶段：${remaining.join('、')}`);
+    if (done.length) lines.push(tc('turn.resumeDone', { items: done.join(sep) }));
+    if (remaining.length) lines.push(tc('turn.resumeRemaining', { items: remaining.join(sep) }));
   } else {
     const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
-    const parts = activityParts(tools.map((t) => ({ name: t.name, input: t.input, output: t.output, failed: !t.pending && !!failureOf(t.output, t.isError) })));
-    if (parts.length) lines.push(`中断前已执行：${parts.slice(-5).join(' · ')}`);
+    const parts = activityParts(tools.map((t) => ({ name: t.name, input: t.input, output: t.output, failed: !t.pending && !!failureOf(t.output, t.isError, locale) })), locale);
+    if (parts.length) lines.push(tc('turn.resumeExecuted', { items: parts.slice(-5).join(' · ') }));
   }
   return lines.join('\n');
 }
@@ -61,10 +65,10 @@ export function splitFinal(steps: Step[]): { process: Step[]; final: Step[] } {
 /** 这些工具的产出（网页报告、审阅、委派）折叠时也要看得到 */
 const KEEP_VISIBLE = new Set(['publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'deliver_files', 'request_review', 'create_bot', 'create_group']);
 
-function summary(process: Step[]) {
+function summary(process: Step[], locale: Locale) {
   const tools = process.filter((s): s is Extract<Step, { kind: 'tool' }> => s.kind === 'tool');
-  const failedSet = new Set(tools.filter((t) => !t.pending && failureOf(t.output, t.isError)).map((t) => t.id));
-  const parts = activityParts(tools.map((t) => ({ name: t.name, input: t.input, output: t.output, failed: failedSet.has(t.id) })));
+  const failedSet = new Set(tools.filter((t) => !t.pending && failureOf(t.output, t.isError, locale)).map((t) => t.id));
+  const parts = activityParts(tools.map((t) => ({ name: t.name, input: t.input, output: t.output, failed: failedSet.has(t.id) })), locale);
   // 末尾连续失败了几步：中途偶尔失败是常态（grep 没匹配、文件不存在后换办法），连续失败才说明可能卡住了
   let failStreak = 0;
   for (let i = tools.length - 1; i >= 0; i--) {
@@ -78,7 +82,13 @@ function summary(process: Step[]) {
 /** 进行中连续失败到这么多步才提示用户看一眼 */
 const STUCK_STREAK = 3;
 
-const duration = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : ms < 3600_000 ? `${Math.round(ms / 60_000)} 分钟` : `${(ms / 3600_000).toFixed(1)} 小时`);
+const duration = (ms: number, locale: Locale) => (
+  ms < 60_000
+    ? translate(chatMessages, 'turn.durSec', { n: Math.max(1, Math.round(ms / 1000)) }, locale)
+    : ms < 3600_000
+      ? translate(chatMessages, 'turn.durMin', { n: Math.round(ms / 60_000) }, locale)
+      : translate(chatMessages, 'turn.durHour', { n: (ms / 3600_000).toFixed(1) }, locale)
+);
 
 function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
   if (s.kind === 'reasoning') return <Reasoning text={s.text} />;
@@ -180,7 +190,7 @@ function fmtCost(usd: number | null | undefined): string | null {
   return `$${usd.toFixed(2)}`;
 }
 
-function formatRunStat(stat: RunStat | null | undefined): { compact: string; detail: string } | null {
+function formatRunStat(stat: RunStat | null | undefined, locale: Locale): { compact: string; detail: string } | null {
   if (!stat) return null;
   const total = stat.inputTokens + stat.outputTokens;
   if (total <= 0 && !stat.costUsd) return null;
@@ -188,8 +198,12 @@ function formatRunStat(stat: RunStat | null | undefined): { compact: string; det
   const cachePct = stat.inputTokens > 0 && stat.cachedInputTokens > 0 ? Math.min(100, Math.round((stat.cachedInputTokens / stat.inputTokens) * 100)) : 0;
   const compact = [total > 0 ? `${fmtTokens(total)} tok` : null, cost].filter(Boolean).join(' · ');
   const detail = [
-    stat.inputTokens > 0 ? `输入 ${fmtTokens(stat.inputTokens)}${cachePct > 0 ? `（缓存 ${cachePct}%）` : ''}` : null,
-    stat.outputTokens > 0 ? `输出 ${fmtTokens(stat.outputTokens)}` : null,
+    stat.inputTokens > 0
+      ? (cachePct > 0
+          ? translate(chatMessages, 'turn.statInputCached', { n: fmtTokens(stat.inputTokens), pct: cachePct }, locale)
+          : translate(chatMessages, 'turn.statInput', { n: fmtTokens(stat.inputTokens) }, locale))
+      : null,
+    stat.outputTokens > 0 ? translate(chatMessages, 'turn.statOutput', { n: fmtTokens(stat.outputTokens) }, locale) : null,
     cost,
   ].filter(Boolean).join(' · ');
   return compact ? { compact, detail } : null;
@@ -199,6 +213,8 @@ function formatRunStat(stat: RunStat | null | undefined): { compact: string; det
 const PLAN_TOOLS = new Set(['update_plan', 'TodoWrite', 'todo_list']);
 
 export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, secretRequests, delegationResults = [], onFormFallbackSend }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; secretRequests?: SecretRequest[]; delegationResults?: ReturnedDelegation[]; onFormFallbackSend?: (text: string) => void | Promise<void> }) {
+  const { locale } = useI18n();
+  const tc = useMessages(chatMessages);
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
   const { copies, upload } = useContext(CloudCopiesContext);
@@ -206,7 +222,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const meaningful = delegationResults.length > 0 || process.some((s) => s.kind !== 'text' || s.text.trim());
-  const s = summary(process);
+  const s = summary(process, locale);
   // 中间步骤失败但最后做完了是常态，只有这一轮最终失败才标红
   const runFailed = final.some((x) => x.kind === 'text' && /^⚠️ 任务失败：/.test(x.text.trim()));
   // 进行中也要让这些工具卡片一直挂着：Canvas 靠「执行中 → 完成」的瞬间在侧边自动打开；执行中的卡片本身不显示内容
@@ -222,8 +238,8 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
           <div>
             <button onClick={() => setOpen(!open)} className="group flex max-w-full items-center gap-2 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg" aria-expanded={open}>
               <RunAvatar info={runInfo} />
-              <span className="min-w-0 truncate">{liveDoing(process, runInfo, final.some((x) => x.kind === 'text' && x.text.trim()))}</span>
-              {s.failStreak >= STUCK_STREAK && <span className="shrink-0 text-warn">· 反复出错，可以点开看看</span>}
+              <span className="min-w-0 truncate">{liveDoing(process, runInfo, final.some((x) => x.kind === 'text' && x.text.trim()), locale)}</span>
+              {s.failStreak >= STUCK_STREAK && <span className="shrink-0 text-warn">{tc('turn.stuckHint')}</span>}
               <Elapsed startedAt={runInfo?.startedAt} />
               <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
             </button>
@@ -232,7 +248,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
               <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">
                 {hidden > 0 && (
                   <button className="py-0.5 text-xs text-muted hover:text-fg" onClick={() => setShowAll(true)}>
-                    前面还有 {hidden} 步 ›
+                    {tc('turn.earlierSteps', { n: hidden })}
                   </button>
                 )}
                 {tail.map((x, i) => <StepView key={i} s={x} />)}
@@ -242,27 +258,27 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
         ) : (
           <div>
             {(() => {
-              const statView = formatRunStat(runStat);
+              const statView = formatRunStat(runStat, locale);
               return (
                 <>
                   <button
                     onClick={() => setOpen(!open)}
-                    title={statView ? `本轮消耗：${statView.detail}` : undefined}
+                    title={statView ? tc('turn.usageTitle', { detail: statView.detail }) : undefined}
                     className="group flex max-w-full items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1.5 text-[13px] text-muted transition hover:bg-hover hover:text-fg"
                     aria-expanded={open}
                   >
                     <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
                     <span className={`shrink-0 ${runFailed ? 'text-err' : ''}`}>
-                      {runFailed ? '执行失败' : s.steps > 0 || delegationResults.length > 0 ? '已完成' : '已思考'}
+                      {runFailed ? tc('turn.statusFailed') : s.steps > 0 || delegationResults.length > 0 ? tc('turn.statusDone') : tc('turn.statusThought')}
                     </span>
-                    {durationMs ? <span className="shrink-0">· {duration(durationMs)}</span> : null}
+                    {durationMs ? <span className="shrink-0">· {duration(durationMs, locale)}</span> : null}
                   </button>
                   {open && <div className="mt-1 space-y-1 border-l-2 border-line pl-2.5">{process.map((x, i) => <StepView key={i} s={x} deliveryShown={x.kind === 'tool' && delivery?.deliverySteps.has(x.id)} />)}
                     {delegationResults.map((result, i) => <details key={result.runId ?? result.conversationId ?? i} className="pl-1 text-[13px] text-muted">
-                      <summary className="cursor-pointer py-1">{result.name} · {result.status}</summary>
+                      <summary className="cursor-pointer py-1">{result.name} · {delegationStatusLabel(result.status, locale)}</summary>
                       <div className="pl-3 text-xs"><DelegationResultBody result={result} /></div>
                     </details>)}
-                    {statView && <div className="pt-1 pl-1 text-[11px] tabular-nums text-muted/80">本轮消耗：{statView.detail}</div>}
+                    {statView && <div className="pt-1 pl-1 text-[11px] tabular-nums text-muted/80">{tc('turn.usageTitle', { detail: statView.detail })}</div>}
                   </div>}
                 </>
               );
@@ -299,21 +315,22 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
 }
 
 function InlineUploadButton({ failure, onUpload }: { failure?: string; onUpload: () => Promise<void> }) {
+  const tc = useMessages(chatMessages);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(failure);
   return (
     <button
       type="button"
-      title={error ? `云端交付失败：${error}` : '仅保存在本机，点击上传到云电脑'}
+      title={error ? tc('turn.cloudUploadFailedTitle', { error }) : tc('turn.localOnlyTitle')}
       disabled={busy}
       className={`shrink-0 text-[11px] hover:underline disabled:opacity-50 ${error ? 'text-err' : 'text-accent'}`}
       onClick={async () => {
         setBusy(true);
-        try { await onUpload(); } catch (e) { setError(e instanceof Error ? e.message : '请稍后重试'); }
+        try { await onUpload(); } catch (e) { setError(e instanceof Error ? e.message : tc('turn.retryLater')); }
         finally { setBusy(false); }
       }}
     >
-      {busy ? '上传中…' : error ? '重试上传' : '上传云端'}
+      {busy ? tc('turn.uploading') : error ? tc('turn.retryUpload') : tc('turn.uploadCloud')}
     </button>
   );
 }
@@ -403,6 +420,7 @@ function DeliveryFiles({
   local?: ReadonlyMap<string, string | undefined>;
   upload?: (path: string) => Promise<void>;
 }) {
+  const tc = useMessages(chatMessages);
   const [batchBusy, setBatchBusy] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const videos = files.filter((f) => kindOf(f.path) === 'video');
@@ -423,9 +441,9 @@ function DeliveryFiles({
   const failedStateOf = (p: string) => (local?.get(p) ? { failure: local.get(p) } : undefined);
 
   return (
-    <section aria-label="交付物" className="max-w-[min(680px,95%)] space-y-2 pb-1 pl-0.5">
+    <section aria-label={tc('turn.deliverables')} className="max-w-[min(680px,95%)] space-y-2 pb-1 pl-0.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-xs font-medium text-muted">交付物 · {files.length}</div>
+        <div className="text-xs font-medium text-muted">{tc('turn.deliverablesCount', { n: files.length })}</div>
         {upload && failedPaths.length > 1 && (
           <button
             type="button"
@@ -440,7 +458,7 @@ function DeliveryFiles({
               }
             }}
           >
-            {batchBusy ? '正在重试…' : `重试云端同步（${failedPaths.length}）`}
+            {batchBusy ? tc('turn.retrying') : tc('turn.retryCloudSync', { n: failedPaths.length })}
           </button>
         )}
       </div>
@@ -481,7 +499,7 @@ function DeliveryFiles({
       )}
       {additional.length > 0 && (
         <details>
-          <summary className="w-fit cursor-pointer rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">其他交付文件（{additional.length}）</summary>
+          <summary className="w-fit cursor-pointer rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">{tc('turn.otherDeliverables', { n: additional.length })}</summary>
           <div className="mt-1.5 flex flex-wrap items-start gap-2">
             {additional.map((f) => (
               <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
@@ -489,7 +507,7 @@ function DeliveryFiles({
           </div>
         </details>
       )}
-      {unavailable > 0 && <div className="text-xs text-err">{unavailable} 个文件无法读取</div>}
+      {unavailable > 0 && <div className="text-xs text-err">{tc('turn.unavailableFiles', { n: unavailable })}</div>}
       {lightboxIdx !== null && imageItems.length > 0 && (
         <Lightbox
           src={imageItems[lightboxIdx].src}
@@ -504,12 +522,14 @@ function DeliveryFiles({
 
 /** 这一轮没做完：失败（说清原因，原始错误放详情里）或被停止 */
 function RunEnded({ error }: { error?: string }) {
+  const { locale } = useI18n();
+  const tc = useMessages(chatMessages);
   const [open, setOpen] = useState(false);
-  if (error === undefined) return <div className="pl-1 text-[13px] text-muted">已停止</div>;
+  if (error === undefined) return <div className="pl-1 text-[13px] text-muted">{tc('turn.stopped')}</div>;
   return (
     <div className="mr-auto w-full max-w-[min(680px,85%)] rounded-2xl border border-err/30 bg-err/5 px-3.5 py-2 text-sm">
-      <div className="text-err">没做完：{friendlyError(error)}</div>
-      <button type="button" className="mt-0.5 text-xs text-muted hover:text-fg" onClick={() => setOpen(!open)}>{open ? '收起详情' : '详情'}</button>
+      <div className="text-err">{tc('turn.unfinished', { reason: friendlyError(error, locale) })}</div>
+      <button type="button" className="mt-0.5 text-xs text-muted hover:text-fg" onClick={() => setOpen(!open)}>{open ? tc('turn.hideDetails') : tc('turn.details')}</button>
       {open && <pre className="mt-1 max-h-48 overflow-auto rounded-lg bg-code p-2 font-mono text-xs whitespace-pre-wrap text-muted">{error}</pre>}
     </div>
   );
@@ -520,6 +540,7 @@ const VIEWABLE_OUTPUT = /\.(?:html?|pdf|md|markdown|docx?|xlsx?|pptx?|mp4|mov|we
 
 /** 工具记录里的文件包含交付物和中间文件，先展示更适合直接查看的格式。 */
 function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boolean }) {
+  const tc = useMessages(chatMessages);
   const botId = useBotId();
   const [expanded, setExpanded] = useState(false);
   const files = paths.filter((path) => !/(?:^|\/)(?:node_modules|\.git)\//.test(path));
@@ -531,11 +552,11 @@ function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boole
   const hidden = ordered.length - featured.length;
   const shown = expanded ? ordered : featured;
   return (
-    <section aria-label="本轮文件" className="max-w-[min(680px,85%)] space-y-2 pt-0.5 pl-0.5">
-      {!collapsed && <div className="text-xs font-medium text-muted">本轮文件</div>}
+    <section aria-label={tc('turn.turnFiles')} className="max-w-[min(680px,85%)] space-y-2 pt-0.5 pl-0.5">
+      {!collapsed && <div className="text-xs font-medium text-muted">{tc('turn.turnFiles')}</div>}
       {hidden > 0 && (
         <button type="button" aria-expanded={expanded} className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg" onClick={() => setExpanded(!expanded)}>
-          {collapsed ? `${expanded ? '收起' : '展开'}本轮文件（${hidden}）` : expanded ? '收起文件' : `展开其余 ${hidden} 个文件`}
+          {collapsed ? (expanded ? tc('turn.collapseTurnFiles', { n: hidden }) : tc('turn.expandTurnFiles', { n: hidden })) : expanded ? tc('turn.collapseFiles') : tc('turn.expandMoreFiles', { n: hidden })}
         </button>
       )}
       {shown.length > 0 && <div className="flex flex-wrap items-start gap-1.5">
@@ -543,7 +564,7 @@ function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boole
           const name = path.split('/').pop() || path;
           if (/\.(?:md|markdown)$/i.test(name)) return <BotFile key={path} path={path} compact />;
           const opens = /\.html?$/i.test(name);
-          return <FileChip key={path} name={name} href={mediaUrl(botId, path, !opens)} note={opens ? '打开网页' : undefined} />;
+          return <FileChip key={path} name={name} href={mediaUrl(botId, path, !opens)} note={opens ? tc('turn.openWebpage') : undefined} />;
         })}
       </div>}
     </section>
@@ -592,11 +613,12 @@ export function useStickToBottom(ref: RefObject<HTMLDivElement | null>, deps: un
 }
 
 export function JumpToLatest({ show, onClick }: { show: boolean; onClick: () => void }) {
+  const tc = useMessages(chatMessages);
   if (!show) return null;
   return (
     <div className="pointer-events-none sticky bottom-3 z-10 flex justify-center">
       <button className="pointer-events-auto btn shadow-soft" onClick={onClick}>
-        <ChevronIcon className="size-3.5 rotate-90" /> 有新内容
+        <ChevronIcon className="size-3.5 rotate-90" /> {tc('turn.newContent')}
       </button>
     </div>
   );

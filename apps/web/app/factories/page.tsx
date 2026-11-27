@@ -8,6 +8,8 @@ import { FlowIcon, PlusIcon, StopIcon, XIcon } from '@/components/icons';
 import { describeCron, ScheduleEditor } from '@/components/routines';
 import { PageHeader } from '@/components/shell';
 import { api, refreshSidebar, relTime, type BotOverview } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { groupMessages } from '@/lib/i18n/locales/group';
 
 interface Step { botId: string; instruction: string }
 type StepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -19,7 +21,6 @@ interface Run {
 interface Factory { id: string; name: string; steps: Step[]; cron: string | null; timezone: string; enabled: boolean; nextRunAt: string | null; lastRun: Run | null }
 interface Draft { id?: string; name: string; steps: Step[]; cron: string | null; timezone: string }
 
-const RUN_LABEL: Record<Run['status'], string> = { running: '运行中', succeeded: '已完成', failed: '已失败', cancelled: '已停止' };
 const RUN_TONE: Record<Run['status'], string> = { running: 'text-accent', succeeded: 'text-ok', failed: 'text-err', cancelled: 'text-muted' };
 const STEP_TONE: Record<StepStatus, string> = {
   pending: 'border-line text-muted',
@@ -33,6 +34,8 @@ const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shang
 export default function FactoriesPage() {
   const router = useRouter();
   const confirmDelete = useDeleteConfirmation();
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(groupMessages);
   const [list, setList] = useState<Factory[] | null>(null);
   const [bots, setBots] = useState<BotOverview[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -111,7 +114,7 @@ export default function FactoriesPage() {
     setMsg(null);
     try {
       await api(`/api/factories/${runTarget.id}/run`, { method: 'POST', body: { input: runInput } });
-      setMsg({ ok: true, text: `流水线「${runTarget.name}」已启动` });
+      setMsg({ ok: true, text: t('factories.started', { name: runTarget.name }) });
       setRunTarget(null);
       setRunInput('');
       await load();
@@ -126,14 +129,14 @@ export default function FactoriesPage() {
     if (convertingId) return;
     const validIds = [...new Set(f.steps.map((s) => s.botId).filter((id) => bots.some((b) => b.id === id)))].slice(0, 6);
     if (validIds.length < 2) {
-      setMsg({ ok: false, text: '转为协作群至少需要 2 个不同的有效 Bot 成员。' });
+      setMsg({ ok: false, text: t('factories.convertMinBotsErr') });
       return;
     }
     setConvertingId(f.id);
     setMsg(null);
     try {
       const sop = f.steps
-        .map((s, i) => `${i + 1}. @${botOf(s.botId)?.name ?? '成员'}：${s.instruction.trim() || '承接上一步结果并继续处理'}`)
+        .map((s, i) => `${i + 1}. @${botOf(s.botId)?.name ?? t('factories.memberFallback')}: ${s.instruction.trim() || t('factories.defaultStepInstruction')}`)
         .join('\n')
         .slice(0, 6000);
       const created = await api<{ id: string }>('/api/groups', {
@@ -148,7 +151,7 @@ export default function FactoriesPage() {
             triggerType: 'cron',
             cron: f.cron,
             timezone: f.timezone,
-            prompt: '按群级 SOP 依次接力执行本期任务。',
+            prompt: t('factories.convertedRoutinePrompt'),
             enabled: f.enabled,
             newTopic: true,
           },
@@ -166,10 +169,10 @@ export default function FactoriesPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
-        title="流水线"
+        title={t('factories.pageTitle')}
         right={
           <button className="btn-primary h-8 px-3 text-xs" onClick={openNew}>
-            ＋ 新建流水线
+            {t('factories.newBtn')}
           </button>
         }
       />
@@ -177,13 +180,13 @@ export default function FactoriesPage() {
         <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent-soft/50 px-4 py-3 text-xs">
             <div className="space-y-0.5">
-              <div className="font-medium text-fg">流水线已整合为协作群的「顺序接力」模式</div>
+              <div className="font-medium text-fg">{t('factories.bannerTitle')}</div>
               <p className="text-muted">
-                新建产线请直接创建顺序接力协作群（支持按成员顺序自动接力、群级 SOP、任务看板与定时自动开新期次）；已有流水线仍可正常查看与运行，或点击「转为协作群」一键迁移。
+                {t('factories.bannerDesc')}
               </p>
             </div>
             <Link href="/groups/new?mode=relay" className="btn-primary h-8 shrink-0 px-3 text-xs">
-              新建顺序接力协作群 →
+              {t('factories.newRelayGroupBtn')}
             </Link>
           </div>
 
@@ -197,13 +200,13 @@ export default function FactoriesPage() {
             <div className="card flex flex-col items-center gap-3 px-6 py-10 text-center">
               <FlowIcon className="size-8 text-muted" />
               <div className="space-y-1">
-                <div className="text-sm font-medium">还没有创建流水线</div>
+                <div className="text-sm font-medium">{t('factories.emptyTitle')}</div>
                 <p className="mx-auto max-w-md text-xs leading-relaxed text-muted">
-                  例如「每天 9 点：情报研究员收集热点 → 内容策划写脚本 → 视频剪辑师出片」。配置一次即可自动接力。
+                  {t('factories.emptyDesc')}
                 </p>
               </div>
               <button className="btn-primary h-8 px-4 text-xs" onClick={openNew}>
-                ＋ 新建第一条流水线
+                {t('factories.createFirstBtn')}
               </button>
             </div>
           )}
@@ -215,12 +218,12 @@ export default function FactoriesPage() {
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{f.name}</span>
-                      <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted">{f.steps.length} 步</span>
-                      {f.cron && !f.enabled && <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] text-warn">定时已暂停</span>}
+                      <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] text-muted">{t('factories.stepsCount', { count: f.steps.length })}</span>
+                      {f.cron && !f.enabled && <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] text-warn">{t('factories.schedulePaused')}</span>}
                     </div>
                     <div className="text-xs text-muted">
-                      {f.cron ? describeCron(f.cron) : '手动触发'}
-                      {f.cron && f.enabled && f.nextRunAt && ` · 下次运行 ${new Date(f.nextRunAt).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
+                      {f.cron ? describeCron(f.cron) : t('factories.manualTrigger')}
+                      {f.cron && f.enabled && f.nextRunAt && t('factories.nextRun', { time: new Date(f.nextRunAt).toLocaleString(locale, { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-3">
@@ -228,7 +231,7 @@ export default function FactoriesPage() {
                       className="btn-primary h-8 px-3 text-xs"
                       onClick={() => { setRunTarget(f); setRunInput(''); }}
                     >
-                      运行
+                      {t('factories.run')}
                     </button>
                     {(() => {
                       const uniqBots = new Set(f.steps.map((s) => s.botId).filter((id) => bots.some((b) => b.id === id))).size;
@@ -237,10 +240,10 @@ export default function FactoriesPage() {
                         <button
                           className="rounded-lg border border-line px-2.5 py-1 text-xs text-muted transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
                           disabled={!canConvert || convertingId === f.id}
-                          title={canConvert ? '用相同成员、步骤 SOP 与定时任务创建一个可交互协作群（原流水线保留）' : '转为协作群至少需要 2 个不同的有效 Bot'}
+                          title={canConvert ? t('factories.convertTitle') : t('factories.convertDisabledTitle')}
                           onClick={() => convertToGroup(f)}
                         >
-                          {convertingId === f.id ? '转换中…' : '转为协作群'}
+                          {convertingId === f.id ? t('factories.converting') : t('factories.convertToGroup')}
                         </button>
                       );
                     })()}
@@ -249,20 +252,20 @@ export default function FactoriesPage() {
                         className="text-xs text-muted transition hover:text-fg"
                         onClick={async () => { await api(`/api/factories/${f.id}`, { method: 'PATCH', body: { enabled: !f.enabled } }); load(); }}
                       >
-                        {f.enabled ? '暂停定时' : '恢复定时'}
+                        {f.enabled ? t('factories.pauseSchedule') : t('factories.resumeSchedule')}
                       </button>
                     )}
-                    <button className="text-xs text-muted transition hover:text-fg" onClick={() => openEdit(f)}>编辑</button>
+                    <button className="text-xs text-muted transition hover:text-fg" onClick={() => openEdit(f)}>{tc('edit')}</button>
                     <button
                       className="text-xs text-muted transition hover:text-err"
                       onClick={async () => {
-                        if (await confirmDelete({ title: `删除流水线「${f.name}」？`, description: '不会删除各 Bot 历史对话，但定时接力将停止。' })) {
+                        if (await confirmDelete({ title: t('factories.deleteTitle', { name: f.name }), description: t('factories.deleteDesc') })) {
                           await api(`/api/factories/${f.id}`, { method: 'DELETE' });
                           load();
                         }
                       }}
                     >
-                      删除
+                      {tc('delete')}
                     </button>
                   </div>
                 </div>
@@ -276,7 +279,7 @@ export default function FactoriesPage() {
                         {i > 0 && <span className="text-xs text-muted/70">→</span>}
                         <span className="flex items-center gap-1.5 rounded-full border border-line py-0.5 pr-2.5 pl-0.5 text-xs" title={s.instruction}>
                           {b ? <Avatar id={b.id} emoji={b.avatar} size={20} /> : <span className="size-5 rounded-full bg-hover" />}
-                          <span>{b?.name ?? '（已删除）'}</span>
+                          <span>{b?.name ?? t('factories.deletedBot')}</span>
                         </span>
                       </span>
                     );
@@ -288,8 +291,8 @@ export default function FactoriesPage() {
                   <div className="space-y-1.5 border-t border-line pt-2.5">
                     {(runs[f.id] ?? []).slice(0, 3).map((r) => (
                       <div key={r.id} className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className={`w-12 shrink-0 font-medium ${RUN_TONE[r.status]}`}>{RUN_LABEL[r.status]}</span>
-                        <span className="w-20 shrink-0 text-muted">{relTime(r.startedAt)}{r.trigger === 'schedule' ? ' · 定时' : ''}</span>
+                        <span className={`w-12 shrink-0 font-medium ${RUN_TONE[r.status]}`}>{t(`factories.status.${r.status}`)}</span>
+                        <span className="w-20 shrink-0 text-muted">{relTime(r.startedAt, locale)}{r.trigger === 'schedule' ? t('factories.triggerSchedule') : ''}</span>
                         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                           {r.steps.map((s, i) => {
                             const chip = <span className={`rounded-full border px-2 py-0.5 ${STEP_TONE[s.status]}`}>{i + 1}. {s.botName}</span>;
@@ -301,7 +304,7 @@ export default function FactoriesPage() {
                             className="flex items-center gap-1 rounded-full px-2 py-0.5 text-muted hover:bg-hover hover:text-err"
                             onClick={async () => { await api(`/api/factory-runs/${r.id}/cancel`, { method: 'POST' }); load(); }}
                           >
-                            <StopIcon className="size-2.5" />停止
+                            <StopIcon className="size-2.5" />{tc('stop')}
                           </button>
                         )}
                         {(r.status === 'failed' || r.status === 'cancelled') && (
@@ -309,7 +312,7 @@ export default function FactoriesPage() {
                             className="flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 font-medium text-accent hover:brightness-95"
                             onClick={async () => { await api(`/api/factory-runs/${r.id}/resume`, { method: 'POST' }); load(); }}
                           >
-                            从断点继续 →
+                            {t('factories.resumeFromCheckpoint')}
                           </button>
                         )}
                         {r.error && r.status !== 'cancelled' && <div className="w-full pl-14 text-err">{r.error}</div>}
@@ -342,30 +345,30 @@ export default function FactoriesPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
-          aria-label={`运行流水线 ${runTarget.name}`}
+          aria-label={t('factories.runDialogAria', { name: runTarget.name })}
           onClick={(e) => { if (e.target === e.currentTarget) setRunTarget(null); }}
         >
           <form onSubmit={confirmRun} className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-panel p-5 shadow-soft">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-base font-semibold">运行「{runTarget.name}」</div>
-              <button type="button" className="icon-btn" onClick={() => setRunTarget(null)} aria-label="关闭">
+              <div className="text-base font-semibold">{t('factories.runDialogTitle', { name: runTarget.name })}</div>
+              <button type="button" className="icon-btn" onClick={() => setRunTarget(null)} aria-label={tc('close')}>
                 <XIcon className="size-4" />
               </button>
             </div>
             <label className="block space-y-1.5">
-              <span className="label">给第 1 步的补充输入（可选）</span>
+              <span className="label">{t('factories.runInputLabel')}</span>
               <textarea
                 autoFocus
                 className="input min-h-24 text-sm"
-                placeholder="例如本期主题、参考链接或额外要求；留空则直接按预设步骤执行"
+                placeholder={t('factories.runInputPlaceholder')}
                 value={runInput}
                 onChange={(e) => setRunInput(e.target.value)}
               />
             </label>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn h-8 px-3.5 text-xs" onClick={() => setRunTarget(null)}>取消</button>
+              <button type="button" className="btn h-8 px-3.5 text-xs" onClick={() => setRunTarget(null)}>{tc('cancel')}</button>
               <button type="submit" className="btn-primary h-8 px-4 text-xs" disabled={starting}>
-                {starting ? '启动中…' : '立即运行'}
+                {starting ? t('factories.starting') : t('factories.runNow')}
               </button>
             </div>
           </form>
@@ -392,6 +395,8 @@ function EditorDialog({
   onSave: (e?: React.FormEvent) => void;
   onCancel: () => void;
 }) {
+  const { t: tc } = useI18n();
+  const t = useMessages(groupMessages);
   const setStep = (i: number, patch: Partial<Step>) => onChange({ ...draft, steps: draft.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   const move = (i: number, d: -1 | 1) => {
     const steps = [...draft.steps];
@@ -405,42 +410,42 @@ function EditorDialog({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
-      aria-label={draft.id ? `编辑流水线 ${draft.name}` : '新建流水线'}
+      aria-label={draft.id ? t('factories.editDialogAria', { name: draft.name }) : t('factories.newDialogTitle')}
       onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}
     >
       <form onSubmit={onSave} className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-line bg-panel shadow-soft">
         <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
-          <div className="text-base font-semibold">{draft.id ? `编辑流水线 · ${draft.name}` : '新建流水线'}</div>
-          <button type="button" className="icon-btn" onClick={onCancel} aria-label="关闭">
+          <div className="text-base font-semibold">{draft.id ? t('factories.editDialogTitle', { name: draft.name }) : t('factories.newDialogTitle')}</div>
+          <button type="button" className="icon-btn" onClick={onCancel} aria-label={tc('close')}>
             <XIcon className="size-4" />
           </button>
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           <label className="block">
-            <span className="label">流水线名称</span>
-            <input autoFocus className="input" placeholder="例如：每日行业简报、短视频选题到成片" value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
+            <span className="label">{t('factories.nameLabel')}</span>
+            <input autoFocus className="input" placeholder={t('factories.namePlaceholder')} value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
           </label>
 
           <div className="space-y-2.5">
-            <div className="label">执行步骤（按顺序接力）</div>
+            <div className="label">{t('factories.stepsLabel')}</div>
             {draft.steps.map((s, i) => (
               <div key={i} className="rounded-xl border border-line p-3">
                 <div className="mb-2 flex items-center gap-2">
                   <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-hover text-xs font-medium">{i + 1}</span>
                   <select className="input py-1 text-sm" value={s.botId} onChange={(e) => setStep(i, { botId: e.target.value })}>
-                    <option value="">选择负责的 Bot</option>
+                    <option value="">{t('factories.selectBot')}</option>
                     {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </select>
                   <span className="ml-auto flex shrink-0 gap-0.5 text-muted">
-                    <button type="button" className="icon-btn size-7" disabled={i === 0} onClick={() => move(i, -1)} aria-label="上移">↑</button>
-                    <button type="button" className="icon-btn size-7" disabled={i === draft.steps.length - 1} onClick={() => move(i, 1)} aria-label="下移">↓</button>
-                    <button type="button" className="icon-btn size-7 hover:text-err" disabled={draft.steps.length === 1} onClick={() => onChange({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })} aria-label="删除这一步">✕</button>
+                    <button type="button" className="icon-btn size-7" disabled={i === 0} onClick={() => move(i, -1)} aria-label={t('factories.moveUp')}>↑</button>
+                    <button type="button" className="icon-btn size-7" disabled={i === draft.steps.length - 1} onClick={() => move(i, 1)} aria-label={t('factories.moveDown')}>↓</button>
+                    <button type="button" className="icon-btn size-7 hover:text-err" disabled={draft.steps.length === 1} onClick={() => onChange({ ...draft, steps: draft.steps.filter((_, j) => j !== i) })} aria-label={t('factories.removeStep')}>✕</button>
                   </span>
                 </div>
                 <textarea
                   className="input min-h-16 text-sm"
-                  placeholder={i === 0 ? '第 1 步做什么，例如「收集今日 AI 行业重要新闻，精选 5 条」' : '拿到上一步结果后做什么，例如「整理成一页中文简报并附上要点」'}
+                  placeholder={i === 0 ? t('factories.step1Placeholder') : t('factories.stepNPlaceholder')}
                   value={s.instruction}
                   onChange={(e) => setStep(i, { instruction: e.target.value })}
                 />
@@ -452,7 +457,7 @@ function EditorDialog({
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line py-2 text-xs text-muted transition hover:bg-hover hover:text-fg"
                 onClick={() => onChange({ ...draft, steps: [...draft.steps, { botId: '', instruction: '' }] })}
               >
-                <PlusIcon className="size-3.5" /> 添加下一步
+                <PlusIcon className="size-3.5" /> {t('factories.addNextStep')}
               </button>
             )}
           </div>
@@ -460,7 +465,7 @@ function EditorDialog({
           <div className="space-y-2.5 border-t border-line pt-3">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={!!draft.cron} onChange={(e) => onChange({ ...draft, cron: e.target.checked ? '0 9 * * *' : null })} />
-              <span>按计划定时自动运行</span>
+              <span>{t('factories.autoScheduleLabel')}</span>
             </label>
             {draft.cron && <ScheduleEditor cron={draft.cron} timezone={draft.timezone} onChange={(cron, timezone) => onChange({ ...draft, cron, timezone })} />}
           </div>
@@ -469,9 +474,9 @@ function EditorDialog({
         </div>
 
         <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
-          <button type="button" className="btn h-8 px-3.5 text-xs" onClick={onCancel}>取消</button>
+          <button type="button" className="btn h-8 px-3.5 text-xs" onClick={onCancel}>{tc('cancel')}</button>
           <button type="submit" className="btn-primary h-8 px-4 text-xs" disabled={!ready || saving}>
-            {saving ? '保存中…' : draft.id ? '保存修改' : '创建流水线'}
+            {saving ? tc('saving') : draft.id ? t('factories.saveChanges') : t('factories.createBtn')}
           </button>
         </div>
       </form>

@@ -1,16 +1,19 @@
+'use client';
 import type { CSSProperties } from 'react';
+import { useMessages } from '@/lib/i18n';
+import { shellMessages } from '@/lib/i18n/locales/shell';
 
 const PALETTE = ['#12a594', '#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#eab308', '#ef4444', '#06b6d4', '#64748b'];
 
 const BUILTIN_AVATARS = {
-  'bot-teal': { label: '青绿 · 豆形', color: '#218475', shape: '47% 53% 51% 49% / 58% 45% 55% 42%' },
-  'bot-blue': { label: '蓝色 · 圆方', color: '#3875bc', shape: '32% 36% 34% 34% / 40% 38% 37% 35%' },
-  'bot-orange': { label: '橙色 · 水滴', color: '#bc602e', shape: '69% 31% 52% 48% / 62% 58% 42% 38%' },
-  'bot-purple': { label: '紫色 · 蘑菇', color: '#7858ad', shape: '53% 47% 35% 31% / 62% 59% 34% 31%' },
-  'bot-pink': { label: '粉色 · 花瓣', color: '#ab557d', shape: '63% 37% 37% 63% / 53% 43% 57% 47%' },
-  'bot-yellow': { label: '金色 · 扁球', color: '#a17421', shape: '50% 50% 47% 53% / 73% 69% 31% 27%' },
-  'bot-red': { label: '红色 · 软三角', color: '#b75050', shape: '50% 50% 36% 36% / 76% 76% 26% 26%' },
-  'bot-gray': { label: '石灰 · 鹅卵石', color: '#596572', shape: '57% 43% 45% 55% / 62% 50% 50% 38%' },
+  'bot-teal': { labelKey: 'avatar.bot-teal', color: '#218475', shape: '47% 53% 51% 49% / 58% 45% 55% 42%' },
+  'bot-blue': { labelKey: 'avatar.bot-blue', color: '#3875bc', shape: '32% 36% 34% 34% / 40% 38% 37% 35%' },
+  'bot-orange': { labelKey: 'avatar.bot-orange', color: '#bc602e', shape: '69% 31% 52% 48% / 62% 58% 42% 38%' },
+  'bot-purple': { labelKey: 'avatar.bot-purple', color: '#7858ad', shape: '53% 47% 35% 31% / 62% 59% 34% 31%' },
+  'bot-pink': { labelKey: 'avatar.bot-pink', color: '#ab557d', shape: '63% 37% 37% 63% / 53% 43% 57% 47%' },
+  'bot-yellow': { labelKey: 'avatar.bot-yellow', color: '#a17421', shape: '50% 50% 47% 53% / 73% 69% 31% 27%' },
+  'bot-red': { labelKey: 'avatar.bot-red', color: '#b75050', shape: '50% 50% 36% 36% / 76% 76% 26% 26%' },
+  'bot-gray': { labelKey: 'avatar.bot-gray', color: '#596572', shape: '57% 43% 45% 55% / 62% 50% 50% 38%' },
 } as const;
 
 type BuiltinAvatar = keyof typeof BUILTIN_AVATARS;
@@ -91,6 +94,7 @@ export function Avatar({ id, emoji, size = 40, busy, animated, working }: {
 
 /** 头像选择器：内置造型 + 自定义 emoji */
 export function AvatarPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const t = useMessages(shellMessages);
   const isImg = value.startsWith('img:');
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -100,7 +104,7 @@ export function AvatarPicker({ value, onChange }: { value: string; onChange: (v:
           type="button"
           onClick={() => onChange(`img:${n}`)}
           className={`rounded-full p-0.5 transition ${value === `img:${n}` ? 'ring-2 ring-accent' : 'opacity-80 hover:opacity-100'}`}
-          aria-label={BUILTIN_AVATARS[n].label}
+          aria-label={t(BUILTIN_AVATARS[n].labelKey)}
           aria-pressed={value === `img:${n}`}
         >
           <Avatar id={n} emoji={`img:${n}`} size={44} />
@@ -111,7 +115,7 @@ export function AvatarPicker({ value, onChange }: { value: string; onChange: (v:
         placeholder="😀"
         value={isImg ? '' : value}
         onChange={(e) => onChange(e.target.value || 'img:bot-teal')}
-        title="或者输入一个 emoji"
+        title={t('avatar.emojiTitle')}
       />
     </div>
   );

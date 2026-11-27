@@ -1,3 +1,6 @@
+import { getLocale, translate, type Locale } from '@/lib/i18n/core';
+import { chatMessages } from '@/lib/i18n/locales/chat';
+
 export interface ReturnedDelegation {
   conversationId?: string;
   runId?: string;
@@ -5,6 +8,11 @@ export interface ReturnedDelegation {
   name: string;
   status: '已完成' | '失败' | '已停止';
   text: string;
+}
+
+export function delegationStatusLabel(status: ReturnedDelegation['status'], locale: Locale = getLocale()): string {
+  const key = status === '失败' ? 'delegation.status.failed' : status === '已停止' ? 'delegation.status.stopped' : 'delegation.status.done';
+  return translate(chatMessages, key, undefined, locale);
 }
 
 /** 内部回传只进入进度详情，主对话显示上游 Bot 的答复。 */

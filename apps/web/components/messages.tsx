@@ -2,6 +2,8 @@
 import Link from 'next/link';
 import { useId, useState } from 'react';
 import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type SecretRequest, type StoredMessage, type UserForm } from '@/lib/api';
+import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { BotContext, FileChip, Lightbox, MediaGallery, MediaPreview, type LightboxItem } from './media';
 import { Avatar } from './avatar';
 import { Tooltip } from './tooltip';
@@ -36,18 +38,19 @@ function userAttachments(content: any): Attachment[] {
   });
 }
 
-export function timeLabel(iso: string) {
+export function timeLabel(iso: string, locale: Locale = getLocale()) {
   const d = new Date(iso);
   const now = new Date();
-  const t = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false });
   const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
-  if (days === 0) return `今天 ${t}`;
-  if (days === 1) return `昨天 ${t}`;
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${t}`;
+  if (days === 0) return translate(chatMessages, 'msg.todayTime', { time }, locale);
+  if (days === 1) return translate(chatMessages, 'msg.yesterdayTime', { time }, locale);
+  return translate(chatMessages, 'msg.dateTime', { month: d.getMonth() + 1, day: d.getDate(), time }, locale);
 }
 
 export function TimeDivider({ iso }: { iso: string }) {
-  return <div className="py-2 text-center text-xs text-muted">{timeLabel(iso)}</div>;
+  const { locale } = useI18n();
+  return <div className="py-2 text-center text-xs text-muted">{timeLabel(iso, locale)}</div>;
 }
 
 export function SystemLine({ icon, children }: { icon?: React.ReactNode; children: React.ReactNode }) {
@@ -60,14 +63,16 @@ export function SystemLine({ icon, children }: { icon?: React.ReactNode; childre
 }
 
 function ReceivedDelegation({ sender, kind, text, source }: { sender: string; kind: string; text: string; source?: string }) {
+  const tc = useMessages(chatMessages);
   const [open, setOpen] = useState(false);
   const id = useId();
+  const kindText = kind === '转交' ? tc('msg.kind.transferred') : kind === '委派' ? tc('msg.kind.delegated') : kind;
   return (
     <>
       <SystemLine icon={<BoltIcon className="size-3.5 shrink-0" />}>
         <span className="inline-flex max-w-full items-center gap-1 align-middle">
-          <span className="min-w-0 truncate">{sender} {kind}了一个任务</span>
-          {source && <Link className="shrink-0 text-accent hover:underline" href={source}>查看来源 →</Link>}
+          <span className="min-w-0 truncate">{tc('msg.delegatedTask', { sender, kind: kindText })}</span>
+          {source && <Link className="shrink-0 text-accent hover:underline" href={source}>{tc('msg.viewSourceArrow')}</Link>}
           {text && <DelegationToggle open={open} controls={id} onClick={() => setOpen(!open)} />}
         </span>
       </SystemLine>
@@ -89,6 +94,8 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
   /** 最后一轮中途中断且已有实质进展时「从断点继续」 */ onResume?: (prompt: string) => void;
   /** 超时/跳过表单补填后作为消息继续发送 */ onFormFallbackSend?: (text: string) => void | Promise<void>;
 }) {
+  const { locale } = useI18n();
+  const tc = useMessages(chatMessages);
   const me = useMe();
   const results = new Map<string, { value: unknown; isError: boolean; msgId: string; truncated: boolean }>();
   for (const m of messages) {
@@ -127,7 +134,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
       }
     } else if (message.role === 'assistant') {
       const runId = message.content.transferredRunId;
-      const transferred: ReturnedDelegation = { name: speakers?.get(message.authorBotId ?? '')?.name ?? '接手的 Bot', status: '已完成', text: '' };
+      const transferred: ReturnedDelegation = { name: speakers?.get(message.authorBotId ?? '')?.name ?? tc('msg.takeoverBotFallback'), status: '已完成', text: '' };
       if (typeof runId === 'string') {
         returnedRuns.set(runId, transferred);
       } else if (message.authorBotId && typeof message.content.content === 'string'
@@ -289,15 +296,15 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                 {canResume && (
                   <button
                     type="button"
-                    onClick={() => onResume(buildResumePrompt(steps))}
+                    onClick={() => onResume(buildResumePrompt(steps, locale))}
                     className="inline-flex items-center gap-1 rounded-full bg-accent px-3 py-1 text-xs font-medium text-white transition hover:brightness-95"
                   >
-                    从断点继续 →
+                    {tc('msg.resumeFromCheckpoint')}
                   </button>
                 )}
                 {retry && (
                   <button type="button" onClick={retry} className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg">
-                    <RefreshIcon className="size-3.5" />{canResume ? '重头再试' : finalText.includes('已停止') ? '重新运行' : '再试一次'}
+                    <RefreshIcon className="size-3.5" />{canResume ? tc('msg.retryFromScratch') : finalText.includes('已停止') ? tc('msg.rerun') : tc('msg.tryAgain')}
                   </button>
                 )}
               </div>
@@ -308,9 +315,9 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
           return (
             <div className="flex flex-wrap items-center gap-0.5 pl-0.5">
               {finalText && <CopyButton text={finalText} />}
-              {finalText && onQuote && <MsgAction title="引用到输入框" onClick={() => onQuote(finalText)}><QuoteIcon className="size-3.5" /></MsgAction>}
+              {finalText && onQuote && <MsgAction title={tc('msg.quoteToInput')} onClick={() => onQuote(finalText)}><QuoteIcon className="size-3.5" /></MsgAction>}
               {isLast && onRegenerate && (
-                <MsgAction title="重新生成" onClick={onRegenerate}><RefreshIcon className="size-3.5" /></MsgAction>
+                <MsgAction title={tc('msg.regenerate')} onClick={onRegenerate}><RefreshIcon className="size-3.5" /></MsgAction>
               )}
               {feedback && end && <FeedbackBar messageId={end.id} initial={feedback[end.id]} />}
             </div>
@@ -350,7 +357,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
             return (
               <div key={m.id}>
                 {divider}
-                <SystemLine icon={<BoltIcon className="size-3.5" />}>{back[1]} 做完了，交回给 {back[2]} 汇总</SystemLine>
+                <SystemLine icon={<BoltIcon className="size-3.5" />}>{tc('msg.handoffBack', { from: back[1], to: back[2] })}</SystemLine>
               </div>
             );
           }
@@ -361,7 +368,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
               <div key={m.id}>
                 {divider}
                 <SystemLine icon={<BoltIcon className="size-3.5" />}>
-                  {handoff ? `${handoff[1]} 把话头交给了 ${handoff[2]}：${handoff[3].slice(0, 80)}` : text.replace('【群聊提示】', '')}
+                  {handoff ? tc('msg.handoffTo', { from: handoff[1], to: handoff[2], note: handoff[3].slice(0, 80) }) : text.replace('【群聊提示】', '')}
                 </SystemLine>
               </div>
             );
@@ -376,8 +383,8 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
               <div key={m.id}>
                 {divider}
                 <SystemLine icon={<BoltIcon className="size-3.5" />}>
-                  {asked[1]} 问
-                  {src && <Link className="ml-1.5 text-accent hover:underline" href={src}>查看来源 →</Link>}
+                  {tc('msg.askedBy', { sender: asked[1] })}
+                  {src && <Link className="ml-1.5 text-accent hover:underline" href={src}>{tc('msg.viewSourceArrow')}</Link>}
                 </SystemLine>
                 <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] text-muted"><Markdown text={question} /></div>
               </div>
@@ -392,7 +399,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                 {divider}
                 <SystemLine icon={<ClockIcon className="size-3.5" />}>
                   {progress[1]} {progress[2].replace(/任务 ID：\S+。/, '').split('。')[0].trim()}
-                  {progress[3] && <Link className="ml-1.5 text-accent hover:underline" href={`/b/${progress[3]}?c=${progress[4]}`}>{progress[2].includes('等待用户补充信息') ? '填写信息 →' : '查看 →'}</Link>}
+                  {progress[3] && <Link className="ml-1.5 text-accent hover:underline" href={`/b/${progress[3]}?c=${progress[4]}`}>{progress[2].includes('等待用户补充信息') ? tc('msg.fillInfoArrow') : tc('welcome.viewArrow')}</Link>}
                 </SystemLine>
               </div>
             );
@@ -400,10 +407,11 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
           const review = text.match(/^【审阅结果：(.+?)】(通过|需要修改)（(.+?)）\n?([\s\S]*?)\n\n/);
           if (review) {
             lastSpeaker = null;
+            const decision = review[2] === '通过' ? tc('msg.reviewDecision.approved') : tc('msg.reviewDecision.changes');
             return (
               <div key={m.id}>
                 {divider}
-                <SystemLine icon={<CheckIcon className="size-3.5" />}>{review[3]} 审阅了「{review[1]}」：{review[2]}</SystemLine>
+                <SystemLine icon={<CheckIcon className="size-3.5" />}>{tc('msg.reviewResult', { reviewer: review[3], title: review[1], decision })}</SystemLine>
                 {review[4].trim() && <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{review[4].trim()}</div>}
               </div>
             );
@@ -416,7 +424,7 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                 {divider}
                 {routine && <>
                   <SystemLine icon={<ClockIcon className="size-3.5" />}>
-                    {`${routine[2].startsWith('（收到邮件）') ? '📧 邮件触发' : routine[2].startsWith('（到了你约定的时间）') ? '⏰ 约定的时间到了' : routine[2].startsWith('（Webhook 触发）') ? '🔗 Webhook 触发' : '定时任务'} · ${routine[1]}`}
+                    {`${routine[2].startsWith('（收到邮件）') ? tc('msg.trigger.email') : routine[2].startsWith('（到了你约定的时间）') ? tc('msg.trigger.once') : routine[2].startsWith('（Webhook 触发）') ? tc('msg.trigger.webhook') : tc('msg.trigger.routine')} · ${routine[1]}`}
                   </SystemLine>
                   <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{routine[2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '').trim()}</div>
                 </>}
@@ -445,8 +453,8 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                 {shown.trim() && (
                   <div className="flex justify-end gap-0.5 pt-0.5 opacity-0 transition group-hover/msg:opacity-100 focus-within:opacity-100">
                     <CopyButton text={shown} />
-                    {onQuote && <MsgAction title="引用到输入框" onClick={() => onQuote(shown)}><QuoteIcon className="size-3.5" /></MsgAction>}
-                    {onEdit && !shown.startsWith('/') && <MsgAction title="编辑后重新发送" onClick={() => onEdit(m.id, shown)}><EditIcon className="size-3.5" /></MsgAction>}
+                    {onQuote && <MsgAction title={tc('msg.quoteToInput')} onClick={() => onQuote(shown)}><QuoteIcon className="size-3.5" /></MsgAction>}
+                    {onEdit && !shown.startsWith('/') && <MsgAction title={tc('msg.editAndResend')} onClick={() => onEdit(m.id, shown)}><EditIcon className="size-3.5" /></MsgAction>}
                   </div>
                 )}
               </div>
@@ -545,9 +553,10 @@ export function BotBubble({ text, streaming, deliveredPaths }: { text: string; s
 }
 
 export function Reasoning({ text }: { text: string }) {
+  const tc = useMessages(chatMessages);
   return (
     <details className="max-w-[min(680px,85%)] text-[13px] text-muted">
-      <summary className="cursor-pointer py-1 select-none">💭 思考过程</summary>
+      <summary className="cursor-pointer py-1 select-none">{tc('msg.reasoning')}</summary>
       <div className="mt-1 border-l-2 border-line pl-3 whitespace-pre-wrap">{text}</div>
     </details>
   );
@@ -555,11 +564,12 @@ export function Reasoning({ text }: { text: string }) {
 
 /** 切换对话、历史消息还没到的时候用灰色气泡占位，避免整块空白再突然弹出 */
 export function ThreadSkeleton() {
+  const tc = useMessages(chatMessages);
   const rows: { mine?: boolean; w: string; h: string }[] = [
     { mine: true, w: 'w-48', h: 'h-9' }, { w: 'w-[min(520px,80%)]', h: 'h-20' }, { mine: true, w: 'w-64', h: 'h-9' }, { w: 'w-[min(420px,70%)]', h: 'h-14' },
   ];
   return (
-    <div className="space-y-3 pt-2" role="status" aria-label="正在加载对话">
+    <div className="space-y-3 pt-2" role="status" aria-label={tc('msg.loadingConversation')}>
       {rows.map((r, i) => (
         <div key={i} className={`flex ${r.mine ? 'justify-end' : 'justify-start'}`}>
           <div className={`${r.w} ${r.h} rounded-[20px] ${r.mine ? 'rounded-br-md' : 'rounded-bl-md'} bg-active/70 motion-safe:animate-pulse`} style={{ animationDelay: `${i * 120}ms` }} />

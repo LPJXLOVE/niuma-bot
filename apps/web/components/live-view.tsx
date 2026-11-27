@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, wsBase } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { RecordSkill } from './record-skill';
 import { ExpandIcon, MonitorIcon, RefreshIcon, ShrinkIcon, XIcon } from './icons';
 
@@ -16,6 +18,8 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   botId?: string;
   onSkillSaved?: () => void;
 }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
   const screen = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1280, height: 860 });
@@ -49,7 +53,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
         rfb.addEventListener('disconnect', (e: any) => setStatus(e.detail?.clean ? 'disconnected' : 'error'));
         rfb.addEventListener('securityfailure', () => {
           setStatus('error');
-          setError('画面认证失败');
+          setError(tc('live.authFailed'));
         });
         rfbRef.current = rfb;
       } catch (e: any) {
@@ -95,20 +99,20 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
     <div ref={root} className="flex h-full min-h-0 flex-col bg-sidebar">
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
         <MonitorIcon />
-        <span className="shrink-0 font-semibold">云电脑</span>
+        <span className="shrink-0 font-semibold">{tc('live.title')}</span>
         <span className={`flex shrink-0 items-center gap-1 text-xs ${status === 'connected' ? 'text-ok' : status === 'error' ? 'text-err' : 'text-muted'}`}>
           <span className={`size-1.5 rounded-full ${status === 'connected' ? 'bg-ok' : status === 'error' ? 'bg-err' : 'animate-pulse bg-muted'}`} />
-          {{ connecting: '连接中…', connected: '实时', disconnected: '已断开', error: '连接失败' }[status]}
+          {{ connecting: tc('live.status.connecting'), connected: tc('live.status.connected'), disconnected: tc('live.status.disconnected'), error: tc('live.status.error') }[status]}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-hover p-0.5 text-xs whitespace-nowrap">
-          <button className={`rounded-full px-2.5 py-1 ${!control ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => onControlChange(false)}>观看</button>
-          <button className={`rounded-full px-2.5 py-1 ${control ? 'bg-accent font-medium text-white' : 'text-muted'}`} onClick={() => onControlChange(true)}>接管</button>
+          <button className={`rounded-full px-2.5 py-1 ${!control ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => onControlChange(false)}>{tc('live.watch')}</button>
+          <button className={`rounded-full px-2.5 py-1 ${control ? 'bg-accent font-medium text-white' : 'text-muted'}`} onClick={() => onControlChange(true)}>{tc('live.takeover')}</button>
         </div>
         {botId && <RecordSkill botId={botId} onStart={() => onControlChange(true)} onSaved={onSkillSaved} />}
-        <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover" onClick={() => setFit(!fit)} title="切换显示大小">{fit ? '适应' : '100%'}</button>
-        <button className="icon-btn" onClick={wake} title="唤醒浏览器（画面空白时点这里）" disabled={waking}><RefreshIcon className={waking ? 'size-[18px] animate-spin' : 'size-[18px]'} /></button>
-        <button className="icon-btn" onClick={toggleFull} title={full ? '退出全屏' : '全屏'}>{full ? <ShrinkIcon /> : <ExpandIcon />}</button>
-        {!full && <button className="icon-btn" onClick={onClose} aria-label="关闭"><XIcon /></button>}
+        <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover" onClick={() => setFit(!fit)} title={tc('live.toggleScale')}>{fit ? tc('live.fit') : '100%'}</button>
+        <button className="icon-btn" onClick={wake} title={tc('live.wakeTitle')} disabled={waking}><RefreshIcon className={waking ? 'size-[18px] animate-spin' : 'size-[18px]'} /></button>
+        <button className="icon-btn" onClick={toggleFull} title={full ? tc('live.exitFullscreen') : tc('live.fullscreen')}>{full ? <ShrinkIcon /> : <ExpandIcon />}</button>
+        {!full && <button className="icon-btn" onClick={onClose} aria-label={t('close')}><XIcon /></button>}
       </div>
       {banner}
       {/* 按云电脑屏幕的真实比例显示，填满可用空间且不留黑边 */}
@@ -124,15 +128,15 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           <div ref={screen} className="size-full [&>div]:!bg-transparent" />
           {status !== 'connected' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-sidebar/90 text-sm text-muted">
-            {status === 'connecting' ? '正在连接云电脑画面…（首次会启动云电脑，需要几秒）' : error ?? '画面已断开'}
-            {status !== 'connecting' && <button className="btn" onClick={() => setAttempt((a) => a + 1)}>重新连接</button>}
+            {status === 'connecting' ? tc('live.connectingMsg') : error ?? tc('live.disconnectedMsg')}
+            {status !== 'connecting' && <button className="btn" onClick={() => setAttempt((a) => a + 1)}>{tc('live.reconnect')}</button>}
           </div>
           )}
         </div>
       </div>
       <p className="px-4 pb-3 text-xs text-muted">
-        {control ? '你正在操作云电脑：鼠标和键盘会直接发送给云电脑里的浏览器。' : '观看模式：可以看到 Bot 正在做什么，不会干扰它。需要登录或输入验证码时切换到「接管」。'}
-        {!fit && ' 当前为原始大小，可以拖动滚动查看。'}
+        {control ? tc('live.controlHint') : tc('live.watchHint')}
+        {!fit && tc('live.actualSizeHint')}
       </p>
     </div>
   );

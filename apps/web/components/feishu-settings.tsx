@@ -4,6 +4,8 @@ import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { Switch } from '@/components/settings-ui';
 import { CopyButton } from '@/components/tool-card';
 import { API_URL, api, type Bot } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface FsState {
   configured: boolean; appId: string | null; domain: 'feishu' | 'lark'; mode: 'ws' | 'webhook'; botName: string | null;
@@ -12,17 +14,19 @@ interface FsState {
   links: { id: string; email: string; notify: boolean; mine: boolean }[];
 }
 
-const PERMISSIONS = [
-  ['im:message', '获取与发送单聊、群组消息'],
-  ['im:message:send_as_bot', '以应用身份发消息'],
-  ['im:message.p2p_msg:readonly', '读取单聊消息'],
-  ['im:message.group_at_msg:readonly', '接收群聊 @机器人 消息'],
-  ['im:resource', '获取与上传图片或文件'],
-  ['im:message.reactions:write_only', '表情回复（可选）'],
+const PERMISSIONS: [string, keyof typeof pagesMessages & string][] = [
+  ['im:message', 'feishu.perm.imMessage'],
+  ['im:message:send_as_bot', 'feishu.perm.sendAsBot'],
+  ['im:message.p2p_msg:readonly', 'feishu.perm.p2pRead'],
+  ['im:message.group_at_msg:readonly', 'feishu.perm.groupAtRead'],
+  ['im:resource', 'feishu.perm.resource'],
+  ['im:message.reactions:write_only', 'feishu.perm.reactions'],
 ];
 
 /** 团队设置 · 飞书：管理员配置应用；成员绑定个人飞书账号 */
 export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedded?: boolean }) {
+  const { t: tc } = useI18n();
+  const t = useMessages(pagesMessages);
   const confirmDelete = useDeleteConfirmation();
   const [st, setSt] = useState<FsState | null>(null);
   const [bots, setBots] = useState<Bot[]>([]);
@@ -66,7 +70,7 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
     setMsg(null);
     try {
       const r = await api<{ botName: string }>('/api/feishu', { method: 'PUT', body: patch });
-      if (feedback !== '') setMsg({ ok: true, text: feedback ?? `已连接「${r.botName}」` });
+      if (feedback !== '') setMsg({ ok: true, text: feedback ?? t('feishu.connected', { name: r.botName }) });
       setF((x) => ({ ...x, appSecret: '', verificationToken: '', encryptKey: '' }));
       setEditing(false);
       await load();
@@ -78,7 +82,7 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
   }
 
   async function disconnect() {
-    if (!await confirmDelete({ title: '断开飞书应用？', description: '断开后所有成员的飞书绑定将同步解除。', confirmLabel: '断开' })) return;
+    if (!await confirmDelete({ title: t('feishu.disconnectTitle'), description: t('feishu.disconnectDesc'), confirmLabel: t('channel.disconnect') })) return;
     setMsg(null);
     try {
       await api('/api/feishu', { method: 'DELETE' });
@@ -97,7 +101,7 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
 
   return (
     <div className={embedded ? 'space-y-3' : 'card space-y-3 p-4'}>
-      {!embedded && <div className="font-medium">飞书</div>}
+      {!embedded && <div className="font-medium">{t('feishu.name')}</div>}
 
       {isAdmin && (
         <div className="space-y-3 rounded-xl bg-hover/60 p-3.5">
@@ -107,32 +111,32 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
                 <span className="text-sm font-medium text-fg">{st.botName}</span>
                 <span className="font-mono text-muted">{st.appId}</span>
                 <span className="rounded-full bg-panel px-2 py-0.5 text-[11px] text-muted">
-                  {st.mode === 'ws' ? '长连接' : '事件回调'}{st.domain === 'lark' ? ' · Lark' : ''}
+                  {st.mode === 'ws' ? t('feishu.mode.ws') : t('feishu.mode.webhook')}{st.domain === 'lark' ? ' · Lark' : ''}
                 </span>
                 {st.mode === 'ws' && (
                   st.connection?.connected
-                    ? <span className="text-ok">已连接</span>
+                    ? <span className="text-ok">{t('channel.connected')}</span>
                     : st.connection?.error
-                      ? <span className="text-err">连接异常：{st.connection.error}</span>
-                      : <span className="text-muted">连接中…</span>
+                      ? <span className="text-err">{t('channel.connError', { error: st.connection.error })}</span>
+                      : <span className="text-muted">{t('channel.connecting')}</span>
                 )}
                 <div className="ml-auto flex items-center gap-2.5">
-                  <button type="button" className="text-muted hover:text-fg" onClick={() => setEditing(true)}>修改</button>
-                  <button type="button" className="text-muted hover:text-err" onClick={() => void disconnect()}>断开</button>
+                  <button type="button" className="text-muted hover:text-fg" onClick={() => setEditing(true)}>{t('channel.modify')}</button>
+                  <button type="button" className="text-muted hover:text-err" onClick={() => void disconnect()}>{t('channel.disconnect')}</button>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-2.5 text-xs">
                 <label className="flex items-center gap-2 text-muted">
-                  <span>默认 Bot</span>
+                  <span>{t('channel.defaultBot')}</span>
                   <select className="input h-7 w-auto py-0 text-xs text-fg" value={st.defaultBotId ?? ''} onChange={(e) => void save({ defaultBotId: e.target.value || null }, '')}>
-                    <option value="">主 Bot</option>
+                    <option value="">{t('channel.primaryBot')}</option>
                     {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </select>
                 </label>
                 <div className="flex items-center gap-2 text-muted">
-                  <span>推送任务通知</span>
-                  <Switch checked={st.notify} label="推送任务通知到飞书" onChange={(notify) => void save({ notify }, '')} />
+                  <span>{t('channel.pushNotify')}</span>
+                  <Switch checked={st.notify} label={t('feishu.pushAria')} onChange={(notify) => void save({ notify }, '')} />
                 </div>
               </div>
             </>
@@ -144,47 +148,47 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
                 <div className="flex flex-wrap gap-1.5">
                   {(['ws', 'webhook'] as const).map((m) => (
                     <button key={m} type="button" className={`rounded-full border px-2.5 py-0.5 text-xs transition ${f.mode === m ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted hover:text-fg'}`} onClick={() => setF({ ...f, mode: m })}>
-                      {m === 'ws' ? '长连接（推荐）' : '事件回调'}
+                      {m === 'ws' ? t('feishu.mode.wsRec') : t('feishu.mode.webhook')}
                     </button>
                   ))}
                   <span className="mx-0.5 border-l border-line" />
                   {(['feishu', 'lark'] as const).map((d) => (
                     <button key={d} type="button" className={`rounded-full border px-2.5 py-0.5 text-xs transition ${f.domain === d ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted hover:text-fg'}`} onClick={() => setF({ ...f, domain: d })}>
-                      {d === 'feishu' ? '飞书' : 'Lark'}
+                      {d === 'feishu' ? t('feishu.name') : 'Lark'}
                     </button>
                   ))}
                 </div>
                 <button type="button" className="shrink-0 text-xs text-accent hover:underline" onClick={() => setGuide(!guide)}>
-                  {guide ? '收起步骤' : '查看配置步骤'}
+                  {guide ? t('channel.hideGuide') : t('channel.showGuide')}
                 </button>
               </div>
 
               {guide && (
                 <ol className="list-decimal space-y-1.5 rounded-xl bg-panel p-3 pl-7 text-xs text-muted">
-                  <li>打开 <a className="text-accent underline" href={f.domain === 'lark' ? 'https://open.larksuite.com/app' : 'https://open.feishu.cn/app'} target="_blank" rel="noreferrer">{f.domain === 'lark' ? 'Lark' : '飞书'}开放平台</a>，创建<b>企业自建应用</b>并添加<b>机器人</b>能力。</li>
-                  <li>在「权限管理」中开通：{PERMISSIONS.map(([k, v]) => <span key={k} className="mr-2 inline-block"><code className="rounded bg-code px-1">{k}</code>（{v}）</span>)}</li>
-                  <li>在「事件与回调」中：
+                  <li>{t('feishu.guide1Before')}<a className="text-accent underline" href={f.domain === 'lark' ? 'https://open.larksuite.com/app' : 'https://open.feishu.cn/app'} target="_blank" rel="noreferrer">{f.domain === 'lark' ? t('feishu.guide1PlatformLark') : t('feishu.guide1PlatformFeishu')}</a>{t('feishu.guide1Mid')}<b>{t('feishu.guide1App')}</b>{t('feishu.guide1And')}<b>{t('feishu.guide1Bot')}</b>{t('feishu.guide1After')}</li>
+                  <li>{t('feishu.guide2Prefix')}{PERMISSIONS.map(([k, vKey]) => <span key={k} className="mr-2 inline-block"><code className="rounded bg-code px-1">{k}</code> ({t(vKey)})</span>)}</li>
+                  <li>{t('feishu.guide3Prefix')}
                     {f.mode === 'ws'
-                      ? <>事件与回调订阅方式均选<b>长连接接收</b>（请先在下方保存凭证并等待连接成功后再勾选）。</>
-                      : <>请求地址填写 <code className="rounded bg-code px-1 select-all">{eventUrl}</code>，并填入下方 Verification Token（及可选 Encrypt Key）。</>}
-                    添加事件 <code className="rounded bg-code px-1">im.message.receive_v1</code> 与回调 <code className="rounded bg-code px-1">card.action.trigger</code>。</li>
-                  <li>在「版本管理与发布」中发布应用，确保可用范围覆盖使用成员。</li>
+                      ? <>{t('feishu.guide3WsBefore')}<b>{t('feishu.guide3WsBold')}</b>{t('feishu.guide3WsAfter')}</>
+                      : <>{t('feishu.guide3WhBefore')}<code className="rounded bg-code px-1 select-all">{eventUrl}</code>{t('feishu.guide3WhAfter')}</>}
+                    {t('feishu.guide3EventsBefore')}<code className="rounded bg-code px-1">im.message.receive_v1</code>{t('feishu.guide3EventsMid')}<code className="rounded bg-code px-1">card.action.trigger</code>.</li>
+                  <li>{t('feishu.guide4')}</li>
                 </ol>
               )}
 
               <div className="grid gap-2 sm:grid-cols-2">
-                <input className="input font-mono text-xs" placeholder="App ID（cli_ 开头）" value={f.appId} onChange={(e) => setF({ ...f, appId: e.target.value })} />
-                <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? 'App Secret（留空表示不修改）' : 'App Secret'} value={f.appSecret} onChange={(e) => setF({ ...f, appSecret: e.target.value })} />
+                <input className="input font-mono text-xs" placeholder={t('feishu.appIdPlaceholder')} value={f.appId} onChange={(e) => setF({ ...f, appId: e.target.value })} />
+                <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? t('feishu.secretKeepPlaceholder') : 'App Secret'} value={f.appSecret} onChange={(e) => setF({ ...f, appSecret: e.target.value })} />
                 {f.mode === 'webhook' && (
                   <>
-                    <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? 'Verification Token（留空表示不修改）' : 'Verification Token'} value={f.verificationToken} onChange={(e) => setF({ ...f, verificationToken: e.target.value })} />
-                    <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.hasEncryptKey ? 'Encrypt Key（已设置，留空不修改）' : 'Encrypt Key（可选）'} value={f.encryptKey} onChange={(e) => setF({ ...f, encryptKey: e.target.value })} />
+                    <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.configured ? t('feishu.vTokenKeepPlaceholder') : 'Verification Token'} value={f.verificationToken} onChange={(e) => setF({ ...f, verificationToken: e.target.value })} />
+                    <input className="input font-mono text-xs" type="password" autoComplete="off" placeholder={st.hasEncryptKey ? t('feishu.eKeyKeepPlaceholder') : t('feishu.eKeyOptionalPlaceholder')} value={f.encryptKey} onChange={(e) => setF({ ...f, encryptKey: e.target.value })} />
                   </>
                 )}
               </div>
               {f.mode === 'webhook' && (
                 <div className="flex items-center gap-2 text-xs text-muted">
-                  <span className="shrink-0">回调地址：</span>
+                  <span className="shrink-0">{t('feishu.callbackUrl')}</span>
                   <code className="min-w-0 flex-1 truncate rounded bg-code px-1.5 py-0.5">{eventUrl}</code>
                   <CopyButton text={eventUrl} />
                 </div>
@@ -201,14 +205,14 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
                     ...(f.encryptKey.trim() ? { encryptKey: f.encryptKey.trim() } : {}),
                   })}
                 >
-                  {busy ? '验证中…' : '保存并连接'}
+                  {busy ? t('channel.verifying') : t('channel.saveConnect')}
                 </button>
-                {editing && <button type="button" className="btn h-8 px-3 text-xs" onClick={() => setEditing(false)}>取消</button>}
+                {editing && <button type="button" className="btn h-8 px-3 text-xs" onClick={() => setEditing(false)}>{tc('cancel')}</button>}
               </div>
             </div>
           )}
 
-          {st.lastError && <div className="text-xs text-err">连接异常：{st.lastError}</div>}
+          {st.lastError && <div className="text-xs text-err">{t('channel.connError', { error: st.lastError })}</div>}
         </div>
       )}
 
@@ -216,13 +220,13 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
         <div className="space-y-2">
           {mine ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-              <span className="font-medium text-fg">已绑定我的飞书</span>
+              <span className="font-medium text-fg">{t('feishu.boundMine')}</span>
               <div className="flex items-center gap-1.5 text-muted">
-                <span>接收通知</span>
-                <Switch checked={mine.notify} label="接收飞书通知" onChange={async (notify) => { await api(`/api/feishu/links/${mine.id}`, { method: 'PATCH', body: { notify } }); void load(); }} />
+                <span>{t('channel.receiveNotify')}</span>
+                <Switch checked={mine.notify} label={t('feishu.notifyAria')} onChange={async (notify) => { await api(`/api/feishu/links/${mine.id}`, { method: 'PATCH', body: { notify } }); void load(); }} />
               </div>
-              {st.chatLink && <a className="text-accent hover:underline" href={st.chatLink} target="_blank" rel="noreferrer">打开机器人对话 →</a>}
-              <button type="button" className="ml-auto text-muted hover:text-err" onClick={async () => { await api(`/api/feishu/links/${mine.id}`, { method: 'DELETE' }); void load(); }}>解绑</button>
+              {st.chatLink && <a className="text-accent hover:underline" href={st.chatLink} target="_blank" rel="noreferrer">{t('feishu.openBotChat')}</a>}
+              <button type="button" className="ml-auto text-muted hover:text-err" onClick={async () => { await api(`/api/feishu/links/${mine.id}`, { method: 'DELETE' }); void load(); }}>{t('channel.unbind')}</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -233,16 +237,16 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
                   try { setCode(await api('/api/feishu/link-code', { method: 'POST' })); } catch (e: any) { setMsg({ ok: false, text: e.message }); }
                 }}
               >
-                绑定我的飞书
+                {t('feishu.bindBtn')}
               </button>
               {code && (
                 <div className="space-y-1.5 rounded-xl border border-dashed border-line p-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <a className="font-medium text-accent hover:underline" href={code.chatLink} target="_blank" rel="noreferrer">在飞书中打开机器人 →</a>
-                    <span className="text-muted">10 分钟内有效，绑定后自动更新</span>
+                    <a className="font-medium text-accent hover:underline" href={code.chatLink} target="_blank" rel="noreferrer">{t('feishu.openInFeishu')}</a>
+                    <span className="text-muted">{t('channel.codeValid')}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-muted">发送口令：</span>
+                    <span className="text-muted">{t('feishu.sendCode')}</span>
                     <code className="rounded bg-code px-1.5 py-0.5 font-mono select-all">{code.message}</code>
                     <CopyButton text={code.message} />
                   </div>
@@ -251,11 +255,11 @@ export function FeishuSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
             </div>
           )}
           {isAdmin && st.links.length > 0 && (
-            <div className="text-[11px] text-muted">已绑定成员（{st.links.length}）：{st.links.map((l) => l.email).join('、')}</div>
+            <div className="text-[11px] text-muted">{t('channel.linkedMembers', { n: st.links.length, list: st.links.map((l) => l.email).join(tc('activity.listSep')) })}</div>
           )}
         </div>
       ) : (
-        !isAdmin && <p className="text-xs text-muted">请联系团队管理员配置飞书应用。</p>
+        !isAdmin && <p className="text-xs text-muted">{t('feishu.askAdmin')}</p>
       )}
 
       {msg && <div className={`rounded-lg px-3 py-2 text-xs ${msg.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{msg.text}</div>}

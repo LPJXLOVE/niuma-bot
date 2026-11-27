@@ -1,16 +1,19 @@
 'use client';
 import { useState } from 'react';
 import type { LocalAgent } from '@/lib/api';
+import { useMessages } from '@/lib/i18n';
+import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 
 const CUSTOM = '__custom__';
 
 /** Codex / Claude Code 的模型：从本机 Agent 的模型列表里选，也可以手动输入 */
 export function AgentModelPicker({ agent, value, onChange }: { agent?: LocalAgent; value: string; onChange: (v: string) => void }) {
+  const m = useMessages(botSettingsMessages);
   const models = agent?.models ?? [];
-  const known = !value || models.some((m) => m.id === value);
+  const known = !value || models.some((item) => item.id === value);
   const [custom, setCustom] = useState(!known);
   const selected = custom ? CUSTOM : value;
-  const current = models.find((m) => m.id === value);
+  const current = models.find((item) => item.id === value);
 
   return (
     <div className="space-y-1.5">
@@ -26,17 +29,21 @@ export function AgentModelPicker({ agent, value, onChange }: { agent?: LocalAgen
           onChange(e.target.value);
         }}
       >
-        <option value="">默认{agent?.defaultModel ? `（${agent.defaultModel}，跟随 ${agent.name} 自己的设置）` : `（跟随 ${agent?.name ?? '本机 Agent'} 自己的设置）`}</option>
-        {models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.name}{m.name !== m.id ? ` · ${m.id}` : ''}
+        <option value="">
+          {agent?.defaultModel
+            ? m('modelPicker.agentDefaultWithModel', { model: agent.defaultModel, name: agent.name })
+            : m('modelPicker.agentDefault', { name: agent?.name ?? m('modelPicker.localAgentFallback') })}
+        </option>
+        {models.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.name}{item.name !== item.id ? ` · ${item.id}` : ''}
           </option>
         ))}
-        <option value={CUSTOM}>其他（手动输入模型名）…</option>
+        <option value={CUSTOM}>{m('modelPicker.customOpt')}</option>
       </select>
-      {custom && <input className="input font-mono" autoFocus placeholder="完整的模型名" value={value} onChange={(e) => onChange(e.target.value)} />}
+      {custom && <input className="input font-mono" autoFocus placeholder={m('modelPicker.customPlaceholder')} value={value} onChange={(e) => onChange(e.target.value)} />}
       {!custom && current?.description && <p className="text-xs text-muted">{current.description}</p>}
-      {agent && !models.length && <p className="text-xs text-muted">没有读到 {agent.name} 的模型列表，可以选“其他”手动输入。</p>}
+      {agent && !models.length && <p className="text-xs text-muted">{m('modelPicker.agentNoModels', { name: agent.name })}</p>}
     </div>
   );
 }

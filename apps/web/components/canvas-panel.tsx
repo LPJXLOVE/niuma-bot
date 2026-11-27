@@ -1,6 +1,8 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, pageViewUrl, API_URL, type Artifact } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { ExternalIcon, XIcon } from './icons';
 
 /** 对话旁边的 Canvas 面板：Bot 发布或修改页面后自动刷新；页面报错时可以一键让 Bot 修复 */
@@ -12,6 +14,8 @@ interface Picked { tag: string; path: string; component: string | null; text: st
 interface CanvasError { phase: 'compile' | 'runtime'; message: string; stack?: string }
 
 export function CanvasPanel({ id, onClose, onSend, busy }: { id: string; onClose: () => void; onSend: (text: string) => void; busy: boolean }) {
+  const { locale, isEn, t } = useI18n();
+  const tc = useMessages(chatMessages);
   const [a, setA] = useState<Artifact | null>(null);
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [viewing, setViewing] = useState<number | null>(null); // 正在看的历史版本；null = 最新
@@ -71,23 +75,29 @@ export function CanvasPanel({ id, onClose, onSend, busy }: { id: string; onClose
   }
   const fix = () => {
     if (!err) return;
-    onSend(`Canvas「${a?.title ?? ''}」（pageId: ${id}）运行出错了，请修复：\n\n${err.phase === 'compile' ? '编译错误' : '运行错误'}：${err.message}\n\n先用 canvas_read 看最新源码，再用 canvas_edit 修改。`);
+    onSend(tc('canvas.fixPrompt', {
+      title: a?.title ?? '',
+      id,
+      phase: err.phase === 'compile' ? tc('canvas.compileError') : tc('canvas.runtimeError'),
+      message: err.message,
+    }));
     setErr(null);
   };
 
   const sendEdit = () => {
     if (!picked || !ask.trim()) return;
+    const tagSuffix = picked.component ? '' : (isEn ? ` (<${picked.tag}>)` : `（<${picked.tag}>）`);
     const where = [
-      `元素：${picked.path || `<${picked.tag}>`}${picked.component ? '' : `（<${picked.tag}>）`}`,
-      picked.text ? `文字：「${picked.text.slice(0, 80)}」` : '',
-      picked.line ? `最近的自写元素：<${picked.lineTag}>，源码约第 ${picked.line} 行` : '',
-      !picked.path && !picked.text ? `HTML：${picked.html.slice(0, 160)}` : '',
+      tc('canvas.editElement', { el: `${picked.path || `<${picked.tag}>`}${tagSuffix}` }),
+      picked.text ? tc('canvas.editText', { text: picked.text.slice(0, 80) }) : '',
+      picked.line ? tc('canvas.editLine', { tag: picked.lineTag ?? '', line: picked.line }) : '',
+      !picked.path && !picked.text ? `HTML${isEn ? ': ' : '：'}${picked.html.slice(0, 160)}` : '',
     ].filter(Boolean).join('\n');
-    onSend(`请修改 Canvas「${a?.title ?? ''}」（pageId: ${id}）里我选中的这一处：\n${where}\n\n我的要求：${ask.trim()}\n\n先用 canvas_read 看最新源码，在源码里找到这一处（行号可能有偏差，以文字和组件为准），再用 canvas_edit 只改这一处。`);
+    onSend(tc('canvas.editPrompt', { title: a?.title ?? '', id, where, ask: ask.trim() }));
     setPicked(null);
     setAsk('');
   };
-  const authorLabel = useMemo(() => ({ bot: 'Bot', user: '你' }), []);
+  const authorLabel = useMemo(() => ({ bot: 'Bot', user: tc('canvas.authorUser') }), [tc]);
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
@@ -95,7 +105,7 @@ export function CanvasPanel({ id, onClose, onSend, busy }: { id: string; onClose
         {a && (
           <div className="relative">
             <button className="btn text-xs" onClick={() => setMenu(!menu)} aria-expanded={menu}>
-              {viewing && viewing !== latest ? `第 ${viewing} 版（旧）` : `第 ${latest} 版`} ▾
+              {viewing && viewing !== latest ? tc('canvas.versionOld', { v: viewing }) : tc('canvas.version', { v: latest })} ▾
             </button>
             {menu && (
               <>
@@ -104,10 +114,10 @@ export function CanvasPanel({ id, onClose, onSend, busy }: { id: string; onClose
                   {versions.map((v) => (
                     <div key={v.version} className={`group flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm hover:bg-hover ${(viewing ?? latest) === v.version ? 'bg-active' : ''}`}>
                       <button className="min-w-0 flex-1 text-left" onClick={() => { setViewing(v.version === latest ? null : v.version); setErr(null); setMenu(false); }}>
-                        <span className="block">第 {v.version} 版 <span className="text-xs text-muted">· {authorLabel[v.author]}{v.version === latest ? ' · 最新' : ''}</span></span>
-                        <span className="block truncate text-[11px] text-muted">{v.note || new Date(v.createdAt).toLocaleString('zh-CN')}</span>
+                        <span className="block">{tc('canvas.version', { v: v.version })} <span className="text-xs text-muted">· {authorLabel[v.author]}{v.version === latest ? tc('canvas.latest') : ''}</span></span>
+                        <span className="block truncate text-[11px] text-muted">{v.note || new Date(v.createdAt).toLocaleString(locale)}</span>
                       </button>
-                      {v.version !== latest && <button className="shrink-0 rounded-lg px-2 py-0.5 text-xs text-accent opacity-0 hover:bg-accent-soft group-hover:opacity-100 focus:opacity-100" onClick={() => restore(v.version)}>恢复</button>}
+                      {v.version !== latest && <button className="shrink-0 rounded-lg px-2 py-0.5 text-xs text-accent opacity-0 hover:bg-accent-soft group-hover:opacity-100 focus:opacity-100" onClick={() => restore(v.version)}>{tc('canvas.restore')}</button>}
                     </div>
                   ))}
                 </div>
@@ -115,33 +125,33 @@ export function CanvasPanel({ id, onClose, onSend, busy }: { id: string; onClose
             )}
           </div>
         )}
-        {a && !(viewing && viewing !== latest) && <button className={`btn text-xs ${selecting ? 'bg-accent-soft text-accent' : ''}`} onClick={() => { setPicked(null); pickMode(!selecting); }} title="点页面里的一块，让 Bot 只改这一处" aria-pressed={selecting}>{selecting ? '点页面里的元素…' : '选择元素'}</button>}
-        <a className="icon-btn" href={pageViewUrl(id)} target="_blank" rel="noreferrer" title="新窗口打开" aria-label="新窗口打开"><ExternalIcon className="size-4" /></a>
-        <button className="icon-btn" onClick={onClose} title="关闭" aria-label="关闭"><XIcon className="size-4" /></button>
+        {a && !(viewing && viewing !== latest) && <button className={`btn text-xs ${selecting ? 'bg-accent-soft text-accent' : ''}`} onClick={() => { setPicked(null); pickMode(!selecting); }} title={tc('canvas.selectTooltip')} aria-pressed={selecting}>{selecting ? tc('canvas.selecting') : tc('canvas.selectElement')}</button>}
+        <a className="icon-btn" href={pageViewUrl(id)} target="_blank" rel="noreferrer" title={tc('canvas.openNewWindow')} aria-label={tc('canvas.openNewWindow')}><ExternalIcon className="size-4" /></a>
+        <button className="icon-btn" onClick={onClose} title={t('close')} aria-label={t('close')}><XIcon className="size-4" /></button>
       </div>
       {viewing && viewing !== latest && (
         <div className="flex items-center gap-2 border-b border-line bg-warn-soft px-3 py-1.5 text-xs text-warn">
-          <span className="min-w-0 flex-1">正在查看旧版本</span>
-          <button className="underline" onClick={() => setViewing(null)}>回到最新</button>
-          <button className="font-medium underline" onClick={() => restore(viewing)}>恢复这一版</button>
+          <span className="min-w-0 flex-1">{tc('canvas.viewingOld')}</span>
+          <button className="underline" onClick={() => setViewing(null)}>{tc('canvas.backToLatest')}</button>
+          <button className="font-medium underline" onClick={() => restore(viewing)}>{tc('canvas.restoreThis')}</button>
         </div>
       )}
       {err && (
         <div className="flex items-start gap-2 border-b border-line bg-err/10 px-3 py-2 text-sm">
-          <span className="min-w-0 flex-1 text-err"><b>{err.phase === 'compile' ? '代码有语法错误' : '页面运行出错'}</b><span className="mt-0.5 line-clamp-2 block text-xs break-words opacity-90">{err.message}</span></span>
-          <button className="btn-primary shrink-0" onClick={fix} disabled={busy} title={busy ? 'Bot 还在做，等它做完再修' : undefined}>让 Bot 修复</button>
+          <span className="min-w-0 flex-1 text-err"><b>{err.phase === 'compile' ? tc('canvas.syntaxErrorTitle') : tc('canvas.runtimeErrorTitle')}</b><span className="mt-0.5 line-clamp-2 block text-xs break-words opacity-90">{err.message}</span></span>
+          <button className="btn-primary shrink-0" onClick={fix} disabled={busy} title={busy ? tc('canvas.busyFixTitle') : undefined}>{tc('canvas.askBotToFix')}</button>
         </div>
       )}
       {failed && !a && <div className="p-4 text-sm text-err">{failed}</div>}
       {picked && (
         <div className="space-y-2 border-b border-line bg-accent-soft px-3 py-2.5 text-sm">
           <div className="flex items-start gap-2">
-            <span className="min-w-0 flex-1"><b>已选中：</b><span className="break-words">{picked.path || `<${picked.tag}>`}</span>{picked.text && <span className="line-clamp-1 block text-xs text-muted">「{picked.text}」</span>}</span>
-            <button className="icon-btn" onClick={() => setPicked(null)} aria-label="取消选择"><XIcon className="size-4" /></button>
+            <span className="min-w-0 flex-1"><b>{tc('canvas.selectedLabel')}</b><span className="break-words">{picked.path || `<${picked.tag}>`}</span>{picked.text && <span className="line-clamp-1 block text-xs text-muted">{isEn ? `"${picked.text}"` : `「${picked.text}」`}</span>}</span>
+            <button className="icon-btn" onClick={() => setPicked(null)} aria-label={tc('canvas.cancelSelect')}><XIcon className="size-4" /></button>
           </div>
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); sendEdit(); }}>
-            <input className="input min-w-0 flex-1 py-1.5" autoFocus value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="想怎么改？例如：改成折线图 / 颜色更醒目" />
-            <button className="btn-primary shrink-0" disabled={!ask.trim() || busy}>发给 Bot</button>
+            <input className="input min-w-0 flex-1 py-1.5" autoFocus value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={tc('canvas.editPlaceholder')} />
+            <button className="btn-primary shrink-0" disabled={!ask.trim() || busy}>{tc('canvas.sendToBot')}</button>
           </form>
         </div>
       )}
@@ -152,6 +162,7 @@ export function CanvasPanel({ id, onClose, onSend, busy }: { id: string; onClose
 
 /** 聊天里的 Canvas 卡片：点击在侧边打开；Bot 刚发布时自动打开 */
 export function CanvasChip({ id, title, version, live }: { id: string; title: string; version?: number; live?: boolean }) {
+  const tc = useMessages(chatMessages);
   const { openId, open } = useCanvas();
   const done = useRef(false);
   useEffect(() => {
@@ -163,7 +174,7 @@ export function CanvasChip({ id, title, version, live }: { id: string; title: st
       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-base">📊</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium">{title}</span>
-        <span className="block text-[11px] text-muted">Canvas{version && version > 1 ? ` · 第 ${version} 版` : ''} · {active ? '已在侧边打开' : '点击在侧边打开'}</span>
+        <span className="block text-[11px] text-muted">Canvas{version && version > 1 ? tc('canvas.chipVersion', { v: version }) : ''} · {active ? tc('canvas.openedInSide') : tc('canvas.clickToOpenSide')}</span>
       </span>
     </button>
   );

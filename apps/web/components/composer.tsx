@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { kindOf, uploadFiles, type Attachment, type Skill } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { Avatar } from './avatar';
 import { FolderIcon, PlayIcon, PlusIcon, SendIcon, StopIcon, XIcon } from './icons';
 import { FileChip } from './media';
@@ -10,7 +12,7 @@ export interface Mentionable { id: string; name: string; avatar: string; descrip
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel = '点名谁来回答', queueWhileRunning = false, runningHint, queueLabel = '排队', sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
+export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
   name: string; disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
@@ -30,6 +32,10 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   onSwitchEngine?: () => void;
   activeEngineLabel?: string;
 }) {
+  const { t } = useI18n();
+  const tc = useMessages(chatMessages);
+  const resolvedMentionLabel = mentionLabel ?? tc('composer.defaultMentionLabel');
+  const resolvedQueueLabel = queueLabel ?? tc('composer.defaultQueueLabel');
   const [text, setText] = useState('');
   const [menu, setMenu] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -110,7 +116,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
       <div className="relative mx-auto max-w-3xl">
         {atList.length > 0 && (
           <div className="absolute bottom-full z-20 mb-2 w-full max-w-xs overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
-            <div className="px-3 py-1 text-xs text-muted">{mentionLabel}</div>
+            <div className="px-3 py-1 text-xs text-muted">{resolvedMentionLabel}</div>
             {atList.map((m) => (
               <button key={m.id} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => pickMention(m)}>
                 <Avatar id={m.id} emoji={m.avatar} size={22} />
@@ -133,7 +139,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                       fileInput.current?.click();
                     }}
                   >
-                    <FolderIcon className="size-4" /> 上传图片、视频或文件
+                    <FolderIcon className="size-4" /> {tc('composer.uploadMediaOrFile')}
                   </button>
                   {onSwitchEngine && (
                     <button
@@ -144,13 +150,13 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                         onSwitchEngine();
                       }}
                     >
-                      <span className="flex items-center gap-2">⇄ 切换本对话引擎 / 模型</span>
+                      <span className="flex items-center gap-2">{tc('composer.switchEngine')}</span>
                       {activeEngineLabel && <span className="max-w-[120px] truncate text-xs text-muted">{activeEngineLabel}</span>}
                     </button>
                   )}
                 </>
               )}
-              {(menu ? skills : slash).length > 0 && <div className="px-3 pt-2 pb-1 text-xs text-muted">技能</div>}
+              {(menu ? skills : slash).length > 0 && <div className="px-3 pt-2 pb-1 text-xs text-muted">{tc('composer.skills')}</div>}
               {(menu ? skills : slash).map((s) => (
                 <button key={s.id} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { setText(`/${s.name} `); setMenu(false); ref.current?.focus(); }}>
                   <span className="font-mono">/{s.name}</span> <span className="text-sm text-muted">{s.description}</span>
@@ -161,15 +167,15 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
         )}
         <input ref={fileInput} type="file" multiple tabIndex={-1} className="sr-only" onChange={(e) => { if (e.target.files?.length) addFiles([...e.target.files]); e.target.value = ''; }} />
         {!online ? (
-          <div className="mb-1.5 px-3 text-xs text-warn">网络已断开。恢复连接后就能发送，Bot 那边的任务不受影响。</div>
+          <div className="mb-1.5 px-3 text-xs text-warn">{tc('composer.offline')}</div>
         ) : running && queueWhileRunning && text.trim() ? (
-          <div className="mb-1.5 px-3 text-xs text-muted">{runningHint ?? 'Bot 正在发言。现在发的消息会排队，在它说完后优先处理；点「打断」会立即停下当前发言。'}</div>
+          <div className="mb-1.5 px-3 text-xs text-muted">{runningHint ?? tc('composer.defaultRunningHint')}</div>
         ) : null}
         <div className="rounded-[26px] border border-line bg-panel p-1.5 shadow-soft transition focus-within:border-accent/50">
           {banner && (
             <div className="mx-1.5 mt-0.5 mb-1 flex items-center gap-2 rounded-2xl bg-accent-soft px-3 py-1.5 text-xs text-accent">
               <span className="min-w-0 flex-1 truncate">{banner.text}</span>
-              <button type="button" className="shrink-0 rounded-full p-0.5 hover:bg-panel" onClick={() => { banner.onCancel(); setText(''); }} aria-label="取消" title="取消（Esc）"><XIcon className="size-3.5" /></button>
+              <button type="button" className="shrink-0 rounded-full p-0.5 hover:bg-panel" onClick={() => { banner.onCancel(); setText(''); }} aria-label={t('cancel')} title={tc('composer.cancelEsc')}><XIcon className="size-3.5" /></button>
             </div>
           )}
           {files.length > 0 && (
@@ -190,20 +196,20 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                     <FileChip name={f.file.name} note={f.status === 'error' ? f.error : undefined} size={f.file.size} />
                   )}
                   {f.status === 'uploading' && <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-panel/60"><span className="size-4 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /></div>}
-                  {f.status === 'error' && <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-err/20 text-xs font-medium text-err" title={f.error}>失败</div>}
-                  <button type="button" className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-fg text-bg shadow" onClick={() => { if (f.preview) URL.revokeObjectURL(f.preview); setFiles((x) => x.filter((y) => y.key !== f.key)); }} aria-label="移除"><XIcon className="size-3" /></button>
+                  {f.status === 'error' && <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-err/20 text-xs font-medium text-err" title={f.error}>{tc('composer.uploadError')}</div>}
+                  <button type="button" className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-fg text-bg shadow" onClick={() => { if (f.preview) URL.revokeObjectURL(f.preview); setFiles((x) => x.filter((y) => y.key !== f.key)); }} aria-label={t('remove')}><XIcon className="size-3" /></button>
                 </div>
               ))}
             </div>
           )}
           <div className="flex items-end gap-1.5">
-            <button className="icon-btn size-9 max-md:size-11" title="添加附件或技能" aria-label="添加附件或技能" aria-expanded={menu} disabled={disabled} onClick={() => setMenu(!menu)}><PlusIcon /></button>
+            <button className="icon-btn size-9 max-md:size-11" title={tc('composer.addAttachmentOrSkill')} aria-label={tc('composer.addAttachmentOrSkill')} aria-expanded={menu} disabled={disabled} onClick={() => setMenu(!menu)}><PlusIcon /></button>
             <textarea
               ref={ref}
               className="max-h-[200px] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-2 leading-5 outline-none placeholder:text-muted"
               rows={1}
-              placeholder={disabled ? '' : `给 ${name} 发消息`}
-              aria-label="消息"
+              placeholder={disabled ? '' : tc('composer.placeholder', { name })}
+              aria-label={tc('composer.messageAria')}
               value={text}
               disabled={disabled}
               onChange={(e) => setText(e.target.value)}
@@ -231,15 +237,15 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
             />
             {running && queueWhileRunning && text.trim() ? (
               <>
-                <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover disabled:cursor-default disabled:opacity-50 max-md:min-h-11" disabled={!canSend} onClick={() => submit(true)} title="停下当前任务，马上处理这条消息">打断</button>
-                <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted max-md:h-11" disabled={!canSend} onClick={() => submit(false)} title="不打断当前任务">{queueLabel} <SendIcon className="size-4" /></button>
+                <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover disabled:cursor-default disabled:opacity-50 max-md:min-h-11" disabled={!canSend} onClick={() => submit(true)} title={tc('composer.interruptTitle')}>{tc('composer.interrupt')}</button>
+                <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted max-md:h-11" disabled={!canSend} onClick={() => submit(false)} title={tc('composer.queueTitle')}>{resolvedQueueLabel} <SendIcon className="size-4" /></button>
               </>
             ) : running ? (
-              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80 disabled:cursor-default disabled:opacity-60 max-md:size-11" onClick={onStop} disabled={stopping} title={stopping ? '正在停止…' : '停止'} aria-label={stopping ? '正在停止' : '停止'}>
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80 disabled:cursor-default disabled:opacity-60 max-md:size-11" onClick={onStop} disabled={stopping} title={stopping ? tc('composer.stopping') : t('stop')} aria-label={stopping ? tc('composer.stoppingAria') : t('stop')}>
                 {stopping ? <span className="size-4 animate-spin rounded-full border-2 border-bg/40 border-t-bg" /> : <StopIcon />}
               </button>
             ) : (
-              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted max-md:size-11" onClick={() => submit()} disabled={!canSend} aria-label="发送" title={uploading ? '附件上传中…' : '发送'}><SendIcon /></button>
+              <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted max-md:size-11" onClick={() => submit()} disabled={!canSend} aria-label={t('send')} title={uploading ? tc('composer.uploadingTitle') : t('send')}><SendIcon /></button>
             )}
           </div>
         </div>

@@ -4,6 +4,8 @@ import { Dialog } from '@/components/dialog';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { API_URL, api, groupTopicHref, type GithubEvent, type Routine } from '@/lib/api';
+import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { EventSourceEditor, emptyEventSource, eventSourceReady } from '@/components/event-source-editor';
 import { Field, Segmented, Switch } from '@/components/settings-ui';
 
@@ -12,7 +14,6 @@ import { Field, Segmented, Switch } from '@/components/settings-ui';
 type Freq = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'hours' | 'minutes' | 'custom';
 interface Schedule { freq: Freq; time: string; days: number[]; monthDay: number; every: number; custom: string }
 
-const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 const pad = (n: number) => String(n).padStart(2, '0');
 const DEFAULT: Schedule = { freq: 'daily', time: '09:00', days: [1], monthDay: 1, every: 2, custom: '' };
 
@@ -55,25 +56,33 @@ export function fromCron(cron: string): Schedule {
 }
 
 /** cron → 一句人话，例如「工作日 09:00」 */
-export function describeCron(cron: string): string {
+export function describeCron(cron: string, locale: Locale = getLocale()): string {
   const s = fromCron(cron);
+  const tr = (k: keyof typeof botSettingsMessages & string, vars?: Record<string, string | number>) =>
+    translate(botSettingsMessages, k, vars, locale);
   switch (s.freq) {
-    case 'daily': return `每天 ${s.time}`;
-    case 'weekdays': return `工作日 ${s.time}`;
-    case 'weekly': return `每周${[...s.days].sort().map((d) => WEEK[d]).join('、')} ${s.time}`;
-    case 'monthly': return `每月 ${s.monthDay} 号 ${s.time}`;
-    case 'hours': return s.every === 1 ? `每小时第 ${Number(s.time.slice(3))} 分` : `每 ${s.every} 小时`;
-    case 'minutes': return `每 ${s.every} 分钟`;
+    case 'daily': return tr('routines.cron.daily', { time: s.time });
+    case 'weekdays': return tr('routines.cron.weekdays', { time: s.time });
+    case 'weekly': {
+      const days = [...s.days].sort().map((d) => tr(`routines.weekDay.${d}` as keyof typeof botSettingsMessages & string)).join(tr('routines.listSep'));
+      return tr('routines.cron.weekly', { days, time: s.time });
+    }
+    case 'monthly': return tr('routines.cron.monthly', { day: s.monthDay, time: s.time });
+    case 'hours': return s.every === 1 ? tr('routines.cron.hourlyAt', { minute: Number(s.time.slice(3)) }) : tr('routines.cron.everyHours', { n: s.every });
+    case 'minutes': return tr('routines.cron.everyMinutes', { n: s.every });
     default: return cron;
   }
 }
 
 /** 时间按任务的时区显示（和设置的「09:00」对得上）；不传时区就按浏览器 */
-const fmt = (iso: string, timeZone?: string) => new Date(iso).toLocaleString('zh-CN', { timeZone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+const fmt = (iso: string, timeZone?: string, locale: Locale = getLocale()) =>
+  new Date(iso).toLocaleString(locale, { timeZone, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 
 const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC'];
 
 export function ScheduleEditor({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
+  const { locale } = useI18n();
+  const m = useMessages(botSettingsMessages);
   const [s, setS] = useState<Schedule>(() => fromCron(cron || '0 9 * * *'));
   const [preview, setPreview] = useState<{ ok: boolean; error?: string; next: string[] } | null>(null);
   const update = (patch: Partial<Schedule>) => {
@@ -98,32 +107,32 @@ export function ScheduleEditor({ cron, timezone, onChange }: { cron: string; tim
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <select className="input w-auto" value={s.freq} onChange={(e) => update({ freq: e.target.value as Freq })}>
-          <option value="daily">每天</option>
-          <option value="weekdays">工作日</option>
-          <option value="weekly">每周</option>
-          <option value="monthly">每月</option>
-          <option value="hours">每隔几小时</option>
-          <option value="minutes">每隔几分钟</option>
-          <option value="custom">自定义（cron）</option>
+          <option value="daily">{m('routines.freq.daily')}</option>
+          <option value="weekdays">{m('routines.freq.weekdays')}</option>
+          <option value="weekly">{m('routines.freq.weekly')}</option>
+          <option value="monthly">{m('routines.freq.monthly')}</option>
+          <option value="hours">{m('routines.freq.hours')}</option>
+          <option value="minutes">{m('routines.freq.minutes')}</option>
+          <option value="custom">{m('routines.freq.custom')}</option>
         </select>
         {s.freq === 'monthly' && (
           <select className="input w-auto" value={s.monthDay} onChange={(e) => update({ monthDay: Number(e.target.value) })}>
-            {Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} 号</option>)}
+            {Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{m('routines.monthDayOpt', { n: i + 1 })}</option>)}
           </select>
         )}
         {s.freq === 'hours' && (
           <select className="input w-auto" value={s.every} onChange={(e) => update({ every: Number(e.target.value) })}>
-            {[1, 2, 3, 4, 6, 8, 12].map((n) => <option key={n} value={n}>每 {n} 小时</option>)}
+            {[1, 2, 3, 4, 6, 8, 12].map((n) => <option key={n} value={n}>{m('routines.cron.everyHours', { n })}</option>)}
           </select>
         )}
         {s.freq === 'minutes' && (
           <select className="input w-auto" value={s.every} onChange={(e) => update({ every: Number(e.target.value) })}>
-            {[5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>每 {n} 分钟</option>)}
+            {[5, 10, 15, 20, 30].map((n) => <option key={n} value={n}>{m('routines.cron.everyMinutes', { n })}</option>)}
           </select>
         )}
         {showTime && <input className="input w-auto" type="time" value={s.time} onChange={(e) => update({ time: e.target.value || '09:00' })} />}
         {s.freq === 'custom' && (
-          <input className="input w-48 font-mono" placeholder="分 时 日 月 周" value={s.custom} onChange={(e) => update({ custom: e.target.value })} />
+          <input className="input w-48 font-mono" placeholder={m('routines.customCronPlaceholder')} value={s.custom} onChange={(e) => update({ custom: e.target.value })} />
         )}
       </div>
       {s.freq === 'weekly' && (
@@ -138,7 +147,7 @@ export function ScheduleEditor({ cron, timezone, onChange }: { cron: string; tim
                 onClick={() => update({ days: on ? s.days.filter((x) => x !== d) : [...s.days, d] })}
                 className={`size-9 rounded-full border text-sm transition ${on ? 'border-accent bg-accent text-white' : 'border-line hover:bg-hover'}`}
               >
-                {WEEK[d]}
+                {m(`routines.weekBtn.${d}` as keyof typeof botSettingsMessages & string)}
               </button>
             );
           })}
@@ -148,9 +157,9 @@ export function ScheduleEditor({ cron, timezone, onChange }: { cron: string; tim
         {preview?.ok === false ? (
           <span className="text-err">{preview.error}</span>
         ) : preview?.next.length ? (
-          <span className="text-muted">接下来：{preview.next.map((x) => fmt(x, timezone)).join(' · ')}</span>
+          <span className="text-muted">{m('routines.nextRuns', { times: preview.next.map((x) => fmt(x, timezone, locale)).join(' · ') })}</span>
         ) : null}
-        <select className="ml-auto rounded-md bg-transparent text-xs text-muted outline-none hover:text-fg" value={timezone} onChange={(e) => onChange(value, e.target.value)} aria-label="时区">
+        <select className="ml-auto rounded-md bg-transparent text-xs text-muted outline-none hover:text-fg" value={timezone} onChange={(e) => onChange(value, e.target.value)} aria-label={m('routines.timezoneAria')}>
           {zones.map((z) => <option key={z} value={z}>{z}</option>)}
         </select>
       </div>
@@ -171,20 +180,20 @@ function at(daysAhead: number, h: number, m = 0) {
   d.setHours(h, m, 0, 0);
   return d;
 }
-function quickTimes(): { label: string; date: Date }[] {
+function quickTimes(m: ReturnType<typeof useMessages<typeof botSettingsMessages>>): { label: string; date: Date }[] {
   const now = new Date();
   const inHour = new Date(Math.ceil((now.getTime() + 3600_000) / 300_000) * 300_000);
   const tonight = at(0, 20);
   const nextMon = at(((8 - now.getDay()) % 7) || 7, 9);
   return [
-    { label: '1 小时后', date: inHour },
-    ...(tonight > now ? [{ label: '今晚 20:00', date: tonight }] : []),
-    { label: '明天 9:00', date: at(1, 9) },
-    { label: '下周一 9:00', date: nextMon },
+    { label: m('routines.quick.inHour'), date: inHour },
+    ...(tonight > now ? [{ label: m('routines.quick.tonight'), date: tonight }] : []),
+    { label: m('routines.quick.tomorrow'), date: at(1, 9) },
+    { label: m('routines.quick.nextMon'), date: nextMon },
   ];
 }
 
-const GH_EVENTS: [GithubEvent, string][] = [['pull_request', 'PR'], ['issues', 'Issue'], ['comment', '评论'], ['review', '代码审阅'], ['push', '推送'], ['ci', 'CI 失败']];
+const GH_EVENT_KEYS: GithubEvent[] = ['pull_request', 'issues', 'comment', 'review', 'push', 'ci'];
 
 // ---------------- 编辑表单 ----------------
 
@@ -192,6 +201,8 @@ type Trigger = Routine['triggerType'];
 type Draft = Partial<Routine>;
 
 function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGroup }: { draft: Draft; mailboxReady: boolean | null; onCancel: () => void; onSaved: () => void; createUrl: string; isGroup?: boolean }) {
+  const { t } = useI18n();
+  const m = useMessages(botSettingsMessages);
   const [e, setE] = useState<Draft>(draft);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -234,41 +245,41 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
 
   return (
     <Dialog
-      title={e.id ? '编辑定时任务' : '新建定时任务'}
+      title={e.id ? m('routines.editTitle') : m('routines.newTitle')}
       className="max-w-xl"
       onClose={onCancel}
       busy={saving}
       footer={
         <>
-          <button type="button" className="btn" disabled={saving} onClick={onCancel}>取消</button>
-          <button type="button" className="btn-primary" onClick={save} disabled={!ready || saving}>{saving ? '保存中…' : '保存'}</button>
+          <button type="button" className="btn" disabled={saving} onClick={onCancel}>{t('cancel')}</button>
+          <button type="button" className="btn-primary" onClick={save} disabled={!ready || saving}>{saving ? t('saving') : t('save')}</button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="任务内容">
+        <Field label={m('routines.promptLabel')}>
           <textarea
             data-dialog-focus
             className="input"
             rows={3}
-            placeholder={isGroup ? '例如：每天 09:00 同步项目进展、更新群看板并安排今日分工（可用 @成员名 指定先发言）' : '例如：汇总 Hacker News 和 36氪 今日科技要闻，精选 5 条输出摘要'}
+            placeholder={isGroup ? m('routines.promptPlaceholderGroup') : m('routines.promptPlaceholderBot')}
             value={e.prompt ?? ''}
             onChange={(x) => setE({ ...e, prompt: x.target.value })}
           />
         </Field>
 
         <div>
-          <span className="label">触发方式</span>
+          <span className="label">{m('routines.triggerLabel')}</span>
           <Segmented
             value={trigger}
-            onChange={(t) => setE({ ...e, triggerType: t, ...(t === 'once' && !e.runAt ? { runAt: at(1, 9).toISOString() } : {}), ...(t === 'event_source' && !e.eventSource ? { eventSource: emptyEventSource() } : {}) })}
+            onChange={(tr) => setE({ ...e, triggerType: tr, ...(tr === 'once' && !e.runAt ? { runAt: at(1, 9).toISOString() } : {}), ...(tr === 'event_source' && !e.eventSource ? { eventSource: emptyEventSource() } : {}) })}
             options={[
-              { value: 'cron', label: '重复' },
-              { value: 'once', label: '单次' },
-              { value: 'email', label: '邮件' },
-              { value: 'github', label: 'GitHub' },
-              { value: 'event_source', label: '条件' },
-              { value: 'webhook', label: 'Webhook' },
+              { value: 'cron', label: m('routines.trigger.cron') },
+              { value: 'once', label: m('routines.trigger.once') },
+              { value: 'email', label: m('routines.trigger.email') },
+              { value: 'github', label: m('routines.trigger.github') },
+              { value: 'event_source', label: m('routines.trigger.event_source') },
+              { value: 'webhook', label: m('routines.trigger.webhook') },
             ]}
           />
           <div className="mt-3">
@@ -283,7 +294,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
                   value={e.runAt ? toLocalInput(e.runAt) : ''}
                   onChange={(x) => setE({ ...e, runAt: x.target.value ? new Date(x.target.value).toISOString() : null })}
                 />
-                {quickTimes().map((q) => (
+                {quickTimes(m).map((q) => (
                   <button key={q.label} type="button" className="btn py-1 text-xs" onClick={() => setE({ ...e, runAt: q.date.toISOString() })}>{q.label}</button>
                 ))}
               </div>
@@ -292,19 +303,19 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
               <div className="space-y-2">
                 {mailboxReady === false && (
                   <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
-                    尚未连接邮箱，请先在 <Link className="underline" href="/team">团队设置</Link> 中配置。
+                    {m('routines.mailboxNotReadyPrefix')}<Link className="underline" href="/team">{m('routines.mailboxNotReadyLink')}</Link>{m('routines.mailboxNotReadySuffix')}
                   </p>
                 )}
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <input className="input" placeholder="发件人包含（可选）" value={e.emailFilter?.from ?? ''} onChange={(x) => setE({ ...e, emailFilter: { ...e.emailFilter, from: x.target.value } })} />
-                  <input className="input" placeholder="主题包含（可选）" value={e.emailFilter?.subject ?? ''} onChange={(x) => setE({ ...e, emailFilter: { ...e.emailFilter, subject: x.target.value } })} />
+                  <input className="input" placeholder={m('routines.emailFromPlaceholder')} value={e.emailFilter?.from ?? ''} onChange={(x) => setE({ ...e, emailFilter: { ...e.emailFilter, from: x.target.value } })} />
+                  <input className="input" placeholder={m('routines.emailSubjectPlaceholder')} value={e.emailFilter?.subject ?? ''} onChange={(x) => setE({ ...e, emailFilter: { ...e.emailFilter, subject: x.target.value } })} />
                 </div>
               </div>
             )}
-            {trigger === 'webhook' && <p className="text-xs text-muted">保存后生成 Webhook 地址与密钥。</p>}
+            {trigger === 'webhook' && <p className="text-xs text-muted">{m('routines.webhookHint')}</p>}
             {trigger === 'event_source' && e.eventSource && (
               <div className="space-y-2">
-                <p className="text-xs text-muted">按间隔轮询连接器数据，<b>仅在出现符合条件的新内容时触发 Bot</b>，无变化不消耗模型。</p>
+                <p className="text-xs text-muted">{m('routines.eventSourceHintPrefix')}<b>{m('routines.eventSourceHintBold')}</b>{m('routines.eventSourceHintSuffix')}</p>
                 <EventSourceEditor value={e.eventSource} onChange={(eventSource) => setE((cur) => ({ ...cur, eventSource }))} />
               </div>
             )}
@@ -313,45 +324,45 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
                 <div className="grid gap-2 sm:grid-cols-2">
                   <input className="input font-mono" placeholder="owner/repo" value={gf.repo} onChange={(x) => setE({ ...e, githubFilter: { ...gf, repo: x.target.value.trim() } })} />
                   <select className="input" value={gf.secret} onChange={(x) => setE({ ...e, githubFilter: { ...gf, secret: x.target.value } })}>
-                    <option value="">选择 GitHub 令牌</option>
-                    {(tokens ?? []).map((t) => <option key={t} value={t}>{t}</option>)}
+                    <option value="">{m('routines.githubSelectToken')}</option>
+                    {(tokens ?? []).map((tok) => <option key={tok} value={tok}>{tok}</option>)}
                   </select>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {GH_EVENTS.map(([k, label]) => {
+                  {GH_EVENT_KEYS.map((k) => {
                     const on = gf.events.includes(k);
                     return (
                       <button key={k} type="button" aria-pressed={on} onClick={() => setE({ ...e, githubFilter: { ...gf, events: on ? gf.events.filter((x) => x !== k) : [...gf.events, k] } })}
-                        className={`rounded-full border px-3 py-1 text-xs transition ${on ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{label}</button>
+                        className={`rounded-full border px-3 py-1 text-xs transition ${on ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{m(`routines.ghEvent.${k}`)}</button>
                     );
                   })}
                 </div>
                 {tokens !== null && tokens.length === 0 && (
-                  <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">暂无可用令牌，请先到 <Link className="underline" href="/vault">凭据</Link> 添加 GitHub 个人访问令牌（需仓库读权限）。</p>
+                  <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
+                    {m('routines.githubNoTokenPrefix')}<Link className="underline" href="/vault">{m('routines.githubNoTokenLink')}</Link>{m('routines.githubNoTokenSuffix')}
+                  </p>
                 )}
-                <p className="text-xs text-muted">每分钟轮询一次；首次仅记录基线，自动忽略令牌所有者本人的操作。</p>
+                <p className="text-xs text-muted">{m('routines.githubPollHint')}</p>
               </div>
             )}
           </div>
         </div>
 
-        <Field label="任务名称">
-          <input className="input" placeholder={e.prompt?.trim() ? e.prompt.trim().replace(/\s+/g, ' ').slice(0, 20) : '留空将自动截取任务内容'} value={e.name ?? ''} onChange={(x) => setE({ ...e, name: x.target.value })} />
+        <Field label={m('routines.nameLabel')}>
+          <input className="input" placeholder={e.prompt?.trim() ? e.prompt.trim().replace(/\s+/g, ' ').slice(0, 20) : m('routines.namePlaceholder')} value={e.name ?? ''} onChange={(x) => setE({ ...e, name: x.target.value })} />
         </Field>
 
         {trigger !== 'email' && trigger !== 'github' && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel px-3 py-2.5">
             <div className="min-w-0">
-              <div className="text-sm font-medium">{isGroup ? '每次触发自动新开一期' : '每次触发自动新开对话'}</div>
+              <div className="text-sm font-medium">{isGroup ? m('routines.newTopicTitleGroup') : m('routines.newTopicTitleBot')}</div>
               <div className="text-xs text-muted">
-                {isGroup
-                  ? '到点自动新建独立期次话题（继承产线设定），不污染主话题历史'
-                  : '到点自动新建独立对话，避免历史上下文越积越重；关闭则持续追加到同一对话'}
+                {isGroup ? m('routines.newTopicDescGroup') : m('routines.newTopicDescBot')}
               </div>
             </div>
             <Switch
               checked={!!e.newTopic}
-              label={isGroup ? '每次触发自动新开一期' : '每次触发自动新开对话'}
+              label={isGroup ? m('routines.newTopicTitleGroup') : m('routines.newTopicTitleBot')}
               onChange={(newTopic) => setE({ ...e, newTopic })}
             />
           </div>
@@ -365,41 +376,57 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
 
 // ---------------- 列表 ----------------
 
-function triggerText(r: Routine) {
+function triggerText(r: Routine, locale: Locale, m: ReturnType<typeof useMessages<typeof botSettingsMessages>>) {
   switch (r.triggerType) {
-    case 'cron': return describeCron(r.cron) + (r.timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? `（${r.timezone}）` : '');
-    case 'once': return r.runAt ? `${fmt(r.runAt)} 一次` : '一次（未设置时间）';
+    case 'cron': return describeCron(r.cron, locale) + (r.timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? m('routines.triggerText.tz', { tz: r.timezone }) : '');
+    case 'once': return r.runAt ? m('routines.triggerText.onceAt', { time: fmt(r.runAt, undefined, locale) }) : m('routines.triggerText.onceUnset');
     case 'email': {
       const f = r.emailFilter;
-      const cond = [f?.from && `来自 ${f.from}`, f?.subject && `主题含「${f.subject}」`].filter(Boolean).join('、');
-      return cond ? `收到邮件：${cond}` : '收到任意邮件';
+      const cond = [f?.from && m('routines.triggerText.emailFrom', { from: f.from }), f?.subject && m('routines.triggerText.emailSubject', { subject: f.subject })].filter(Boolean).join(m('routines.listSep'));
+      return cond ? m('routines.triggerText.emailCond', { cond }) : m('routines.triggerText.emailAny');
     }
-    case 'github': return `GitHub ${r.githubFilter?.repo ?? ''}：${(r.githubFilter?.events ?? []).map((k) => GH_EVENTS.find((x) => x[0] === k)?.[1] ?? k).join('、')}`;
-    case 'event_source': return `条件触发：每 ${r.eventSource ? (r.eventSource.everyMinutes < 60 ? `${r.eventSource.everyMinutes} 分钟` : r.eventSource.everyMinutes < 1440 ? `${r.eventSource.everyMinutes / 60} 小时` : '天') : '?'}查「${r.eventSource?.tool ?? ''}」，有符合条件的${r.eventSource?.fireOn === 'changed' ? '新内容或变化' : '新内容'}时`;
-    default: return 'Webhook 调用时';
+    case 'github': return m('routines.triggerText.github', {
+      repo: r.githubFilter?.repo ?? '',
+      events: (r.githubFilter?.events ?? []).map((k) => m(`routines.ghEvent.${k}` as keyof typeof botSettingsMessages & string)).join(m('routines.listSep')),
+    });
+    case 'event_source': {
+      const interval = r.eventSource
+        ? (r.eventSource.everyMinutes < 60
+          ? m('routines.triggerText.eventMin', { n: r.eventSource.everyMinutes })
+          : r.eventSource.everyMinutes < 1440
+            ? m('routines.triggerText.eventHour', { n: r.eventSource.everyMinutes / 60 })
+            : m('routines.triggerText.eventDay'))
+        : '?';
+      const kind = r.eventSource?.fireOn === 'changed' ? m('routines.triggerText.eventChanged') : m('routines.triggerText.eventNew');
+      return m('routines.triggerText.eventSource', { interval, tool: r.eventSource?.tool ?? '', kind });
+    }
+    default: return m('routines.triggerText.webhook');
   }
 }
 
 /** 条件触发：最近一次检查的情况 + 立即检查 */
 function EventStatus({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean, text: string) => void; onChanged: () => void }) {
+  const { locale } = useI18n();
+  const m = useMessages(botSettingsMessages);
   const [s, setS] = useState<{ nextAt: number | null; lastFireAt: number | null; last: { at: number; items: number; matched: number; fired: number; error?: string | null; note?: string } | null } | null>(null);
   const load = useCallback(() => api<typeof s>(`/api/routines/${r.id}/event-status`).then(setS).catch(() => {}), [r.id]);
   useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 15_000); return () => clearInterval(t); }, [load]);
   const last = s?.last;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-hover px-2.5 py-1.5 text-xs">
-      {!last ? <span className="text-muted">{r.enabled ? '尚未检查，将在 1 分钟内首次轮询' : '已暂停'}</span> : last.error ? (
-        <span className="text-err">上次检查失败（{fmt(new Date(last.at).toISOString())}）：{last.error}</span>
+      {!last ? <span className="text-muted">{r.enabled ? m('routines.eventStatus.pending') : m('routines.eventStatus.paused')}</span> : last.error ? (
+        <span className="text-err">{m('routines.eventStatus.failed', { time: fmt(new Date(last.at).toISOString(), undefined, locale), error: last.error })}</span>
       ) : (
-        <span className="text-muted">上次检查 {fmt(new Date(last.at).toISOString())}：共 {last.items} 条，{last.fired ? <b className="text-accent">触发 {last.fired} 条</b> : '无新增匹配'}{last.note ? ` · ${last.note}` : ''}</span>
+        <span className="text-muted">{m('routines.eventStatus.checkedPrefix', { time: fmt(new Date(last.at).toISOString(), undefined, locale), items: last.items })}{last.fired ? <b className="text-accent">{m('routines.eventStatus.fired', { count: last.fired })}</b> : m('routines.eventStatus.noMatch')}{last.note ? ` · ${last.note}` : ''}</span>
       )}
-      {r.enabled && s?.nextAt && <span className="text-muted">下次 {fmt(new Date(s.nextAt).toISOString())}</span>}
-      <button className="ml-auto hover:text-fg" title="立即轮询一次" onClick={() => api(`/api/routines/${r.id}/poll`, { method: 'POST' }).then(() => { flash(true, '已完成检查'); load(); onChanged(); }).catch((x) => flash(false, x.message))}>立即检查</button>
+      {r.enabled && s?.nextAt && <span className="text-muted">{m('routines.eventStatus.next', { time: fmt(new Date(s.nextAt).toISOString(), undefined, locale) })}</span>}
+      <button className="ml-auto hover:text-fg" title={m('routines.eventStatus.pollTitle')} onClick={() => api(`/api/routines/${r.id}/poll`, { method: 'POST' }).then(() => { flash(true, m('routines.eventStatus.pollDone')); load(); onChanged(); }).catch((x) => flash(false, x.message))}>{m('routines.eventStatus.pollBtn')}</button>
     </div>
   );
 }
 
 export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId?: string; onRun?: () => void }) {
+  const m = useMessages(botSettingsMessages);
   const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Routine[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
@@ -408,7 +435,7 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
   const isGroup = !!groupId;
   const endpoint = groupId ? `/api/groups/${groupId}/routines` : `/api/bots/${botId}/routines`;
   const load = useCallback(() => api<Routine[]>(endpoint).then(setList), [endpoint]);
-  useEffect(() => { api<{ configured: boolean }>('/api/settings/mailbox').then((m) => setMailboxReady(m.configured)).catch(() => {}); }, []);
+  useEffect(() => { api<{ configured: boolean }>('/api/settings/mailbox').then((res) => setMailboxReady(res.configured)).catch(() => {}); }, []);
   useEffect(() => { load(); }, [load]);
   const flash = (ok: boolean, text: string) => {
     setNotice({ ok, text });
@@ -426,9 +453,9 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
     <div className="space-y-3" data-tab="routines">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted">
-          {isGroup ? '到点或收到事件时自动在本群发起协作，支持 @ 指定成员。' : '到点或收到事件时自动运行，也可在对话中让 Bot 创建。'}
+          {isGroup ? m('routines.introGroup') : m('routines.introBot')}
         </p>
-        <button className="btn-primary h-8 shrink-0 px-2.5 text-xs" onClick={() => setEditing('new')}>＋ 新任务</button>
+        <button className="btn-primary h-8 shrink-0 px-2.5 text-xs" onClick={() => setEditing('new')}>{m('routines.newBtn')}</button>
       </div>
       {notice && <div className={`rounded-lg px-3 py-2 text-xs ${notice.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{notice.text}</div>}
       {editDraft && <RoutineForm createUrl={endpoint} isGroup={isGroup} draft={editDraft} mailboxReady={mailboxReady} onCancel={() => setEditing(null)} onSaved={saved} />}
@@ -445,7 +472,7 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
               onChanged={load}
               onEdit={() => setEditing(r.id)}
               onRemove={async () => {
-                if (await confirmDelete({ title: `删除定时任务「${r.name}」？` })) {
+                if (await confirmDelete({ title: m('routines.deleteTitle', { name: r.name }) })) {
                   await api(`/api/routines/${r.id}`, { method: 'DELETE' });
                   load();
                 }
@@ -455,9 +482,9 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
         </div>
       ) : (
         <div className="card p-5 text-center text-sm text-muted">
-          暂无定时任务
+          {m('routines.emptyTitle')}
           <div className="mt-1 text-xs">
-            {isGroup ? '例如「工作日 09:30 站会同步进度」「每周五整理本周产出并更新看板」' : '例如「工作日 09:00 汇总科技新闻」「每周五下午整理本周进展」'}
+            {isGroup ? m('routines.emptyHintGroup') : m('routines.emptyHintBot')}
           </div>
         </div>
       )}
@@ -470,29 +497,26 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
 type GrantKind = 'site_actions' | 'connector_write' | 'git_push' | 'use_credential';
 type Grant = { kind: GrantKind; where: string; detail?: string };
 const GRANT_KINDS: GrantKind[] = ['git_push', 'connector_write', 'site_actions', 'use_credential'];
-const GRANT_LABEL: Record<GrantKind, string> = {
-  git_push: '推送代码到远程仓库',
-  connector_write: '通过连接器新建、修改内容',
-  site_actions: '在网站上上传、提交、发布',
-  use_credential: '把保险箱里的凭据填进网页',
-};
-const GRANT_PLACEHOLDER: Record<GrantKind, string> = {
-  git_push: '远程名，例如 origin',
-  connector_write: '连接器名，例如 notion',
-  site_actions: '网站域名，例如 creator.douyin.com',
-  use_credential: '保险箱里的凭据名',
-};
-const grantText = (g: Grant) => `${GRANT_LABEL[g.kind] ?? g.kind}：${g.where}${g.detail ? `（${g.detail}）` : ''}`;
 const toGrant = (g: Grant): Grant => ({ kind: g.kind, where: g.where, ...(g.detail ? { detail: g.detail } : {}) });
 
 /** 定时任务没人在场时，事先批准的范围：范围内的操作不用等审批卡片 */
 function GrantsPanel({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean, text: string) => void; onChanged: () => void }) {
+  const { t, isEn } = useI18n();
+  const m = useMessages(botSettingsMessages);
   const [items, setItems] = useState<Grant[] | null>(null);
   const [draft, setDraft] = useState<Grant>({ kind: 'git_push', where: '' });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     api<{ grants: Grant[] }>(`/api/routines/${r.id}/grants`).then((x) => setItems(x.grants.map(toGrant))).catch((e) => flash(false, e.message));
   }, [r.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const grantLabel = (k: GrantKind) => m(`routines.grant.${k}`);
+  const grantText = (g: Grant) => {
+    const label = GRANT_KINDS.includes(g.kind) ? grantLabel(g.kind) : g.kind;
+    return isEn
+      ? `${label}: ${g.where}${g.detail ? ` (${g.detail})` : ''}`
+      : `${label}：${g.where}${g.detail ? `（${g.detail}）` : ''}`;
+  };
 
   async function save(next: Grant[], done: string) {
     setBusy(true);
@@ -511,33 +535,32 @@ function GrantsPanel({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean,
   const add = () => {
     const where = draft.where.trim();
     if (!where || !items) return;
-    save([...items, { kind: draft.kind, where, ...(draft.detail?.trim() ? { detail: draft.detail.trim() } : {}) }], '已保存授权');
+    save([...items, { kind: draft.kind, where, ...(draft.detail?.trim() ? { detail: draft.detail.trim() } : {}) }], m('routines.grantSaved'));
   };
 
   return (
     <div className="mt-2 space-y-2.5 rounded-xl bg-code p-2.5 text-xs text-muted" data-grants={r.id}>
       <p>
-        任务没人在场时，下面这些操作可以直接执行，不用等你点确认。<b className="text-fg">删除、付款这类撤不回的操作仍会询问</b>；读过网页、邮件等外部内容之后，也仍会自动复查。
-        修改任务内容或触发方式会清空这里的授权。只有团队管理员能修改。
+        {m('routines.grantIntro1')}<b className="text-fg">{m('routines.grantIntroBold')}</b>{m('routines.grantIntro2')}
       </p>
-      {items === null ? <div>加载中…</div> : items.length === 0 ? (
-        <div>还没有授权：遇到需要确认的操作，会等你在审批卡片上点确认（30 分钟内没处理就过期）。</div>
+      {items === null ? <div>{t('loading')}</div> : items.length === 0 ? (
+        <div>{m('routines.grantEmpty')}</div>
       ) : (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {items.map((g, i) => (
             <li key={`${g.kind}:${g.where}`} className="flex items-center gap-2 px-2.5 py-1.5">
               <span className="min-w-0 flex-1 truncate text-fg">{grantText(g)}</span>
-              <button className="hover:text-err" disabled={busy} onClick={() => save(items.filter((_, j) => j !== i), '已移除授权')}>移除</button>
+              <button className="hover:text-err" disabled={busy} onClick={() => save(items.filter((_, j) => j !== i), m('routines.grantRemoved'))}>{t('remove')}</button>
             </li>
           ))}
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <select className="input w-full py-1 text-xs sm:w-auto" value={draft.kind} onChange={(x) => setDraft({ ...draft, kind: x.target.value as GrantKind })} aria-label="授权类型">
-          {GRANT_KINDS.map((k) => <option key={k} value={k}>{GRANT_LABEL[k]}</option>)}
+        <select className="input w-full py-1 text-xs sm:w-auto" value={draft.kind} onChange={(x) => setDraft({ ...draft, kind: x.target.value as GrantKind })} aria-label={m('routines.grantTypeAria')}>
+          {GRANT_KINDS.map((k) => <option key={k} value={k}>{grantLabel(k)}</option>)}
         </select>
-        <input className="input min-w-[10rem] flex-1 py-1 text-xs" placeholder={GRANT_PLACEHOLDER[draft.kind]} value={draft.where} onChange={(x) => setDraft({ ...draft, where: x.target.value })} onKeyDown={(x) => { if (x.key === 'Enter') add(); }} aria-label="授权范围" />
-        <button className="btn py-1 text-xs" disabled={busy || items === null || !draft.where.trim()} onClick={add}>添加</button>
+        <input className="input min-w-[10rem] flex-1 py-1 text-xs" placeholder={m(`routines.grantPlaceholder.${draft.kind}`)} value={draft.where} onChange={(x) => setDraft({ ...draft, where: x.target.value })} onKeyDown={(x) => { if (x.key === 'Enter') add(); }} aria-label={m('routines.grantScopeAria')} />
+        <button className="btn py-1 text-xs" disabled={busy || items === null || !draft.where.trim()} onClick={add}>{t('add')}</button>
       </div>
     </div>
   );
@@ -546,12 +569,14 @@ function GrantsPanel({ r, flash, onChanged }: { r: Routine; flash: (ok: boolean,
 // ---------------- 列表项、运行记录、Webhook ----------------
 
 type RoutineRun = { id: string; conversationId: string; status: string; error: string | null; createdAt: string; finishedAt: string | null };
-const RUN_STATUS: Record<string, [string, string]> = {
-  queued: ['排队中', 'text-muted'], running: ['运行中', 'text-accent'], waiting_approval: ['待确认', 'text-warn'],
-  succeeded: ['成功', 'text-ok'], failed: ['失败', 'text-err'], cancelled: ['已停止', 'text-muted'],
+const RUN_STATUS_CLASS: Record<string, string> = {
+  queued: 'text-muted', running: 'text-accent', waiting_approval: 'text-warn',
+  succeeded: 'text-ok', failed: 'text-err', cancelled: 'text-muted',
 };
 
 function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: { r: Routine; groupId?: string; flash: (ok: boolean, text: string) => void; onRun?: () => void; onChanged: () => void; onEdit: () => void; onRemove: () => void }) {
+  const { locale, t } = useI18n();
+  const m = useMessages(botSettingsMessages);
   const [runs, setRuns] = useState<RoutineRun[] | null>(null);
   const [hook, setHook] = useState<{ path: string; key: string } | null>(null);
   const [showGrants, setShowGrants] = useState(false);
@@ -559,20 +584,25 @@ function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: 
   const url = hook ? `${API_URL || window.location.origin}${hook.path}` : '';
   const copy = (label: string, text: string) => navigator.clipboard.writeText(text).then(() => { setCopied(label); setTimeout(() => setCopied(''), 1500); });
 
+  const runStatusLabel = (status: string) => {
+    const key = `routines.runStatus.${status}` as keyof typeof botSettingsMessages & string;
+    return key in botSettingsMessages ? m(key) : status;
+  };
+
   return (
     <div className={`p-3.5 ${r.enabled ? '' : 'opacity-65'}`}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-sm font-medium">{r.name}</span>
-            {r.newTopic && <span className="rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">{groupId ? '自动新开一期' : '自动新开对话'}</span>}
-            <span className="text-xs text-muted">{triggerText(r)}</span>
+            {r.newTopic && <span className="rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">{groupId ? m('routines.newTopicBadgeGroup') : m('routines.newTopicBadgeBot')}</span>}
+            <span className="text-xs text-muted">{triggerText(r, locale, m)}</span>
           </div>
           {r.prompt.trim() !== r.name.trim() && <div className="mt-0.5 line-clamp-2 text-xs text-muted">{r.prompt}</div>}
         </div>
         <Switch
           checked={r.enabled}
-          label={r.enabled ? '暂停' : '启用'}
+          label={r.enabled ? m('routines.pause') : t('enable')}
           onChange={async (enabled) => {
             await api(`/api/routines/${r.id}`, { method: 'PATCH', body: { enabled } }).catch((x) => flash(false, x.message));
             onChanged();
@@ -581,53 +611,56 @@ function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: 
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
         <span>
-          {r.enabled ? (r.nextRunAt ? `下次 ${fmt(r.nextRunAt, r.triggerType === 'cron' ? r.timezone : undefined)}` : r.triggerType === 'once' ? '已执行' : '等待触发') : r.triggerType === 'once' && r.lastRunAt ? '已执行' : '已暂停'}
-          {r.lastRunAt && ` · 上次 ${fmt(r.lastRunAt, r.triggerType === 'cron' ? r.timezone : undefined)}`}
+          {r.enabled
+            ? (r.nextRunAt ? m('routines.nextAt', { time: fmt(r.nextRunAt, r.triggerType === 'cron' ? r.timezone : undefined, locale) }) : r.triggerType === 'once' ? m('routines.executed') : m('routines.waitingTrigger'))
+            : r.triggerType === 'once' && r.lastRunAt ? m('routines.executed') : m('routines.paused')}
+          {r.lastRunAt && m('routines.lastAt', { time: fmt(r.lastRunAt, r.triggerType === 'cron' ? r.timezone : undefined, locale) })}
         </span>
         <button className="hover:text-fg" onClick={() => (runs ? setRuns(null) : api<RoutineRun[]>(`/api/routines/${r.id}/runs`).then(setRuns))}>
-          {runs ? '收起记录' : '运行记录'}
+          {runs ? m('routines.hideRuns') : m('routines.showRuns')}
         </button>
         <button className="hover:text-fg" aria-expanded={showGrants} onClick={() => setShowGrants((v) => !v)}>
-          {showGrants ? '收起授权' : `授权${r.grants?.length ? `（${r.grants.length}）` : ''}`}
+          {showGrants ? m('routines.hideGrants') : m('routines.showGrants', { count: r.grants?.length ? m('routines.grantsCount', { count: r.grants.length }) : '' })}
         </button>
         {r.triggerType === 'webhook' && (
           <button className="hover:text-fg" onClick={() => (hook ? setHook(null) : api<{ path: string; key: string }>(`/api/routines/${r.id}/webhook`).then(setHook))}>
-            {hook ? '收起 Webhook' : 'Webhook'}
+            {hook ? m('routines.hideWebhook') : 'Webhook'}
           </button>
         )}
         <span className="ml-auto flex gap-2.5">
           <button
             className="hover:text-fg"
-            title="立即执行一次"
-            onClick={() => api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => { flash(true, `「${r.name}」已开始运行，结果将在${groupId ? '群聊' : '对话'}中呈现`); onRun?.(); }).catch((x) => flash(false, x.message)).finally(onChanged)}
+            title={m('routines.runNowTitle')}
+            onClick={() => api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => { flash(true, m('routines.runNowStarted', { name: r.name, where: groupId ? m('routines.whereGroup') : m('routines.whereChat') })); onRun?.(); }).catch((x) => flash(false, x.message)).finally(onChanged)}
           >
-            立即运行
+            {m('routines.runNowBtn')}
           </button>
-          <button className="hover:text-fg" onClick={onEdit}>编辑</button>
-          <button className="hover:text-err" onClick={onRemove}>删除</button>
+          <button className="hover:text-fg" onClick={onEdit}>{t('edit')}</button>
+          <button className="hover:text-err" onClick={onRemove}>{t('delete')}</button>
         </span>
       </div>
       {r.triggerType === 'event_source' && <EventStatus r={r} flash={flash} onChanged={onChanged} />}
       {showGrants && <GrantsPanel r={r} flash={flash} onChanged={onChanged} />}
       {hook && (
         <div className="mt-2 space-y-1.5 rounded-xl bg-code p-2.5 text-xs text-muted">
-          <div className="flex items-center gap-2"><span className="w-12 shrink-0">地址</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? '已复制' : '复制'}</button></div>
-          <div className="flex items-center gap-2"><span className="w-12 shrink-0">请求头</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn py-0.5 text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? '已复制' : '复制'}</button></div>
+          <div className="flex items-center gap-2"><span className="w-12 shrink-0">{m('routines.webhookUrlLabel')}</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? t('copied') : t('copy')}</button></div>
+          <div className="flex items-center gap-2"><span className="w-12 shrink-0">{m('routines.webhookHeaderLabel')}</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn py-0.5 text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? t('copied') : t('copy')}</button></div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="flex-1">请求体会交给 Bot 处理，返回 200 表示已触发；返回 202 表示上一次还没跑完，已排队稍后自动处理。</span>
-            <button className="btn py-0.5 text-xs" onClick={async () => { if (confirm('更换新密钥？旧密钥会立即失效。')) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>更换密钥</button>
+            <span className="flex-1">{m('routines.webhookDesc')}</span>
+            <button className="btn py-0.5 text-xs" onClick={async () => { if (confirm(m('routines.webhookRotateConfirm'))) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>{m('routines.webhookRotateBtn')}</button>
           </div>
         </div>
       )}
       {runs && (
         <div className="mt-2 divide-y divide-line rounded-xl border border-line text-xs text-muted">
-          {runs.length === 0 && <div className="p-2.5">暂无运行记录</div>}
+          {runs.length === 0 && <div className="p-2.5">{m('routines.noRuns')}</div>}
           {runs.map((x) => {
-            const [label, cls] = RUN_STATUS[x.status] ?? [x.status, ''];
+            const label = runStatusLabel(x.status);
+            const cls = RUN_STATUS_CLASS[x.status] ?? '';
             const secs = x.finishedAt ? Math.round((+new Date(x.finishedAt) - +new Date(x.createdAt)) / 1000) : null;
             return (
               <Link key={x.id} href={groupId ? groupTopicHref(groupId, x.conversationId) : `/b/${r.botId}?c=${x.conversationId}`} className="flex items-center gap-3 p-2.5 hover:bg-code">
-                <span className="w-32 shrink-0">{fmt(x.createdAt)}</span>
+                <span className="w-32 shrink-0">{fmt(x.createdAt, undefined, locale)}</span>
                 <span className={`w-14 shrink-0 ${cls}`}>{label}</span>
                 <span className="w-12 shrink-0">{secs !== null ? `${secs}s` : ''}</span>
                 <span className="min-w-0 flex-1 truncate text-err">{x.error ?? ''}</span>

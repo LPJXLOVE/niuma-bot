@@ -3,6 +3,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { api, groupTopicHref, refreshSidebar, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
 import { getDesktopBridge } from '@/lib/desktop';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { shellMessages } from '@/lib/i18n/locales/shell';
 import { Avatar } from './avatar';
 import { Dialog } from './dialog';
 import { SearchIcon } from './icons';
@@ -63,6 +65,8 @@ const dirOf = (p: string) => {
 /** ⌘K（Windows 上 Ctrl+K）：全团队统一检索（Bot / 协作群与期次 / 历史消息 / 成果文件）+ 快捷对话 */
 export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups?: GroupInfo[] | null }) {
   const router = useRouter();
+  const { locale, t: tc } = useI18n();
+  const t = useMessages(shellMessages);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'search' | 'chat'>('search');
   const [query, setQuery] = useState('');
@@ -134,44 +138,47 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
   const hits = useMemo<NavHit[]>(() => {
     const q = query.trim().toLowerCase();
     const out: NavHit[] = [];
+    const botSection = t('quick.sectionBots');
 
     for (const g of groupList) {
       if (!q || g.title.toLowerCase().includes(q)) {
         out.push({
           key: `g:${g.id}`,
-          section: '协作群',
+          section: t('quick.sectionGroups'),
           title: g.title,
-          sub: g.preview || `${g.members.length} 位成员`,
-          badge: g.topicCount && g.topicCount > 1 ? `${g.topicCount} 期` : undefined,
+          sub: g.preview || t('quick.memberCount', { count: g.members.length }),
+          badge: g.topicCount && g.topicCount > 1 ? t('quick.topicCount', { count: g.topicCount }) : undefined,
           href: groupTopicHref(g.id, g.latestTopicId),
         });
       }
       if (!q && out.length >= 4) break;
     }
 
+    let botHits = 0;
     for (const b of list) {
       if (!q || b.name.toLowerCase().includes(q) || (b.preview ?? '').toLowerCase().includes(q)) {
         out.push({
           key: `b:${b.id}`,
-          section: 'Bot',
+          section: botSection,
           title: b.name,
           sub: b.preview || undefined,
           href: `/b/${b.id}`,
           avatar: { id: b.id, emoji: b.avatar },
         });
+        botHits++;
       }
-      if (!q && out.filter((x) => x.section === 'Bot').length >= 5) break;
+      if (!q && botHits >= 5) break;
     }
 
     if (q && remote) {
-      for (const t of remote.topics ?? []) {
-        const href = t.kind === 'group' ? groupTopicHref(t.rootGroupId || t.id, t.id) : `/b/${t.botId}?c=${t.id}`;
+      for (const topic of remote.topics ?? []) {
+        const href = topic.kind === 'group' ? groupTopicHref(topic.rootGroupId || topic.id, topic.id) : `/b/${topic.botId}?c=${topic.id}`;
         out.push({
-          key: `t:${t.id}`,
-          section: '对话与期次',
-          title: t.title || '未命名对话',
-          sub: t.kind === 'group' ? `群 · ${t.groupTitle || t.title}` : t.botName,
-          badge: relTime(t.updatedAt),
+          key: `t:${topic.id}`,
+          section: t('quick.sectionTopics'),
+          title: topic.title || t('quick.untitledChat'),
+          sub: topic.kind === 'group' ? t('quick.groupPrefix', { title: topic.groupTitle || topic.title }) : topic.botName,
+          badge: relTime(topic.updatedAt, locale),
           href,
         });
       }
@@ -179,10 +186,10 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
         const href = m.kind === 'group' ? groupTopicHref(m.rootGroupId || m.conversationId, m.conversationId) : `/b/${m.botId}?c=${m.conversationId}`;
         out.push({
           key: `m:${m.conversationId}`,
-          section: '历史消息',
-          title: m.kind === 'group' ? `${m.groupTitle || m.title}${m.groupTitle && m.groupTitle !== m.title ? ` / ${m.title}` : ''}` : `${m.botName} · ${m.title || '对话'}`,
+          section: t('quick.sectionMessages'),
+          title: m.kind === 'group' ? `${m.groupTitle || m.title}${m.groupTitle && m.groupTitle !== m.title ? ` / ${m.title}` : ''}` : `${m.botName} · ${m.title || t('quick.chatFallback')}`,
           sub: m.snippet,
-          badge: relTime(m.createdAt),
+          badge: relTime(m.createdAt, locale),
           href,
         });
       }
@@ -201,16 +208,16 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
                 : '/results';
         out.push({
           key: `a:${a.id}`,
-          section: '成果文件',
+          section: t('quick.sectionArtifacts'),
           title: a.title,
-          sub: a.path || (a.groupTitle ? `群 · ${a.groupTitle}` : a.botName || undefined),
-          badge: a.kind === 'page' ? '网页报告' : '文件',
+          sub: a.path || (a.groupTitle ? t('quick.groupPrefix', { title: a.groupTitle }) : a.botName || undefined),
+          badge: a.kind === 'page' ? t('quick.webReport') : t('quick.file'),
           href,
         });
       }
     }
     return out;
-  }, [groupList, list, query, remote]);
+  }, [groupList, list, query, remote, locale, t]);
 
   useEffect(() => {
     setActiveIdx(0);
@@ -249,22 +256,22 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
 
   return (
     <Dialog
-      title={mode === 'search' ? '全局检索' : '快捷对话'}
+      title={mode === 'search' ? t('quick.globalSearch') : t('quick.quickChat')}
       className="max-w-xl"
       dismissOnBackdrop
       onClose={() => setOpen(false)}
       footer={
         mode === 'chat' ? (
           <>
-            <span className="mr-auto self-center text-xs text-muted">Esc 关闭</span>
+            <span className="mr-auto self-center text-xs text-muted">{t('quick.escClose')}</span>
             <button className="btn-primary py-1 text-sm" disabled={!text.trim() || !current || busy} onClick={send}>
-              {busy ? '发送中…' : '发送'}
+              {busy ? t('quick.sending') : tc('send')}
             </button>
           </>
         ) : (
           <div className="flex w-full items-center justify-between text-[11px] text-muted">
-            <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
-            {searching && <span>搜索中…</span>}
+            <span>{t('quick.searchHints')}</span>
+            {searching && <span>{t('quick.searching')}</span>}
           </div>
         )
       }
@@ -276,14 +283,14 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
             onClick={() => setMode('search')}
             className={`rounded-full px-3 py-1 transition ${mode === 'search' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
           >
-            全局检索
+            {t('quick.globalSearch')}
           </button>
           <button
             type="button"
             onClick={() => setMode('chat')}
             className={`rounded-full px-3 py-1 transition ${mode === 'chat' ? 'bg-panel font-medium text-fg shadow-xs' : 'text-muted hover:text-fg'}`}
           >
-            快捷对话
+            {t('quick.quickChat')}
           </button>
         </div>
         <span className="text-[11px] text-muted">⌘K</span>
@@ -294,9 +301,9 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
             <input
               data-dialog-focus
-              aria-label="全局检索"
+              aria-label={t('quick.globalSearch')}
               className="input pl-9 text-sm"
-              placeholder="搜 Bot、协作群、期次标题、历史消息或成果文件…"
+              placeholder={t('quick.searchPlaceholder')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -316,7 +323,7 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
           <div className="max-h-[52vh] space-y-3 overflow-y-auto pr-0.5">
             {grouped.length === 0 && !searching && (
               <div className="py-8 text-center text-xs text-muted">
-                {query.trim() ? `没有找到包含「${query.trim()}」的对话、消息或文件` : '输入关键词搜索全团队消息、期次与成果'}
+                {query.trim() ? t('quick.noResults', { query: query.trim() }) : t('quick.searchPrompt')}
               </div>
             )}
             {grouped.map((g) => (
@@ -362,9 +369,9 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
           </div>
           <textarea
             data-dialog-focus
-            aria-label="消息"
+            aria-label={t('quick.messageLabel')}
             className="input min-h-20 resize-none"
-            placeholder={current ? `让 ${current.name} 做点什么…（Enter 发送，Shift+Enter 换行）` : '还没有 Bot'}
+            placeholder={current ? t('quick.chatPlaceholder', { name: current.name }) : t('quick.noBots')}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {

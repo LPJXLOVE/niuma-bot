@@ -7,12 +7,14 @@ import { AudioPlayer, FileChip, fmtSize, ImageCard, MediaPreview, VideoCard } fr
 import { PageCard } from '@/components/page-card';
 import { PageHeader } from '@/components/shell';
 import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Artifact } from '@/lib/api';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 const TABS = [
-  { id: 'all', label: '全部' },
-  { id: 'page', label: '网页报告' },
-  { id: 'image', label: '音视频与图片' },
-  { id: 'file', label: '其他文件' },
+  { id: 'all', key: 'results.tab.all' as const },
+  { id: 'page', key: 'results.tab.page' as const },
+  { id: 'image', key: 'results.tab.image' as const },
+  { id: 'file', key: 'results.tab.file' as const },
 ] as const;
 
 const dirOf = (p: string) => {
@@ -23,6 +25,8 @@ const dirOf = (p: string) => {
 
 /** 成果：团队里 Bot 发布的网页和产出的文件 */
 export default function ResultsPage() {
+  const { locale } = useI18n();
+  const t = useMessages(pagesMessages);
   const [items, setItems] = useState<Artifact[]>([]);
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('all');
   const [bot, setBot] = useState('');
@@ -53,30 +57,30 @@ export default function ResultsPage() {
   async function publish(f: Artifact) {
     try {
       const p = await api<Artifact>('/api/artifacts/from-file', { method: 'POST', body: { fileId: f.id } });
-      setMsg(`✅ 已发布为网页「${p.title}」`);
+      setMsg(t('results.published', { title: p.title }));
       load();
     } catch (e: any) { setMsg(`❌ ${e.message}`); }
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="资产库" right={<AssetTabs />} />
+      <PageHeader title={t('assets.title')} right={<AssetTabs />} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-5xl space-y-4 px-4 py-6">
           <div className="flex flex-wrap items-center gap-1.5">
-            {TABS.map((t) => (
-              <button key={t.id} onClick={() => setTab(t.id)} className={`rounded-full border px-3 py-1 text-sm ${tab === t.id ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{t.label}</button>
+            {TABS.map((tb) => (
+              <button key={tb.id} onClick={() => setTab(tb.id)} className={`rounded-full border px-3 py-1 text-sm ${tab === tb.id ? 'border-accent bg-accent-soft text-accent' : 'border-line hover:bg-hover'}`}>{t(tb.key)}</button>
             ))}
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               {groups.length > 0 && (
-                <select className="input w-auto py-1 text-sm" value={group} onChange={(e) => setGroup(e.target.value)} aria-label="按协作群筛选">
-                  <option value="">所有协作群</option>
-                  {groups.map((g) => <option key={g.id} value={g.id}>群 · {g.title}</option>)}
+                <select className="input w-auto py-1 text-sm" value={group} onChange={(e) => setGroup(e.target.value)} aria-label={t('results.filterGroupAria')}>
+                  <option value="">{t('results.allGroups')}</option>
+                  {groups.map((g) => <option key={g.id} value={g.id}>{t('usage.groupPrefix', { name: g.title })}</option>)}
                 </select>
               )}
               {bots.length > 1 && (
-                <select className="input w-auto py-1 text-sm" value={bot} onChange={(e) => setBot(e.target.value)} aria-label="按 Bot 筛选">
-                  <option value="">所有 Bot</option>
+                <select className="input w-auto py-1 text-sm" value={bot} onChange={(e) => setBot(e.target.value)} aria-label={t('results.filterBotAria')}>
+                  <option value="">{t('results.allBots')}</option>
                   {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
               )}
@@ -85,7 +89,7 @@ export default function ResultsPage() {
           {msg && <div className="text-sm">{msg}</div>}
           {shown.length === 0 && (
             <div className="card p-10 text-center text-muted">
-              还没有成果。让 Bot 「把结果做成网页报告」，或者让它生成文件、截图，都会出现在这里。
+              {t('results.empty')}
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -125,27 +129,27 @@ export default function ResultsPage() {
                       downloadSrc={mediaUrl(a.botId, a.path, true)} source={{ botId: a.botId, path: a.path }} />
                   ) : <FileChip name={a.title} href={a.botId && a.path ? mediaUrl(a.botId, a.path, true) : undefined} note={a.size ? fmtSize(a.size) : undefined} />}
                     <div className="truncate font-mono text-[11px] text-muted" title={a.path ?? ''}>{a.path}</div>
-                    {/\.html?$/i.test(a.path ?? '') && <button className="btn self-start text-xs" onClick={() => publish(a)}>发布为网页</button>}
+                    {/\.html?$/i.test(a.path ?? '') && <button className="btn self-start text-xs" onClick={() => publish(a)}>{t('results.publishBtn')}</button>}
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5 px-1 text-xs text-muted">
                   {a.bot && <Avatar id={a.bot.id} emoji={a.bot.avatar} size={16} />}
-                  <span className="truncate">{a.bot?.name ?? '已删除的 Bot'}</span>
+                  <span className="truncate">{a.bot?.name ?? t('results.deletedBot')}</span>
                   {a.conversation?.kind === 'group' && a.conversation.groupTitle && (
                     <span className="max-w-[120px] truncate rounded-full bg-hover px-1.5 py-0.2 text-[10px] text-fg/80" title={a.conversation.groupTitle}>
-                      群 · {a.conversation.groupTitle}
+                      {t('usage.groupPrefix', { name: a.conversation.groupTitle })}
                     </span>
                   )}
-                  <span>· {relTime(a.updatedAt)}</span>
-                  {a.shared && <span className="rounded-full bg-accent-soft px-1.5 text-[10px] text-accent">已分享</span>}
+                  <span>· {relTime(a.updatedAt, locale)}</span>
+                  {a.shared && <span className="rounded-full bg-accent-soft px-1.5 text-[10px] text-accent">{t('results.shared')}</span>}
                   <span className="ml-auto flex shrink-0 items-center gap-2">
                     {a.kind === 'file' && a.path?.startsWith('/workspace/') && (
                       <Link
                         className="hover:text-accent"
-                        title={`定位云电脑目录：${dirOf(a.path)}`}
+                        title={t('results.locateDirTitle', { dir: dirOf(a.path) })}
                         href={`/files?path=${encodeURIComponent(dirOf(a.path))}&select=${encodeURIComponent(a.path)}`}
                       >
-                        目录
+                        {t('results.dirLink')}
                       </Link>
                     )}
                     {a.conversationId && (
@@ -159,7 +163,7 @@ export default function ResultsPage() {
                               : '#'
                         }
                       >
-                        来源 →
+                        {t('results.sourceLink')}
                       </Link>
                     )}
                   </span>

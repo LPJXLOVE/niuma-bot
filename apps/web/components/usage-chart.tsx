@@ -1,5 +1,7 @@
 'use client';
 import { useMemo, useState } from 'react';
+import { useMessages } from '@/lib/i18n';
+import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 export interface DayUsage {
   date: string;
@@ -39,13 +41,14 @@ function niceCostStep(raw: number) {
 }
 
 const TOKEN_SERIES = [
-  { key: 'freshInput' as const, label: '新输入', color: 'var(--series-1)' },
-  { key: 'cachedInput' as const, label: '缓存命中', color: 'color-mix(in srgb, var(--series-1) 42%, transparent)' },
-  { key: 'output' as const, label: '输出', color: 'var(--series-2)' },
+  { key: 'freshInput' as const, labelKey: 'usage.chart.freshInput' as const, color: 'var(--series-1)' },
+  { key: 'cachedInput' as const, labelKey: 'usage.chart.cachedInput' as const, color: 'color-mix(in srgb, var(--series-1) 42%, transparent)' },
+  { key: 'output' as const, labelKey: 'usage.chart.output' as const, color: 'var(--series-2)' },
 ];
 
 /** 每日用量趋势图：支持 Token（新输入/缓存/输出）/ 任务数 / 费用 / 图片切换、表格视图与 CSV 导出 */
 export function UsageChart({ data, imagesDaily }: { data: DayUsage[]; imagesDaily?: Record<string, number> }) {
+  const t = useMessages(pagesMessages);
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
   const [metric, setMetric] = useState<Metric>('tokens');
@@ -95,18 +98,18 @@ export function UsageChart({ data, imagesDaily }: { data: DayUsage[]; imagesDail
 
   const metricTabs: { id: Metric; label: string }[] = [
     { id: 'tokens', label: 'Token' },
-    { id: 'runs', label: '任务' },
-    ...(hasCost ? [{ id: 'cost' as const, label: '费用' }] : []),
-    ...(hasImages ? [{ id: 'images' as const, label: '图片' }] : []),
+    { id: 'runs', label: t('usage.col.runs') },
+    ...(hasCost ? [{ id: 'cost' as const, label: t('usage.col.cost') }] : []),
+    ...(hasImages ? [{ id: 'images' as const, label: t('usage.col.images') }] : []),
   ];
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-muted">
         <div className="flex gap-0.5 rounded-full bg-hover p-0.5">
-          {metricTabs.map((t) => (
-            <button key={t.id} onClick={() => setMetric(t.id)} className={`rounded-full px-2.5 py-0.5 transition ${activeMetric === t.id ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}>
-              {t.label}
+          {metricTabs.map((mt) => (
+            <button key={mt.id} onClick={() => setMetric(mt.id)} className={`rounded-full px-2.5 py-0.5 transition ${activeMetric === mt.id ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}>
+              {mt.label}
             </button>
           ))}
         </div>
@@ -114,14 +117,14 @@ export function UsageChart({ data, imagesDaily }: { data: DayUsage[]; imagesDail
           <div className="flex flex-wrap items-center gap-3">
             {TOKEN_SERIES.map((s) => (
               <span key={s.key} className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-sm" style={{ background: s.color }} /> {s.label}
+                <span className="size-2.5 rounded-sm" style={{ background: s.color }} /> {t(s.labelKey)}
               </span>
             ))}
           </div>
         )}
         <div className="ml-auto flex items-center gap-1">
-          <button className="rounded-full px-2 py-0.5 hover:bg-hover" onClick={exportCsv}>导出 CSV</button>
-          <button className="rounded-full px-2 py-0.5 hover:bg-hover" onClick={() => setTable(!table)}>{table ? '图表' : '表格'}</button>
+          <button className="rounded-full px-2 py-0.5 hover:bg-hover" onClick={exportCsv}>{t('usage.chart.exportCsv')}</button>
+          <button className="rounded-full px-2 py-0.5 hover:bg-hover" onClick={() => setTable(!table)}>{table ? t('usage.chart.chartView') : t('usage.chart.tableView')}</button>
         </div>
       </div>
       {table ? (
@@ -129,13 +132,13 @@ export function UsageChart({ data, imagesDaily }: { data: DayUsage[]; imagesDail
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-panel text-xs text-muted">
               <tr>
-                <th className="px-3 py-2 text-left font-medium">日期</th>
-                <th className="px-3 py-2 text-right font-medium">任务</th>
-                <th className="px-3 py-2 text-right font-medium">输入</th>
-                <th className="px-3 py-2 text-right font-medium">缓存命中</th>
-                <th className="px-3 py-2 text-right font-medium">输出</th>
-                {hasImages && <th className="px-3 py-2 text-right font-medium">图片</th>}
-                {hasCost && <th className="px-3 py-2 text-right font-medium">费用</th>}
+                <th className="px-3 py-2 text-left font-medium">{t('usage.chart.colDate')}</th>
+                <th className="px-3 py-2 text-right font-medium">{t('usage.col.runs')}</th>
+                <th className="px-3 py-2 text-right font-medium">{t('usage.col.input')}</th>
+                <th className="px-3 py-2 text-right font-medium">{t('usage.chart.cachedInput')}</th>
+                <th className="px-3 py-2 text-right font-medium">{t('usage.col.output')}</th>
+                {hasImages && <th className="px-3 py-2 text-right font-medium">{t('usage.col.images')}</th>}
+                {hasCost && <th className="px-3 py-2 text-right font-medium">{t('usage.col.cost')}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -155,7 +158,7 @@ export function UsageChart({ data, imagesDaily }: { data: DayUsage[]; imagesDail
         </div>
       ) : (
         <div className="relative">
-          <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="每日用量趋势">
+          <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={t('usage.trend.title')}>
             {ticks.map((t) => (
               <g key={t}>
                 <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--grid)" strokeWidth={1} />
@@ -210,26 +213,26 @@ export function UsageChart({ data, imagesDaily }: { data: DayUsage[]; imagesDail
               style={{ left: `${((L + slot * hover + slot / 2) / W) * 100}%`, transform: `translateX(${hover > rows.length / 2 ? '-105%' : '5%'})` }}
             >
               <div className="mb-1 font-medium">{h.date}</div>
-              <div className="flex justify-between gap-3 text-muted"><span>任务</span><span className="text-fg tabular-nums">{h.runs}</span></div>
+              <div className="flex justify-between gap-3 text-muted"><span>{t('usage.col.runs')}</span><span className="text-fg tabular-nums">{h.runs}</span></div>
               <div className="flex items-center gap-1.5 text-muted">
                 <span className="size-2 rounded-sm" style={{ background: TOKEN_SERIES[0].color }} />
-                <span>新输入</span><span className="ml-auto pl-3 text-fg tabular-nums">{h.freshInput.toLocaleString()}</span>
+                <span>{t('usage.chart.freshInput')}</span><span className="ml-auto pl-3 text-fg tabular-nums">{h.freshInput.toLocaleString()}</span>
               </div>
               <div className="flex items-center gap-1.5 text-muted">
                 <span className="size-2 rounded-sm" style={{ background: TOKEN_SERIES[1].color }} />
-                <span>缓存命中</span><span className="ml-auto pl-3 text-fg tabular-nums">{h.cachedInput.toLocaleString()}</span>
+                <span>{t('usage.chart.cachedInput')}</span><span className="ml-auto pl-3 text-fg tabular-nums">{h.cachedInput.toLocaleString()}</span>
               </div>
               <div className="flex items-center gap-1.5 text-muted">
                 <span className="size-2 rounded-sm" style={{ background: TOKEN_SERIES[2].color }} />
-                <span>输出</span><span className="ml-auto pl-3 text-fg tabular-nums">{h.output.toLocaleString()}</span>
+                <span>{t('usage.chart.output')}</span><span className="ml-auto pl-3 text-fg tabular-nums">{h.output.toLocaleString()}</span>
               </div>
               {h.inputTokens > 0 && (
                 <div className="mt-1 flex justify-between gap-3 border-t border-line pt-1 text-muted">
-                  <span>缓存命中率</span><span className="text-fg tabular-nums">{fmtPct(h.cachedInput, h.inputTokens)}</span>
+                  <span>{t('usage.chart.cacheHitRate')}</span><span className="text-fg tabular-nums">{fmtPct(h.cachedInput, h.inputTokens)}</span>
                 </div>
               )}
-              {h.images > 0 && <div className="flex justify-between gap-3 text-muted"><span>图片</span><span className="text-fg tabular-nums">{h.images} 张</span></div>}
-              {h.costUsd != null && <div className="flex justify-between gap-3 text-muted"><span>费用</span><span className="text-fg tabular-nums">${h.costUsd.toFixed(2)}</span></div>}
+              {h.images > 0 && <div className="flex justify-between gap-3 text-muted"><span>{t('usage.col.images')}</span><span className="text-fg tabular-nums">{t('usage.chart.imagesVal', { n: h.images })}</span></div>}
+              {h.costUsd != null && <div className="flex justify-between gap-3 text-muted"><span>{t('usage.col.cost')}</span><span className="text-fg tabular-nums">${h.costUsd.toFixed(2)}</span></div>}
             </div>
           )}
         </div>

@@ -1,38 +1,43 @@
 'use client';
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { api, type UserForm, type UserFormValues } from '@/lib/api';
+import { translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 
-const statusLabel = { approved: '已提交', denied: '已跳过', expired: '已过期' };
+const statusKey = { approved: 'form.status.approved', denied: 'form.status.denied', expired: 'form.status.expired' } as const;
 const panel = 'w-full max-w-[min(560px,100%)] rounded-2xl border border-line bg-panel p-3.5';
 const control = 'w-full rounded-lg border border-line bg-bg px-2.5 py-2 text-sm text-fg focus-visible:outline-2 focus-visible:outline-accent';
 
-function displayValue(field: UserForm['fields'][number], value: string | boolean | string[] | undefined) {
+function displayValue(field: UserForm['fields'][number], value: string | boolean | string[] | undefined, locale: Locale) {
   if (value === undefined) return '';
-  if (field.type === 'checkbox') return value ? '已勾选' : '未勾选';
+  if (field.type === 'checkbox') return translate(chatMessages, value ? 'form.checked' : 'form.unchecked', undefined, locale);
   const labelOf = (v: string) => (field.type === 'select' || field.type === 'multiselect' ? field.options.find((option) => option.value === v)?.label : undefined) ?? v;
-  if (Array.isArray(value)) return value.map(labelOf).join('、');
+  if (Array.isArray(value)) return value.map(labelOf).join(locale === 'en' ? ', ' : '、');
   if (field.type === 'select') return labelOf(String(value));
   return String(value);
 }
 
-function formatRemaining(ms: number): string {
-  if (ms <= 0) return '已过期';
-  if (ms < 60_000) return `剩余 ${Math.max(1, Math.ceil(ms / 1000))} 秒`;
+function formatRemaining(ms: number, locale: Locale): string {
+  if (ms <= 0) return translate(chatMessages, 'form.status.expired', undefined, locale);
+  if (ms < 60_000) return translate(chatMessages, 'form.remSec', { n: Math.max(1, Math.ceil(ms / 1000)) }, locale);
   const mins = Math.ceil(ms / 60_000);
-  if (mins < 60) return `剩余 ${mins} 分钟`;
+  if (mins < 60) return translate(chatMessages, 'form.remMin', { n: mins }, locale);
   const hrs = Math.floor(mins / 60);
   const rem = mins % 60;
-  return rem ? `剩余 ${hrs} 小时 ${rem} 分钟` : `剩余 ${hrs} 小时`;
+  return rem
+    ? translate(chatMessages, 'form.remHourMin', { h: hrs, m: rem }, locale)
+    : translate(chatMessages, 'form.remHour', { h: hrs }, locale);
 }
 
-function formatFallbackMessage(form: UserForm, values: UserFormValues): string {
+function formatFallbackMessage(form: UserForm, values: UserFormValues, locale: Locale): string {
+  const colon = locale === 'en' ? ': ' : '：';
   const lines = form.fields.flatMap((field) => {
-    const v = displayValue(field, values[field.id]);
-    return v ? [`- ${field.label}：${v}`] : [];
+    const v = displayValue(field, values[field.id], locale);
+    return v ? [`- ${field.label}${colon}${v}`] : [];
   });
   return lines.length
-    ? `补充刚才表单「${form.title}」的信息，请继续：\n${lines.join('\n')}`
-    : `关于刚才的表单「${form.title}」，请按你的推荐默认方案继续。`;
+    ? translate(chatMessages, 'form.fallbackFilled', { title: form.title, lines: lines.join('\n') }, locale)
+    : translate(chatMessages, 'form.fallbackDefault', { title: form.title }, locale);
 }
 
 function defaultValuesFor(form: UserForm): UserFormValues {
@@ -57,6 +62,7 @@ function ChoiceField({ field, value, title, error, describedBy, disabled, onChan
   value: string | boolean | string[] | undefined; title: React.ReactNode; error: string; describedBy?: string; disabled?: boolean;
   onChange: (value: string | string[]) => void;
 }) {
+  const tc = useMessages(chatMessages);
   const multi = field.type === 'multiselect';
   const known = new Set(field.options.map((option) => option.value));
   const picked: string[] = multi ? (Array.isArray(value) ? value : []) : typeof value === 'string' && value ? [value] : [];
@@ -82,7 +88,7 @@ function ChoiceField({ field, value, title, error, describedBy, disabled, onChan
     <fieldset className="min-w-0" disabled={disabled} aria-describedby={describedBy} aria-invalid={!!error}>
       <legend className="mb-1.5 text-sm font-medium [overflow-wrap:anywhere]">
         {field.hint && <span className="mr-1.5 rounded bg-active px-1.5 py-0.5 text-xs font-normal text-muted">{field.hint}</span>}
-        {title}{multi && <span className="ml-1 text-xs font-normal text-muted">（可多选）</span>}
+        {title}{multi && <span className="ml-1 text-xs font-normal text-muted">{tc('form.multiHint')}</span>}
       </legend>
       <div className="grid gap-1.5">
         {field.options.map((option) => (
@@ -98,9 +104,9 @@ function ChoiceField({ field, value, title, error, describedBy, disabled, onChan
           <div className={row}>
             <label className="flex cursor-pointer items-start gap-2">
               <input type={multi ? 'checkbox' : 'radio'} name={field.id} className="mt-1 accent-accent" checked={otherOn} onChange={toggleOther} />
-              <span className="text-sm">其他</span>
+              <span className="text-sm">{tc('form.other')}</span>
             </label>
-            {otherOn && <input className={`${control} min-w-0 flex-1`} type="text" maxLength={300} autoFocus placeholder="写下你的想法" aria-label="其他选项的内容" value={otherValue} onChange={(event) => setOther(event.target.value)} />}
+            {otherOn && <input className={`${control} min-w-0 flex-1`} type="text" maxLength={300} autoFocus placeholder={tc('form.otherPlaceholder')} aria-label={tc('form.otherAria')} value={otherValue} onChange={(event) => setOther(event.target.value)} />}
           </div>
         )}
       </div>
@@ -119,6 +125,8 @@ export function UserFormCard({
   onFallbackSend?: (text: string) => void | Promise<void>;
   onSubmitted?: () => void;
 }) {
+  const { locale, t } = useI18n();
+  const tc = useMessages(chatMessages);
   const titleId = useId();
   const draftKey = `openbot:user-form:${form.id}`;
   const [values, setValues] = useState<UserFormValues>(() => defaultValuesFor(form));
@@ -193,12 +201,12 @@ export function UserFormCard({
       onSubmitted?.();
     } catch (problem) {
       const e = problem as Error & { status?: number; fields?: Record<string, string> };
-      const msg = e.message ?? '提交失败';
+      const msg = e.message ?? tc('form.submitFailed');
       // 409 / 已超时关闭：绝不丢失用户刚填好的内容，平滑切换到补填续发态
       if (e.status === 409 || /已超时|已关闭|过期/.test(msg)) {
         setLocalClosed('expired');
         setOpen(true);
-        setError('这张表单刚才已超时，你填写的内容已完整保留——点下方按钮可直接作为消息发给 Bot 继续。');
+        setError(tc('form.expiredSavedDraft'));
       } else {
         setError(msg);
         setFieldErrors(e.fields ?? {});
@@ -221,7 +229,7 @@ export function UserFormCard({
       if (e.status === 409 || /已关闭|过期/.test(e.message ?? '')) {
         setLocalClosed('expired');
       } else {
-        setError(e.message ?? '跳过失败');
+        setError(e.message ?? tc('form.dismissFailed'));
       }
     } finally {
       setBusy(false);
@@ -234,8 +242,8 @@ export function UserFormCard({
     setError('');
     try {
       const text = useDefault
-        ? `关于刚才的表单「${form.title}」，请按你的推荐默认方案继续。`
-        : formatFallbackMessage(form, values);
+        ? tc('form.fallbackDefault', { title: form.title })
+        : formatFallbackMessage(form, values, locale);
       if (onFallbackSend) await onFallbackSend(text);
       else if (conversationId) await api('/api/chat', { method: 'POST', body: { conversationId, text } });
       try { sessionStorage.removeItem(draftKey); } catch {}
@@ -243,7 +251,7 @@ export function UserFormCard({
       setOpen(false);
       onSubmitted?.();
     } catch (problem) {
-      setError((problem as Error)?.message ?? '发送失败，请重试');
+      setError((problem as Error)?.message ?? tc('form.sendFailed'));
     } finally {
       setBusy(false);
     }
@@ -268,7 +276,7 @@ export function UserFormCard({
         const value = valueOf(field.id);
         const rich = (field.type === 'select' || field.type === 'multiselect') && (field.type === 'multiselect' || field.allowOther || field.options.some((option) => option.description));
         const selectButtons = !rich && field.type === 'select' && field.options.length <= 4;
-        const title = <>{field.label}{field.required ? <span aria-hidden="true" className="ml-0.5 text-accent">*</span> : <span className="ml-1 text-xs font-normal text-muted">（选填）</span>}</>;
+        const title = <>{field.label}{field.required ? <span aria-hidden="true" className="ml-0.5 text-accent">*</span> : <span className="ml-1 text-xs font-normal text-muted">{tc('form.optionalTag')}</span>}</>;
         return (
           <div key={field.id} className={`min-w-0 space-y-1 ${field.type === 'textarea' || rich ? 'sm:col-span-2' : ''}`}>
             {rich && (field.type === 'select' || field.type === 'multiselect') ? <ChoiceField field={field} value={value} title={title} error={fieldError} describedBy={props['aria-describedby']} disabled={busy} onChange={(next) => change(field.id, next)} /> : selectButtons ? <fieldset aria-describedby={props['aria-describedby']} className="min-w-0">
@@ -288,7 +296,7 @@ export function UserFormCard({
               <label htmlFor={id} className="block text-sm font-medium">{title}</label>
               {field.type === 'textarea' ? <textarea {...props} className={control} rows={3} maxLength={2000} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)} />
                 : field.type === 'select' ? <select {...props} className={control} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)}>
-                  <option value="">请选择</option>
+                  <option value="">{tc('form.selectPlaceholder')}</option>
                   {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
                 : <input {...props} className={control} type="text" maxLength={300} value={String(value ?? '')} onChange={(event) => change(field.id, event.target.value)} />}
@@ -303,7 +311,7 @@ export function UserFormCard({
   // 已提交状态：保留简洁可展开的只读回显
   if (effectiveStatus === 'approved') {
     const details = serverCurrent.fields.flatMap((field) => {
-      const value = displayValue(field, serverCurrent.values?.[field.id]);
+      const value = displayValue(field, serverCurrent.values?.[field.id], locale);
       const inSummary = field.type !== 'textarea' && value.length <= 24 && !value.includes('\n');
       return value ? [{ id: field.id, label: field.label, value, inSummary }] : [];
     });
@@ -312,9 +320,9 @@ export function UserFormCard({
       <section className={panel} aria-labelledby={titleId}>
         <div className="flex items-baseline gap-2 text-sm">
           <span id={titleId} className="min-w-0 truncate font-medium" title={serverCurrent.title}>{serverCurrent.title}</span>
-          <span className="shrink-0 text-xs text-ok" role="status">{statusLabel.approved}</span>
+          <span className="shrink-0 text-xs text-ok" role="status">{tc(statusKey.approved)}</span>
           {summary.length > 0 && <span className="min-w-0 truncate text-xs text-muted">{summary.join(' · ')}</span>}
-          {details.length > 0 && <button type="button" className="ml-auto shrink-0 text-xs text-accent hover:underline" aria-expanded={open} aria-controls={`${titleId}-values`} onClick={() => setOpen(!open)}>{open ? '收起' : '查看详情'}</button>}
+          {details.length > 0 && <button type="button" className="ml-auto shrink-0 text-xs text-accent hover:underline" aria-expanded={open} aria-controls={`${titleId}-values`} onClick={() => setOpen(!open)}>{open ? t('collapse') : tc('form.viewDetails')}</button>}
         </div>
         {details.length > 0 && <dl id={`${titleId}-values`} hidden={!open} className="mt-2 space-y-1.5 border-t border-line pt-2 text-sm">
           {details.map((item) => <div key={item.id}>
@@ -334,10 +342,10 @@ export function UserFormCard({
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span id={titleId} className="min-w-0 truncate font-medium" title={serverCurrent.title}>{serverCurrent.title}</span>
           <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${isExpired ? 'bg-warn-soft text-warn' : 'bg-hover text-muted'}`} role="status">
-            {statusLabel[effectiveStatus]}
+            {tc(statusKey[effectiveStatus])}
           </span>
-          {resentAsMsg && <span className="shrink-0 text-xs text-ok">已作为消息续发</span>}
-          {!resentAsMsg && hasDraft && <span className="shrink-0 text-xs text-accent">已保留草稿</span>}
+          {resentAsMsg && <span className="shrink-0 text-xs text-ok">{tc('form.resentAsMsg')}</span>}
+          {!resentAsMsg && hasDraft && <span className="shrink-0 text-xs text-accent">{tc('form.draftSaved')}</span>}
           <button
             type="button"
             className="ml-auto shrink-0 cursor-pointer text-xs font-medium text-accent hover:underline"
@@ -345,16 +353,14 @@ export function UserFormCard({
             aria-controls={`${titleId}-recover`}
             onClick={() => setOpen(!open)}
           >
-            {open ? '收起' : canFallback ? '补填并继续' : '查看原问题'}
+            {open ? t('collapse') : canFallback ? tc('form.fillAndContinue') : tc('form.viewOriginal')}
           </button>
         </div>
 
         {open && (
           <form id={`${titleId}-recover`} className="mt-2.5 border-t border-line pt-2.5" onSubmit={submit}>
             <p className="text-xs text-muted">
-              {isExpired
-                ? '等待填写已超时，原表单问题与已填草稿均已保留。你可以补填后直接以消息形式发给 Bot 继续。'
-                : '该表单已跳过。如果需要补充信息，可填写后直接作为消息发给 Bot。'}
+              {isExpired ? tc('form.expiredDesc') : tc('form.deniedDesc')}
             </p>
             {serverCurrent.description && (
               <p className="mt-1.5 text-sm text-muted whitespace-pre-wrap [overflow-wrap:anywhere]">{serverCurrent.description}</p>
@@ -369,14 +375,14 @@ export function UserFormCard({
                   onClick={() => void sendAsFallback(true)}
                   className="btn h-8 px-3 text-xs"
                 >
-                  让 Bot 按默认继续
+                  {tc('form.continueDefault')}
                 </button>
                 <button
                   type="submit"
                   disabled={!ready || busy}
                   className="btn-primary h-8 px-3 text-xs disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {busy ? '发送中…' : '以消息发送给 Bot 继续'}
+                  {busy ? tc('form.sending') : tc('form.sendAsMsg')}
                 </button>
               </div>
             )}
@@ -397,9 +403,9 @@ export function UserFormCard({
             className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
               urgent ? 'bg-warn-soft text-warn' : 'bg-hover text-muted'
             }`}
-            title={form.expiresAt ? `截止时间：${new Date(form.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : undefined}
+            title={form.expiresAt ? tc('form.deadline', { time: new Date(form.expiresAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }) : undefined}
           >
-            {urgent ? `即将超时 · ${formatRemaining(remainingMs)}` : formatRemaining(remainingMs)}
+            {urgent ? tc('form.expiringSoon', { rem: formatRemaining(remainingMs, locale) }) : formatRemaining(remainingMs, locale)}
           </span>
         )}
       </div>
@@ -413,10 +419,10 @@ export function UserFormCard({
           disabled={busy}
           onClick={() => void dismiss()}
         >
-          跳过
+          {tc('form.skip')}
         </button>
         <button type="submit" className="btn-primary disabled:cursor-not-allowed disabled:opacity-50" disabled={!ready || busy}>
-          {busy ? '提交中…' : '提交并继续'}
+          {busy ? tc('form.submitting') : tc('form.submitAndContinue')}
         </button>
       </div>
     </form>

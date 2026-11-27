@@ -5,13 +5,15 @@ import { createPortal } from 'react-dom';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, mediaUrl, type Artifact } from '@/lib/api';
+import { translate, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 
 type BotFileSource = { botId: string; path: string };
 export const PreviewConversationContext = createContext<string | null>(null);
 
 class FileUnavailable extends Error {
   constructor(readonly status: number) {
-    super('无法读取文件。文件可能已被移走，或当前没有访问权限。');
+    super(translate(chatMessages, 'preview.fileUnavailable'));
   }
 }
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -30,7 +32,7 @@ async function readMarkdown(src: string, signal: AbortSignal) {
       bytes += value.byteLength;
       if (bytes > MAX_PREVIEW_BYTES) {
         await reader.cancel();
-        throw new Error('文件超过 2 MB，请下载后阅读。');
+        throw new Error(translate(chatMessages, 'preview.mdTooLarge'));
       }
       text += decoder.decode(value, { stream: true });
     }
@@ -56,9 +58,12 @@ function documentUrl(url: string, source?: BotFileSource) {
   }
 }
 
-export function MarkdownPreview({ name, src, downloadSrc, downloadLabel = '下载文件', backLabel = '返回聊天', source, onClose }: {
+export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLabel, source, onClose }: {
   name: string; src: string; downloadSrc: string; downloadLabel?: string; backLabel?: string; source?: BotFileSource; onClose: () => void;
 }) {
+  const tc = useMessages(chatMessages);
+  const resolvedDownloadLabel = downloadLabel ?? tc('preview.downloadFile');
+  const resolvedBackLabel = backLabel ?? tc('preview.backToChat');
   const dialog = useRef<HTMLDialogElement>(null);
   const conversationId = useContext(PreviewConversationContext);
   const botId = source?.botId;
@@ -90,7 +95,7 @@ export function MarkdownPreview({ name, src, downloadSrc, downloadLabel = '下�
     };
     read().then(
       (content) => { if (!abort.signal.aborted) setResult(content); },
-      (error) => { if (!abort.signal.aborted) setResult({ error: error instanceof Error ? error.message : '无法加载预览' }); },
+      (error) => { if (!abort.signal.aborted) setResult({ error: error instanceof Error ? error.message : tc('preview.loadFailed') }); },
     );
     return () => abort.abort();
   }, [src, conversationId, botId, path]);
@@ -102,15 +107,15 @@ export function MarkdownPreview({ name, src, downloadSrc, downloadLabel = '下�
       className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-bg text-fg backdrop:bg-black/75">
       <div className="flex h-full flex-col">
         <header className="flex items-center gap-3 border-b border-line bg-panel px-4 py-3">
-          <button type="button" className="btn shrink-0" onClick={onClose}>{backLabel}</button>
+          <button type="button" className="btn shrink-0" onClick={onClose}>{resolvedBackLabel}</button>
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
-          <a className="btn shrink-0" href={resolved ? mediaUrl(resolved.botId, resolved.path, true) : downloadSrc} download={name}>{downloadLabel}</a>
+          <a className="btn shrink-0" href={resolved ? mediaUrl(resolved.botId, resolved.path, true) : downloadSrc} download={name}>{resolvedDownloadLabel}</a>
         </header>
         <div className="min-h-0 flex-1 overflow-auto px-4 py-6 sm:px-8 sm:py-9">
           <article className="mx-auto max-w-3xl">
-            {!result ? <p role="status" className="text-sm text-muted">正在加载文件…</p> :
+            {!result ? <p role="status" className="text-sm text-muted">{tc('preview.loadingFile')}</p> :
               'error' in result ? <p role="alert" className="text-sm text-err">{result.error}</p> :
-              !result.text.trim() ? <p className="text-sm text-muted">这个文件是空的</p> : (
+              !result.text.trim() ? <p className="text-sm text-muted">{tc('preview.emptyFile')}</p> : (
                 <div className="prose-chat [&_h1]:text-2xl [&_h2]:text-xl [&_h3]:text-lg [&_img]:max-w-full [&_table]:max-w-full">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}

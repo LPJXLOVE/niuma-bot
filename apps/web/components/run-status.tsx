@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
 import { toolLabel } from '@/lib/api';
+import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { Avatar } from './avatar';
 import { failureOf, shortenPaths, summarize } from './tool-card';
 
@@ -25,39 +27,41 @@ const clock = (ms: number) => {
 };
 
 /** 现在在做什么（按优先级：停止中 > 等你确认 > 排队 > 正在执行的工具 > 思考 > 其他） */
-export function liveDoing(steps: Doing[], info: RunInfo = {}, replying = false): ReactNode {
+export function liveDoing(steps: Doing[], info: RunInfo = {}, replying = false, locale: Locale = getLocale()): ReactNode {
+  const tc = (key: keyof typeof chatMessages & string, vars?: Record<string, string | number>) => translate(chatMessages, key, vars, locale);
   const last = steps.at(-1);
-  if (info.stopping) return '正在停止…';
-  if (info.waitingForInput) return <span className="text-warn">等待补充信息</span>;
-  if (info.waiting) return <span className="text-warn">等你确认：{info.waiting}</span>;
-  if (info.queued) return info.queueReason ? `排队中：${info.queueReason}` : '排队中…';
+  if (info.stopping) return tc('run.stopping');
+  if (info.waitingForInput) return <span className="text-warn">{tc('run.waitingInput')}</span>;
+  if (info.waiting) return <span className="text-warn">{tc('run.waitingConfirm', { what: info.waiting })}</span>;
+  if (info.queued) return info.queueReason ? tc('run.queuedReason', { reason: info.queueReason }) : tc('run.queued');
   // 回复正在一个字一个字出来：过程里最后一步还是上一个工具，不能说成「正在想下一步」
-  if (replying && !(last?.kind === 'tool' && last.pending)) return '正在回复…';
-  if (!last) return '准备中…';
+  if (replying && !(last?.kind === 'tool' && last.pending)) return tc('run.replying');
+  if (!last) return tc('run.preparing');
   if (last.kind === 'tool' && last.pending) {
-    const detail = shortenPaths(summarize(last.name ?? '', last.input as any) ?? '');
+    const detail = shortenPaths(summarize(last.name ?? '', last.input as any, locale) ?? '');
     return (
       <>
-        正在{toolLabel(last.name ?? '')}
+        {tc('run.doingTool', { action: toolLabel(last.name ?? '', locale) })}
         {detail && <span className="ml-1.5 font-mono text-xs opacity-80">{detail}</span>}
       </>
     );
   }
-  if (last.kind === 'reasoning') return '正在思考…';
+  if (last.kind === 'reasoning') return tc('run.thinking');
   // 只在这一刻提一句，不标红：中途出错后换办法是常态
-  if (last.kind === 'tool' && failureOf(last.output, last.isError)) return '上一步出错，正在换个办法';
-  return '正在想下一步';
+  if (last.kind === 'tool' && failureOf(last.output, last.isError, locale)) return tc('run.retryingAfterError');
+  return tc('run.planningNext');
 }
 
 /** 任务已经跑了多久（每秒刷新） */
 export function Elapsed({ startedAt }: { startedAt?: string }) {
+  const tc = useMessages(chatMessages);
   const [start] = useState(() => (startedAt && Number.isFinite(Date.parse(startedAt)) ? Date.parse(startedAt) : Date.now()));
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
-  return <span className="shrink-0 tabular-nums" title="任务已用时间">{clock(now - start)}</span>;
+  return <span className="shrink-0 tabular-nums" title={tc('run.elapsedTitle')}>{clock(now - start)}</span>;
 }
 
 export function RunAvatar({ info }: { info?: RunInfo }) {
@@ -71,10 +75,11 @@ export function RunAvatar({ info }: { info?: RunInfo }) {
 
 /** 还没有任何过程内容时（排队、刚启动）单独显示的一行 */
 export function RunLine({ steps = [], info }: { steps?: Doing[]; info: RunInfo }) {
+  const { locale } = useI18n();
   return (
     <div className="flex max-w-full items-center gap-2 py-1 pl-1.5 text-[13px] text-muted" role="status" aria-live="polite">
       <RunAvatar info={info} />
-      <span className="min-w-0 truncate">{liveDoing(steps, info)}</span>
+      <span className="min-w-0 truncate">{liveDoing(steps, info, false, locale)}</span>
       <Elapsed startedAt={info.startedAt} />
     </div>
   );
@@ -120,6 +125,7 @@ export function extractPlan(steps: Doing[]): PlanItem[] | null {
 
 /** 长任务真实进度（消息流内）：仅在 Bot 汇报显式计划（update_plan / TodoWrite / todo_list）时展示业务里程碑，不伪造工具阶段 */
 export function RunProgress({ steps, info, onInspect }: { steps: Doing[]; info?: RunInfo; onInspect?: () => void }) {
+  const tc = useMessages(chatMessages);
   const paused = !!(info?.waiting || info?.waitingForInput);
   const plan = extractPlan(steps);
   if (!plan || plan.length === 0) return null;
@@ -127,18 +133,18 @@ export function RunProgress({ steps, info, onInspect }: { steps: Doing[]; info?:
   const done = plan.filter((p) => p.status === 'done').length;
   const pct = Math.round((done / plan.length) * 100);
   return (
-    <div className="mt-1 ml-9 max-w-[min(640px,90%)] space-y-1 text-xs" aria-label="任务进度">
+    <div className="mt-1 ml-9 max-w-[min(640px,90%)] space-y-1 text-xs" aria-label={tc('run.progressAria')}>
       <button
         type="button"
         onClick={onInspect}
-        title="点击展开查看步骤详情"
+        title={tc('run.inspectStepsTitle')}
         className="flex cursor-pointer items-center gap-2 text-[11px] text-muted tabular-nums transition hover:text-fg"
       >
-        <span>进度 {done}/{plan.length}</span>
+        <span>{tc('run.progressCount', { done, total: plan.length })}</span>
         <span className="h-1 w-24 overflow-hidden rounded-full bg-hover">
           <span className={`block h-full rounded-full transition-all ${paused ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
         </span>
-        {paused && <span className="text-warn">等待确认</span>}
+        {paused && <span className="text-warn">{tc('run.waitingConfirmShort')}</span>}
       </button>
       <div className="space-y-0.5">
         {plan.map((item, i) => (

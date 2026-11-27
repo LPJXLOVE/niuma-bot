@@ -21,9 +21,11 @@ import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
-import { api, botReady, ENGINE_LABEL, groupTopicHref, kindOf, mediaUrl, MEMORY_KIND_LABEL, refreshSidebar, uploadFiles, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
+import { api, botReady, engineLabel, groupTopicHref, mediaUrl, MEMORY_KIND_LABEL, memoryKindLabel, refreshSidebar, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
 import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { useConversationRun } from '@/lib/conversation-run';
+import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 
 export default function Page() {
   return (
@@ -50,6 +52,8 @@ function HitText({ text, q }: { text: string; q: string }) {
 }
 
 function BotChatPage({ botId }: { botId: string }) {
+  const { locale, isEn, t } = useI18n();
+  const tc = useMessages(chatMessages);
   const confirmDelete = useDeleteConfirmation();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -205,7 +209,7 @@ function BotChatPage({ botId }: { botId: string }) {
       window.location.replace(`/g/${id}`);
       return;
     }
-    if (d.botId !== botId) throw new Error('对话不属于这个 Bot');
+    if (d.botId !== botId) throw new Error(tc('page.convNotBelongBot'));
     setDetail(d);
     // 反馈和学到的东西：不影响主流程，失败就不显示
     api<Feedback[]>(`/api/conversations/${id}/feedback`).then((fb) => { if (viewing.current === id && detailRequest.current === request) setFeedback(Object.fromEntries(fb.map((f) => [f.messageId, f]))); }).catch(() => {});
@@ -237,7 +241,7 @@ function BotChatPage({ botId }: { botId: string }) {
   const canDelegate = bot && (!bot.enabledTools || bot.enabledTools.includes('delegate_task'));
   const mentions = [
     ...(canDelegate ? teammates.map(({ id, name, avatar, role }) => ({ id, name, avatar, description: role })) : []),
-    ...(bot && bot.engine !== 'codex' ? connectorNames.filter((c) => !bot.agentConfig?.connectors || bot.agentConfig.connectors.includes(c.id)).map((c) => ({ id: c.id, name: c.name, avatar: '🔌', description: '连接器' })) : []),
+    ...(bot && bot.engine !== 'codex' ? connectorNames.filter((c) => !bot.agentConfig?.connectors || bot.agentConfig.connectors.includes(c.id)).map((c) => ({ id: c.id, name: c.name, avatar: '🔌', description: tc('page.connector') })) : []),
   ];
 
   // 在底部时跟着新内容走；翻上去看的时候不拽回来，显示「有新内容」
@@ -259,7 +263,7 @@ function BotChatPage({ botId }: { botId: string }) {
       } finally {
         setSubmitting(false);
       }
-      if (attachments.length) setError('编辑消息时不能添加新附件，原来的附件已保留');
+      if (attachments.length) setError(tc('page.editNoAttachments'));
       return;
     }
     setSubmitting(true);
@@ -279,7 +283,7 @@ function BotChatPage({ botId }: { botId: string }) {
       setPendingUser(null);
     } catch (e: any) {
       // 没发出去：消息留在原处，标「未发送」，可以重试或改了再发
-      const reason = /failed to fetch|networkerror|load failed|network request failed/i.test(e?.message ?? '') ? '连不上服务器' : (e?.message || '网络错误');
+      const reason = /failed to fetch|networkerror|load failed|network request failed/i.test(e?.message ?? '') ? tc('page.cannotReachServer') : (e?.message || tc('page.networkError'));
       if (viewing.current === convId) setPendingUser({ text, attachments, previews, error: reason });
     } finally {
       if (viewing.current === convId) setSubmitting(false);
@@ -325,16 +329,24 @@ function BotChatPage({ botId }: { botId: string }) {
     const todayMs = startOfToday.getTime();
     const yesterdayMs = todayMs - 86_400_000;
     const weekMs = todayMs - 7 * 86_400_000;
-    const buckets: Record<string, Conversation[]> = { 今天: [], 昨天: [], '近 7 天': [], 更早: [] };
+    const buckets: Record<'today' | 'yesterday' | 'week' | 'earlier', Conversation[]> = { today: [], yesterday: [], week: [], earlier: [] };
     for (const c of convs) {
       const t = new Date(c.updatedAt).getTime();
-      if (t >= todayMs) buckets['今天'].push(c);
-      else if (t >= yesterdayMs) buckets['昨天'].push(c);
-      else if (t >= weekMs) buckets['近 7 天'].push(c);
-      else buckets['更早'].push(c);
+      if (t >= todayMs) buckets.today.push(c);
+      else if (t >= yesterdayMs) buckets.yesterday.push(c);
+      else if (t >= weekMs) buckets.week.push(c);
+      else buckets.earlier.push(c);
     }
-    return Object.entries(buckets).filter(([, items]) => items.length > 0);
-  }, [convs]);
+    const labels: Record<'today' | 'yesterday' | 'week' | 'earlier', string> = {
+      today: tc('page.bucket.today'),
+      yesterday: tc('page.bucket.yesterday'),
+      week: tc('page.bucket.week'),
+      earlier: tc('page.bucket.earlier'),
+    };
+    return (Object.entries(buckets) as [keyof typeof buckets, Conversation[]][])
+      .filter(([, items]) => items.length > 0)
+      .map(([k, items]) => [k, labels[k], items] as const);
+  }, [convs, tc]);
 
   const fillRef = useRef<((text: string, mode: 'replace' | 'quote' | 'append') => void) | null>(null);
   const [editing, setEditing] = useState<{ id: string } | null>(null);
@@ -367,15 +379,15 @@ function BotChatPage({ botId }: { botId: string }) {
         wasRunning.current = !!runId;
         return;
       }
-      if (approvals.length) document.title = `🛡️ ${bot.name} 等你批准`;
-      else if (runId) document.title = `⏳ ${bot.name} 正在做…`;
-      else if (wasRunning.current) document.title = `✅ ${bot.name} 做完了`;
+      if (approvals.length) document.title = tc('page.tabTitle.approval', { name: bot.name });
+      else if (runId) document.title = tc('page.tabTitle.running', { name: bot.name });
+      else if (wasRunning.current) document.title = tc('page.tabTitle.done', { name: bot.name });
     };
     set();
     if (runId) wasRunning.current = true;
     document.addEventListener('visibilitychange', set);
     return () => document.removeEventListener('visibilitychange', set);
-  }, [bot, runId, approvals.length]);
+  }, [bot, runId, approvals.length, tc]);
   useEffect(() => () => { if (titleBase.current) document.title = titleBase.current; }, []);
 
   // 派出去的任务还在做：定时刷新，做完了提示条自动消失
@@ -388,7 +400,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
   // 停止：点了之后显示「正在停止…」，10 秒还没停下就恢复按钮，可以再点
   const [stopping, setStopping] = useState(false);
-  const runInfo: RunInfo = { bot, startedAt: run?.createdAt, queued: run?.status === 'queued', queueReason: (run as any)?.reason, stopping, waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? '接管云电脑' : toolLabel(approvals[0].toolName)) : null };
+  const runInfo: RunInfo = { bot, startedAt: run?.createdAt, queued: run?.status === 'queued', queueReason: (run as any)?.reason, stopping, waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? tc('page.takeoverCloud') : toolLabel(approvals[0].toolName, locale)) : null };
   useEffect(() => setStopping(false), [runId]);
   async function stop() {
     if (!runId) return;
@@ -407,7 +419,7 @@ function BotChatPage({ botId }: { botId: string }) {
   }
 
   async function removeConv(id: string) {
-    if (!await confirmDelete({ title: '删除这个对话？' })) return;
+    if (!await confirmDelete({ title: tc('page.deleteConvConfirm') })) return;
     await api(`/api/conversations/${id}`, { method: 'DELETE' });
     if (id === convId) newChat();
     loadConvs();
@@ -430,16 +442,16 @@ function BotChatPage({ botId }: { botId: string }) {
     >
       {dragging && (
         <div className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-accent bg-accent-soft/80 text-lg font-medium text-accent">
-          松开即可添加附件
+          {tc('page.dropToAttach')}
         </div>
       )}
       {/* 顶部：绝对居中的 Bot 名片（点击打开设置）+ 右上角精简胶囊工具组 */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-16 items-center justify-between bg-gradient-to-b from-bg via-bg/90 to-transparent px-2 md:px-3">
-        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:invisible" aria-label="返回"><BackIcon /></Link>
+        <Link href="/" className="icon-btn pointer-events-auto max-md:size-11 md:invisible" aria-label={t('back')}><BackIcon /></Link>
         {bot && (
           <button
             type="button"
-            aria-label="Bot 设置"
+            aria-label={tc('page.botSettings')}
             onClick={() => (settings.open ? closeSettings() : openSettings())}
             className={`group pointer-events-auto relative mx-1 flex min-h-11 min-w-0 flex-1 items-center gap-1.5 md:min-h-0 md:flex-none md:gap-2 rounded-full border bg-panel/95 py-1 pr-3 pl-1 shadow-soft backdrop-blur-md transition hover:bg-hover md:absolute md:left-1/2 md:mx-0 md:max-w-[40%] md:-translate-x-1/2 ${settings.open ? 'border-accent/50' : 'border-line'}`}
             aria-expanded={settings.open}
@@ -450,29 +462,29 @@ function BotChatPage({ botId }: { botId: string }) {
               const activeEngine = currentDetail?.engineOverride?.engine ?? bot.engine;
               return activeEngine !== 'model' ? (
                 <span className="hidden shrink-0 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted md:inline">
-                  {ENGINE_LABEL[activeEngine]}
+                  {engineLabel(activeEngine, locale)}
                 </span>
               ) : null;
             })()}
             <GearIcon className={`size-3.5 shrink-0 transition ${settings.open ? 'text-accent' : 'text-muted/60 group-hover:text-fg'}`} />
             <span className="pointer-events-none absolute top-full left-1/2 z-30 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-fg px-2 py-1 text-[11px] font-normal text-bg opacity-0 shadow-soft transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
-              Bot 设置
+              {tc('page.botSettings')}
             </span>
           </button>
         )}
         <div className="pointer-events-auto relative flex shrink-0 items-center">
           <div className="flex items-center gap-0.5 rounded-full border border-line/80 bg-panel/90 p-0.5 shadow-soft backdrop-blur-md">
-            <HeaderIconBtn label="新对话" onClick={newChat}><EditIcon className="size-4" /></HeaderIconBtn>
-            <HeaderIconBtn label="历史对话" active={showHistory} expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><HistoryIcon className="size-4" /></HeaderIconBtn>
+            <HeaderIconBtn label={tc('page.newChat')} onClick={newChat}><EditIcon className="size-4" /></HeaderIconBtn>
+            <HeaderIconBtn label={tc('page.history')} active={showHistory} expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><HistoryIcon className="size-4" /></HeaderIconBtn>
             {((bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false)) || (currentDetail && !screen.open && !canvasId)) && (
               <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
             )}
             {/* 本机 Codex / Claude Code / Antigravity 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
             {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
-              <HeaderIconBtn label="云电脑画面" active={screen.open} expanded={screen.open} alignRight={!(currentDetail && !screen.open && !canvasId)} onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon className="size-4" /></HeaderIconBtn>
+              <HeaderIconBtn label={tc('page.cloudScreen')} active={screen.open} expanded={screen.open} alignRight={!(currentDetail && !screen.open && !canvasId)} onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon className="size-4" /></HeaderIconBtn>
             )}
             {currentDetail && !screen.open && !canvasId && (
-              <HeaderIconBtn label="资料库" active={libraryOpen} expanded={libraryOpen} alignRight onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon className="size-4" /></HeaderIconBtn>
+              <HeaderIconBtn label={tc('page.library')} active={libraryOpen} expanded={libraryOpen} alignRight onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon className="size-4" /></HeaderIconBtn>
             )}
           </div>
           {showHistory && (
@@ -484,14 +496,14 @@ function BotChatPage({ botId }: { botId: string }) {
                   <input
                     ref={focusHistorySearch}
                     className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted"
-                    placeholder="搜索对话…"
+                    placeholder={tc('page.searchPlaceholder')}
                     value={historyQuery}
                     onChange={(e) => setHistoryQuery(e.target.value)}
                   />
                   {historyQuery && (
                     <button
                       type="button"
-                      aria-label="清空搜索"
+                      aria-label={tc('page.clearSearch')}
                       className="rounded-full p-0.5 text-muted hover:text-fg"
                       onClick={() => setHistoryQuery('')}
                     >
@@ -503,8 +515,8 @@ function BotChatPage({ botId }: { botId: string }) {
                 <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                   {historyQuery.trim() ? (
                     <div className="space-y-0.5">
-                      {hits === null && <div className="px-3 py-4 text-center text-xs text-muted">搜索中…</div>}
-                      {hits?.length === 0 && <div className="px-3 py-4 text-center text-xs text-muted">未找到「{historyQuery.trim()}」</div>}
+                      {hits === null && <div className="px-3 py-4 text-center text-xs text-muted">{tc('page.searching')}</div>}
+                      {hits?.length === 0 && <div className="px-3 py-4 text-center text-xs text-muted">{tc('page.notFound', { q: historyQuery.trim() })}</div>}
                       {hits?.map((h) => (
                         <button
                           key={h.conversationId}
@@ -517,11 +529,11 @@ function BotChatPage({ botId }: { botId: string }) {
                       ))}
                     </div>
                   ) : convs.length === 0 ? (
-                    <div className="px-3 py-6 text-center text-xs text-muted">暂无历史对话</div>
+                    <div className="px-3 py-6 text-center text-xs text-muted">{tc('page.noHistory')}</div>
                   ) : (
                     <div className="space-y-2 py-0.5">
-                      {groupedConvs.map(([label, items]) => (
-                        <div key={label} className="space-y-0.5">
+                      {groupedConvs.map(([key, label, items]) => (
+                        <div key={key} className="space-y-0.5">
                           <div className="px-2.5 py-0.5 text-[11px] text-muted/75">{label}</div>
                           {items.map((c) => {
                             const active = c.id === convId;
@@ -539,15 +551,15 @@ function BotChatPage({ botId }: { botId: string }) {
                                     {c.title}
                                   </span>
                                   {c.kind === 'exchange' && (
-                                    <span className="shrink-0 text-[10px] text-muted">问答</span>
+                                    <span className="shrink-0 text-[10px] text-muted">{tc('page.exchangeTag')}</span>
                                   )}
                                 </button>
                                 <button
                                   type="button"
                                   className="icon-btn mr-1 size-6 shrink-0 transition hover:text-err md:opacity-0 md:group-hover/conv:opacity-100 md:focus-visible:opacity-100"
                                   onClick={() => removeConv(c.id)}
-                                  aria-label="删除对话"
-                                  title="删除"
+                                  aria-label={tc('page.deleteConv')}
+                                  title={t('delete')}
                                 >
                                   <TrashIcon className="size-3.5" />
                                 </button>
@@ -594,12 +606,12 @@ function BotChatPage({ botId }: { botId: string }) {
           {approvals.map((a) =>
             a.toolName === 'request_human_takeover' ? (
               <div key={a.id} className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-accent/40 bg-accent-soft p-3.5">
-                <div className="font-medium">🖐️ {bot?.name} 需要你接管云电脑</div>
+                <div className="font-medium">{tc('page.takeoverTitle', { name: bot?.name ?? 'Bot' })}</div>
                 <p className="mt-1 text-sm">{String((a.input as any)?.reason ?? '')}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button className="btn" onClick={() => setScreen({ open: true, control: true })}><MonitorIcon className="size-4" /> 打开实时画面</button>
-                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>完成，交还给 Bot</button>
-                  <button className="btn-danger" onClick={() => decide(a, 'deny')}>取消</button>
+                  <button className="btn" onClick={() => setScreen({ open: true, control: true })}><MonitorIcon className="size-4" /> {tc('page.openLiveView')}</button>
+                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tc('page.handBackToBot')}</button>
+                  <button className="btn-danger" onClick={() => decide(a, 'deny')}>{t('cancel')}</button>
                 </div>
               </div>
             ) : (
@@ -623,25 +635,25 @@ function BotChatPage({ botId }: { botId: string }) {
         <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-1.5 text-[13px] text-muted" role="status">
           <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-muted/40 border-t-accent" />
           <span className="min-w-0 flex-1 truncate">
-            {[...new Set(currentDetail!.activeDelegations!.map((d) => d.botName))].join('、')} 还在做你派的任务
-            {currentDetail!.activeDelegations!.some((d) => d.waitingForInput) && <span className="text-warn"> · 等待补充信息</span>}
-            {currentDetail!.activeDelegations!.some((d) => d.status === 'waiting_approval' && !d.waitingForInput) && <span className="text-warn"> · 有任务在等你批准</span>}
+            {tc('page.activeDelegations', { names: [...new Set(currentDetail!.activeDelegations!.map((d) => d.botName))].join(isEn ? ', ' : '、') })}
+            {currentDetail!.activeDelegations!.some((d) => d.waitingForInput) && <span className="text-warn">{tc('page.waitingForInput')}</span>}
+            {currentDetail!.activeDelegations!.some((d) => d.status === 'waiting_approval' && !d.waitingForInput) && <span className="text-warn">{tc('page.waitingForApproval')}</span>}
           </span>
           {currentDetail!.activeDelegations!.slice(0, 2).map((d) => (
-            <Link key={d.runId} href={`/b/${d.botId}?c=${d.conversationId}`} className="shrink-0 text-accent hover:underline">{currentDetail!.activeDelegations!.length > 1 ? d.botName : '查看'}</Link>
+            <Link key={d.runId} href={`/b/${d.botId}?c=${d.conversationId}`} className="shrink-0 text-accent hover:underline">{currentDetail!.activeDelegations!.length > 1 ? d.botName : tc('page.view')}</Link>
           ))}
           <button type="button" className="shrink-0 rounded-full px-2 py-0.5 hover:bg-hover hover:text-err" onClick={async () => {
             if (!convId) return;
             await api(`/api/conversations/${convId}/stop-delegations`, { method: 'POST' }).catch((e) => setError(e.message));
             loadDetail(convId).catch(() => {});
-          }}>全部停止</button>
+          }}>{tc('page.stopAll')}</button>
         </div>
       )}
       {isExchange ? (
         <div className="px-4 pb-5 text-center text-[13px] text-muted">
-          这是两个 Bot 之间的问答记录，只能查看
-          {currentDetail?.askedFrom && <> · <Link className="text-accent hover:underline" href={currentDetail.askedFrom.kind === 'group' ? `/g/${currentDetail.askedFrom.conversationId}` : `/b/${currentDetail.askedFrom.botId}?c=${currentDetail.askedFrom.conversationId}`}>回到提问的对话</Link></>}
-          {' · '}<button type="button" className="text-accent hover:underline" onClick={newChat}>和 {bot?.name} 开新对话</button>
+          {tc('page.exchangeReadonly')}
+          {currentDetail?.askedFrom && <> · <Link className="text-accent hover:underline" href={currentDetail.askedFrom.kind === 'group' ? `/g/${currentDetail.askedFrom.conversationId}` : `/b/${currentDetail.askedFrom.botId}?c=${currentDetail.askedFrom.conversationId}`}>{tc('page.backToAskingConv')}</Link></>}
+          {' · '}<button type="button" className="text-accent hover:underline" onClick={newChat}>{tc('page.newChatWith', { name: bot?.name ?? 'Bot' })}</button>
         </div>
       ) : (
         <>
@@ -662,24 +674,24 @@ function BotChatPage({ botId }: { botId: string }) {
             running={!!runId}
             stopping={stopping}
             queueWhileRunning
-            queueLabel="发送"
+            queueLabel={t('send')}
             runningHint={bot?.engine === 'model'
-              ? `${bot.name} 还在做。现在发的消息会在它下一步时交给它，不用等它做完；点「打断」会停下当前任务，马上处理这条。`
-              : `${bot?.name ?? 'Bot'} 还在做。本机 Agent 中途接不了新消息，这条会在它做完后马上处理；点「打断」会停下当前任务。`}
+              ? tc('page.runningHintModel', { name: bot.name })
+              : tc('page.runningHintLocal', { name: bot?.name ?? 'Bot' })}
             onSend={send}
             onStop={stop}
             skills={skills}
             addFilesRef={addFilesRef}
             fillRef={fillRef}
-            banner={editing ? { text: '编辑消息：发送后会从这条开始重新回答，后面的内容会被替换', onCancel: () => setEditing(null) } : null}
+            banner={editing ? { text: tc('page.editBanner'), onCancel: () => setEditing(null) } : null}
             mentions={mentions}
-            mentionLabel="提及队友或连接器"
+            mentionLabel={tc('page.mentionLabel')}
             onSwitchEngine={convId && bot && !runId && !submitting ? () => setEnginePickerOpen(true) : undefined}
             activeEngineLabel={
               bot
                 ? ((currentDetail?.engineOverride?.engine ?? bot.engine) === 'model'
-                    ? (currentDetail?.engineOverride?.modelId ?? bot.modelId ?? '模型 API')
-                    : ENGINE_LABEL[currentDetail?.engineOverride?.engine ?? bot.engine])
+                    ? (currentDetail?.engineOverride?.modelId ?? bot.modelId ?? engineLabel('model', locale))
+                    : engineLabel(currentDetail?.engineOverride?.engine ?? bot.engine, locale))
                 : undefined
             }
           />
@@ -710,7 +722,7 @@ function BotChatPage({ botId }: { botId: string }) {
             .map((a) => (
               <div key={a.id} className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-4 py-2.5 text-sm">
                 <span className="min-w-0 flex-1">🖐️ {String((a.input as any)?.reason ?? '')}</span>
-                <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>完成，交还给 Bot</button>
+                <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tc('page.handBackToBot')}</button>
               </div>
             ))}
         />
@@ -791,13 +803,15 @@ interface WorkstationData {
   }[];
 }
 
-const WS_TASK_BADGE: Record<'todo' | 'doing' | 'blocked', { label: string; cls: string }> = {
-  doing: { label: '进行中', cls: 'bg-accent-soft text-accent' },
-  blocked: { label: '受阻', cls: 'bg-warn-soft text-warn' },
-  todo: { label: '待办', cls: 'bg-hover text-muted' },
+const WS_TASK_BADGE: Record<'todo' | 'doing' | 'blocked', { key: 'welcome.taskStatus.doing' | 'welcome.taskStatus.blocked' | 'welcome.taskStatus.todo'; cls: string }> = {
+  doing: { key: 'welcome.taskStatus.doing', cls: 'bg-accent-soft text-accent' },
+  blocked: { key: 'welcome.taskStatus.blocked', cls: 'bg-warn-soft text-warn' },
+  todo: { key: 'welcome.taskStatus.todo', cls: 'bg-hover text-muted' },
 };
 
 function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) => void; onSettings: (tab?: string) => void }) {
+  const { locale, t } = useI18n();
+  const tc = useMessages(chatMessages);
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [outputs, setOutputs] = useState<Artifact[]>([]);
   const [ws, setWs] = useState<WorkstationData | null>(null);
@@ -824,7 +838,7 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
     return () => { alive = false; };
   }, [bot.id]);
 
-  const ideas = ['总结一篇网页文章的核心要点', '整理当前工作目录的文件清单', '记住：回复用简洁中文，结论在前'];
+  const ideas = [tc('welcome.idea1'), tc('welcome.idea2'), tc('welcome.idea3')];
   const tasks = ws?.tasks ?? [];
   const recentMemories = Array.isArray(ws?.recentMemories) ? ws.recentMemories : [];
 
@@ -836,11 +850,11 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
         {ws && ws.activeRuns > 0 && (
           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${ws.waitingApproval ? 'bg-warn-soft text-warn' : 'bg-accent-soft text-accent'}`}>
             <span className={`size-1.5 animate-pulse rounded-full ${ws.waitingApproval ? 'bg-warn' : 'bg-accent'}`} />
-            {ws.waitingApproval ? '等待你确认' : '正在工作'}
+            {ws.waitingApproval ? tc('welcome.waitingConfirm') : tc('welcome.working')}
           </span>
         )}
       </div>
-      <div className="mt-0.5 text-xs text-muted">{ENGINE_LABEL[bot.engine]}</div>
+      <div className="mt-0.5 text-xs text-muted">{engineLabel(bot.engine, locale)}</div>
       {bot.role ? (() => {
         const plain = bot.role
           .replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, '')
@@ -850,10 +864,10 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
         return roleOpen ? (
           <div className="mt-2.5 w-full max-w-lg rounded-2xl border border-line bg-panel p-3.5 text-left">
             <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted">
-              <span>角色说明</span>
+              <span>{tc('welcome.roleDesc')}</span>
               <div className="flex items-center gap-2.5">
-                <button type="button" onClick={() => onSettings('基本设置')} className="text-accent hover:underline">编辑</button>
-                <button type="button" onClick={() => setRoleOpen(false)} className="hover:text-fg">收起</button>
+                <button type="button" onClick={() => onSettings('基本设置')} className="text-accent hover:underline">{t('edit')}</button>
+                <button type="button" onClick={() => setRoleOpen(false)} className="hover:text-fg">{t('collapse')}</button>
               </div>
             </div>
             <div className="max-h-64 overflow-y-auto text-xs leading-relaxed text-fg/90">
@@ -865,23 +879,23 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
             <p className="line-clamp-2 text-sm leading-relaxed text-muted">{plain}</p>
             {(bot.role.length > 70 || bot.role.includes('\n')) && (
               <button type="button" onClick={() => setRoleOpen(true)} className="text-xs text-accent hover:underline">
-                展开完整说明
+                {tc('welcome.expandRole')}
               </button>
             )}
           </div>
         );
       })() : (
-        <p className="mt-1.5 max-w-md text-sm text-muted">发送消息开始对话。</p>
+        <p className="mt-1.5 max-w-md text-sm text-muted">{tc('welcome.startHint')}</p>
       )}
       {!botReady(bot) && (
-        <button type="button" onClick={() => onSettings()} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">⚠️ 还没有选择模型，点此设置</button>
+        <button type="button" onClick={() => onSettings()} className="mt-3 rounded-full bg-warn-soft px-3 py-1 text-sm text-warn">{tc('welcome.noModelPrompt')}</button>
       )}
 
       {tasks.length > 0 && (
         <div className="mt-6 w-full max-w-xl text-left">
           <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
-            <span>手上待办（{tasks.length}）</span>
-            <span className="font-normal">来自协作群看板分工</span>
+            <span>{tc('welcome.todoHeader', { n: tasks.length })}</span>
+            <span className="font-normal">{tc('welcome.todoSource')}</span>
           </div>
           <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
             {tasks.slice(0, 6).map((t) => {
@@ -892,14 +906,14 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
                   href={groupTopicHref(t.rootGroupId, t.conversationId)}
                   className="flex items-center gap-2.5 px-3 py-2.5 transition hover:bg-hover"
                 >
-                  <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>{badge.label}</span>
+                  <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>{tc(badge.key)}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium text-fg">{t.title}</span>
                     <span className="block truncate text-[11px] text-muted">
-                      {t.groupTitle}{t.topicTitle ? ` / ${t.topicTitle}` : ''} · {relTime(t.updatedAt)}
+                      {t.groupTitle}{t.topicTitle ? ` / ${t.topicTitle}` : ''} · {relTime(t.updatedAt, locale)}
                     </span>
                   </span>
-                  <span className="shrink-0 text-xs text-accent">查看 →</span>
+                  <span className="shrink-0 text-xs text-accent">{tc('welcome.viewArrow')}</span>
                 </Link>
               );
             })}
@@ -909,7 +923,7 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
 
       {groups.length > 0 && (
         <div className="mt-5 w-full max-w-xl text-left">
-          <div className="mb-2 text-xs font-medium text-muted">参与的协作群（{groups.length}）</div>
+          <div className="mb-2 text-xs font-medium text-muted">{tc('welcome.groupsHeader', { n: groups.length })}</div>
           <div className={`grid gap-2 ${groups.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
             {groups.map((g) => (
               <Link
@@ -930,10 +944,10 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
                     <span className="truncate text-sm font-medium">{g.title}</span>
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-muted">
-                    {g.preview || `${g.members.length} 位成员`} · {relTime(g.updatedAt)}
+                    {g.preview || tc('welcome.memberCount', { n: g.members.length })} · {relTime(g.updatedAt, locale)}
                   </span>
                 </span>
-                <span className="shrink-0 text-xs text-accent">进入 →</span>
+                <span className="shrink-0 text-xs text-accent">{tc('welcome.enterArrow')}</span>
               </Link>
             ))}
           </div>
@@ -943,8 +957,8 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
       {outputs.length > 0 && (
         <div className="mt-5 w-full max-w-xl text-left">
           <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
-            <span>最近交付</span>
-            <Link href="/results" className="text-accent hover:underline">全部成果 →</Link>
+            <span>{tc('welcome.recentOutputs')}</span>
+            <Link href="/results" className="text-accent hover:underline">{tc('welcome.allResultsArrow')}</Link>
           </div>
           <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
             {outputs.map((a) => {
@@ -953,7 +967,7 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
               const content = (
                 <>
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{a.title}</span>
-                  <span className="shrink-0 text-xs text-muted">{relTime(a.updatedAt)}</span>
+                  <span className="shrink-0 text-xs text-muted">{relTime(a.updatedAt, locale)}</span>
                 </>
               );
               return external ? (
@@ -973,19 +987,19 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
       {recentMemories.length > 0 && (
         <div className="mt-5 w-full max-w-xl text-left">
           <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
-            <span>最近记住的规矩</span>
-            <button type="button" onClick={() => onSettings('记忆')} className="cursor-pointer text-accent hover:underline">管理记忆 →</button>
+            <span>{tc('welcome.recentMemories')}</span>
+            <button type="button" onClick={() => onSettings('记忆')} className="cursor-pointer text-accent hover:underline">{tc('welcome.manageMemoriesArrow')}</button>
           </div>
           <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
             {recentMemories.slice(0, 4).map((m) => (
               <div key={m.id} className="flex items-baseline gap-2 px-3 py-2 text-xs">
                 {m.kind && m.kind in MEMORY_KIND_LABEL && (
                   <span className="shrink-0 rounded bg-hover px-1.5 py-0.2 text-[10px] text-muted">
-                    {MEMORY_KIND_LABEL[m.kind as MemoryKind]}
+                    {memoryKindLabel(m.kind as MemoryKind, locale)}
                   </span>
                 )}
                 <span className="min-w-0 flex-1 truncate text-fg/90">{m.title || m.content}</span>
-                <span className="shrink-0 text-[11px] text-muted">{relTime(m.updatedAt)}</span>
+                <span className="shrink-0 text-[11px] text-muted">{relTime(m.updatedAt, locale)}</span>
               </div>
             ))}
           </div>
