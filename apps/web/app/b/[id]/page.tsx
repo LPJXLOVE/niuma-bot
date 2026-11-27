@@ -456,7 +456,7 @@ function BotChatPage({ botId }: { botId: string }) {
             className={`group pointer-events-auto relative mx-1 flex min-h-11 min-w-0 flex-1 items-center gap-1.5 md:min-h-0 md:flex-none md:gap-2 rounded-full border bg-panel/95 py-1 pr-3 pl-1 shadow-soft backdrop-blur-md transition hover:bg-hover md:absolute md:left-1/2 md:mx-0 md:max-w-[40%] md:-translate-x-1/2 ${settings.open ? 'border-accent/50' : 'border-line'}`}
             aria-expanded={settings.open}
           >
-            <span className="hidden shrink-0 min-[360px]:block"><Avatar id={bot.id} emoji={bot.avatar} size={28} /></span>
+            <span className="hidden shrink-0 min-[360px]:block"><Avatar id={bot.id} emoji={bot.avatar} size={28} animated working={Boolean(currentDetail?.activeRun)} /></span>
             <span className="truncate text-sm font-medium">{bot.name}</span>
             {(() => {
               const activeEngine = currentDetail?.engineOverride?.engine ?? bot.engine;
@@ -844,7 +844,7 @@ function Welcome({ bot, onPick, onSettings }: { bot: Bot; onPick: (t: string) =>
 
   return (
     <div className="flex flex-col items-center pt-[6vh] pb-6 text-center">
-      <Avatar id={bot.id} emoji={bot.avatar} size={72} busy={(ws?.activeRuns ?? 0) > 0} />
+      <Avatar id={bot.id} emoji={bot.avatar} size={72} busy={(ws?.activeRuns ?? 0) > 0} animated working={(ws?.activeRuns ?? 0) > 0} />
       <div className="mt-3 flex items-center gap-2">
         <span className="text-xl font-semibold">{bot.name}</span>
         {ws && ws.activeRuns > 0 && (

@@ -46,6 +46,14 @@ export const commonMessages = {
   language: { 'zh-CN': '语言', en: 'Language' },
   languageDesc: { 'zh-CN': '切换页面显示语言（仅影响当前浏览器）', en: 'Switch UI display language (saved in this browser)' },
 
+  // Theme switcher
+  theme: { 'zh-CN': '主题', en: 'Theme' },
+  themeDesc: { 'zh-CN': '选择浅色、深色或跟随系统外观（仅影响当前浏览器）', en: 'Choose light, dark, or match your system appearance (saved in this browser)' },
+  'theme.system': { 'zh-CN': '跟随系统', en: 'System' },
+  'theme.systemShort': { 'zh-CN': '自动', en: 'Auto' },
+  'theme.light': { 'zh-CN': '浅色', en: 'Light' },
+  'theme.dark': { 'zh-CN': '深色', en: 'Dark' },
+
   // Roles
   'role.owner': { 'zh-CN': '所有者', en: 'Owner' },
   'role.admin': { 'zh-CN': '管理员', en: 'Admin' },

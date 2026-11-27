@@ -241,7 +241,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               className="flex min-h-11 max-w-full cursor-pointer items-center gap-2 rounded-full border border-line bg-panel py-1 pr-2.5 pl-1.5 shadow-soft transition hover:bg-hover md:min-h-9 md:pr-3"
             >
               <span className="hidden shrink-0 -space-x-2 min-[360px]:flex [&>span:nth-child(n+3)]:hidden md:[&>span:nth-child(n+3)]:block">
-                {members.slice(0, 4).map((m) => <span key={m.id} className="rounded-full ring-2 ring-panel"><Avatar id={m.id} emoji={m.avatar} size={24} /></span>)}
+                {members.slice(0, 4).map((m) => <span key={m.id} className="rounded-full ring-2 ring-panel"><Avatar id={m.id} emoji={m.avatar} size={24} animated /></span>)}
               </span>
               <span className="truncate font-medium">{groupTitle}</span>
               {(topicsData?.project ?? d.groupProject)?.mode === 'relay' && (
@@ -399,7 +399,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           {!d && !error && <ThreadSkeleton />}
           {d && d.messages.length === 0 && !pending && (
             <div className="flex flex-col items-center pt-[8vh] pb-6 text-center">
-              <div className="flex -space-x-3">{members.map((m) => <span key={m.id} className="rounded-full ring-4 ring-bg"><Avatar id={m.id} emoji={m.avatar} size={56} /></span>)}</div>
+              <div className="flex -space-x-3">{members.map((m) => <span key={m.id} className="rounded-full ring-4 ring-bg"><Avatar id={m.id} emoji={m.avatar} size={56} animated /></span>)}</div>
               <div className="mt-3 text-xl font-semibold">{d.isTopic ? d.title : groupTitle}</div>
               {d.isTopic && <div className="mt-0.5 text-xs text-muted">{t('chat.topicBelongsTo', { title: groupTitle })}</div>}
               <p className="mt-1.5 max-w-md text-muted">

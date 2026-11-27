@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {
   color-scheme: light;
@@ -26,8 +27,33 @@
   --series-2: #eb6834;
   --grid: #ececee;
 }
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #161618;
+  --sidebar: #1c1c1f;
+  --panel: #1f1f22;
+  --border: #2c2c30;
+  --text: #ededef;
+  --muted: #8d8d94;
+  --accent: #2ec4b0;
+  --accent-soft: #143a35;
+  --bubble: #26262a;
+  --hover: #26262a;
+  --active: #2e2e33;
+  --warn: #f0a443;
+  --warn-soft: #2f2414;
+  --ok: #2ec4b0;
+  --err: #f87171;
+  --code: #232327;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.3);
+  --dialog-backdrop: rgb(0 0 0 / 0.62);
+  --dialog-shadow: 0 16px 56px rgb(0 0 0 / 0.46);
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --grid: #2a2a2e;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     color-scheme: dark;
     --bg: #161618;
     --sidebar: #1c1c1f;
@@ -158,31 +184,39 @@ body {
   height: 100%;
   place-items: center;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--avatar-color) 16%, var(--panel));
 }
 .builtin-avatar-body {
-  display: grid;
-  width: 74%;
-  height: 71%;
-  place-items: center;
-  border-radius: var(--avatar-shape);
-  background: var(--avatar-color);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  position: relative;
+  display: block;
+  width: 96%;
+  height: 96%;
+}
+.builtin-avatar-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.14));
 }
 .builtin-avatar-gaze {
-  width: 48%;
-  height: 28%;
+  position: absolute;
+  top: 47.5%;
+  left: 33%;
+  width: 34%;
+  height: 18%;
 }
 .builtin-avatar-eyes {
   display: flex;
   height: 100%;
+  align-items: center;
   justify-content: center;
-  gap: 25%;
+  gap: 28%;
 }
 .builtin-avatar-eyes > i {
   width: 22%;
+  height: 100%;
   border-radius: 999px;
-  background: #fff;
+  background: var(--avatar-eye, #79f7dc);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--avatar-eye, #79f7dc) 75%, transparent);
 }
 .team-avatar {
   position: relative;
@@ -192,22 +226,19 @@ body {
 }
 .team-avatar .builtin-avatar-body {
   position: absolute;
-  width: 55%;
-  height: 54%;
-  --avatar-shape: 52% 48% 43% 57% / 58% 51% 49% 42%;
+  width: 66%;
+  height: 66%;
 }
 .team-avatar .builtin-avatar-body:first-child {
-  top: 10%;
-  right: 9%;
-  width: 49%;
-  height: 46%;
-  background: color-mix(in srgb, var(--avatar-color) 75%, var(--panel));
+  top: 4%;
+  right: 3%;
+  width: 58%;
+  height: 58%;
+  opacity: 0.78;
 }
 .team-avatar .builtin-avatar-body:last-child {
-  bottom: 11%;
-  left: 10%;
-  --avatar-shape: 44% 56% 47% 53% / 47% 55% 45% 53%;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--avatar-color) 16%, var(--panel));
+  bottom: 4%;
+  left: 4%;
 }
 @media (prefers-reduced-motion: no-preference) {
   .builtin-avatar-live .builtin-avatar-body {
@@ -224,10 +255,24 @@ body {
   .avatar-working > :not(.builtin-avatar) {
     animation: avatar-working 1.55s ease-in-out infinite;
   }
+  .builtin-avatar-live:hover .builtin-avatar-body {
+    animation: none;
+    transform: translateY(-4%) scale(1.06) rotate(-3deg);
+    transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .avatar-boop .builtin-avatar-body {
+    animation: avatar-boop 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 1 !important;
+  }
   .team-avatar .builtin-avatar-body:last-child,
   .team-avatar .builtin-avatar-body:last-child .builtin-avatar-eyes {
     animation-delay: calc(var(--avatar-phase) - 1.4s);
   }
+}
+@keyframes avatar-boop {
+  0% { transform: scale(1); }
+  30% { transform: translateY(-12%) scale(1.12, 0.92) rotate(-7deg); }
+  65% { transform: translateY(3%) scale(0.95, 1.06) rotate(5deg); }
+  100% { transform: scale(1); }
 }
 @keyframes avatar-idle {
   0%, 16%, 72%, 100% { transform: none; }

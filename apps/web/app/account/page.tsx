@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { LanguageSwitcher } from '@/components/language-switcher';
+import { ThemeSwitcher } from '@/components/theme-switcher';
 import { PageHeader } from '@/components/shell';
 import { PushSettings } from '@/components/push-settings';
 import { API_URL, api, teamRoleLabel, type SessionUser } from '@/lib/api';
@@ -27,6 +28,7 @@ export default function AccountPage() {
             <div className="text-xs text-muted">{t('account.teamRoleDesc', { role: user ? teamRoleLabel(user.teamRole, locale) : '' })}</div>
           </div>
           <LanguageSwitcher variant="card" />
+          <ThemeSwitcher variant="card" />
           <PushSettings />
           <QuickChatSettings />
           <PasswordForm />

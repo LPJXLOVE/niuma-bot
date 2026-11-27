@@ -198,14 +198,20 @@ export const shellMessages = {
   'dialog.close': { 'zh-CN': '关闭对话框', en: 'Close dialog' },
 
   // Avatar picker
-  'avatar.bot-teal': { 'zh-CN': '青绿 · 豆形', en: 'Teal · Bean' },
-  'avatar.bot-blue': { 'zh-CN': '蓝色 · 圆方', en: 'Blue · Squircle' },
-  'avatar.bot-orange': { 'zh-CN': '橙色 · 水滴', en: 'Orange · Droplet' },
-  'avatar.bot-purple': { 'zh-CN': '紫色 · 蘑菇', en: 'Purple · Mushroom' },
-  'avatar.bot-pink': { 'zh-CN': '粉色 · 花瓣', en: 'Pink · Petal' },
-  'avatar.bot-yellow': { 'zh-CN': '金色 · 扁球', en: 'Gold · Pebble' },
-  'avatar.bot-red': { 'zh-CN': '红色 · 软三角', en: 'Red · Soft Triangle' },
-  'avatar.bot-gray': { 'zh-CN': '石灰 · 鹅卵石', en: 'Slate · Stone' },
+  'avatar.bot-teal': { 'zh-CN': '青绿 · 小牛', en: 'Teal · Ox' },
+  'avatar.bot-blue': { 'zh-CN': '蓝色 · 小牛', en: 'Blue · Ox' },
+  'avatar.bot-orange': { 'zh-CN': '橙色 · 小牛', en: 'Orange · Ox' },
+  'avatar.bot-purple': { 'zh-CN': '紫色 · 小牛', en: 'Purple · Ox' },
+  'avatar.bot-pink': { 'zh-CN': '粉色 · 小牛', en: 'Pink · Ox' },
+  'avatar.bot-yellow': { 'zh-CN': '金色 · 小牛', en: 'Gold · Ox' },
+  'avatar.bot-red': { 'zh-CN': '红色 · 小牛', en: 'Red · Ox' },
+  'avatar.bot-gray': { 'zh-CN': '石灰 · 小牛', en: 'Slate · Ox' },
+  'avatar.horse-teal': { 'zh-CN': '青绿 · 小马', en: 'Teal · Horse' },
+  'avatar.horse-amber': { 'zh-CN': '琥珀 · 小马', en: 'Amber · Horse' },
+  'avatar.horse-blue': { 'zh-CN': '蔚蓝 · 小马', en: 'Blue · Horse' },
+  'avatar.horse-purple': { 'zh-CN': '星紫 · 小马', en: 'Purple · Horse' },
+  'avatar.horse-pink': { 'zh-CN': '樱粉 · 小马', en: 'Pink · Horse' },
+  'avatar.horse-gray': { 'zh-CN': '银灰 · 小马', en: 'Slate · Horse' },
   'avatar.emojiTitle': { 'zh-CN': '或者输入一个 emoji', en: 'Or enter an emoji' },
 
   // Home onboarding
