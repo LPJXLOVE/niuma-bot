@@ -33,6 +33,7 @@ import { getEngineCapabilities } from './adapters/types.js';
 import { takeSnapshot } from '../lib/workdir-snapshots.js';
 import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv, deepseekMcpCommand } from './adapters/deepseek-harness.js';
 import { isStaleSessionFailure } from '../lib/stale-session.js';
+import { INJECTION_RULE } from './prompt.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export { defaultAgentCwd } from '../lib/paths.js';
@@ -95,6 +96,7 @@ export function buildContext(bot: RunContext['bot'], cwd: string, memories: Memo
   return [
     `你是 Niuma Bot 团队里的「${bot.name}」，用户通过 Niuma Bot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。${isDefaultScratch ? '该目录是你专属的隔离工作区，严禁向上级目录或平台宿主源码目录扫描、读取文件或探测宿主环境变量。' : ''}像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 Niuma Bot 的 deliver_files，提交已生成且可读取的文件路径。',
+    INJECTION_RULE.slice(2),
     // 没有原生提问工具的引擎：不要自己猜、也不要只在回复里写问题就往下做，用表单把问题交给用户
     getEngineCapabilities(bot.engine).question.via === 'bridge' ? '需要用户拿主意（有几个方案要选、缺少会明显影响结果的信息）时，调用 Niuma Bot 的 request_user_form 弹出表单，等用户提交后再继续；不要自己猜，也不要只在回复里写个问题就接着往下做。' : '',
     '多步骤任务（预计 3 步以上）开始时先调用 update_plan 列出 3–5 个具体业务里程碑；每完成一个里程碑就立即再调用一次标成 completed，结束汇报前最后更新一次让计划反映最终状态（只开头调用一次，用户看到的进度会一直是 0）。简单 1–2 步任务无需调用。',
@@ -297,6 +299,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   let sessionId = opts.sessionId;
   let failure: string | null = null;
   let ignoreNonZeroExit = false;
+  let completed = false;
   let usage: unknown = null;
   const saveUsage = async () => { if (usage) await db.update(schema.runs).set({ usage: usage as any, ...normalizeUsage(usage) }).where(eq(schema.runs.id, runId)); };
   let streamedText = false;
@@ -441,7 +444,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       args: sessionId ? ['exec', 'resume', ...common, ...sandboxArgs, ...mcpArgs, sessionId, prompt] : ['exec', ...common, ...sandboxArgs, ...mcpArgs, prompt],
       onEvent: async (e) => {
         if (e.type === 'thread.started') sessionId = e.thread_id;
-        else if (e.type === 'turn.completed') { usage = e.usage ?? null; await saveUsage(); }
+        else if (e.type === 'turn.completed') { completed = true; usage = e.usage ?? null; await saveUsage(); }
         else if (e.type === 'turn.failed') failure = e.error?.message ?? 'Codex 执行失败';
         else if (e.type === 'error') failure = e.message ?? 'Codex 出错';
         else if (e.type === 'item.started' || e.type === 'item.completed') {
@@ -758,6 +761,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
             await emit({ type: 'tool-result', runId, toolCallId: p.tool_use_id, toolName: name, output: value, isError: !!p.is_error });
           }
         } else if (e.type === 'result') {
+          completed = true;
           usage = { ...(e.usage ?? {}), costUsd: e.total_cost_usd, durationMs: e.duration_ms, turns: e.num_turns };
           await saveUsage();
           if (e.is_error || (e.subtype && e.subtype !== 'success')) failure = (typeof e.result === 'string' && e.result) || `Claude Code 执行失败（${e.subtype}）`;
@@ -781,9 +785,9 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   };
   ctx.abortSignal?.addEventListener('abort', onAbort);
 
-  const exit = new Promise<number | null>((resolve, reject) => {
+  const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     child.on('error', (err: any) => reject(err.code === 'ENOENT' ? new Error(`本机没有找到 ${spec.command} 命令，请先安装并登录`) : err));
-    child.on('close', resolve);
+    child.on('close', (c, sig) => resolve({ code: c, signal: sig }));
   });
 
   // 串行处理事件，保证消息顺序
@@ -801,8 +805,9 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   });
 
   let code: number | null;
+  let signal: NodeJS.Signals | null;
   try {
-    code = await exit;
+    ({ code, signal } = await exit);
   } finally {
     ctx.abortSignal?.removeEventListener('abort', onAbort);
     spec.cleanup?.();
@@ -837,7 +842,15 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   }
 
   if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');
+  if (!failure && signal && !ignoreNonZeroExit) failure = `${spec.command} 被意外中断（信号 ${signal}）`;
   if (!failure && code !== 0 && !ignoreNonZeroExit) failure = `${spec.command} 退出码 ${code}${stderr.trim() ? `：${stderr.trim().split('\n').slice(-3).join(' ')}` : ''}`;
+  if (!failure && !ignoreNonZeroExit && (bot.engine === 'codex' || bot.engine === 'claude-code') && !completed) {
+    failure = `${spec.command} 未正常完成即退出（可能被服务重启或外部中断）`;
+  }
+  const lastMsg = t.messages.at(-1);
+  if (!failure && !ignoreNonZeroExit && lastMsg?.role === 'assistant' && lastMsg.content.some((p: any) => p?.type === 'tool-call')) {
+    failure = `${spec.command} 在工具调用尚未完成时中断退出`;
+  }
   const staleSession = !!failure && isStaleSessionFailure({ resumed: !!opts.sessionId, stderr, failure, engine: bot.engine, turns: (usage as any)?.turns });
   return { messages: t.messages, usage, failure, staleSession };
 }
