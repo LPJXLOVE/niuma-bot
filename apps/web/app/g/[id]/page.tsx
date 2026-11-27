@@ -77,6 +77,10 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   // 群聊里任何成员发布的 Canvas 或云电脑画面都在右侧打开（和单聊一样，与工作区互斥）
   const [canvasId, setCanvasId] = useState<string | null>(null);
   const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
+  const finishTakeover = useCallback(() => {
+    const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 64rem)').matches;
+    setScreen((x) => (isDesktop ? { ...x, control: false } : { open: false, control: false }));
+  }, []);
   const openCanvas = useCallback((cid: string) => {
     setCanvasId(cid);
     setScreen((x) => (x.open ? { open: false, control: false } : x));
@@ -520,7 +524,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
                 <p className="text-sm">{String((a.input as any)?.reason ?? '')}</p>
                 <div className="flex flex-wrap gap-2">
                   <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setScreen({ open: true, control: true }); }}><MonitorIcon className="size-4" /> {tChat('page.openLiveView')}</button>
-                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tChat('page.handBackToBot')}</button>
+                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tChat('page.handBackToBot')}</button>
                   <button className="btn-danger" onClick={() => decide(a, 'deny')}>{tc('cancel')}</button>
                 </div>
               </div>
@@ -586,7 +590,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
             .map((a) => (
               <div key={a.id} className="flex items-center justify-between gap-3 border-b border-line bg-accent-soft px-3 py-2 text-sm">
                 <span>{String((a.input as any)?.reason ?? '')}</span>
-                <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tChat('page.handBackToBot')}</button>
+                <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tChat('page.handBackToBot')}</button>
               </div>
             ))}
         />

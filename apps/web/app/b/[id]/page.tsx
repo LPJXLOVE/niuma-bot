@@ -68,6 +68,10 @@ function BotChatPage({ botId }: { botId: string }) {
   const [pendingUser, setPendingUser] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string>; error?: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
+  const finishTakeover = useCallback(() => {
+    const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 64rem)').matches;
+    setScreen((x) => (isDesktop ? { ...x, control: false } : { open: false, control: false }));
+  }, []);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -610,7 +614,7 @@ function BotChatPage({ botId }: { botId: string }) {
                 <p className="mt-1 text-sm">{String((a.input as any)?.reason ?? '')}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button className="btn" onClick={() => setScreen({ open: true, control: true })}><MonitorIcon className="size-4" /> {tc('page.openLiveView')}</button>
-                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tc('page.handBackToBot')}</button>
+                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tc('page.handBackToBot')}</button>
                   <button className="btn-danger" onClick={() => decide(a, 'deny')}>{t('cancel')}</button>
                 </div>
               </div>
@@ -722,7 +726,7 @@ function BotChatPage({ botId }: { botId: string }) {
             .map((a) => (
               <div key={a.id} className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-4 py-2.5 text-sm">
                 <span className="min-w-0 flex-1">🖐️ {String((a.input as any)?.reason ?? '')}</span>
-                <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tc('page.handBackToBot')}</button>
+                <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tc('page.handBackToBot')}</button>
               </div>
             ))}
         />
