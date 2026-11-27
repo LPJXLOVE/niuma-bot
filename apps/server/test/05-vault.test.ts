@@ -49,3 +49,30 @@ describe('凭据保险箱', () => {
     assert.equal(u.hasPassword, true);
   });
 });
+
+describe('读 .env 之后抹掉里面的密钥', () => {
+  it('认出读 .env 的工具调用', async () => {
+    const { readsDotenv } = await import('../src/lib/dotenv-secrets.js');
+    assert.equal(readsDotenv('read_file', { path: '/workspace/app/.env' }), true);
+    assert.equal(readsDotenv('read_file', { path: '/workspace/app/.env.production' }), true);
+    assert.equal(readsDotenv('bash', { command: 'cat .env | grep SECRET' }), true);
+    assert.equal(readsDotenv('cloud_bash', { command: 'source ./app/.env && env' }), true);
+    assert.equal(readsDotenv('read_file', { path: '/workspace/app/.envrc.md' }), false);
+    assert.equal(readsDotenv('bash', { command: 'cat src/dotenv.ts' }), false);
+  });
+
+  it('只取像密钥的值和带密码的网址', async () => {
+    const { dotenvSecrets } = await import('../src/lib/dotenv-secrets.js');
+    const found = dotenvSecrets([
+      'WEBHOOK_SECRET=whsec_demo_7f3a9c2e1b8d4f60',
+      'export API_KEY="sk-abc123456"',
+      'DATABASE_URL=postgres://demo:pw-1234@db:5432/app',
+      'PORT=4000',
+      'NODE_ENV=production',
+      'PUBLIC_URL=https://example.com',
+      '# COMMENT_TOKEN=nope-not-a-line',
+      'SHORT_KEY=abc',
+    ].join('\n'));
+    assert.deepEqual(found.sort(), ['postgres://demo:pw-1234@db:5432/app', 'sk-abc123456', 'whsec_demo_7f3a9c2e1b8d4f60'].sort());
+  });
+});

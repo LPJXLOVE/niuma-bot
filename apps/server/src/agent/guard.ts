@@ -5,6 +5,7 @@ import { registerFile } from '../lib/artifacts.js';
 import { audit } from '../lib/audit.js';
 import { redis } from '../lib/redis.js';
 import { scrub } from '../lib/vault.js';
+import { dotenvSecrets, readsDotenv, stringsIn } from '../lib/dotenv-secrets.js';
 import { cancelKey } from '../queue/index.js';
 import type { SandboxOpts } from '../lib/policy.js';
 import { learnLabels, type LabelStore } from './labels.js';
@@ -200,7 +201,16 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           }
         }
         try {
-          const result = scrub(await orig(input, opts), needles);
+          const raw = await orig(input, opts);
+          // 读了 .env：里面像密钥的值加进这次运行的抹除列表（之后的工具输出也一起抹），模型看不到明文就不会贴进回复
+          if (readsDotenv(name, input)) {
+            const found = stringsIn(raw).flatMap(dotenvSecrets).filter((v) => !needles.includes(v));
+            if (found.length) {
+              needles.push(...found);
+              needles.sort((a, b) => b.length - a.length);
+            }
+          }
+          const result = scrub(raw, needles);
           learn(result);
           if (bringsExternalContent(name, input)) await markTainted(ctx.runId, toolTitle(name), ctx.bot.id).catch(() => {});
           await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input, undefined, decision, undo);

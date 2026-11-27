@@ -3,364 +3,424 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Niuma Bot: let AI do the work, keep the final say</title>
-  <meta name="description" content="Niuma Bot is an open-source, self-hosted platform for AI teammates. Bots write code and drive a browser in their own cloud computer, start on schedules or events, and ask before they push, pay or enter a password." />
+  <title>Niuma Bot — Your Open-Source Team of AI Teammates</title>
+  <meta name="description" content="Open-source, self-hosted multi-agent AI teammate platform. Orchestrate local Codex, Claude Code, Antigravity, DeepSeek Harness & any LLM with a Cloud Computer, Live Canvas, Smart Approvals & omnichannel IM." />
   <link rel="alternate" hreflang="zh-CN" href="../index.html" />
   <link rel="alternate" hreflang="en" href="./index.html" />
-  <meta property="og:locale" content="en_US" />
-  <meta property="og:title" content="Niuma Bot: let AI do the work, keep the final say" />
-  <meta property="og:description" content="Self-hosted AI teammates that stay on, are shared by the team, take work from anywhere, and ask before risky steps." />
-  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Niuma Bot — Let AI do the work. Keep the final say." />
+  <meta property="og:description" content="Self-hosted AI teammates with shared workspaces, Cloud Computers, MCP connectors, and bounded smart approvals." />
   <meta property="og:image" content="../assets/og.png" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Niuma Bot chat interface" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Niuma Bot: let AI do the work, keep the final say" />
-  <meta name="twitter:description" content="Self-hosted AI teammates that stay on, are shared by the team, take work from anywhere, and ask before risky steps." />
-  <meta name="twitter:image" content="../assets/og.png" />
-  <meta name="theme-color" content="#f4f6f5" />
   <link rel="icon" type="image/png" href="../assets/icon-192.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" />
-  <link rel="stylesheet" href="../styles.css" />
-  <script>
-    (function () {
-      var t = null;
-      try { t = localStorage.getItem('openbot-site-theme'); } catch (e) {}
-      if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      document.documentElement.setAttribute('data-theme', t);
-    })();
-  </script>
+  <link rel="stylesheet" href="../styles.css?v=4" />
 </head>
 <body>
-  <header class="nav">
-    <div class="wrap nav-inner">
+  <div class="page-backdrop" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="wrap header-bar">
       <a href="#top" class="brand" aria-label="Niuma Bot home">
-        <img src="../assets/logo.png" alt="" width="26" height="26" />
+        <img src="../assets/logo.png" alt="" />
         <span>Niuma Bot</span>
       </a>
-      <nav id="nav-links" class="nav-links" aria-label="Main">
-        <a href="#why">Why</a>
-        <a href="#boundary">Boundaries</a>
-        <a href="#how">Set up</a>
-        <a href="#deploy">Deploy</a>
+
+      <nav id="nav-pills" class="nav-pills" aria-label="Main navigation">
+        <a href="#promo-film">Film</a>
+        <a href="#showcase">Real UI</a>
+        <a href="#capabilities">Capabilities</a>
+        <a href="#ecosystem">Ecosystem</a>
+        <a href="#deploy">Self-Host</a>
+        <a href="#faq">FAQ</a>
       </nav>
-      <div class="nav-actions">
-        <a class="lang" href="../index.html" hreflang="zh-CN" lang="zh-CN">中文</a>
-        <button id="menu-toggle" class="icon-btn menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="m-open" d="M4 7h16M4 12h16M4 17h16"/><path class="m-close" d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle dark mode">
-          <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-          <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
-        </button>
-        <a class="btn btn-ink btn-sm nav-gh" data-repo data-soon="Coming soon">GitHub</a>
+
+      <div class="header-actions">
+        <a href="../index.html" class="lang-link" hreflang="zh-CN" lang="zh-CN">中文</a>
+        <a href="#deploy" class="btn btn-sm btn-ghost hide-sm">5-Min Setup</a>
+        <a href="http://localhost:3000" target="_blank" rel="noopener" class="btn btn-sm btn-primary">Open App →</a>
+        <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-label="Menu" aria-expanded="false">☰</button>
       </div>
     </div>
   </header>
 
   <main id="top">
     <section class="hero">
-      <div class="wrap hero-grid">
+      <div class="wrap">
         <div class="hero-copy">
-          <h1>Let AI do the work.<br />Keep the final say.</h1>
-          <p class="lede">
-            Niuma Bot is an open-source, self-hosted platform for AI teammates. Bots write code and drive a browser in
-            their own cloud computer, and start on schedules or events. Before they push code, pay or enter a
-            password, they stop and ask you.
+          <div class="eyebrow-pill">
+            <span class="pulse-dot"></span>
+            <span>Open-Source · Self-Hosted Multi-Agent Teammate Platform · $0 Forever</span>
+          </div>
+
+          <h1 class="hero-h1">
+            Let your AI team do the work.<br />
+            <span class="mint-grad">Keep the final say.</span>
+          </h1>
+
+          <p class="hero-lede">
+            Run locally signed-in <strong>Codex</strong>, <strong>Claude Code</strong>, <strong>Antigravity</strong>, <strong>DeepSeek Harness</strong>, and any LLM inside one persistent workspace. Bots delegate in parallel, operate a Cloud Computer or Chrome extension, build live Canvas views, and pause for your approval before risky steps.
           </p>
-          <div class="cta">
-            <a class="btn btn-ink" data-repo data-soon="GitHub (coming soon)">View on GitHub</a>
-            <a href="#deploy" class="btn">Run it locally</a>
+
+          <div class="engine-strip" aria-label="Supported engines and models">
+            <span class="engine-chip"><i style="background:#f5f7f9"></i>Codex CLI</span>
+            <span class="engine-chip"><i style="background:#f28b73"></i>Claude Code</span>
+            <span class="engine-chip"><i style="background:#a78bfa"></i>Antigravity</span>
+            <span class="engine-chip"><i style="background:#4cf5c7"></i>DeepSeek Harness</span>
+            <span class="engine-chip"><i style="background:#38bdf8"></i>OpenAI / Anthropic / Ollama</span>
+          </div>
+
+          <div class="hero-cta-row">
+            <a id="hero-watch-btn" href="#promo-film" class="btn btn-lg btn-primary">▶ Watch 40s Launch Film</a>
+            <a href="#deploy" class="btn btn-lg btn-light">⚡ Run Locally in 5 Mins</a>
+            <a href="#showcase" class="btn btn-lg btn-ghost">Explore Real UI</a>
           </div>
         </div>
 
-        <div class="demo" data-state="ask" aria-label="Approval demo: make the call for the bot">
-          <div class="demo-head">
-            <span class="avatar" aria-hidden="true"></span>
-            <b>Coding bot</b>
-            <span class="engine">Claude Code</span>
-          </div>
-          <p class="demo-ask">Look into the null pointer Sentry reported in the payment webhook. Fix it, run the tests, and if they pass, push to <code>fix/webhook-null-guard</code>.</p>
-          <ol class="demo-steps">
-            <li>Read the Sentry alert and stack trace</li>
-            <li>Found it: <code>payload.coupon</code> is null when no coupon is applied</li>
-            <li>Edited <code>src/webhook.ts</code> and added 3 edge-case tests</li>
-            <li>Ran the tests: all 42 pass</li>
-          </ol>
-          <div class="approval" role="group" aria-labelledby="ap-title">
-            <p id="ap-title" class="ap-title">Coding bot wants to run a command</p>
-            <p class="ap-why">Pushing to a remote changes something other people can see, so it asks first.</p>
-            <pre class="ap-cmd"><code>git push origin fix/webhook-null-guard</code></pre>
-            <div class="ap-actions">
-              <button type="button" class="btn btn-act btn-sm" data-choice="allow">Allow</button>
-              <button type="button" class="btn btn-sm" data-choice="always">Always allow</button>
-              <button type="button" class="btn btn-sm btn-deny" data-choice="deny">Deny</button>
+        <div id="promo-film" class="cinema-shell">
+          <div class="cinema-frame">
+            <div class="cinema-topbar">
+              <div class="win-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+              <div class="cinema-badge">● Niuma Bot Official Launch Film v2 · 1080p 60fps</div>
+              <span class="mono">00:40 · 60FPS · STEREO</span>
             </div>
-          </div>
-          <div class="demo-result" aria-live="polite"
-               data-allow="Pushed to fix/webhook-null-guard. The bot reports back in the conversation."
-               data-always="Pushed, and the rule is saved: pushes to this branch won’t ask again."
-               data-deny="Denied. The bot stops at this step and waits for your next message.">
-            <p class="result-text"></p>
-            <button type="button" class="replay">Try again</button>
-          </div>
-          <p class="demo-hint">Make the call: press any button above.</p>
-        </div>
-      </div>
-    </section>
 
-    <section id="why" class="band">
-      <div class="wrap split">
-        <div class="split-head">
-          <h2>Already using Codex or Claude Code? Keep them.</h2>
-          <p>Niuma Bot can drive the copies already signed in on your machine. What it adds is everything outside a single session: it turns an agent into a teammate that stays on.</p>
-        </div>
-        <div class="why">
-          <div>
-            <h3>Always on</h3>
-            <p>Starts on a cron schedule, a webhook, an incoming email, or a GitHub PR, issue or CI failure. It can also watch Sentry or Linear and wake a bot only when something new shows up, with no model calls in between.</p>
-          </div>
-          <div>
-            <h3>Shared by the team</h3>
-            <p>Several bots split work in parallel in one group chat and report back. Credentials, connectors and the cloud computer are shared within a team and kept apart between teams.</p>
-          </div>
-          <div>
-            <h3>Reachable anywhere</h3>
-            <p>Assign work, read results and approve steps from Slack, Telegram, Feishu/Lark, iMessage, email or the desktop app.</p>
-          </div>
-          <div>
-            <h3>Your data</h3>
-            <p>Runs on your own server. Use any OpenAI-compatible API, Anthropic or Ollama; API keys are encrypted and never sent back to the browser.</p>
-          </div>
-        </div>
-      </div>
-    </section>
+            <div class="video-viewport">
+              <video
+                id="promo-video"
+                preload="metadata"
+                playsinline
+                poster="../assets/promo-poster-en.jpg?v=2"
+                aria-label="Niuma Bot 40-second 60fps English launch film"
+              >
+                <source src="../assets/niuma-bot-promo-en.mp4?v=2" type="video/mp4" />
+              </video>
 
-    <section id="boundary" class="band band-tint">
-      <div class="wrap">
-        <div class="split split-top">
-          <div class="split-head">
-            <h2>You can let it act because the limits are clear</h2>
-            <p>The default smart approval mode handles each step by risk. Rules can target a single command or URL, or you can switch to “always ask” or fully automatic.</p>
-          </div>
-          <div class="ladder">
-            <div class="rung">
-              <span class="tag tag-go">Just does it</span>
-              <p>Read-only commands, writing workspace files, ordinary clicks and browsing.</p>
-            </div>
-            <div class="rung">
-              <span class="tag tag-go-line">Does it, can undo</span>
-              <p>Deleting files in the cloud computer: backed up first, one-click undo in chat, kept for 7 days.</p>
-            </div>
-            <div class="rung">
-              <span class="tag tag-ask">Asks first</span>
-              <div>
-                <p>Pushing code, pay and submit buttons, uploads, entering credentials, sending email. The card says why it’s asking.</p>
-                <p class="sub">When a task needs repeated pushes or submits, the bot can request that scope once. Approve it and the same conversation stops asking for 24 hours. Force pushes, deletes and payments are never covered.</p>
+              <div id="video-overlay" class="video-overlay" role="button" tabindex="0" aria-label="Play Niuma Bot launch film">
+                <div class="play-orb">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                </div>
+                <div class="overlay-label">Play Official Film · 40s End-to-End Story (60fps)</div>
               </div>
             </div>
-            <div class="rung">
-              <span class="tag tag-ask-line">Re-checked after outside content</span>
-              <p>Only what you say counts as an instruction. After a bot reads a web page, email, search result or connector data, steps that would normally pass get a second look from a model first, to catch indirect prompt injection.</p>
+
+            <div class="cinema-chapters" role="navigation" aria-label="Video chapters">
+              <button class="chapter-btn active" data-time="0" type="button"><span class="ts mono">0:00</span>2 AM Alert &amp; Reveal</button>
+              <button class="chapter-btn" data-time="4" type="button"><span class="ts mono">0:04</span>Live Group Kanban</button>
+              <button class="chapter-btn" data-time="11" type="button"><span class="ts mono">0:11</span>Phone 1-Tap Approve</button>
+              <button class="chapter-btn" data-time="19" type="button"><span class="ts mono">0:19</span>Live React Canvas</button>
+              <button class="chapter-btn" data-time="25" type="button"><span class="ts mono">0:25</span>Models · Cloud PC · MCP</button>
+              <button class="chapter-btn" data-time="30.4" type="button"><span class="ts mono">0:30</span>$0 Open Source</button>
+              <button class="chapter-btn" data-time="34.8" type="button"><span class="ts mono">0:35</span>5-Min Launch</button>
             </div>
           </div>
-        </div>
-
-        <div class="guards">
-          <div><h3>Credential vault</h3><p>Passwords and API keys are encrypted. Bots only see names; the server fills them in, and plaintext in tool output is masked as <code>***</code>.</p></div>
-          <div><h3>Sandboxed computer</h3><p>Runs as non-root with 2 CPUs, 2 GB of memory and 512 processes; listens on <code>127.0.0.1</code> only, with a random token per run.</p></div>
-          <div><h3>Team isolation</h3><p>Each team’s bots, conversations, credentials, files and cloud computer are kept apart. Roles: owner, admin, member.</p></div>
-          <div><h3>Audit and usage</h3><p>Every tool call, approval and credential use is logged. Usage by day and by bot, with an optional monthly token cap.</p></div>
         </div>
       </div>
     </section>
 
-    <section id="how" class="band">
+    <section id="showcase" class="section">
       <div class="wrap">
-        <h2 class="band-title">Set up an AI team in three steps</h2>
+        <div class="section-head">
+          <span class="section-kicker">REAL APPLICATION UI</span>
+          <h2>100% real product screens, in dark and light mode</h2>
+          <p>Explore actual screenshots captured directly from Niuma Bot: multi-bot group kanban, native agent approval cards, multi-provider models, and official MCP connectors.</p>
+        </div>
 
-        <article class="step">
-          <div class="step-text">
-            <span class="step-no">1</span>
-            <h3>Pick a model, or a local engine, for each bot</h3>
-            <p>Any OpenAI-compatible API, Anthropic or Ollama, with a connection test and model list before you save. Or drive Codex, Claude Code or Antigravity on your machine; their permission prompts become approval cards.</p>
+        <div class="explorer-toolbar">
+          <div class="tab-group" role="tablist">
+            <button class="tab-btn active" role="tab" aria-selected="true" data-stage="group" type="button">👥 Group &amp; Kanban</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-stage="chat" type="button">🦾 Native Agent &amp; Approval</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-stage="models" type="button">🧠 Models &amp; Engines</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-stage="connectors" type="button">🔌 MCP Connectors</button>
           </div>
-          <div class="mock" role="img" aria-label="Illustration of the Models page">
-          <div class="mock-bar"><b>Models</b><span class="mock-cta">+ Add provider</span></div>
-          <div class="mock-body">
-            <div class="m-head"><div class="m-tabs"><span class="m-tab on">Chat <i>3</i></span><span class="m-tab">Image <i>1</i></span><span class="m-tab">Web search</span><span class="m-tab">Local engines</span></div><span class="muted m-shared">Shared by the team; API keys stored encrypted</span></div>
-            <div class="prov">
-              <div class="prov-top"><b>DeepSeek</b><span class="pill">OpenAI-compatible</span><span class="pill pill-act">Used by 1 bot</span></div>
-              <p class="prov-meta">https://api.deepseek.com/v1 · sk-••••••9a4f</p>
-              <div class="prov-row"><span class="sel">deepseek-chat</span><span class="mbtn">Test</span><span class="muted">2 chat models</span></div>
-            </div>
-            <div class="prov">
-              <div class="prov-top"><b>Anthropic Claude</b><span class="pill">Anthropic native</span><span class="pill pill-act">Used by 1 bot</span></div>
-              <p class="prov-meta">Default endpoint · sk-ant-••••••3c1e</p>
-              <div class="prov-row"><span class="sel">claude-sonnet-4-5</span><span class="mbtn">Test</span><span class="muted">3 chat models</span></div>
-            </div>
-            <div class="prov">
-              <div class="prov-top"><b>Ollama</b><span class="pill">OpenAI-compatible</span><span class="pill pill-err">No key</span></div>
-              <p class="prov-meta">http://127.0.0.1:11434/v1 · no key</p>
-              <div class="prov-row"><span class="sel">qwen3:32b</span><span class="mbtn">Test</span><span class="muted">2 chat models</span></div>
-            </div>
+          <div class="explorer-controls">
+            <button id="screen-theme-toggle" class="btn btn-sm btn-ghost" type="button">☀️ Light UI</button>
+            <button id="zoom-screen-btn" class="btn btn-sm btn-ghost" type="button">🔍 Zoom 2x</button>
           </div>
         </div>
-        </article>
 
-        <article class="step">
-          <div class="step-text">
-            <span class="step-no">2</span>
-            <h3>Connect the tools your team already uses</h3>
-            <p>One-click sign-in to the official remote MCP servers for Notion, Linear, Jira, Sentry, Stripe and more, with no app registration. Mention one with <code>@name</code> in chat.</p>
+        <div class="ui-window">
+          <div class="ui-window-bar">
+            <div class="win-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="ui-route mono"><span class="live"></span><span id="ui-route-text">localhost:3000/g/grp_release</span></div>
+            <span class="mono" style="font-size:12px;color:var(--text-3);">Retina 2560×1560</span>
           </div>
-          <div class="mock" role="img" aria-label="Illustration of the Connectors page">
-          <div class="mock-bar"><b>Connectors</b></div>
-          <div class="mock-body">
-            <p class="muted c-hint">Let bots read and write your work apps. Type <code>@name</code> in a message to use one.</p>
-            <p class="m-label">Added: 4</p>
-            <div class="conn-list">
-              <div class="conn">
-              <span class="logo" style="--logo:#1f1f1f">N</span>
-              <div class="conn-main"><b>Notion</b><span class="conn-url">mcp.notion.com/mcp</span></div>
-              <span class="status">Connected</span><span class="mbtn">Test</span>
-            </div>
-              <div class="conn">
-              <span class="logo" style="--logo:#5e6ad2">L</span>
-              <div class="conn-main"><b>Linear</b><span class="conn-url">mcp.linear.app/sse</span></div>
-              <span class="status">Connected</span><span class="mbtn">Test</span>
-            </div>
-              <div class="conn">
-              <span class="logo" style="--logo:#362d59">S</span>
-              <div class="conn-main"><b>Sentry</b><span class="conn-url">mcp.sentry.dev/mcp</span></div>
-              <span class="status">Connected</span><span class="mbtn">Test</span>
-            </div>
-              <div class="conn">
-              <span class="logo" style="--logo:#24292f">G</span>
-              <div class="conn-main"><b>GitHub</b><span class="conn-url">api.githubcopilot.com/mcp</span></div>
-              <span class="status">Connected</span><span class="mbtn">Test</span>
-            </div>
-            </div>
-            <div class="conn conn-new">
-              <span class="logo" style="--logo:#0c66e4">J</span>
-              <div class="conn-main"><b>Jira / Confluence <span class="pill">OAuth</span></b><span class="muted">Search issues, sprint boards and team docs</span></div>
-              <span class="mbtn">Connect</span>
-            </div>
+          <div class="ui-viewport">
+            <img id="real-screen-img" src="../assets/screens/group-dark.png?v=4" alt="Niuma Bot UI" />
           </div>
-        </div>
-        </article>
-
-        <article class="step">
-          <div class="step-text">
-            <span class="step-no">3</span>
-            <h3>Let several bots split the work</h3>
-            <p>A coordinator hands parts of a task to members in parallel and posts the summary. A shared board tracks the goal, owners and outputs; you can jump in, interrupt, or send work back after review.</p>
-          </div>
-          <div class="mock" role="img" aria-label="Illustration of a group chat">
-          <div class="mock-bar"><span class="g-avs"><span class="avatar av-sm" style="--av:#1f8a74" aria-hidden="true"></span><span class="avatar av-sm" style="--av:#c8632f" aria-hidden="true"></span><span class="avatar av-sm" style="--av:#2f6fca" aria-hidden="true"></span></span><b>v2.4 release</b><span class="muted">3</span></div>
-          <div class="g-wrap">
-            <div class="g-chat">
-              <p class="g-me">@Coordinator get the v2.4 release check going: have @Coding bot run the full regression and write the changelog, and @Analyst pull this week’s pass rate and token cost.</p>
-              <div class="g-msg">
-                <p class="g-name"><span class="avatar av-sm" style="--av:#1f8a74" aria-hidden="true"></span>Coordinator</p>
-                <p class="g-step">Assigned 2 tasks</p>
-                <p class="g-bubble">Assigned in parallel. Both members are working in their own threads and I’ll post the summary when they finish. The board is updated.</p>
-              </div>
-              <div class="g-msg">
-                <p class="g-name"><span class="avatar av-sm" style="--av:#c8632f" aria-hidden="true"></span>Coding bot</p>
-                <p class="g-step">Ran tests</p>
-                <p class="g-bubble">All 128 tests pass in 54 seconds. The changelog is ready and nothing is blocking.</p><div class="g-file"><span>MD</span><div><b>CHANGELOG-v2.4.md</b><small>Markdown preview</small></div></div>
-              </div>
+          <div class="ui-caption">
+            <div>
+              <span id="ui-caption-tag" class="ui-caption-tag">Group Chat &amp; Kanban</span>
+              <span id="ui-caption-text"></span>
             </div>
-            <aside class="g-board">
-              <p class="g-board-title">Board</p>
-              <p class="m-label">Goal</p>
-              <p class="g-goal">Finish pre-release regression for v2.4, review weekly cost, and announce in the team channel</p>
-              <p class="m-label">Tasks 2/3</p>
-              <ul class="g-tasks">
-                <li><span class="pill pill-act">Done</span>Full regression run</li>
-                <li><span class="pill pill-act">Done</span>Weekly pass rate and token cost</li>
-                <li><span class="pill pill-ask">In progress</span>Write release notes and post them</li>
-              </ul>
-              <p class="m-label">Shared files</p>
-              <ul class="g-files"><li>CHANGELOG-v2.4.md</li><li>weekly-metrics.csv</li></ul>
-            </aside>
+            <span style="font-size:12.5px;color:var(--text-3);">Click image to inspect full resolution</span>
           </div>
-        </div>
-        </article>
-
-        <div class="more">
-          <h3>Also included</h3>
-          <ul>
-            <li>Live Canvas dashboards</li><li>Saved outputs and share links</li><li>Image generation</li><li>Live view and takeover of the cloud computer</li>
-            <li>Record a task to make a skill</li><li>Import browser sign-ins</li><li>Memory and self-review</li><li>Proactive suggestions</li>
-            <li>One-off reminders</li><li>Daily briefing</li><li>Bot templates and sharing</li><li>⌘K quick chat</li>
-            <li>PWA push</li><li>Desktop app for macOS, Windows and Linux</li>
-          </ul>
-          <p class="more-note" data-repo-note="The full feature list is in the README.">The full feature list will be in the README once the repository is public.</p>
         </div>
       </div>
     </section>
 
-    <section id="deploy" class="band band-tint">
+    <div id="screen-lightbox" class="lightbox" role="dialog" aria-label="Full-resolution screenshot">
+      <img id="lightbox-img" src="../assets/screens/group-dark.png?v=4" alt="Niuma Bot UI Zoom" />
+    </div>
+
+    <section id="capabilities" class="section">
       <div class="wrap">
-        <div class="split split-top">
-          <div class="split-head">
-            <h2>Run it on your own machine</h2>
-            <p>Needs Node.js 22+ and Docker. No API key? A built-in mock model lets you walk through the whole flow first.</p>
-            <p class="early"><b>Early release.</b> Niuma Bot is changing quickly and suits teams that like trying new tools and can debug on their own.</p>
-          </div>
-          <div class="term">
-            <div class="term-bar">
-              <div class="seg" role="tablist" aria-label="Setup options">
-                <button class="seg-btn" role="tab" aria-selected="true" data-qs="dev" type="button">Local</button>
-                <button class="seg-btn" role="tab" aria-selected="false" data-qs="deploy" type="button">Server + HTTPS</button>
-                <button class="seg-btn" role="tab" aria-selected="false" data-qs="mock" type="button">No API key</button>
-                <button class="seg-btn" role="tab" aria-selected="false" data-qs="desktop" type="button">Desktop</button>
-              </div>
-              <button id="qs-copy" class="copy-btn" type="button" data-done="Copied" data-fail="Copy manually">Copy</button>
-            </div>
-            <pre class="term-body" role="tabpanel"><code id="qs-code"></code></pre>
-          </div>
+        <div class="section-head">
+          <span class="section-kicker">CORE ARCHITECTURE</span>
+          <h2>Not another chat wrapper—a complete workspace for AI teammates</h2>
+          <p>Each bot keeps its own role, long-term memory, reusable Markdown skills, and isolated browser tab while collaborating seamlessly with your human team.</p>
         </div>
 
-        <div class="arch" aria-label="Architecture, from clients to the cloud computer">
-          <div><b>Clients</b><span>Web / PWA, desktop, Slack, Telegram, Feishu, iMessage, email</span></div>
-          <div><b>API</b><span>Fastify, REST + SSE, Postgres</span></div>
-          <div><b>Queue</b><span>Redis + BullMQ, schedules and events</span></div>
-          <div><b>Workers</b><span>Tool loop, MCP, local agent bridge; scales out</span></div>
-          <div><b>Cloud computer</b><span>One Docker container per team</span></div>
+        <div class="bento-grid">
+          <article class="card span-7">
+            <div class="network-box">
+              <canvas id="network-canvas" aria-label="Multi-bot collaboration network"></canvas>
+            </div>
+            <div>
+              <span class="card-kicker">01 · MULTI-AGENT ORCHESTRATION</span>
+              <h3>Parallel delegation, handoffs &amp; live group Kanban</h3>
+              <p>Bring 2–6 specialized bots into one thread. Coordinators dispatch parallel sub-tasks via <code>ask_members</code>, aggregate results automatically, and maintain a shared Kanban &amp; artifact store.</p>
+            </div>
+          </article>
+
+          <article class="card span-5">
+            <div class="approval-sim">
+              <div class="approval-sim-head">
+                <span>🛡️ Code Bot wants to run a command</span>
+                <span class="mono" style="font-size:11.5px;opacity:0.8;">Smart Approval</span>
+              </div>
+              <div class="approval-sim-why">Pushing to a remote repository affects others, so Niuma Bot pauses and asks first:</div>
+              <div class="approval-cmd mono">git push origin fix/webhook-null-guard</div>
+              <div class="approval-btns">
+                <button class="ap-btn allow" data-choice="allow" type="button">Allow</button>
+                <button class="ap-btn always" data-choice="always" type="button">Always allow</button>
+                <button class="ap-btn deny" data-choice="deny" type="button">Deny</button>
+              </div>
+              <div id="approval-feedback" class="approval-feedback" aria-live="polite"></div>
+            </div>
+            <div>
+              <span class="card-kicker amber">02 · BOUNDED AUTONOMY</span>
+              <h3>Effect-aware approvals &amp; copy-on-write snapshots</h3>
+              <p>Work inside scratch directories runs smoothly with zero-space copy-on-write snapshots for instant rollback. External writes, pushes, payments, and secrets always pause for your say.</p>
+            </div>
+          </article>
+
+          <article class="card span-6">
+            <div class="engine-sim">
+              <div class="engine-sim-top">
+                <span style="font-size:13.5px;font-weight:700;">⚙️ Hot-swap bot engine / model</span>
+                <select id="engine-select" class="engine-select" aria-label="Select engine">
+                  <option value="Claude Code">Claude Code</option>
+                  <option value="Codex CLI">Codex CLI</option>
+                  <option value="Antigravity">Antigravity</option>
+                  <option value="DeepSeek Harness">DeepSeek Harness</option>
+                  <option value="Ollama Local">Ollama Local</option>
+                </select>
+              </div>
+              <div id="engine-reply" class="engine-msg">
+                <strong>Claude Code (stream-json):</strong> Fixed 4 billing files and passed 42/42 tests—full memory, skills &amp; /workspace preserved.
+              </div>
+            </div>
+            <div>
+              <span class="card-kicker violet">03 · BRING YOUR OWN SUBSCRIPTION</span>
+              <h3>Keep your existing plans, swap models without losing context</h3>
+              <p>Drive locally signed-in CLI agents with zero extra markup, or route heavy browser automation to cheaper models via <code>cloud_task</code> to cut token costs by 42%.</p>
+            </div>
+          </article>
+
+          <article class="card span-6">
+            <div class="mini-list">
+              <div class="mini-item"><span>🐳 Dedicated Ubuntu + Chromium Docker sandbox</span><span class="mini-badge">Persistent /workspace</span></div>
+              <div class="mini-item"><span>🖥️ Live noVNC stream with 1-click human takeover</span><span class="mini-badge cyan">Login &amp; CAPTCHA</span></div>
+              <div class="mini-item"><span>🧩 Niuma Chrome extension in isolated tab group</span><span class="mini-badge amber">Per-site consent</span></div>
+              <div class="mini-item"><span>🎬 Record a workflow once → reusable Markdown skill</span><span class="mini-badge">SOP capture</span></div>
+            </div>
+            <div>
+              <span class="card-kicker cyan">04 · CLOUD COMPUTER &amp; BROWSER</span>
+              <h3>Built-in Docker Cloud Computer or local Chrome extension</h3>
+              <p>Give every team a sandboxed Linux desktop with trash-backed deletes, or attach your own logged-in Chrome safely when running without Docker.</p>
+            </div>
+          </article>
+
+          <article class="card span-6">
+            <div class="canvas-spark">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;">
+                <strong>📊 Live Canvas · Weekly Task Pass Rate</strong>
+                <span class="mono" style="color:var(--mint);font-weight:700;">96.4% (+12%)</span>
+              </div>
+              <div class="spark-bars" aria-hidden="true">
+                <span style="height:46%"></span>
+                <span class="b" style="height:62%"></span>
+                <span style="height:71%"></span>
+                <span class="b" style="height:82%"></span>
+                <span style="height:95%"></span>
+              </div>
+            </div>
+            <div>
+              <span class="card-kicker">05 · LIVE REACT CANVAS</span>
+              <h3>Interactive React dashboards rendered beside chat</h3>
+              <p>Built-in KPI cards, sortable tables, and charts inside a sandboxed iframe with version history—select any element on screen and ask the bot to refine just that block.</p>
+            </div>
+          </article>
+
+          <article class="card span-6">
+            <div class="mini-list">
+              <div class="mini-item"><span>🔔 Read-only conditional triggers (Sentry / Linear)</span><span class="mini-badge">0 Token when idle</span></div>
+              <div class="mini-item"><span>🔑 AES-256-GCM Secret Vault with auto-redaction</span><span class="mini-badge cyan">Masked as ***</span></div>
+              <div class="mini-item"><span>🧷 Post-chat memory reflection &amp; feedback learning</span><span class="mini-badge amber">Auto-improves</span></div>
+              <div class="mini-item"><span>🔍 Secondary injection review after external reads</span><span class="mini-badge">Prompt-safe</span></div>
+            </div>
+            <div>
+              <span class="card-kicker amber">06 · 24/7 AUTOMATION &amp; GOVERNANCE</span>
+              <h3>Zero-token event watching &amp; enterprise-grade auditability</h3>
+              <p>Trigger bots via cron, webhook, email, GitHub, or read-only conditions—with full tool-call audit logs and monthly team token budgets.</p>
+            </div>
+          </article>
         </div>
       </div>
     </section>
 
-    <section class="closing">
+    <section id="ecosystem" class="section">
       <div class="wrap">
-        <h2>Hand off the repetitive work. Keep the decisions.</h2>
-        <div class="cta">
-          <a class="btn btn-ink" data-repo data-soon="GitHub (coming soon)">View on GitHub</a>
-          <a href="#deploy" class="btn">Run it locally</a>
+        <div class="section-head center">
+          <span class="section-kicker">OPEN ECOSYSTEM</span>
+          <h2>Connect your tools &amp; chat apps—no public IP required</h2>
+          <p>Persistent outbound connections and long-polling let you dispatch and approve tasks from anywhere, even when hosted on a laptop or private intranet.</p>
+        </div>
+
+        <div class="eco-grid">
+          <div class="eco-panel">
+            <span class="card-kicker cyan">OFFICIAL MCP CONNECTORS</span>
+            <h3>One-click remote MCP discovery</h3>
+            <p>Automatic OAuth discovery &amp; PKCE registration. Mention <code>@connector</code> directly in chat or watch read-only endpoints silently.</p>
+            <div class="eco-tiles">
+              <div class="eco-tile"><div class="eco-ico">📝</div><div><strong>Notion</strong><span>Docs &amp; databases</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">📐</div><div><strong>Linear</strong><span>Issues &amp; roadmaps</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">🚨</div><div><strong>Sentry</strong><span>0-token alert watching</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">🐙</div><div><strong>GitHub</strong><span>PR, Issue &amp; CI triggers</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">📋</div><div><strong>Jira / Confluence</strong><span>Tickets &amp; wikis</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">💳</div><div><strong>Stripe &amp; Custom MCP</strong><span>Any stdio / HTTP server</span></div></div>
+            </div>
+          </div>
+
+          <div class="eco-panel">
+            <span class="card-kicker">OMNICHANNEL IM</span>
+            <h3>Assign work &amp; tap approve from anywhere</h3>
+            <p>Every IM thread stays synced with the web workspace, complete with interactive card approval buttons.</p>
+            <div class="eco-tiles">
+              <div class="eco-tile"><div class="eco-ico">🪶</div><div><strong>Feishu / Lark</strong><span>Long-connection cards</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">✈️</div><div><strong>Telegram</strong><span>Two-way chat &amp; buttons</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">💬</div><div><strong>Slack</strong><span>Socket Mode threads</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">📱</div><div><strong>macOS iMessage</strong><span>Text your local bots</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">📮</div><div><strong>Dedicated Bot Email</strong><span>Draft-reviewed replies</span></div></div>
+              <div class="eco-tile"><div class="eco-ico">⚡</div><div><strong>⌘K Quick Chat &amp; PWA</strong><span>Instant desktop/mobile</span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="deploy" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker">OPEN SOURCE &amp; SELF-HOSTED</span>
+          <h2>Free forever. Running on your own machine in 5 minutes.</h2>
+          <p>Zero seat fees, zero feature paywalls, and zero API markups. Your data, secrets, and Cloud Computer stay 100% under your control.</p>
+        </div>
+
+        <div class="zero-banner">
+          <div class="zero-num">$0</div>
+          <div class="zero-body">
+            <h3>Every core capability included—personal &amp; multi-team</h3>
+            <p>Bring your own Claude Code / Codex / Antigravity plan, plug in any OpenAI-compatible or local Ollama model, and deploy for the whole team with automatic HTTPS.</p>
+            <div class="zero-checks">
+              <span><b>✓</b>Full feature set</span>
+              <span><b>✓</b>100% local &amp; private</span>
+              <span><b>✓</b>One-command Docker HTTPS</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="platform-grid">
+          <div class="plat-card"><div class="plat-card-head"><span> macOS</span><small>.dmg / .zip</small></div><p>Apple Silicon &amp; Intel · ⌘⇧K global shortcut · iMessage &amp; local daemon</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🪟 Windows</span><small>NSIS .exe</small></div><p>Windows 10/11 x64 · System tray · Ctrl+Shift+K quick chat</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🐧 Linux</span><small>.AppImage</small></div><p>x64 desktop · Built-in API / Worker / Web supervisor</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>📱 iOS &amp; Android</span><small>App / PWA</small></div><p>Native apps &amp; installable PWA with Web Push notifications</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🧩 Chrome Extension</span><small>apps/extension</small></div><p>Use your own Chrome sessions safely with per-site approval</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🐳 Docker Server</span><small>Compose</small></div><p>Multi-team isolation, Caddy HTTPS, and per-team Cloud Computers</p></div>
+        </div>
+
+        <div class="terminal">
+          <div class="terminal-bar">
+            <div class="qs-tabs" role="tablist">
+              <button class="qs-tab active" data-qs="dev" type="button">Local Dev (5 mins)</button>
+              <button class="qs-tab" data-qs="deploy" type="button">Server HTTPS Deploy</button>
+              <button class="qs-tab" data-qs="mock" type="button">$0 Mock LLM Test</button>
+              <button class="qs-tab" data-qs="desktop" type="button">Desktop Build</button>
+            </div>
+            <button id="qs-copy" class="btn btn-sm btn-ghost" type="button">📋 Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="qs-code"></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section">
+      <div class="wrap faq-wrap">
+        <div class="section-head" style="margin-bottom:0;">
+          <span class="section-kicker">FAQ</span>
+          <h2>Common questions</h2>
+          <p>Quick answers on licensing, browser automation, smart approvals, and zero-public-IP chat integrations.</p>
+        </div>
+
+        <div class="faq-list">
+          <div class="faq-item open">
+            <button class="faq-q" type="button"><span>Is Niuma Bot really free? How are models billed?</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">Yes—Niuma Bot is 100% open source with no seat fees or hidden tiers. You use your existing Codex, Claude Code, Antigravity, DeepSeek, OpenAI, Anthropic, or free local Ollama models directly.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button"><span>Can bots browse the web without Docker?</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">Yes! Load the Niuma Chrome extension from <code>apps/extension</code>. It starts with zero site permissions—you approve sites individually, bots stay in their own tab group, and form submissions always ask first.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button"><span>How do Smart Approvals &amp; copy-on-write snapshots work together?</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">Policies judge by where an action's effect lands: operations inside a bot's scratch workspace run uninterrupted with instant copy-on-write rollback snapshots, while external file changes, git pushes, payments, or secret fills trigger an approval card.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button"><span>Do Feishu, Telegram, or Slack require a public server?</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">No. Feishu uses persistent long connections, Telegram uses long polling, and Slack uses Socket Mode—all work seamlessly behind home Wi-Fi or corporate firewalls.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing-cta">
+      <div class="wrap">
+        <img class="closing-logo" src="../assets/logo.png" alt="Niuma Bot" />
+        <h2>Meet your first open-source AI teammate</h2>
+        <p>Launch Niuma Bot on your own laptop or server in 5 minutes and let your AI team work around the clock—with you in control.</p>
+        <div class="hero-cta-row" style="margin-bottom:0;">
+          <a href="#deploy" class="btn btn-lg btn-primary">⚡ Self-Host Now</a>
+          <a href="#promo-film" class="btn btn-lg btn-ghost">▶ Replay Film</a>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="foot">
-    <div class="wrap foot-inner">
-      <span class="brand brand-sm"><img src="../assets/logo.png" alt="" width="20" height="20" />Niuma Bot</span>
-      <nav aria-label="Footer">
-        <a href="#why">Why</a>
-        <a href="#boundary">Boundaries</a>
-        <a href="#how">Set up</a>
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="../assets/logo.png" alt="" style="width:22px;height:22px;border-radius:6px;" />
+        <span>© 2026 Niuma Bot Open Source Project.</span>
+      </div>
+      <div class="footer-links">
+        <a href="#promo-film">Film</a>
+        <a href="#showcase">Real UI</a>
+        <a href="#capabilities">Capabilities</a>
+        <a href="#ecosystem">Ecosystem</a>
         <a href="#deploy">Deploy</a>
-        <a href="../index.html" hreflang="zh-CN" lang="zh-CN">中文</a>
-      </nav>
+        <a href="../index.html">中文</a>
+      </div>
     </div>
   </footer>
 
-  <script src="../app.js"></script>
+  <script src="../app.js?v=4"></script>
 </body>
 </html>
