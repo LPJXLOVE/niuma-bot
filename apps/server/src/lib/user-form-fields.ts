@@ -53,7 +53,7 @@ export function validateFormValues(form: UserFormFields, values: FormValues) {
       const known = new Set(field.options.map((option) => option.value));
       const others = picked.filter((item) => !known.has(item));
       if (picked.length > field.options.length + 1) errors[field.id] = '选得太多了。';
-      else if (others.length && !field.allowOther) errors[field.id] = '请选择列表中的选项。';
+      else if (others.length && field.allowOther === false) errors[field.id] = '请选择列表中的选项。';
       else if (others.length > 1) errors[field.id] = '「其他」只能填一项。';
       else if (others.some((item) => item.length > 300)) errors[field.id] = '填写的内容太长。';
       else if (!picked.length) { if (field.required) errors[field.id] = '请至少选一项。'; }
@@ -66,8 +66,8 @@ export function validateFormValues(form: UserFormFields, values: FormValues) {
       if (field.required) errors[field.id] = '请填写此项。';
       continue;
     }
-    // select 可以允许「其他」：不在选项里的文字也接受（Claude Code 的提问带「其他」）
-    if (field.type === 'select' && !field.allowOther && !field.options.some((option) => option.value === text)) errors[field.id] = '请选择列表中的选项。';
+    // select 默认允许「其他」：不在选项里的文字也接受，除非显式设置 allowOther: false
+    if (field.type === 'select' && field.allowOther === false && !field.options.some((option) => option.value === text)) errors[field.id] = '请选择列表中的选项。';
     else if (text.length > (field.type === 'textarea' ? 2000 : 300)) errors[field.id] = '填写的内容太长。';
     else normalized[field.id] = text;
   }

@@ -165,7 +165,7 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
           event.currentTarget.style.removeProperty('--avatar-look-y');
         }}
       >
-        <Avatar id={b.id} emoji={b.avatar} size={44} busy={b.busy} animated />
+        <Avatar id={b.id} emoji={b.avatar} size={44} busy={b.busy} animated working={b.busy && !b.waiting} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
             <span className="truncate font-medium">{b.name}</span>
@@ -175,8 +175,16 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
             <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{b.lastConversationId ? relTime(b.lastActivityAt, locale) : ''}</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className={`min-w-0 flex-1 truncate text-[13px] ${b.waiting ? 'font-medium text-warn' : 'text-muted'}`}>
-              {b.waiting ? t('sidebar.waitingApproval') : b.busy ? t('sidebar.working') : b.preview || (botReady(b) ? t('sidebar.noMessages') : t('sidebar.noModelWarning'))}
+            <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-[13px] ${b.waiting ? 'font-medium text-warn' : b.busy ? 'font-medium text-accent' : 'text-muted'}`}>
+              {b.busy && !b.waiting && (
+                <span className="relative flex size-2 shrink-0" aria-hidden="true">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-accent" />
+                </span>
+              )}
+              <span className="truncate">
+                {b.waiting ? t('sidebar.waitingApproval') : b.busy ? t('sidebar.working') : b.preview || (botReady(b) ? t('sidebar.noMessages') : t('sidebar.noModelWarning'))}
+              </span>
             </span>
             {b.unread > 0 && !active && (
               <span className={`flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold ${muted ? 'bg-active text-muted' : 'bg-accent text-white'}`}>{b.unread}</span>
@@ -225,7 +233,7 @@ export function GroupRow({
           <span className="relative size-11 shrink-0">
             {g.members.slice(0, 3).map((m, i) => (
               <span key={m.id} className="absolute rounded-full ring-2 ring-sidebar" style={{ left: [0, 18, 9][i], top: [0, 4, 20][i] }}>
-                <Avatar id={m.id} emoji={m.avatar} size={24} />
+                <Avatar id={m.id} emoji={m.avatar} size={24} working={g.busy} />
               </span>
             ))}
           </span>
@@ -252,7 +260,15 @@ export function GroupRow({
               {muted && <BellOffIcon className="size-3 shrink-0 self-center text-muted" />}
               <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{relTime(g.updatedAt, locale)}</span>
             </span>
-            <span className="block truncate text-[13px] text-muted">{g.busy ? t('sidebar.discussing') : g.preview || t('sidebar.botCount', { count: g.members.length })}</span>
+            <span className={`flex items-center gap-1.5 text-[13px] ${g.busy ? 'font-medium text-accent' : 'text-muted'}`}>
+              {g.busy && (
+                <span className="relative flex size-2 shrink-0" aria-hidden="true">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-accent" />
+                </span>
+              )}
+              <span className="truncate">{g.busy ? t('sidebar.discussing') : g.preview || t('sidebar.botCount', { count: g.members.length })}</span>
+            </span>
           </span>
         </Link>
         <MoreButton onOpen={openMenu} />

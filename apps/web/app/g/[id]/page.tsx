@@ -9,8 +9,9 @@ import { Composer } from '@/components/composer';
 import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
-import { BackIcon, ChevronDownIcon, EditIcon, GearIcon, ListIcon, PlusIcon, StarIcon, TrashIcon } from '@/components/icons';
+import { BackIcon, ChevronDownIcon, EditIcon, GearIcon, ListIcon, MonitorIcon, PlusIcon, StarIcon, TrashIcon } from '@/components/icons';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
+import { LiveView } from '@/components/live-view';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
@@ -33,6 +34,7 @@ import { BotContext } from '@/components/media';
 import { GroupWorkspace, type WorkspaceTab } from '@/components/group-board';
 import { useConversationRun } from '@/lib/conversation-run';
 import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { groupMessages } from '@/lib/i18n/locales/group';
 
 /** 群聊：多个 Bot 和你在同一个协作空间里，支持按期次/话题独立推进 */
@@ -57,6 +59,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const confirmDelete = useDeleteConfirmation();
   const { locale, t: tc } = useI18n();
   const t = useMessages(groupMessages);
+  const tChat = useMessages(chatMessages);
   const [d, setD] = useState<ConversationDetail | null>(null);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [learned, setLearned] = useState<LearnedMemory[]>([]);
@@ -71,9 +74,13 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   // 初次进入时只在拥有足够空间的宽屏展开右侧群聊工作区。
   const [workspaceOpen, setWorkspaceOpen] = useState<boolean | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('board');
-  // 群聊里任何成员发布的 Canvas 都在右侧打开（和单聊一样）
+  // 群聊里任何成员发布的 Canvas 或云电脑画面都在右侧打开（和单聊一样，与工作区互斥）
   const [canvasId, setCanvasId] = useState<string | null>(null);
-  const openCanvas = useCallback((cid: string) => { setCanvasId(cid); }, []);
+  const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
+  const openCanvas = useCallback((cid: string) => {
+    setCanvasId(cid);
+    setScreen((x) => (x.open ? { open: false, control: false } : x));
+  }, []);
   const canvasCtx = useMemo(() => ({ openId: canvasId, open: openCanvas }), [canvasId, openCanvas]);
   const [boardKey, setBoardKey] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -136,6 +143,11 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const { run: streamedRun, synced, live, approvals, dismissApproval } = useConversationRun(id, (event) => {
     if (['run-snapshot', 'run-start', 'run-end', 'tool-result'].includes(event.type)) setBoardKey((key) => key + 1);
     if (['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) load().catch((e) => setError(e.message));
+    if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') {
+      setCanvasId(null);
+      setSettings(false);
+      setScreen({ open: true, control: true });
+    }
     if (event.type === 'run-end') refreshSidebar();
   });
   const run = synced ? streamedRun : d?.activeRun;
@@ -149,7 +161,14 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const members = d?.groupMembers ?? [];
   const speakers = useMemo(() => new Map<string, Speaker>(members.map((m) => [m.id, m])), [members]);
   const lb = liveBot ? speakers.get(liveBot) : undefined;
-  const runInfo: RunInfo = { bot: lb, avatarSize: 22, startedAt: run?.createdAt, queued: run?.status === 'queued', waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? toolLabel(approvals[0].toolName, locale) : null };
+  const runInfo: RunInfo = {
+    bot: lb,
+    avatarSize: 22,
+    startedAt: run?.createdAt,
+    queued: run?.status === 'queued',
+    waitingForInput: activeForms.some((form) => form.status === 'pending'),
+    waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? tChat('page.takeoverCloud') : toolLabel(approvals[0].toolName, locale)) : null,
+  };
 
   const rootGroupId = d?.rootGroupId ?? topicsData?.rootGroupId ?? routeGroupId;
   const groupTitle = d?.rootGroupTitle ?? topicsData?.rootTitle ?? d?.title ?? '';
@@ -359,13 +378,31 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           {d && (
             <button
               type="button"
-              className={`icon-btn max-md:size-11 ${!canvasId && (workspaceOpen === null ? 'lg:bg-active' : workspaceOpen ? 'bg-active' : '')}`}
+              className={`icon-btn max-md:size-11 ${screen.open ? 'bg-active' : ''}`}
+              title={tChat('page.cloudScreen')}
+              aria-label={tChat('page.cloudScreen')}
+              aria-expanded={screen.open}
+              onClick={() => {
+                setCanvasId(null);
+                setSettings(false);
+                setTopicMenuOpen(false);
+                setScreen((x) => ({ open: !x.open, control: false }));
+              }}
+            >
+              <MonitorIcon className="size-4" />
+            </button>
+          )}
+          {d && (
+            <button
+              type="button"
+              className={`icon-btn max-md:size-11 ${!canvasId && !screen.open && (workspaceOpen === null ? 'lg:bg-active' : workspaceOpen ? 'bg-active' : '')}`}
               title={t('chat.workspaceTitle')}
               aria-label={t('chat.boardAria')}
-              aria-expanded={canvasId ? false : workspaceOpen ?? undefined}
+              aria-expanded={canvasId || screen.open ? false : workspaceOpen ?? undefined}
               onClick={() => {
-                if (canvasId) {
+                if (canvasId || screen.open) {
                   setCanvasId(null);
+                  setScreen({ open: false, control: false });
                   setWorkspaceOpen(true);
                   setSettings(false);
                   return;
@@ -476,7 +513,21 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               </div>
             </BotContext.Provider>
           )}
-          {approvals.map((a) => <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(decision) => decide(a, decision)} />)}
+          {approvals.map((a) =>
+            a.toolName === 'request_human_takeover' ? (
+              <div key={a.id} className="space-y-3 rounded-2xl border border-accent/40 bg-accent-soft p-4">
+                <div className="font-medium">{tChat('page.takeoverTitle', { name: lb?.name ?? 'Bot' })}</div>
+                <p className="text-sm">{String((a.input as any)?.reason ?? '')}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setScreen({ open: true, control: true }); }}><MonitorIcon className="size-4" /> {tChat('page.openLiveView')}</button>
+                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tChat('page.handBackToBot')}</button>
+                  <button className="btn-danger" onClick={() => decide(a, 'deny')}>{tc('cancel')}</button>
+                </div>
+              </div>
+            ) : (
+              <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(decision) => decide(a, decision)} />
+            ),
+          )}
           {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && activeSecretRequests.length === 0 && (
             <RunLine info={runInfo} />
           )}
@@ -498,7 +549,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
         queueWhileRunning
       />
     </div>
-    {workspaceOpen !== false && !canvasId && d && (
+    {workspaceOpen !== false && !canvasId && !screen.open && d && (
       <>
         {workspaceOpen === true && (
           <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={() => setWorkspaceOpen(false)} aria-label={t('chat.closeWorkspaceBackdrop')} />
@@ -522,6 +573,24 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           />
         </div>
       </>
+    )}
+    {screen.open && (
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(50vw,720px)] lg:shrink-0 lg:border-l lg:border-line">
+        <LiveView
+          onClose={() => setScreen({ open: false, control: false })}
+          control={screen.control}
+          onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
+          botId={liveBot ?? members[0]?.id}
+          banner={approvals
+            .filter((a) => a.toolName === 'request_human_takeover')
+            .map((a) => (
+              <div key={a.id} className="flex items-center justify-between gap-3 border-b border-line bg-accent-soft px-3 py-2 text-sm">
+                <span>{String((a.input as any)?.reason ?? '')}</span>
+                <button className="btn-primary" onClick={() => { decide(a, 'approve'); setScreen((x) => ({ ...x, control: false })); }}>{tChat('page.handBackToBot')}</button>
+              </div>
+            ))}
+        />
+      </div>
     )}
     {canvasId && (
       <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(50vw,780px)] lg:shrink-0 lg:border-l lg:border-line">
@@ -635,6 +704,7 @@ function GroupSettings({ rootGroupId, rootTitle, detail, onClose, onChanged, onD
   const confirmDelete = useDeleteConfirmation();
   const { locale, t: tc } = useI18n();
   const t = useMessages(groupMessages);
+  const tChat = useMessages(chatMessages);
   const [title, setTitle] = useState(rootTitle);
   const [bots, setBots] = useState<Bot[]>([]);
   const [sel, setSel] = useState<string[]>(detail.members ?? []);

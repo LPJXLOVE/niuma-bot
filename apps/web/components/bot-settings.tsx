@@ -15,7 +15,7 @@ import { ModelPicker } from '@/components/model-picker';
 import { Choice, Field, Section, Segmented, Toggle } from '@/components/settings-ui';
 import { RoutinesTab } from '@/components/routines';
 import { CopyButton } from '@/components/tool-card';
-import { API_URL, api, botSubtitle, engineLabel, memoryKindLabel, refreshSidebar, toolLabel, type AgentConfig, type Bot, type Engine, type LocalAgent, type Memory, type MemoryKind, type Provider, type ReasoningEffort, type Routine, type Skill } from '@/lib/api';
+import { API_URL, api, botSubtitle, engineLabel, memoryKindLabel, refreshSidebar, toolLabel, type AgentConfig, type Bot, type BrowserProfile, type Engine, type LocalAgent, type Memory, type MemoryKind, type Provider, type ReasoningEffort, type Routine, type Skill } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 
@@ -244,6 +244,7 @@ function formPayload(f: Bot) {
       reasoningEffort: ac.reasoningEffort ?? null,
       sandbox: ac.sandbox,
       cloudComputer: ac.cloudComputer,
+      browserProfileId: ac.browserProfileId || null,
       cloudDelegate: ac.cloudDelegate ?? null,
     },
     temperature: f.temperature,
@@ -296,9 +297,11 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
   const [saved, setSaved] = useState(false);
   // 云电脑是否可用（Docker 连不上 / 镜像还没构建时给出提示，而不是等任务跑到一半才报错）
   const [sandbox, setSandbox] = useState<{ ready: boolean; message?: string } | null>(null);
+  const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
   useEffect(() => {
     api<Provider[]>('/api/providers').then(setProviders).catch(() => {});
     api<{ ready: boolean; message?: string }>('/api/sandbox/status').then(setSandbox).catch(() => {});
+    api<BrowserProfile[]>('/api/sandbox/browser-profiles').then(setBrowserProfiles).catch(() => {});
     api<LocalAgent[]>('/api/local-agents').then(setAgents).catch(() => {});
   }, []);
   const ac = f.agentConfig ?? {};
@@ -783,6 +786,34 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
             <select className="input" value={ac.deliveryLocation ?? 'cloud'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'local' ? 'local' : 'cloud' })}>
               <option value="cloud">{m('bot.delivery.cloud')}</option>
               <option value="local">{m('bot.delivery.local')}</option>
+            </select>
+          </Field>
+        )}
+        {cloud && browserProfiles.length > 0 && (
+          <Field
+            label={locale === 'en' ? 'Browser profile' : '浏览器身份'}
+            hint={
+              <span>
+                {locale === 'en'
+                  ? 'Assign an isolated browser profile so this bot can stay logged into its own account on the same site. '
+                  : '可为不同 Bot 分配隔离的浏览器身份，同一个网址同时登录不同账号、互不串号。'}
+                <Link href="/vault" className="text-accent hover:underline">
+                  {locale === 'en' ? 'Manage profiles →' : '管理身份 →'}
+                </Link>
+              </span>
+            }
+          >
+            <select
+              className="input"
+              value={ac.browserProfileId || 'default'}
+              onChange={(e) => setAc({ browserProfileId: e.target.value === 'default' ? null : e.target.value })}
+            >
+              {browserProfiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.isDefault ? (locale === 'en' ? 'Default Shared' : p.name) : p.name}
+                  {p.description ? ` · ${p.description}` : ''}
+                </option>
+              ))}
             </select>
           </Field>
         )}

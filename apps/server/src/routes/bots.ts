@@ -56,6 +56,7 @@ const botBody = z.object({
       reasoningEffort: z.enum(['low', 'medium', 'high', 'max']).nullish(),
       sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
       cloudComputer: z.boolean().optional(),
+      browserProfileId: z.string().trim().max(64).nullish(),
       deliveryLocation: z.enum(['local', 'cloud']).optional(),
       cloudDelegate: z.object({ providerId: z.string().min(1), modelId: z.string().min(1) }).nullish(),
       connectors: z.array(z.string()).nullish(),

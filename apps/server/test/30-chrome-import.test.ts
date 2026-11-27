@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { before, describe, it } from 'node:test';
-import { siteOf } from '../src/lib/chrome-cookies.js';
+import { readCookies, siteOf } from '../src/lib/chrome-cookies.js';
 import { addMember, Client, newTeam } from './helpers.js';
 
 const DIR = path.join(os.tmpdir(), 'openbot-test-browsers', 'Google', 'Chrome');
@@ -29,6 +29,7 @@ function makeChrome() {
   const future = chromeTime(new Date(Date.now() + 30 * 86400_000));
   ins.run('.example.com', 'session', '', enc('.example.com', 'abc123'), '/', future, 1, 1, 1);
   ins.run('app.example.com', 'pref', '', enc('app.example.com', 'dark'), '/', 0, 0, 0, 0);
+  ins.run('app.example.com', '__Host-auth', '', enc('app.example.com', 'tok999'), '/', future, 1, 1, 1);
   ins.run('.example.com', 'old', '', enc('.example.com', 'expired'), '/', chromeTime(new Date(Date.now() - 86400_000)), 0, 0, 1);
   ins.run('.other.org', 'x', '', enc('.other.org', 'y'), '/', future, 1, 0, 1);
   ins.run('www.bbc.co.uk', 'z', '', enc('www.bbc.co.uk', 'w'), '/', future, 1, 0, 1);
@@ -57,12 +58,29 @@ describe('从本机浏览器导入登录状态', () => {
     assert.deepEqual(chrome.profiles, [{ id: 'Default', name: '工作' }]);
     const sites = await owner.ok<any[]>('POST', '/api/chrome-import/sites', { browser: 'chrome', profile: 'Default' });
     assert.deepEqual(sites.map((s) => s.site), ['example.com', 'other.org', 'bbc.co.uk']);
-    assert.equal(sites[0].cookies, 3);
+    assert.equal(sites[0].cookies, 4);
+  });
+
+  it('区分 domain cookie 与 host-only / __Host- cookie', async () => {
+    const { cookies, skipped } = await readCookies('chrome', 'Default', ['example.com']);
+    assert.equal(skipped, 0);
+    assert.equal(cookies.length, 3);
+    const domainCookie = cookies.find((c) => c.name === 'session')!;
+    assert.equal(domainCookie.domain, '.example.com');
+    assert.equal(domainCookie.url, undefined);
+    const hostCookie = cookies.find((c) => c.name === '__Host-auth')!;
+    assert.equal(hostCookie.url, 'https://app.example.com/');
+    assert.equal(hostCookie.domain, undefined);
+    assert.equal(hostCookie.path, undefined);
+    assert.equal(hostCookie.secure, true);
+    const prefCookie = cookies.find((c) => c.name === 'pref')!;
+    assert.equal(prefCookie.url, 'https://app.example.com/');
+    assert.equal(prefCookie.domain, undefined);
   });
 
   it('只导入选中的网站，跳过已过期的；写进云电脑浏览器', async () => {
     const r = await owner.ok<any>('POST', '/api/chrome-import', { browser: 'chrome', profile: 'Default', sites: ['example.com'] });
-    assert.equal(r.added, 2);
+    assert.equal(r.added, 3);
     assert.equal(r.failed, 0);
     const logs = await owner.ok<any>('GET', '/api/audit?limit=20');
     const log = (logs.items ?? logs).find((l: any) => l.action === 'browser.cookies.import');

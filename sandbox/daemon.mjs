@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, createReadStream, existsSync } from 'node:fs';
 import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as statP } from 'node:fs/promises';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
 import { collect, locateRef, uploadToElement } from './browser-dom.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
@@ -255,70 +255,92 @@ async function execKill({ tag }) {
   return { killed };
 }
 
-// ---------------- 浏览器（持久化登录状态） ----------------
-let ctx = null;
-let page = null;
-let launching = null;
-/**
- * 每个 Bot 一个自己的标签页：几个 Bot 同时上网不会互相抢页面。
- * 登录状态（cookie）在同一个浏览器里，所有 Bot 共享。没有 owner 的调用（用户唤醒、录制）用默认页面。
- */
-const owned = new Map();
-const ownerOf = new WeakMap();
-const isStart = (pg) => /^(about:blank|file:\/\/\/opt\/openbot\/start\.html)/.test(pg.url());
+// ---------------- 浏览器（多身份持久化登录状态） ----------------
+const DEFAULT_PROFILE = 'default';
+const PROFILES_ROOT = path.join(ROOT, '.browser-profiles');
+const PROFILE_IDLE_MS = 15 * 60 * 1000;
+const START_URL = pathToFileURL(path.join(HERE, 'start.html')).href;
+const HEADED = process.env.HEADED === '1' && !!process.env.DISPLAY;
+const isStart = (pg) => pg.url() === 'about:blank' || pg.url() === START_URL;
 
-async function pageFor(owner) {
-  const base = await getPage();
+function sanitizeProfile(id) {
+  const s = String(id ?? '').trim();
+  if (!s || s === DEFAULT_PROFILE) return DEFAULT_PROFILE;
+  if (!/^[a-zA-Z0-9_-]{1,48}$/.test(s)) throw new Error('非法的浏览器身份 ID');
+  return s;
+}
+const profileDir = (id) => (id === DEFAULT_PROFILE ? path.join(ROOT, '.browser-profile') : path.join(PROFILES_ROOT, id));
+
+/**
+ * 每个浏览器身份（Profile）各自独立的 Chromium 上下文和磁盘目录（Cookie / localStorage / IndexedDB 完全隔离）。
+ * 同一个身份内，多个 Bot 各自占一个标签页（owned）互不抢页面、共享该身份的登录状态。
+ */
+const slots = new Map();
+function getSlot(profileId) {
+  const id = sanitizeProfile(profileId);
+  let slot = slots.get(id);
+  if (!slot) {
+    slot = { id, ctx: null, page: null, launching: null, owned: new Map(), ownerOf: new WeakMap(), lastUsedAt: Date.now() };
+    slots.set(id, slot);
+  }
+  slot.lastUsedAt = Date.now();
+  return slot;
+}
+
+async function pageFor(owner, profileId = DEFAULT_PROFILE) {
+  const slot = getSlot(profileId);
+  const base = await getPage(slot.id);
   if (!owner) return base;
-  const cur = owned.get(owner);
+  const cur = slot.owned.get(owner);
   if (cur && !cur.isClosed()) return cur;
   // 有空白、没人用的标签页就直接用，免得多开
-  const free = ctx.pages().find((pg) => !pg.isClosed() && !ownerOf.has(pg) && isStart(pg));
-  const pg = free ?? (await ctx.newPage());
+  const free = slot.ctx.pages().find((pg) => !pg.isClosed() && !slot.ownerOf.has(pg) && isStart(pg));
+  const pg = free ?? (await slot.ctx.newPage());
   wirePage(pg);
-  claim(pg, owner);
+  claim(slot, pg, owner);
   if (pg.url() === 'about:blank') await pg.goto(START_URL).catch(() => {});
   return pg;
 }
-function claim(pg, owner) {
+function claim(slot, pg, owner) {
   if (!owner) {
-    page = pg;
+    slot.page = pg;
     return;
   }
-  owned.set(owner, pg);
-  ownerOf.set(pg, owner);
+  slot.owned.set(owner, pg);
+  slot.ownerOf.set(pg, owner);
   pg.on('close', () => {
-    if (owned.get(owner) !== pg) return;
+    if (slot.owned.get(owner) !== pg) return;
     // 关掉的是当前页：换到这个 Bot 自己的另一个标签页
-    const rest = ctx?.pages().filter((x) => !x.isClosed() && ownerOf.get(x) === owner) ?? [];
-    if (rest.length) owned.set(owner, rest.at(-1));
-    else owned.delete(owner);
+    const rest = slot.ctx?.pages().filter((x) => !x.isClosed() && slot.ownerOf.get(x) === owner) ?? [];
+    if (rest.length) slot.owned.set(owner, rest.at(-1));
+    else slot.owned.delete(owner);
   });
 }
-const tabsOf = (owner) => (ctx?.pages() ?? []).filter((pg) => !pg.isClosed() && (!owner || ownerOf.get(pg) === owner));
-const START_URL = 'file:///opt/openbot/start.html';
-const HEADED = process.env.HEADED === '1' && !!process.env.DISPLAY;
+const tabsOf = (slot, owner) => (slot?.ctx?.pages() ?? []).filter((pg) => !pg.isClosed() && (!owner || slot.ownerOf.get(pg) === owner));
 
-async function getPage() {
-  if (page && !page.isClosed()) return page;
+async function getPage(profileId = DEFAULT_PROFILE) {
+  const slot = getSlot(profileId);
+  if (slot.page && !slot.page.isClosed()) return slot.page;
   // 并发调用只启动一次浏览器
-  if (launching) return launching;
-  launching = openPage().finally(() => (launching = null));
-  return launching;
+  if (slot.launching) return slot.launching;
+  slot.launching = openPage(slot).finally(() => (slot.launching = null));
+  return slot.launching;
 }
 
-async function openPage() {
-  if (page && !page.isClosed()) return page;
-  if (!ctx) {
+async function openPage(slot) {
+  if (slot.page && !slot.page.isClosed()) return slot.page;
+  if (!slot.ctx) {
     const { chromium } = await import('playwright').catch(() => {
       throw new Error('执行环境中没有安装 playwright，无法使用浏览器（请使用 docker 执行环境，或在本机 npm i -g playwright && npx playwright install chromium）');
     });
+    const dir = profileDir(slot.id);
+    if (slot.id !== DEFAULT_PROFILE) await mkdir(PROFILES_ROOT, { recursive: true, mode: 0o700 });
+    await mkdir(dir, { recursive: true, mode: 0o700 });
     // 容器重建后主机名变了，旧容器留下的 Singleton 锁会让 Chromium 拒绝启动：先清掉
-    const profile = path.join(ROOT, '.browser-profile');
-    await Promise.all(['SingletonLock', 'SingletonSocket', 'SingletonCookie'].map((f) => rm(path.join(profile, f), { force: true })));
+    await Promise.all(['SingletonLock', 'SingletonSocket', 'SingletonCookie'].map((f) => rm(path.join(dir, f), { force: true })));
     // HEADED=1 时浏览器显示在虚拟屏幕上，用户可以通过远程画面看到并接管
     const headed = HEADED;
-    ctx = await chromium.launchPersistentContext(profile, {
+    slot.ctx = await chromium.launchPersistentContext(dir, {
       headless: !headed,
       viewport: headed ? null : { width: 1280, height: 860 },
       args: [
@@ -332,25 +354,40 @@ async function openPage() {
       locale: 'zh-CN',
       acceptDownloads: true,
     });
-    ctx.on('close', () => { ctx = null; page = null; owned.clear(); });
-    ctx.on('page', (pg) => wirePage(pg));
-    await setupRecorder(ctx);
+    slot.ctx.on('close', () => { slot.ctx = null; slot.page = null; slot.owned.clear(); });
+    slot.ctx.on('page', (pg) => wirePage(pg));
+    await setupRecorder(slot.ctx);
   }
   // 用户在接管时关掉了最后一个标签页：换一个还开着的，或者新开
-  page = ctx.pages().find((p) => !p.isClosed() && !ownerOf.has(p)) ?? ctx.pages().find((p) => !p.isClosed()) ?? (await ctx.newPage());
-  page.on('close', () => {
-    const rest = ctx?.pages().filter((p) => !p.isClosed()) ?? [];
-    page = rest[0] ?? null;
+  slot.page = slot.ctx.pages().find((p) => !p.isClosed() && !slot.ownerOf.has(p)) ?? slot.ctx.pages().find((p) => !p.isClosed()) ?? (await slot.ctx.newPage());
+  slot.page.on('close', () => {
+    const rest = slot.ctx?.pages().filter((p) => !p.isClosed()) ?? [];
+    slot.page = rest[0] ?? null;
   });
-  if (page.url() === 'about:blank') await page.goto(START_URL).catch(() => {});
-  return page;
+  if (slot.page.url() === 'about:blank') await slot.page.goto(START_URL).catch(() => {});
+  return slot.page;
 }
 
-// 有画面模式：开机就打开浏览器，并在被关掉后自动重开，避免远程画面一片黑
+// 有画面模式：开机就打开默认浏览器，并在被关掉后自动重开，避免远程画面一片黑
 if (HEADED) {
-  setTimeout(() => getPage().catch((e) => console.error('[sandbox] browser start failed', e.message)), 1500);
-  setInterval(() => getPage().catch(() => {}), 10_000);
+  setTimeout(() => getPage(DEFAULT_PROFILE).catch((e) => console.error('[sandbox] browser start failed', e.message)), 1500);
+  setInterval(() => {
+    // 如果有任何一个身份窗口还开着，就不强行拉起默认窗口
+    const anyAlive = [...slots.values()].some((s) => s.ctx && s.page && !s.page.isClosed());
+    if (!anyAlive) getPage(DEFAULT_PROFILE).catch(() => {});
+  }, 10_000);
 }
+
+// 非默认身份闲置超过 15 分钟自动关闭释放内存（磁盘上的登录态完整保留，下次用到自动拉起）
+setInterval(() => {
+  const now = Date.now();
+  for (const slot of slots.values()) {
+    if (slot.id === DEFAULT_PROFILE || !slot.ctx || slot.launching || recording.on) continue;
+    if (now - slot.lastUsedAt > PROFILE_IDLE_MS) {
+      slot.ctx.close().catch(() => {});
+    }
+  }
+}, 60_000);
 
 
 // ---------------- 录制（教 Bot 做事） ----------------
@@ -455,12 +492,13 @@ function tidy(events) {
 
 async function record(body) {
   if (body.action === 'record_start') {
-    const p = await getPage();
+    const slot = getSlot(body.profile);
+    const p = await getPage(slot.id);
     recording.on = true;
     recording.startedAt = Date.now();
     recording.events = [];
     // 已经打开的页面也装上监听
-    for (const pg of ctx?.pages() ?? []) for (const f of pg.frames()) await f.evaluate(recorderScript).catch(() => {});
+    for (const pg of slot.ctx?.pages() ?? []) for (const f of pg.frames()) await f.evaluate(recorderScript).catch(() => {});
     recordEvent({ kind: 'navigate', url: p.url() });
     return { recording: true, limitMs: RECORD_LIMIT_MS };
   }
@@ -520,7 +558,7 @@ async function shoot(p, file, fullPage = false) {
   }
 }
 
-async function snapshot(p, opts = {}) {
+async function snapshot(p, opts = {}, slot = null) {
   const frames = p.frames();
   const lists = [];
   let text = '';
@@ -536,7 +574,7 @@ async function snapshot(p, opts = {}) {
       /* 跨域或已销毁的 frame 跳过 */
     }
   }
-  const pages = ctx ? tabsOf(ownerOf.get(p)) : [p];
+  const pages = slot?.ctx ? tabsOf(slot, slot.ownerOf.get(p)) : [p];
   const out = {
     url: p.url(),
     title: await p.title(),
@@ -563,16 +601,16 @@ async function snapshot(p, opts = {}) {
 }
 
 /** 点击等操作后：如果打开了新标签页，切过去 */
-async function settle(p, before, owner) {
+async function settle(p, before, owner, slot) {
   await p.waitForLoadState('domcontentloaded').catch(() => {});
   await p.waitForTimeout(700);
   // 这个页面弹出的新标签页（多个 Bot 同时操作时，不能简单取最后一个）
-  const opened = (ctx?.pages() ?? []).filter((pg) => !before.has(pg) && !pg.isClosed() && !ownerOf.has(pg) && true);
+  const opened = (slot.ctx?.pages() ?? []).filter((pg) => !before.has(pg) && !pg.isClosed() && !slot.ownerOf.has(pg) && true);
   let mine = null;
   for (const pg of opened) if ((await pg.opener().catch(() => null)) === p) mine = pg;
   if (mine) {
     wirePage(mine);
-    claim(mine, owner);
+    claim(slot, mine, owner);
     await mine.waitForLoadState('domcontentloaded').catch(() => {});
     return mine;
   }
@@ -601,8 +639,9 @@ async function tableMarkdown(p, handle) {
 async function assertNotOthersPrivate(file, owner) {
   if (!ISOLATE) return;
   const real = await realpath(file).catch(() => path.resolve(file));
-  const profile = path.join(ROOT, '.browser-profile');
-  if (real === profile || real.startsWith(profile + path.sep)) throw new Error('不能访问浏览器的登录状态目录');
+  for (const protectedDir of [path.join(ROOT, '.browser-profile'), PROFILES_ROOT]) {
+    if (real === protectedDir || real.startsWith(protectedDir + path.sep)) throw new Error('不能访问浏览器的登录状态目录');
+  }
   if (real === BOTS_DIR || real.startsWith(BOTS_DIR + path.sep)) {
     const mine = owner ? path.join(BOTS_DIR, botDirName(owner)) : null;
     if (!mine || !(real === mine || real.startsWith(mine + path.sep))) throw new Error('不能访问别的 Bot 的私有目录');
@@ -618,66 +657,78 @@ async function assertBrowsable(url, owner) {
 
 async function browser(body) {
   if (String(body.action).startsWith('record_')) return record(body);
+  if (body.action === 'delete_profile') {
+    const id = sanitizeProfile(body.profile);
+    if (id === DEFAULT_PROFILE) throw new Error('不能删除默认浏览器身份');
+    const slot = slots.get(id);
+    if (slot) {
+      if (slot.ctx) await slot.ctx.close().catch(() => {});
+      slots.delete(id);
+    }
+    await rm(profileDir(id), { recursive: true, force: true }).catch(() => {});
+    return { deleted: true, profile: id };
+  }
+  const slot = getSlot(body.profile);
   const owner = body.owner ? String(body.owner) : '';
-  const mine = owned.get(owner);
-  let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage() : await pageFor(owner);
+  const mine = slot.owned.get(owner);
+  let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
   wirePage(p);
-  // 实时画面里显示正在操作的 Bot 的页面
-  if (HEADED && owner) await p.bringToFront().catch(() => {});
-  const count = () => new Set(ctx?.pages() ?? []);
+  // 实时画面里显示正在操作的 Bot / 身份的页面
+  if (HEADED && (owner || body.action === 'wake')) await p.bringToFront().catch(() => {});
+  const count = () => new Set(slot.ctx?.pages() ?? []);
   switch (body.action) {
     case 'navigate':
       await assertBrowsable(body.url, owner);
       await p.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       await p.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
-      return snapshot(p, body);
+      return snapshot(p, body, slot);
     case 'snapshot':
-      return snapshot(p, body);
+      return snapshot(p, body, slot);
     case 'wake':
-      // 只是把画面切到这个 Bot 的页面，它还没有自己的页面时不新开
+      // 只是把画面切到这个身份 / Bot 的页面，它还没有自己的页面时不新开
       await p.bringToFront().catch(() => {});
-      return { url: p.url(), title: await p.title() };
+      return { profile: slot.id, url: p.url(), title: await p.title() };
     case 'click': {
       const before = count();
       await (await locateRef(p, body.ref)).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
-      return snapshot(await settle(p, before, owner));
+      return snapshot(await settle(p, before, owner, slot), {}, slot);
     }
     case 'click_xy': {
       const before = count();
       await p.mouse.click(Number(body.x), Number(body.y), { clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
-      return snapshot(await settle(p, before, owner));
+      return snapshot(await settle(p, before, owner, slot), {}, slot);
     }
     case 'hover':
       await (await locateRef(p, body.ref)).hover({ timeout: 10_000 });
       await p.waitForTimeout(500);
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     case 'type':
       await (await locateRef(p, body.ref)).fill(body.text ?? '', { timeout: 10_000 });
       if (body.submit) {
         const before = count();
         await (await locateRef(p, body.ref)).press('Enter');
-        return snapshot(await settle(p, before, owner));
+        return snapshot(await settle(p, before, owner, slot), {}, slot);
       }
       await p.waitForTimeout(500);
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     case 'select': {
       const loc = await locateRef(p, body.ref);
       const values = [].concat(body.values ?? body.value ?? []);
       // 先按显示文字匹配，不行再按 value
       await loc.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => loc.selectOption(values, { timeout: 10_000 }));
       await p.waitForTimeout(400);
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     }
     case 'drag':
       await (await locateRef(p, body.from)).dragTo((await locateRef(p, body.to)), { timeout: 15_000 });
       await p.waitForTimeout(500);
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     case 'upload': {
       const files = [].concat(body.paths).map((x) => resolvePath(x));
       for (const f of files) await assertNotOthersPrivate(f, owner);
       await uploadToElement(p, (await locateRef(p, body.ref)), files);
       await p.waitForTimeout(500);
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     }
     case 'download': {
       const dir = path.join(ROOT, 'downloads');
@@ -696,25 +747,25 @@ async function browser(body) {
       const ms = Math.min(Number(body.ms) || 15_000, 60_000);
       if (body.text) await p.getByText(body.text).first().waitFor({ timeout: ms });
       else await p.waitForTimeout(Math.min(ms, 30_000));
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     }
     case 'tabs': {
-      const pages = tabsOf(owner);
+      const pages = tabsOf(slot, owner);
       if (body.op === 'new') {
-        const pg = await ctx.newPage();
+        const pg = await slot.ctx.newPage();
         wirePage(pg);
-        claim(pg, owner);
+        claim(slot, pg, owner);
         if (body.url) await pg.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       } else if (body.op === 'switch' || body.op === 'close') {
         const target = pages[Number(body.index)];
         if (!target) throw new Error(`没有第 ${body.index} 个标签页`);
         if (body.op === 'close') await target.close();
         else {
-          claim(target, owner);
+          claim(slot, target, owner);
           await target.bringToFront().catch(() => {});
         }
       }
-      return snapshot(await pageFor(owner));
+      return snapshot(await pageFor(owner, slot.id), {}, slot);
     }
     case 'extract': {
       if (body.ref) {
@@ -727,14 +778,14 @@ async function browser(body) {
     case 'scroll':
       await p.mouse.wheel(0, body.direction === 'up' ? -700 : 700);
       await p.waitForTimeout(400);
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     case 'press':
       await p.keyboard.press(body.key);
       await p.waitForTimeout(500);
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     case 'back':
       await p.goBack();
-      return snapshot(p);
+      return snapshot(p, {}, slot);
     case 'screenshot': {
       const dir = path.join(ROOT, 'screenshots');
       await mkdir(dir, { recursive: true });
@@ -803,21 +854,66 @@ async function fsRaw(req, res) {
     createReadStream(abs).pipe(res);
   }
 }
-/** POST /cookies {cookies}：把从本机浏览器导入的登录状态写进云电脑的浏览器 */
-async function addCookies({ cookies }) {
+/** POST /cookies {cookies, profile?}：把从本机浏览器导入的登录状态写进云电脑指定身份的浏览器 */
+async function addCookies({ cookies, profile }) {
   if (!Array.isArray(cookies)) throw new Error('缺少 cookies');
-  await getPage();
-  let added = 0, failed = 0;
-  // 一条格式不对不影响其他的
-  for (const c of cookies) {
-    try { await ctx.addCookies([c]); added++; } catch { failed++; }
+  if (!cookies.length) return { added: 0, failed: 0 };
+  const slot = getSlot(profile);
+  await getPage(slot.id);
+  // 先整批写入（快得多）；如果有单条不合规导致整批报错，再退回逐条写入并记录原因
+  try {
+    await slot.ctx.addCookies(cookies);
+    return { added: cookies.length, failed: 0 };
+  } catch {
+    let added = 0, failed = 0;
+    for (const c of cookies) {
+      try {
+        await slot.ctx.addCookies([c]);
+        added++;
+      } catch (e) {
+        failed++;
+        console.warn('[sandbox] addCookie failed:', c?.name, c?.domain ?? c?.url, e?.message ?? e);
+      }
+    }
+    return { added, failed };
   }
-  return { added, failed };
+}
+
+/** POST /clipboard {action: 'get' | 'set', text?}：通过 xclip 读写云电脑 X11 剪贴板（完整支持 UTF-8 / 中文） */
+async function clipboard({ action = 'get', text = '' } = {}) {
+  if (action === 'set') {
+    const val = String(text ?? '').slice(0, 512 * 1024);
+    return new Promise((resolve) => {
+      // xclip -i 会 fork 后台进程持有 X11 selection；stdout/stderr 必须 ignore，否则管道不关闭会一直挂起
+      const p = spawn('xclip', ['-i', '-selection', 'clipboard'], { stdio: ['pipe', 'ignore', 'ignore'] });
+      let done = false;
+      const finish = (res) => { if (!done) { done = true; clearTimeout(timer); resolve(res); } };
+      const timer = setTimeout(() => { try { p.kill(); } catch {} finish({ ok: false, error: 'timeout' }); }, 5000);
+      p.on('error', (err) => finish({ ok: false, unavailable: err?.code === 'ENOENT', error: err?.message }));
+      p.on('close', (code) => finish({ ok: code === 0 }));
+      p.stdin.on('error', () => {});
+      p.stdin.end(val, 'utf8');
+    });
+  }
+  return new Promise((resolve) => {
+    const p = spawn('xclip', ['-o', '-selection', 'clipboard'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let total = 0;
+    let done = false;
+    const finish = (res) => { if (!done) { done = true; clearTimeout(timer); resolve(res); } };
+    const timer = setTimeout(() => { try { p.kill(); } catch {} finish({ text: '' }); }, 5000);
+    p.stdout.on('data', (d) => {
+      if (total < 512 * 1024) { chunks.push(d); total += d.length; }
+    });
+    p.on('error', (err) => finish({ text: '', unavailable: err?.code === 'ENOENT' }));
+    p.on('close', (code) => finish({ text: code === 0 ? Buffer.concat(chunks).toString('utf8') : '' }));
+  });
 }
 
 const routes = {
   '/health': async () => ({ ok: true, root: ROOT, isolation: ISOLATE, egress: egress ? (EGRESS_ENFORCED ? 'enforced' : 'advisory') : 'off', trash: true }),
   '/cookies': addCookies,
+  '/clipboard': clipboard,
   '/exec': exec,
   '/exec/kill': execKill,
   '/fs/read': fsRead,

@@ -44,8 +44,9 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     if (route === '/exec' || route.startsWith('/fs/')) await (await import('../../lib/memory-files.js')).ensureMemoryFiles(ctx.bot, ctx.userId, ctx.runId);
     return sandboxCall(ctx.userId, route, route === '/browser' ? body : { ...(body as object), as: ctx.bot.id }, timeoutMs);
   };
-  // owner：每个 Bot 用自己的标签页，几个 Bot 同时上网互不干扰
-  const browser = (body: Record<string, unknown>) => browserCall(ctx.userId, { ...body, owner: ctx.bot.id });
+  // owner：每个 Bot 用自己的标签页；profile：使用分配给这个 Bot 的云电脑浏览器身份（同网址多账号隔离）
+  const browserProfile = ctx.bot.agentConfig?.browserProfileId || 'default';
+  const browser = (body: Record<string, unknown>) => browserCall(ctx.userId, { ...body, owner: ctx.bot.id, profile: browserProfile });
 
   return {
     bash: tool({
@@ -293,7 +294,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
         if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
         // 安全边界：配置了适用网站（domain）时，服务端强制校验当前页面域名，防止钓鱼页或提示词注入跨站窃密
         if (s.row.domain?.trim()) {
-          const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: ctx.bot.id }, 30_000).catch(() => null);
+          const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => null);
           const currentUrl = typeof snap?.url === 'string' ? snap.url : '';
           if (!currentUrl || !domainMatches(s.row.domain, currentUrl)) {
             let currentHost = currentUrl || '未知页面';
@@ -310,7 +311,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
           }
         }
         await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `把凭据 ${name} 的 ${field} 填入网页`, detail: { runId: ctx.runId } });
-        return browserCall(ctx.userId, { action: 'type', ref, text, submit, owner: ctx.bot.id });
+        return browserCall(ctx.userId, { action: 'type', ref, text, submit, owner: ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' });
       },
     }),
   };
@@ -1082,6 +1083,79 @@ export function teamTools(ctx: RunContext): ToolSet {
             },
             { target, name, avatar, role },
           );
+        },
+      }),
+      list_browser_profiles: tool({
+        description:
+          '（主 Bot 专属）查看当前团队的所有云电脑浏览器身份（名称、备注、已分配给哪些 Bot；不含任何 Cookie 或密码）。'
+          + '用于回答用户关于多账号分配的查询，或在创建/分配身份前先确认已有身份。',
+        inputSchema: z.object({}),
+        execute: async () => {
+          const { listBrowserProfiles } = await import('../../lib/browser-profiles.js');
+          const list = await listBrowserProfiles(ctx.bot.teamId);
+          return {
+            profiles: list.map((p) => ({
+              id: p.id,
+              name: p.name,
+              ...(p.description ? { description: p.description } : {}),
+              isDefault: p.isDefault,
+              usedBy: p.usedBy.map((b) => b.name),
+            })),
+          };
+        },
+      }),
+      create_browser_profile: tool({
+        description:
+          '（主 Bot 专属）在当前团队新建一个隔离的云电脑浏览器身份（用于在同一个网址同时登录不同账号、互不串号）。'
+          + '仅在用户明确要求创建新账号/浏览器身份时调用；建好后可用 assign_browser_profile 分配给指定 Bot，并提示用户在云电脑里扫码或导入登录态。',
+        inputSchema: z.object({
+          name: z.string().trim().min(1).max(40).describe('身份名称，例如「小红书-主号」「客户A后台」'),
+          description: z.string().trim().max(120).optional().describe('可选备注，说明用途或注意事项'),
+        }),
+        execute: async ({ name, description }) => {
+          try {
+            const { createBrowserProfile } = await import('../../lib/browser-profiles.js');
+            const created = await createBrowserProfile(ctx.bot.teamId, { name, description });
+            await audit({
+              teamId: ctx.bot.teamId,
+              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+              action: 'browser.profile.create',
+              target: { type: 'browser_profile', id: created.id },
+              summary: `主 Bot「${ctx.bot.name}」创建了浏览器身份「${created.name}」`,
+              detail: { name: created.name, description: created.description ?? null, runId: ctx.runId },
+            });
+            return { ok: true, profile: { id: created.id, name: created.name, description: created.description } };
+          } catch (e: any) {
+            if (e?.statusCode && e.statusCode >= 400 && e.statusCode < 500) return { error: String(e.message ?? e) };
+            throw e;
+          }
+        },
+      }),
+      assign_browser_profile: tool({
+        description:
+          '（主 Bot 专属）将团队里的某个云电脑浏览器身份分配给指定 Bot（传 "default" 可切回团队默认共享）。'
+          + '仅在用户明确要求调整某个 Bot 的浏览器身份时调用；分配后从该 Bot 下一次对话/工具调用开始生效。',
+        inputSchema: z.object({
+          target: z.string().trim().min(1).describe('目标 Bot 的 ID（如 bot_xxx）或团队内唯一名称'),
+          profile: z.string().trim().min(1).max(64).describe('浏览器身份 ID（如 bp_xxx）、名称或 "default"'),
+        }),
+        execute: async ({ target, profile }) => {
+          try {
+            const { assignBrowserProfileToBot } = await import('../../lib/browser-profiles.js');
+            const r = await assignBrowserProfileToBot(ctx.bot.teamId, target, profile);
+            await audit({
+              teamId: ctx.bot.teamId,
+              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+              action: 'browser.profile.assign',
+              target: { type: 'bot', id: r.botId },
+              summary: `主 Bot「${ctx.bot.name}」将「${r.botName}」的浏览器身份设为「${r.profileName}」`,
+              detail: { botId: r.botId, profileId: r.profileId, profileName: r.profileName, runId: ctx.runId },
+            });
+            return { ok: true, ...r };
+          } catch (e: any) {
+            if (e?.statusCode && e.statusCode >= 400 && e.statusCode < 500) return { error: String(e.message ?? e) };
+            throw e;
+          }
         },
       }),
     } : {}),

@@ -1,10 +1,12 @@
 import net from 'node:net';
 import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import { config } from '../config.js';
 import { getVncTarget, sandboxCall, sandboxStatus } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
-import { tenant } from '../lib/tenant.js';
+import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { draftFromRecording } from '../lib/recording.js';
+import { createBrowserProfile, deleteBrowserProfile, listBrowserProfiles, resolveBrowserProfileId, updateBrowserProfile } from '../lib/browser-profiles.js';
 import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 
@@ -22,21 +24,56 @@ export async function sandboxRoutes(app: FastifyInstance) {
     return { wsPath: WS_PATH, password: t.password, width: 1280, height: 860 };
   });
 
-  /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的） */
-  app.post<{ Body: { botId?: string } }>('/api/sandbox/wake', async (req) => {
+  /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的）；支持按 botId 或指定 profile 切换身份窗口 */
+  app.post<{ Body: { botId?: string; profile?: string } }>('/api/sandbox/wake', async (req) => {
     const { teamId } = tenant(req);
-    // 传了 botId：把画面切到这个 Bot 自己的标签页
     let owner: string | undefined;
-    if (req.body?.botId) {
-      const [b] = await db.select({ id: schema.bots.id }).from(schema.bots).where(and(eq(schema.bots.id, req.body.botId), eq(schema.bots.teamId, teamId)));
-      owner = b?.id;
+    let profile: string | undefined;
+    if (req.body?.profile) {
+      profile = await resolveBrowserProfileId(teamId, req.body.profile);
     }
-    return sandboxCall(teamId, '/browser', { action: 'wake', owner }, 60_000);
+    if (req.body?.botId) {
+      const [b] = await db
+        .select({ id: schema.bots.id, agentConfig: schema.bots.agentConfig })
+        .from(schema.bots)
+        .where(and(eq(schema.bots.id, req.body.botId), eq(schema.bots.teamId, teamId)));
+      owner = b?.id;
+      if (!profile) profile = await resolveBrowserProfileId(teamId, b?.agentConfig?.browserProfileId);
+    }
+    return sandboxCall(teamId, '/browser', { action: 'wake', owner, profile }, 60_000);
+  });
+
+  /** 团队浏览器身份（多账号自由分配）：成员可读，管理员可增删改 */
+  app.get('/api/sandbox/browser-profiles', async (req) => listBrowserProfiles(tenant(req).teamId));
+  app.post('/api/sandbox/browser-profiles', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const b = z.object({ name: z.string().min(1).max(40), description: z.string().max(120).optional() }).parse(req.body);
+    return createBrowserProfile(teamId, b);
+  });
+  app.patch<{ Params: { id: string } }>('/api/sandbox/browser-profiles/:id', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const b = z.object({ name: z.string().min(1).max(40).optional(), description: z.string().max(120).optional() }).parse(req.body);
+    return updateBrowserProfile(teamId, req.params.id, b);
+  });
+  app.delete<{ Params: { id: string } }>('/api/sandbox/browser-profiles/:id', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    return deleteBrowserProfile(teamId, req.params.id);
+  });
+
+  /** 读写云电脑 X11 剪贴板（完整支持 UTF-8 / 中文，不依赖 x11vnc 的 ISO-8859-1 通道） */
+  app.get('/api/sandbox/clipboard', async (req) => sandboxCall<{ text: string; unavailable?: boolean }>(tenant(req).teamId, '/clipboard', { action: 'get' }, 10_000));
+  app.post<{ Body: { text?: string } | null }>('/api/sandbox/clipboard', async (req) => {
+    const text = typeof req.body?.text === 'string' ? req.body.text : '';
+    return sandboxCall<{ ok: boolean; unavailable?: boolean }>(tenant(req).teamId, '/clipboard', { action: 'set', text }, 10_000);
   });
 
   /** 录制：用户在云电脑里操作一遍，生成技能草稿 */
   app.get('/api/sandbox/recording', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'record_status' }, 30_000));
-  app.post('/api/sandbox/recording/start', async (req) => sandboxCall(tenant(req).teamId, '/browser', { action: 'record_start' }, 60_000));
+  app.post<{ Body: { profile?: string } | null }>('/api/sandbox/recording/start', async (req) => {
+    const { teamId } = tenant(req);
+    const profile = await resolveBrowserProfileId(teamId, req.body?.profile);
+    return sandboxCall(teamId, '/browser', { action: 'record_start', profile }, 60_000);
+  });
   app.post<{ Body: { title?: string } | null }>('/api/sandbox/recording/stop', async (req) => {
     const r = await sandboxCall<{ events: any[]; durationMs: number; wasRecording: boolean }>(tenant(req).teamId, '/browser', { action: 'record_stop' }, 30_000);
     return { ...draftFromRecording(r.events ?? [], req.body?.title), events: r.events ?? [], durationMs: r.durationMs, wasRecording: r.wasRecording };

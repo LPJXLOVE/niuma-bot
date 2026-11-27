@@ -274,7 +274,7 @@ export function Avatar({ id, emoji, size = 40, busy, animated, working }: {
           {emoji}
         </span>
       )}
-      {busy && <span className="absolute -right-0.5 -bottom-0.5 size-3 animate-pulse rounded-full border-2 border-sidebar bg-accent" />}
+      {busy && <span className="avatar-busy-dot absolute -right-0.5 -bottom-0.5 size-3 animate-pulse rounded-full border-2 border-sidebar bg-accent" />}
     </span>
   );
 }

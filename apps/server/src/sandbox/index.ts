@@ -16,7 +16,7 @@ import { dataDir } from '../lib/paths.js';
 export interface Sandbox {
   /** as：以这个 Bot 的身份读（由系统权限决定能不能读）；不带 as 是服务端自己读（用户操作、服务端管理的文件） */
   raw(filePath: string, range?: string, as?: string): Promise<Response>;
-  call<T = any>(route: '/exec' | '/exec/kill' | '/cookies' | '/fs/read' | '/fs/write' | '/fs/list' | '/fs/export-dir' | '/fs/read-dir' | '/fs/trash' | '/fs/untrash' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
+  call<T = any>(route: '/exec' | '/exec/kill' | '/cookies' | '/clipboard' | '/fs/read' | '/fs/write' | '/fs/list' | '/fs/export-dir' | '/fs/read-dir' | '/fs/trash' | '/fs/untrash' | '/browser' | '/health', body?: unknown, timeoutMs?: number): Promise<T>;
 }
 
 class HttpSandbox implements Sandbox {

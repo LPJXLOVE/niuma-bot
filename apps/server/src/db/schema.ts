@@ -53,6 +53,8 @@ export interface AgentConfig {
   sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
   /** 让 Agent 通过 MCP 使用云电脑（终端、浏览器、保险箱）；默认开启。Agent 本身始终在本机运行 */
   cloudComputer?: boolean;
+  /** 云电脑浏览器使用的身份（Profile ID）；留空或 default 使用团队默认共享身份 */
+  browserProfileId?: string | null;
   deliveryLocation?: 'local' | 'cloud';
   /** 云电脑上的操作交给这个模型（cloud_task）；不设置就是 Agent 自己操作 */
   cloudDelegate?: { providerId: string; modelId: string } | null;

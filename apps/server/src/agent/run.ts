@@ -471,7 +471,13 @@ export async function executeRun(runId: string) {
     })();
     const groups = initialGroups({ text: lastText, usedTools: toolsUsedIn(history), isPrimary: bot.isPrimary, trigger: run.trigger });
     if (roster.some((member) => lastText.toLowerCase().includes(`@${member.name.toLowerCase()}`))) groups.add('team');
-    const loading = withToolLoading(tools, groups);
+    // 动态只读注入当前浏览器身份：仅当绑定了非默认身份且真正启用 browser 分组时注入（平时 0 token）
+    const { getBrowserProfileHint } = await import('../lib/browser-profiles.js');
+    const customProfileId = bot.agentConfig?.browserProfileId;
+    const browserProfileHint = groups.has('browser') ? await getBrowserProfileHint(bot.teamId, customProfileId) : null;
+    const loading = withToolLoading(tools, groups, {
+      onEnable: async (newly) => (newly.includes('browser') ? getBrowserProfileHint(bot.teamId, customProfileId) : null),
+    });
     tools = loading.tools;
 
     // 追加消息：Bot 工作时你又发的话，下一步开始前交给它（只有模型 API 的单聊支持）
@@ -523,6 +529,7 @@ export async function executeRun(runId: string) {
               group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : boardText,
               team,
               cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
+              browserProfileHint ? `## 浏览器身份\n${browserProfileHint}` : '',
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
               mentionHint(lastText, connectors),
               skillMatchHint(skills, lastText, 'model'),

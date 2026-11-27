@@ -3,7 +3,8 @@ import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useEffect, useState } from 'react';
 import { KeyIcon, XIcon } from '@/components/icons';
 import { PageHeader } from '@/components/shell';
-import { api, relTime } from '@/lib/api';
+import { api, relTime, type BrowserProfile } from '@/lib/api';
+import { BrowserProfiles } from '@/components/browser-profiles';
 import { ChromeImport } from '@/components/chrome-import';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
@@ -51,6 +52,7 @@ export default function VaultPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [opTesting, setOpTesting] = useState(false);
   const [opTestMsg, setOpTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
   const load = () => api<Secret[]>('/api/secrets').then(setList).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
@@ -229,7 +231,8 @@ export default function VaultPage() {
 
           <section className="space-y-2 pt-1">
             <h2 className="text-xs font-medium text-muted">{t('vault.quickImport')}</h2>
-            <ChromeImport />
+            <BrowserProfiles onChange={setBrowserProfiles} />
+            <ChromeImport targetProfiles={browserProfiles} />
           </section>
         </div>
       </div>

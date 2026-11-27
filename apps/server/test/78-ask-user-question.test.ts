@@ -94,8 +94,10 @@ describe('Claude Code 的 AskUserQuestion：显示成表单，答案交回给模
     assert.deepEqual({ ...validateFormValues(multi, { q1: ['a', 'a'] }).values }, { q1: ['a'] }, '重复的选项合并');
     assert.ok(validateFormValues(multi, { q1: [] }).errors.q1);
     assert.ok(validateFormValues(multi, { q1: 'a' } as any).errors.q1, '多选必须是数组');
-    const strict: any = { title: 't', fields: [{ id: 'q1', type: 'select', label: 'x', required: true, options: [{ value: 'a', label: 'a' }, { value: 'b', label: 'b' }] }] };
-    assert.ok(validateFormValues(strict, { q1: '随便写' }).errors.q1, '没有 allowOther 的下拉不接受选项以外的值');
+    const defaultSelect: any = { title: 't', fields: [{ id: 'q1', type: 'select', label: 'x', required: true, options: [{ value: 'a', label: 'a' }, { value: 'b', label: 'b' }] }] };
+    assert.deepEqual({ ...validateFormValues(defaultSelect, { q1: '随便写' }).values }, { q1: '随便写' }, '默认下拉允许填「其他」');
+    const strict: any = { title: 't', fields: [{ id: 'q1', type: 'select', label: 'x', required: true, allowOther: false, options: [{ value: 'a', label: 'a' }, { value: 'b', label: 'b' }] }] };
+    assert.ok(validateFormValues(strict, { q1: '随便写' }).errors.q1, 'allowOther: false 的下拉不接受选项以外的值');
     const noOtherMulti: any = { ...multi, fields: [{ ...multi.fields[0], allowOther: false }] };
     assert.ok(validateFormValues(noOtherMulti, { q1: ['a', '其他1'] }).errors.q1);
   });

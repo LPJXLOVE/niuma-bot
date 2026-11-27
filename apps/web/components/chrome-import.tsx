@@ -1,19 +1,21 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, type BrowserProfile } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface BrowserInfo { id: string; name: string; profiles: { id: string; name: string }[] }
 interface Site { site: string; cookies: number }
 
-/** 从本机浏览器导入登录状态：选网站 → 解密（macOS 会弹窗请你授权）→ 写进云电脑的浏览器 */
-export function ChromeImport() {
-  const { t: tc } = useI18n();
+/** 从本机浏览器导入登录状态：选网站 → 解密（macOS 会弹窗请你授权）→ 写进云电脑指定身份的浏览器 */
+export function ChromeImport({ targetProfiles }: { targetProfiles?: BrowserProfile[] }) {
+  const { locale, t: tc } = useI18n();
+  const isEn = locale === 'en';
   const t = useMessages(pagesMessages);
   const [browsers, setBrowsers] = useState<BrowserInfo[] | null>(null);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState('');
+  const [targetProfileId, setTargetProfileId] = useState('default');
   const [sites, setSites] = useState<Site[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [q, setQ] = useState('');
@@ -21,10 +23,17 @@ export function ChromeImport() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
+    if (targetProfiles && !targetProfiles.some((p) => p.id === targetProfileId)) {
+      setTargetProfileId('default');
+    }
+  }, [targetProfiles, targetProfileId]);
+
+  useEffect(() => {
     api<BrowserInfo[]>('/api/chrome-import/profiles').then((b) => {
-      setBrowsers(b);
-      const first = b[0]?.profiles[0];
-      if (first) setChoice(`${b[0].id}::${first.id}`);
+      const valid = b.filter((x) => x.profiles.length > 0);
+      setBrowsers(valid);
+      const first = valid[0]?.profiles[0];
+      if (first) setChoice(`${valid[0].id}::${first.id}`);
     }).catch(() => setBrowsers([]));
   }, []);
 
@@ -42,7 +51,10 @@ export function ChromeImport() {
     setBusy(true);
     setMsg(null);
     try {
-      const r = await api<{ sites: number; added: number; failed: number }>('/api/chrome-import', { method: 'POST', body: { browser, profile, sites: [...picked] } });
+      const r = await api<{ sites: number; added: number; failed: number }>('/api/chrome-import', {
+        method: 'POST',
+        body: { browser, profile, sites: [...picked], targetProfileId },
+      });
       setMsg({
         ok: true,
         text: r.failed
@@ -73,6 +85,20 @@ export function ChromeImport() {
             <select className="input w-auto" value={choice} onChange={(e) => setChoice(e.target.value)}>
               {browsers.flatMap((b) => b.profiles.map((p) => <option key={`${b.id}::${p.id}`} value={`${b.id}::${p.id}`}>{b.name} · {p.name}</option>))}
             </select>
+            {(targetProfiles?.length ?? 0) > 1 && (
+              <select
+                className="input w-auto"
+                value={targetProfileId}
+                onChange={(e) => setTargetProfileId(e.target.value)}
+                title={isEn ? 'Target cloud browser profile' : '导入到哪个云电脑浏览器身份'}
+              >
+                {targetProfiles!.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {isEn ? `To: ${p.isDefault ? 'Default Shared' : p.name}` : `导入到：${p.name}`}
+                  </option>
+                ))}
+              </select>
+            )}
             <input className="input min-w-40 flex-1" placeholder={t('chromeImport.searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {!sites ? (

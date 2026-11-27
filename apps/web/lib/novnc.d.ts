@@ -9,5 +9,7 @@ declare module '@novnc/novnc' {
     disconnect(): void;
     focus(): void;
     sendCtrlAltDel(): void;
+    clipboardPasteFrom(text: string): void;
+    sendKey(keysym: number, code: string, down?: boolean): void;
   }
 }

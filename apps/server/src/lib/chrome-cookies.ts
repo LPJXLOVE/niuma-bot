@@ -44,7 +44,7 @@ export function listProfiles() {
     }
     const dirs = readdirSync(b.dir).filter((d) => (d === 'Default' || /^Profile \d+$/.test(d)) && cookieFile(b.dir, d));
     return { id: b.id, name: b.name, profiles: dirs.map((d) => ({ id: d, name: names[d] ?? d })) };
-  });
+  }).filter((b) => b.profiles.length > 0);
 }
 
 function cookieFile(dir: string, profile: string) {
@@ -52,14 +52,14 @@ function cookieFile(dir: string, profile: string) {
   return [path.join(dir, profile, 'Network', 'Cookies'), path.join(dir, profile, 'Cookies')].find((f) => existsSync(f)) ?? null;
 }
 
-/** 浏览器开着时数据库被锁：复制一份再读 */
+/** 浏览器开着时数据库被锁：复制一份再读（临时副本用读写模式打开，确保能正常应用 -wal 日志） */
 function withDb<T>(file: string, fn: (db: DatabaseSync) => T): T {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'ob-cookies-'));
   try {
     const copy = path.join(tmp, 'Cookies');
     copyFileSync(file, copy);
     for (const ext of ['-wal', '-shm', '-journal']) if (existsSync(file + ext)) copyFileSync(file + ext, copy + ext);
-    const db = new DatabaseSync(copy, { readOnly: true });
+    const db = new DatabaseSync(copy);
     try {
       return fn(db);
     } finally {
@@ -114,7 +114,17 @@ function decryptValue(enc: Uint8Array, key: Buffer, host: string, dbVersion: num
   }
 }
 
-export interface PlaywrightCookie { name: string; value: string; domain: string; path: string; expires: number; httpOnly: boolean; secure: boolean; sameSite: 'Strict' | 'Lax' | 'None' }
+export interface PlaywrightCookie {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  url?: string;
+  expires: number;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: 'Strict' | 'Lax' | 'None';
+}
 
 /** 解密选中网站的 cookie，转成 Playwright 的格式 */
 export async function readCookies(browser: string, profile: string, sites: string[]): Promise<{ cookies: PlaywrightCookie[]; skipped: number }> {
@@ -145,7 +155,18 @@ export async function readCookies(browser: string, profile: string, sites: strin
     const expires = BigInt(r.expires_utc) > 0n ? Number(BigInt(r.expires_utc) / 1000000n) - 11644473600 : -1;
     if (expires !== -1 && expires < now) continue;
     const sameSite = ({ 0: 'None', 1: 'Lax', 2: 'Strict' } as const)[Number(r.samesite) as 0 | 1 | 2] ?? 'Lax';
-    cookies.push({ name: r.name, value, domain: r.host_key, path: r.path || '/', expires, httpOnly: !!r.is_httponly, secure: !!r.is_secure || sameSite === 'None', sameSite });
+    const isHostPrefix = r.name.startsWith('__Host-');
+    const secure = !!r.is_secure || sameSite === 'None' || isHostPrefix || r.name.startsWith('__Secure-');
+    const rawPath = r.path || '/';
+    const cookiePath = isHostPrefix ? '/' : (rawPath.startsWith('/') ? rawPath : `/${rawPath}`);
+    // __Host-* 和不带前导点的 host_key 都是 host-only cookie：Playwright 必须传 url（不传 domain/path），否则 __Host- 会被 Chromium 拒绝
+    const isDomainCookie = r.host_key.startsWith('.') && !isHostPrefix;
+    const host = r.host_key.replace(/^\./, '');
+    cookies.push(
+      isDomainCookie
+        ? { name: r.name, value, domain: r.host_key, path: cookiePath, expires, httpOnly: !!r.is_httponly, secure, sameSite }
+        : { name: r.name, value, url: `${secure ? 'https' : 'http'}://${host}${cookiePath}`, expires, httpOnly: !!r.is_httponly, secure, sameSite },
+    );
   }
   return { cookies, skipped };
 }

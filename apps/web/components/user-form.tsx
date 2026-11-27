@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, type UserForm, type UserFormValues } from '@/lib/api';
 import { translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
@@ -64,10 +64,12 @@ function ChoiceField({ field, value, title, error, describedBy, disabled, onChan
 }) {
   const tc = useMessages(chatMessages);
   const multi = field.type === 'multiselect';
+  const allowOther = field.allowOther !== false;
   const known = new Set(field.options.map((option) => option.value));
   const picked: string[] = multi ? (Array.isArray(value) ? value : []) : typeof value === 'string' && value ? [value] : [];
   const otherValue = picked.find((item) => !known.has(item)) ?? '';
   const [otherOpen, setOtherOpen] = useState(!!otherValue);
+  const otherInputRef = useRef<HTMLInputElement>(null);
   const otherOn = otherOpen || !!otherValue;
   const row = 'flex cursor-pointer items-start gap-2 rounded-lg border border-line px-3 py-2 hover:bg-hover has-[:checked]:border-accent has-[:checked]:bg-accent-soft';
 
@@ -76,13 +78,14 @@ function ChoiceField({ field, value, title, error, describedBy, disabled, onChan
     else { setOtherOpen(false); onChange(optionValue); }
   }
   function setOther(text: string) {
-    if (multi) onChange([...picked.filter((item) => known.has(item)), ...(text.trim() ? [text] : [])]);
+    if (multi) onChange([...picked.filter((item) => known.has(item)), ...(text.length ? [text] : [])]);
     else onChange(text);
   }
   function toggleOther() {
     if (multi && otherOn) { setOtherOpen(false); onChange(picked.filter((item) => known.has(item))); return; }
     setOtherOpen(true);
     if (!multi) onChange(otherValue); // 单选：选「其他」就取消已选的选项，等用户写
+    requestAnimationFrame(() => otherInputRef.current?.focus());
   }
   return (
     <fieldset className="min-w-0" disabled={disabled} aria-describedby={describedBy} aria-invalid={!!error}>
@@ -100,13 +103,34 @@ function ChoiceField({ field, value, title, error, describedBy, disabled, onChan
             </span>
           </label>
         ))}
-        {field.allowOther && (
-          <div className={row}>
-            <label className="flex cursor-pointer items-start gap-2">
+        {allowOther && (
+          <div
+            className={row}
+            onClick={(event) => {
+              if (disabled) return;
+              // 点到输入框、label 或勾选框本身时交给原生交互，点整行其余空白处都能选中「其他」并聚焦输入框
+              if ((event.target as HTMLElement).closest('input, label')) return;
+              if (!otherOn) toggleOther();
+              else otherInputRef.current?.focus();
+            }}
+          >
+            <label className="flex shrink-0 cursor-pointer items-start gap-2">
               <input type={multi ? 'checkbox' : 'radio'} name={field.id} className="mt-1 accent-accent" checked={otherOn} onChange={toggleOther} />
               <span className="text-sm">{tc('form.other')}</span>
             </label>
-            {otherOn && <input className={`${control} min-w-0 flex-1`} type="text" maxLength={300} autoFocus placeholder={tc('form.otherPlaceholder')} aria-label={tc('form.otherAria')} value={otherValue} onChange={(event) => setOther(event.target.value)} />}
+            {otherOn && (
+              <input
+                ref={otherInputRef}
+                className={`${control} min-w-0 flex-1`}
+                type="text"
+                maxLength={300}
+                autoFocus
+                placeholder={tc('form.otherPlaceholder')}
+                aria-label={tc('form.otherAria')}
+                value={otherValue}
+                onChange={(event) => setOther(event.target.value)}
+              />
+            )}
           </div>
         )}
       </div>
@@ -274,7 +298,7 @@ export function UserFormCard({
           'aria-invalid': !!fieldError, 'aria-describedby': fieldError ? `${id}-error` : undefined,
         };
         const value = valueOf(field.id);
-        const rich = (field.type === 'select' || field.type === 'multiselect') && (field.type === 'multiselect' || field.allowOther || field.options.some((option) => option.description));
+        const rich = (field.type === 'select' || field.type === 'multiselect') && (field.type === 'multiselect' || field.allowOther !== false || field.options.some((option) => option.description));
         const selectButtons = !rich && field.type === 'select' && field.options.length <= 4;
         const title = <>{field.label}{field.required ? <span aria-hidden="true" className="ml-0.5 text-accent">*</span> : <span className="ml-1 text-xs font-normal text-muted">{tc('form.optionalTag')}</span>}</>;
         return (

@@ -252,7 +252,7 @@ body {
     transform: translate(var(--avatar-look-x, 0%), var(--avatar-look-y, 0%));
   }
   .avatar-working .builtin-avatar-body,
-  .avatar-working > :not(.builtin-avatar) {
+  .avatar-working > :not(.builtin-avatar):not(.avatar-busy-dot) {
     animation: avatar-working 1.55s ease-in-out infinite;
   }
   .builtin-avatar-live:hover .builtin-avatar-body {
