@@ -21,6 +21,8 @@ import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
 import { dismissUserForm, listUserForms, submitUserForm } from '../lib/user-forms.js';
 import { restoreFromSnapshot, snapshotRuns, workdirChanges } from '../lib/workdir-snapshots.js';
 import { auditReq } from '../lib/audit.js';
+import { markDelegationReturned, pendingDelegationReturn } from '../lib/delegation.js';
+import { fullReply } from '../lib/notify.js';
 import { denySecretRequest, listSecretRequests, SECRET_REQUEST_TOOL, submitSecretRequest } from '../lib/secret-requests.js';
 import { ALL_ENGINES, engineLabel } from '../agent/adapters/types.js';
 
@@ -161,7 +163,8 @@ export async function chatRoutes(app: FastifyInstance) {
     // 本机 Bot 的运行前快照：哪些运行可以「恢复到这次运行之前」
     const snapRuns = new Set(await snapshotRuns(conv.botId).catch(() => [] as string[]));
     const workdirSnapshots = [...new Set(messages.map((m) => m.runId).filter((id): id is string => !!id && snapRuns.has(id)))];
-    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, followups, activeDelegations: delegations };
+    const delegationReturn = conv.kind === 'direct' && source ? await pendingDelegationReturn(conv.id).catch(() => null) : null;
+    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, delegationReturn, followups, activeDelegations: delegations };
   });
 
   /**
@@ -185,8 +188,47 @@ export async function chatRoutes(app: FastifyInstance) {
     const after = and(eq(schema.messages.conversationId, conv.id), gt(schema.messages.seq, lastUser.seq));
     const gone = (await db.select({ id: schema.messages.id }).from(schema.messages).where(after)).map((m) => m.id);
     if (gone.length) await db.delete(schema.feedback).where(inArray(schema.feedback.messageId, gone));
+    const body = z.object({ returnDelegation: z.boolean().optional() }).optional().parse(req.body);
+    const pendingReturn = body?.returnDelegation ? await pendingDelegationReturn(conv.id).catch(() => null) : null;
     await db.delete(schema.messages).where(after);
-    return startRun({ botId: conv.botId, conversationId: conv.id, text: '', trigger: 'user', noMessage: true, regenerate: true, authorUserId: actorOf(req).id ?? null });
+    return startRun({
+      botId: conv.botId, conversationId: conv.id, text: '', trigger: 'user', noMessage: true, regenerate: true, authorUserId: actorOf(req).id ?? null,
+      ...(pendingReturn ? {
+        parent: { runId: pendingReturn.parentRunId ?? undefined, conversationId: pendingReturn.parentConversationId, botId: pendingReturn.parentBotId, depth: pendingReturn.depth },
+        transfer: pendingReturn.transfer,
+      } : {}),
+    });
+  });
+
+  /** 委派子对话中断后已在子对话重新完成：手动把最新成功结果回传给原委派方 */
+  app.post<{ Params: { id: string } }>('/api/conversations/:id/return-delegation', async (req, reply) => {
+    const conv = await conversationOf(req, req.params.id);
+    if (conv.kind !== 'direct') return reply.code(400).send({ error: '仅单聊委派子对话支持回传' });
+    const ret = await pendingDelegationReturn(conv.id);
+    if (!ret) return reply.code(409).send({ error: '没有待回传的委派任务（可能已回传或原对话已删除）' });
+    if (!ret.latestSucceededRunId) return reply.code(400).send({ error: '这个对话里还没有已完成的执行结果，请先继续完成任务' });
+    const [latestRun] = await db.select().from(schema.runs).where(eq(schema.runs.id, ret.latestSucceededRunId));
+    if (!latestRun) return reply.code(404).send({ error: '找不到已完成的运行记录' });
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, conv.botId));
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const msgs = await db
+      .select({ content: schema.messages.content })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.runId, latestRun.id), eq(schema.messages.role, 'assistant')))
+      .orderBy(asc(schema.messages.seq));
+    const replyText = fullReply(msgs.map((m) => m.content)) || '（已完成，详见子对话）';
+    const syntheticRun = {
+      ...latestRun,
+      parentBotId: ret.parentBotId,
+      parentConversationId: ret.parentConversationId,
+      parentRunId: ret.parentRunId,
+      delegationDepth: ret.depth + 1,
+      transfer: ret.transfer,
+    };
+    await deliverDelegation(syntheticRun, bot.name, 'succeeded', replyText, { resumed: true });
+    await markDelegationReturned(conv.id, latestRun.id);
+    await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
+    return { ok: true, parentBotId: ret.parentBotId, parentBotName: ret.parentBotName, parentConversationId: ret.parentConversationId };
   });
 
   /** 展开被截断的工具输入输出：返回这条消息的完整内容（仍然去掉截图的 base64） */
@@ -233,6 +275,8 @@ export async function chatRoutes(app: FastifyInstance) {
         text: z.string().default(''),
         /** 群聊里 Bot 正在发言时：true = 打断当前发言，false = 排队 */
         interrupt: z.boolean().default(false),
+        /** 委派子对话中断后续跑：true = 本轮成功后自动回传结果给原委派方 */
+        returnDelegation: z.boolean().optional(),
         attachments: z.array(z.object({ id: z.string().regex(/^up_[a-z0-9]+$/), name: z.string(), mediaType: z.string(), size: z.number() })).max(10).default([]),
       })
       .parse(req.body);
@@ -294,8 +338,15 @@ export async function chatRoutes(app: FastifyInstance) {
       const active = (await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, b.conversationId), inArray(schema.runs.status, [...ACTIVE])))).map((r) => r.id);
       if (active.length) return asFollowup(b.conversationId, active);
     }
+    const pendingReturn = b.conversationId && b.returnDelegation ? await pendingDelegationReturn(b.conversationId).catch(() => null) : null;
     try {
-      return await startRun({ ...b, botId, trigger: 'user', authorUserId: userId });
+      return await startRun({
+        ...b, botId, trigger: 'user', authorUserId: userId,
+        ...(pendingReturn ? {
+          parent: { runId: pendingReturn.parentRunId ?? undefined, conversationId: pendingReturn.parentConversationId, botId: pendingReturn.parentBotId, depth: pendingReturn.depth },
+          transfer: pendingReturn.transfer,
+        } : {}),
+      });
     } catch (e: any) {
       // 刚好有任务开始了（比如委派结果送回来）：也当作追加消息
       if (e?.statusCode === 409 && b.conversationId) {

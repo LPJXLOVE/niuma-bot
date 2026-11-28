@@ -26,12 +26,18 @@ export interface Delivery {
   deadline?: boolean; waitMinutes?: number;
   /** 转交：结果直接放进原对话，不再唤醒委派方 */
   transfer?: boolean;
+  /** 失败/中断后在子对话续跑或手动补交的结果 */
+  resumed?: boolean;
 }
 export const deliveryQueue = new Queue<Delivery>('deliveries', { connection });
 export async function deliverDelegation(
   run: typeof schema.runs.$inferSelect, botName: string, status: 'succeeded' | 'failed' | 'cancelled', result: string,
+  opts: { resumed?: boolean } = {},
 ) {
   if (!run.parentConversationId || !run.parentBotId || run.fanoutId) return;
+  const resumed = opts.resumed ?? run.trigger === 'user';
+  // 续跑/重试再次失败时不重复打扰原委派方（此前失败时已回报），等真正成功再送回
+  if (resumed && status !== 'succeeded') return;
   if (status === 'succeeded') {
     const [nested] = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(
       eq(schema.runs.parentRunId, run.id), eq(schema.runs.trigger, 'delegate'),
@@ -40,7 +46,7 @@ export async function deliverDelegation(
     if (nested) return;
   }
   let childRunId = run.id;
-  let transfer = run.trigger === 'delegate' && run.transfer;
+  let transfer = (run.trigger === 'delegate' || resumed) && run.transfer;
   if (run.trigger === 'callback' && run.parentRunId) {
     const [original] = await db.select({ id: schema.runs.id, transfer: schema.runs.transfer }).from(schema.runs).where(and(
       eq(schema.runs.conversationId, run.conversationId), eq(schema.runs.parentRunId, run.parentRunId), eq(schema.runs.trigger, 'delegate'),
@@ -62,7 +68,14 @@ export async function deliverDelegation(
   const files = rawFiles.filter((f) => !(f.path && syncedLocal.has(f.path))).slice(0, 20);
   const [request] = await db.select({ content: schema.messages.content }).from(schema.messages)
     .where(and(eq(schema.messages.runId, childRunId), eq(schema.messages.role, 'user'))).limit(1);
-  const requestText = (request?.content as { content?: unknown } | undefined)?.content;
+  let requestText = (request?.content as { content?: unknown } | undefined)?.content;
+  if (resumed && (typeof requestText !== 'string' || !requestText.startsWith('【来自 '))) {
+    const [origReq] = await db.select({ content: schema.messages.content }).from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, run.conversationId), eq(schema.messages.role, 'user')))
+      .orderBy(schema.messages.seq)
+      .limit(1);
+    requestText = (origReq?.content as { content?: unknown } | undefined)?.content;
+  }
   const taskTitle = typeof requestText === 'string'
     ? requestText.match(/^【来自 [^\n]+ 的委派任务】\n([^\n]+)/)?.[1].replace(/[<>]/g, '').trim().slice(0, 100)
     : undefined;
@@ -82,7 +95,7 @@ export async function deliverDelegation(
     parentBotId: run.parentBotId, parentConversationId: run.parentConversationId,
     fromBotId: run.botId, fromBotName: botName, childConversationId: run.conversationId, taskTitle,
     status, result: `${result}${produced}`, depth: run.delegationDepth,
-    parentRunId: run.parentRunId ?? undefined, childRunId, ...(transfer ? { transfer: true } : {}),
+    parentRunId: run.parentRunId ?? undefined, childRunId, ...(transfer ? { transfer: true } : {}), ...(resumed ? { resumed: true } : {}),
   }, {
     jobId, attempts: 40, backoff: { type: 'fixed', delay: 15_000 }, removeOnComplete: 500, removeOnFail: 500,
   });
@@ -118,7 +131,7 @@ export async function startRun(opts: {
   /** 回流重试时复用同一条记录 */
   deliveryKey?: string;
   routineId?: string;
-  parent?: { runId: string; conversationId: string; botId: string; depth: number };
+  parent?: { runId?: string; conversationId: string; botId: string; depth: number };
   /** 群聊并行分派的子任务 */
   fanoutId?: string;
   title?: string;

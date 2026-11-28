@@ -220,7 +220,7 @@ export function GroupRow({
   // 默认折叠保持侧栏清爽；点击期次计数胶囊按需展开/收起
   const [expanded, setExpanded] = useState(false);
   const showTree = expanded && hasMultipleTopics;
-  const targetHref = groupTopicHref(g.id, g.latestTopicId);
+  const targetHref = groupTopicHref(g.id, topics.find((t) => t.busy)?.id ?? g.latestTopicId);
   const visibleTopics = topics.slice(0, 6);
 
   return (

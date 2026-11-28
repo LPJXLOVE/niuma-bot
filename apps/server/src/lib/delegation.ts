@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
  * 一次运行里派出多个任务时，先完成的结果暂存，等全部完成后合并成一条消息送回，
  * 委派方只被唤起一次，能一起汇总。暂存超过 30 分钟（比如某个任务卡住）就先把已完成的送回。
  */
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
 import { publish } from './events.js';
@@ -19,7 +19,7 @@ const heldKey = (parentRunId: string) => `deleg:held:${parentRunId}`;
 export const RESULT_SEPARATOR = '\n<!-- next -->\n';
 
 export function resultText(d: Delivery) {
-  const tag = d.status === 'succeeded' ? '' : d.status === 'cancelled' ? '（已停止）' : '（失败）';
+  const tag = d.status === 'succeeded' ? (d.resumed ? '（已恢复完成）' : '') : d.status === 'cancelled' ? '（已停止）' : '（失败）';
   const task = d.taskTitle ? `<!-- task-title: ${d.taskTitle} -->\n` : '';
   const childRun = d.childRunId ? `:${d.childRunId}` : '';
   return `【委派结果：${d.fromBotName}】${tag}\n${task}${d.result || '（没有文字结果）'}\n\n<!-- child:${d.fromBotId}:${d.childConversationId}${childRun} -->`;
@@ -106,12 +106,19 @@ async function postTransferred(d: Delivery) {
   await publish(d.parentConversationId, { type: 'conversation-updated', conversationId: d.parentConversationId });
   const { notify } = await import('./notify.js');
   await notify({ botId: d.parentBotId, conversationId: d.parentConversationId, kind: 'done', title: `「${d.fromBotName}」接手的任务完成`, body: (d.result || '').slice(0, 200) }).catch(() => {});
+  if (d.resumed) await redis.set(returnedKey(d.childConversationId), d.childRunId ?? '1', 'EX', 30 * 86_400).catch(() => {});
 }
 
 export async function handleDelivery(d: Delivery) {
   if (d.deadline) return reportProgress(d);
   // 转交成功：结果直接放进原对话。失败 / 停止的照常交回给原来的 Bot，由它告诉用户怎么办
   if (d.transfer && d.status === 'succeeded') return postTransferred(d);
+  // 续跑/补交的结果直接送回原父对话，不受此前失败批次的兄弟汇总状态影响
+  if (d.resumed) {
+    await send(d, resultText(d), { key: `resumed:${d.childRunId ?? d.childConversationId}`, childRunIds: [d.childRunId] });
+    await redis.set(returnedKey(d.childConversationId), d.childRunId ?? '1', 'EX', 30 * 86_400).catch(() => {});
+    return;
+  }
   // 审阅结果等现成文字、旧格式的任务：直接送回
   if (d.text || !d.parentRunId) return send(d, d.text ?? resultText(d));
   const parentRunId = d.parentRunId;
@@ -153,4 +160,77 @@ export async function promoteDeliveries(conversationId: string) {
   const jobs = await deliveryQueue.getDelayed(0, 500);
   // 只提前「已经到期、因为对话正忙在等重试」的（尝试过至少一次）；还没到时间的（截止时间报告、兜底合并）按时触发
   await Promise.all(jobs.filter((j) => j.data.parentConversationId === conversationId && j.attemptsMade > 0).map((j) => j.promote().catch(() => {})));
+}
+
+const returnedKey = (conversationId: string) => `deleg:returned:${conversationId}`;
+
+export interface DelegationReturnInfo {
+  parentBotId: string;
+  parentBotName: string;
+  parentConversationId: string;
+  parentKind: string;
+  parentRunId: string | null;
+  depth: number;
+  transfer: boolean;
+  /** pending_resume：上次委派中断尚未恢复；ready_to_send：子对话已有成功产出待补传 */
+  state: 'pending_resume' | 'ready_to_send';
+  latestSucceededRunId: string | null;
+}
+
+/**
+ * 检查一个委派子对话是否处于「上次中断、尚未成功回传给原委派方」的状态。
+ * 若原委派已成功、正在运行、已补传或父对话已删除，返回 null。
+ */
+export async function pendingDelegationReturn(conversationId: string): Promise<DelegationReturnInfo | null> {
+  const [orig] = await db
+    .select()
+    .from(schema.runs)
+    .where(and(eq(schema.runs.conversationId, conversationId), eq(schema.runs.trigger, 'delegate'), isNull(schema.runs.fanoutId)))
+    .orderBy(desc(schema.runs.createdAt))
+    .limit(1);
+  if (!orig || !orig.parentConversationId || !orig.parentBotId) return null;
+  if (orig.status === 'succeeded' || (ACTIVE as readonly string[]).includes(orig.status)) return null;
+  if (await redis.get(returnedKey(conversationId)).catch(() => null)) return null;
+
+  const since = await db
+    .select({
+      id: schema.runs.id,
+      status: schema.runs.status,
+      parentConversationId: schema.runs.parentConversationId,
+    })
+    .from(schema.runs)
+    .where(and(eq(schema.runs.conversationId, conversationId), gte(schema.runs.createdAt, orig.createdAt)))
+    .orderBy(desc(schema.runs.createdAt));
+
+  // 之后已经有带 parentConversationId 的成功运行（已自动回传过）
+  if (since.some((r) => r.status === 'succeeded' && r.parentConversationId === orig.parentConversationId)) return null;
+
+  const [parentConv] = await db
+    .select({ id: schema.conversations.id, kind: schema.conversations.kind })
+    .from(schema.conversations)
+    .where(eq(schema.conversations.id, orig.parentConversationId));
+  if (!parentConv) return null;
+
+  const [parentBot] = await db
+    .select({ id: schema.bots.id, name: schema.bots.name })
+    .from(schema.bots)
+    .where(eq(schema.bots.id, orig.parentBotId));
+  if (!parentBot) return null;
+
+  const latestSucceeded = since.find((r) => r.status === 'succeeded');
+  return {
+    parentBotId: orig.parentBotId,
+    parentBotName: parentBot.name,
+    parentConversationId: orig.parentConversationId,
+    parentKind: parentConv.kind,
+    parentRunId: orig.parentRunId ?? null,
+    depth: Math.max(0, orig.delegationDepth - 1),
+    transfer: !!orig.transfer,
+    state: latestSucceeded ? 'ready_to_send' : 'pending_resume',
+    latestSucceededRunId: latestSucceeded?.id ?? null,
+  };
+}
+
+export async function markDelegationReturned(conversationId: string, runId: string) {
+  await redis.set(returnedKey(conversationId), runId, 'EX', 30 * 86_400).catch(() => {});
 }

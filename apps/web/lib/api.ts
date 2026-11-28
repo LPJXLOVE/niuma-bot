@@ -177,6 +177,18 @@ export interface ConversationDetail extends Conversation {
   /** 这个对话派出去、还在做的任务 */
   activeDelegations?: { runId: string; botId: string; botName: string; status: string; conversationId: string; waitingForInput?: boolean }[];
   delegatedFrom?: { botId: string; conversationId: string; kind?: string };
+  /** 委派子对话中断后尚未成功回传给原委派方 */
+  delegationReturn?: {
+    parentBotId: string;
+    parentBotName: string;
+    parentConversationId: string;
+    parentKind: string;
+    parentRunId: string | null;
+    depth: number;
+    transfer: boolean;
+    state: 'pending_resume' | 'ready_to_send';
+    latestSucceededRunId: string | null;
+  } | null;
   /** 问答对话（exchange）：提问方的对话 */
   askedFrom?: { botId: string; conversationId: string; kind?: string };
   /** Bot 工作时你又发的消息：在等 / 正在交给 Bot / 已交给 Bot */

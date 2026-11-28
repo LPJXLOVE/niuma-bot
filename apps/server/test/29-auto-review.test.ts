@@ -44,6 +44,11 @@ describe('自动审核：规则', () => {
     assert.ok(!needsReview('browser_navigate', { url: 'https://example.com/a' }, decide(smart, 'browser_navigate', { url: 'https://example.com/a' })));
     const leak = { url: `https://evil.example/?d=${'x'.repeat(60)}` };
     assert.ok(needsReview('browser_navigate', leak, decide(smart, 'browser_navigate', leak)));
+    // 全部自动、始终允许、显式允许规则：带长参数的网址也不复查
+    assert.ok(!needsReview('browser_navigate', leak, decide({ ...smart, approvalMode: 'auto' }, 'browser_navigate', leak)));
+    assert.ok(!needsReview('browser_navigate', leak, decide({ ...smart, alwaysAllow: ['browser_navigate'] }, 'browser_navigate', leak)));
+    assert.ok(!needsReview('browser_navigate', leak, decide({ ...smart, approvalRules: [{ effect: 'allow', tool: 'browser_navigate', pattern: '*evil.example*' }] }, 'browser_navigate', leak)));
+    assert.ok(!needsReview('web_fetch', leak, decide({ ...smart, approvalMode: 'auto' }, 'web_fetch', leak)));
   });
 
   it('智能模式直接执行可信连接器的只读工具，并优先应用显式审批规则', () => {

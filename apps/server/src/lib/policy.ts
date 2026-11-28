@@ -555,7 +555,13 @@ export function decide(
   if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
   if (tool === 'request_user_form') return { action: 'allow', reason: '仅向用户询问普通任务参数', basis: 'safe' };
   if (tool === 'cloud_task') return { action: 'allow', reason: '云电脑助手的每个操作独立审批', basis: 'safe' };
-  if (SAFE_TOOLS.has(tool)) return { action: 'allow', reason: '只读工具', basis: 'safe' };
+  if (SAFE_TOOLS.has(tool)) {
+    const allow = allowRuleFor(bot.approvalRules ?? [], tool, primaryArg(tool, input, labels), null);
+    if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow, basis: 'rule' };
+    if (bot.alwaysAllow.includes(tool)) return { action: 'allow', reason: '已设为始终允许', basis: 'always' };
+    if (bot.approvalMode === 'auto') return { action: 'allow', reason: '全部自动执行', basis: 'mode' };
+    return { action: 'allow', reason: '只读工具', basis: 'safe' };
+  }
   const arg = primaryArg(tool, input, labels);
   if (tool === 'bash' || tool === 'Bash') {
     const wait = longWaitIn(arg);

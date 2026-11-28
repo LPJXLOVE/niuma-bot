@@ -121,7 +121,7 @@ function BotChatPage({ botId }: { botId: string }) {
     return list;
   }, [botId]);
 
-  // 打开 Bot：恢复上次查看的对话，首次打开优先显示进行中的任务
+  // 打开 Bot：优先显示正在运行的聊天，其次恢复上次查看的对话
   useEffect(() => {
     setReady(false);
     setDetail(null);
@@ -141,9 +141,10 @@ function BotChatPage({ botId }: { botId: string }) {
           router.replace(`/b/${botId}`, { scroll: false });
         } else {
           const last = sessionStorage.getItem(lastConversationKey);
-          // 默认进普通对话（问答对话要从链接或历史里点进去）
+          // 默认进普通对话（问答对话要从链接或历史里点进去），但有正在运行的聊天时优先展示
           const direct = list.filter((c) => c.kind !== 'exchange');
-          setConvId(wantConv ?? list.find((c) => c.id === last)?.id ?? direct.find((c) => c.active)?.id ?? direct[0]?.id ?? null);
+          const active = list.find((c) => c.id === last && c.active) ?? direct.find((c) => c.active) ?? list.find((c) => c.active);
+          setConvId(wantConv ?? active?.id ?? list.find((c) => c.id === last)?.id ?? direct[0]?.id ?? list[0]?.id ?? null);
         }
       })
       .catch((e) => setError(e.message))
@@ -274,7 +275,11 @@ function BotChatPage({ botId }: { botId: string }) {
     setPendingUser({ text, attachments, previews });
     toBottom();
     try {
-      const r = await api<{ conversationId: string; runId: string; queued?: boolean }>('/api/chat', { method: 'POST', body: { botId, conversationId: convId, text, attachments, interrupt: !!opts.interrupt } });
+      const shouldReturn = !!(detail && detail.id === convId && detail.delegationReturn && returnDelegation);
+      const r = await api<{ conversationId: string; runId: string; queued?: boolean }>('/api/chat', {
+        method: 'POST',
+        body: { botId, conversationId: convId, text, attachments, interrupt: !!opts.interrupt, ...(shouldReturn ? { returnDelegation: true } : {}) },
+      });
       refreshSidebar();
       if (viewing.current !== convId) return;
       if (r.conversationId !== convId) {
@@ -354,7 +359,9 @@ function BotChatPage({ botId }: { botId: string }) {
 
   const fillRef = useRef<((text: string, mode: 'replace' | 'quote' | 'append') => void) | null>(null);
   const [editing, setEditing] = useState<{ id: string } | null>(null);
-  useEffect(() => setEditing(null), [convId]);
+  const [returnDelegation, setReturnDelegation] = useState(true);
+  const [returningDelegation, setReturningDelegation] = useState(false);
+  useEffect(() => { setEditing(null); setReturnDelegation(true); setReturningDelegation(false); }, [convId]);
   // 两个 Bot 之间的问答记录：只读（不能重新生成、编辑、往里发消息）
   const isExchange = currentDetail?.kind === 'exchange';
   const canRewrite = bot?.engine === 'model' && !runId && !isExchange;
@@ -363,11 +370,30 @@ function BotChatPage({ botId }: { botId: string }) {
     if (!convId) return;
     setError(null);
     try {
-      await api<{ runId: string }>(`/api/conversations/${convId}/regenerate`, { method: 'POST' });
+      const shouldReturn = !!(currentDetail?.delegationReturn && returnDelegation);
+      await api<{ runId: string }>(`/api/conversations/${convId}/regenerate`, {
+        method: 'POST',
+        body: shouldReturn ? { returnDelegation: true } : {},
+      });
       await loadDetail(convId);
       toBottom();
     } catch (e: any) {
       setError(e.message);
+    }
+  }
+
+  async function returnDelegationNow() {
+    if (!convId || returningDelegation) return;
+    setError(null);
+    setReturningDelegation(true);
+    try {
+      await api(`/api/conversations/${convId}/return-delegation`, { method: 'POST', body: {} });
+      await loadDetail(convId);
+      refreshSidebar();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setReturningDelegation(false);
     }
   }
 
@@ -661,6 +687,40 @@ function BotChatPage({ botId }: { botId: string }) {
         </div>
       ) : (
         <>
+          {convId && bot && !runId && currentDetail?.delegationReturn && (
+            <div className="mx-auto mb-1.5 flex w-full max-w-3xl flex-wrap items-center gap-x-3 gap-y-1.5 px-5 text-xs">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-panel px-3 py-2 text-muted">
+                <span className="min-w-0 flex-1">
+                  {currentDetail.delegationReturn.state === 'ready_to_send'
+                    ? (isEn
+                        ? `Delegated from "${currentDetail.delegationReturn.parentBotName}" (completed, not yet returned)`
+                        : `来自「${currentDetail.delegationReturn.parentBotName}」的委派任务（已完成，尚未回传）`)
+                    : (isEn
+                        ? `Delegated from "${currentDetail.delegationReturn.parentBotName}" (interrupted earlier)`
+                        : `来自「${currentDetail.delegationReturn.parentBotName}」的委派任务（上次中断）`)}
+                </span>
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-fg select-none">
+                  <input
+                    type="checkbox"
+                    className="accent-accent"
+                    checked={returnDelegation}
+                    onChange={(e) => setReturnDelegation(e.target.checked)}
+                  />
+                  <span>{isEn ? 'Auto-return on completion' : '本轮完成后自动回传'}</span>
+                </label>
+                {currentDetail.delegationReturn.state === 'ready_to_send' && (
+                  <button
+                    type="button"
+                    disabled={returningDelegation || submitting}
+                    onClick={returnDelegationNow}
+                    className="shrink-0 rounded-full bg-accent px-2.5 py-0.5 font-medium text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    {returningDelegation ? (isEn ? 'Returning…' : '回传中…') : (isEn ? 'Return now' : '立即回传')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {convId && bot && currentDetail?.engineOverride && (
             <EngineOverrideBar
               conversationId={convId}

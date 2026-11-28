@@ -276,6 +276,7 @@ const profileDir = (id) => (id === DEFAULT_PROFILE ? path.join(ROOT, '.browser-p
  * 同一个身份内，多个 Bot 各自占一个标签页（owned）互不抢页面、共享该身份的登录状态。
  */
 const slots = new Map();
+let frontProfile = null;
 function getSlot(profileId) {
   const id = sanitizeProfile(profileId);
   let slot = slots.get(id);
@@ -354,7 +355,12 @@ async function openPage(slot) {
       locale: 'zh-CN',
       acceptDownloads: true,
     });
-    slot.ctx.on('close', () => { slot.ctx = null; slot.page = null; slot.owned.clear(); });
+    slot.ctx.on('close', () => {
+      slot.ctx = null;
+      slot.page = null;
+      slot.owned.clear();
+      if (frontProfile === slot.id) frontProfile = null;
+    });
     slot.ctx.on('page', (pg) => wirePage(pg));
     await setupRecorder(slot.ctx);
   }
@@ -490,10 +496,38 @@ function tidy(events) {
   return out;
 }
 
+/**
+ * 把指定资料的 Chromium 窗口真正置顶到 X11 Z-order 最前面：
+ * Linux X11 + Fluxbox 下，多个独立 Chromium 进程并存时，Playwright 的 page.bringToFront()
+ * 只切换焦点（_NET_ACTIVE_WINDOW），不会提升窗口层级（_NET_CLIENT_LIST_STACKING）。
+ * 切到另一个资料时，通过 CDP 将目标窗口先最小化再恢复最大化，迫使窗口管理器重新映射至最顶层
+ * （不最小化其他后台资料窗口，避免影响后台并发 Bot 的渲染与截图）。
+ */
+async function focusWindow(slot, p) {
+  if (!HEADED || !slot?.ctx || !p || p.isClosed()) return;
+  const multi = [...slots.values()].filter((s) => s.ctx).length > 1;
+  if (multi && frontProfile !== slot.id) {
+    let cdp = null;
+    try {
+      cdp = await slot.ctx.newCDPSession(p);
+      const { windowId } = await cdp.send('Browser.getWindowForTarget');
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'maximized' } });
+    } catch {
+      // 某些无头或窗口刚关闭时忽略
+    } finally {
+      await cdp?.detach().catch(() => {});
+    }
+  }
+  await p.bringToFront().catch(() => {});
+  frontProfile = slot.id;
+}
+
 async function record(body) {
   if (body.action === 'record_start') {
     const slot = getSlot(body.profile);
     const p = await getPage(slot.id);
+    await focusWindow(slot, p);
     recording.on = true;
     recording.startedAt = Date.now();
     recording.events = [];
@@ -674,7 +708,7 @@ async function browser(body) {
   let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
   wirePage(p);
   // 实时画面里显示正在操作的 Bot / 身份的页面
-  if (HEADED && (owner || body.action === 'wake')) await p.bringToFront().catch(() => {});
+  if (HEADED && (owner || body.action === 'wake')) await focusWindow(slot, p);
   const count = () => new Set(slot.ctx?.pages() ?? []);
   switch (body.action) {
     case 'navigate':
@@ -685,8 +719,7 @@ async function browser(body) {
     case 'snapshot':
       return snapshot(p, body, slot);
     case 'wake':
-      // 只是把画面切到这个身份 / Bot 的页面，它还没有自己的页面时不新开
-      await p.bringToFront().catch(() => {});
+      // 只是把画面切到这个身份 / Bot 的页面，它还没有自己的页面时不新开（上面已置顶）
       return { profile: slot.id, url: p.url(), title: await p.title() };
     case 'click': {
       const before = count();
