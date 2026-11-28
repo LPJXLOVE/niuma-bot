@@ -6,8 +6,6 @@ import { api, teamRoleLabel, type AuthState, type SessionUser } from '@/lib/api'
 import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, GridIcon, ListIcon, LogoutIcon, MonitorIcon, MoreIcon, UserIcon, UsersIcon } from './icons';
-import { LanguageSwitcher } from './language-switcher';
-import { ThemeSwitcher } from './theme-switcher';
 
 type ShellKey = keyof typeof shellMessages & string;
 interface Item { href: string; labelKey: ShellKey; icon: ReactNode; match?: string[]; adminOnly?: boolean }
@@ -86,8 +84,6 @@ export function AppMenu({ me, auth, mobile = false }: { me: SessionUser; auth: A
               <span className="flex-1">{t('menu.quickChat')}</span>
               {!mobile && <kbd className="rounded bg-code px-1.5 font-mono text-[11px] text-muted">{mac ? '⌘K' : 'Ctrl K'}</kbd>}
             </button>
-            <LanguageSwitcher variant="menu" />
-            <ThemeSwitcher variant="menu" />
             <button
               role="menuitem"
               className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm text-err transition hover:bg-err/10"
