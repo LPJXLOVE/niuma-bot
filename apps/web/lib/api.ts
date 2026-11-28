@@ -56,7 +56,7 @@ export interface BrowserProfile {
   createdAt: string;
   usedBy: { id: string; name: string }[];
 }
-export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; reasoningEffort?: ReasoningEffort | null; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; browserProfileId?: string | null; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null; /** 通用 ACP 启动命令 */ acpCommand?: string; /** 通用 ACP 启动参数 */ acpArgs?: string[]; /** 通用 ACP 环境变量 */ acpEnv?: Record<string, string> }
+export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; reasoningEffort?: ReasoningEffort | null; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; browserProfileId?: string | null; mobileDeviceId?: string | null; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null; /** 通用 ACP 启动命令 */ acpCommand?: string; /** 通用 ACP 启动参数 */ acpArgs?: string[]; /** 通用 ACP 环境变量 */ acpEnv?: Record<string, string> }
 export type ToolPolicy = 'allow' | 'ask' | 'block';
 export interface McpToolInfo { name: string; description: string; key: string }
 export interface AgentModel { id: string; name: string; description: string }
@@ -236,6 +236,9 @@ export const TOOL_LABELS: Record<string, string> = {
   request_human_takeover: '请你接管', request_network_access: '访问网站', request_task_permissions: '批准任务范围', network: '访问网站（域名）', publish_page: '发布网页', canvas_write: '发布 Canvas', generate_image: '生成图片', list_pollable_tools: '查看可轮询的工具', preview_event_source: '试查条件触发', canvas_edit: '修改 Canvas', canvas_read: '读取 Canvas', deliver_files: '交付文件', handoff: '交给其他成员', ask_members: '并行分派', board_update: '更新看板', list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', remember: '记住', forget: '忘记', use_skill: '使用技能', list_bots: '查看团队', create_bot: '创建 Bot', create_group: '创建群聊', delegate_task: '委派任务', stop_delegation: '停止委派任务', ask_bot: '问队友', get_current_time: '查看时间', cua_repl: '操作电脑',
   transfer_task: '转交任务', request_user_form: '请求补充信息', AskUserQuestion: '向你提问', request_secret: '请求提供凭据',
   save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能', list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务',
+  mobile_list_devices: '查看手机设备', mobile_snapshot: '读取手机界面', mobile_screenshot: '手机截图',
+  mobile_tap: '点击手机', mobile_swipe: '滑动手机', mobile_type: '在手机输入', mobile_fill_secret: '在手机填入凭据',
+  mobile_press_key: '按手机按键', mobile_open_app: '打开手机应用', mobile_list_apps: '列出手机应用',
 };
 export const toolLabel = (n: string, locale: Locale = getLocale()) => {
   const key = `tool.${n}` as keyof typeof commonMessages;

@@ -8,11 +8,29 @@
  */
 export interface LabelStore { labels: Map<string, string>; epoch?: string }
 
-export function learnLabels(store: LabelStore, snapshot: { interactiveElements?: unknown; refEpoch?: unknown } | null | undefined): boolean {
+export function learnLabels(
+  store: LabelStore,
+  snapshot: { interactiveElements?: unknown; refEpoch?: unknown; mobileLabels?: unknown } | null | undefined,
+): boolean {
+  let learned = false;
+  // 手机快照：单独用 m:<ref> 前缀存，避免和同一轮里的浏览器 ref 冲突；每次手机快照清空旧的 m:* 映射
+  if (snapshot?.mobileLabels && typeof snapshot.mobileLabels === 'object' && !Array.isArray(snapshot.mobileLabels)) {
+    for (const k of [...store.labels.keys()]) {
+      if (k.startsWith('m:')) store.labels.delete(k);
+    }
+    for (const [ref, label] of Object.entries(snapshot.mobileLabels as Record<string, unknown>)) {
+      if (typeof label === 'string' && label.trim()) store.labels.set(`m:${ref}`, label.trim());
+    }
+    learned = true;
+  }
   const list = snapshot?.interactiveElements;
-  if (typeof list !== 'string') return false;
+  if (typeof list !== 'string') return learned;
   const epoch = typeof snapshot?.refEpoch === 'string' && snapshot.refEpoch ? snapshot.refEpoch : undefined;
-  if (!epoch || epoch !== store.epoch) store.labels.clear();
+  if (!epoch || epoch !== store.epoch) {
+    for (const k of [...store.labels.keys()]) {
+      if (!k.startsWith('m:')) store.labels.delete(k);
+    }
+  }
   store.epoch = epoch;
   for (const line of list.split('\n')) {
     const m = line.match(/^\[([\d.]+)\] \S+ "(.*?)"/);

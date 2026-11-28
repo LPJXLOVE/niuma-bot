@@ -186,8 +186,10 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           return { denied: true, message: decision.reason };
         }
         if (decision.action === 'ask') {
-          // 请用户接管：先把实时画面切到这个 Bot 的页面和浏览器身份
-          if (name === 'request_human_takeover') await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', owner: ctx.bot.id, profile: bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => {});
+          // 请用户接管：如果是云电脑，先把实时画面切到这个 Bot 的页面和浏览器身份
+          if (name === 'request_human_takeover' && (input as any)?.target !== 'mobile') {
+            await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', owner: ctx.bot.id, profile: bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => {});
+          }
           const status = await requestApproval(ctx, name, input, decision.reason, proposal);
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {

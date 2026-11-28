@@ -63,3 +63,4 @@ export const ZoomOutIcon = base(<><circle cx="11" cy="11" r="7" /><path d="m20 2
 export const VideoIcon = base(<><rect x="2.5" y="5.5" width="14" height="13" rx="2" /><path d="m16.5 10 5-3v10l-5-3" /></>);
 export const AudioWaveIcon = base(<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" />);
 export const ImageIcon = base(<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19" /></>);
+export const SmartphoneIcon = base(<><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M11 18h2" /></>);

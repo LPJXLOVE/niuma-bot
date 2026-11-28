@@ -1,0 +1,608 @@
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { dataDir } from '../lib/paths.js';
+import type {
+  DiscoveredAdbDevice,
+  MobileDeviceStatus,
+  MobileDriver,
+  MobileElement,
+  MobileKey,
+  MobileSnapshot,
+} from './types.js';
+
+const execFileAsync = promisify(execFile);
+
+const PORTAL_PKGS = ['com.mobilerun.portal', 'com.droidrun.portal'] as const;
+const PORTAL_RELEASE_API = 'https://api.github.com/repos/droidrun/droidrun-portal/releases/latest';
+const PORTAL_APK_FALLBACK_URL = 'https://github.com/droidrun/mobilerun-portal/releases/download/v0.8.2/com.mobilerun.portal-0.8.2.apk';
+
+/** 常见中文/海外 App 别名映射，方便 Agent 直接说“打开微信/小红书” */
+const APP_ALIASES: Record<string, string> = {
+  微信: 'com.tencent.mm',
+  wechat: 'com.tencent.mm',
+  小红书: 'com.xingin.xhs',
+  xhs: 'com.xingin.xhs',
+  抖音: 'com.ss.android.ugc.aweme',
+  douyin: 'com.ss.android.ugc.aweme',
+  tiktok: 'com.zhiliaoapp.musically',
+  美团: 'com.sankuai.meituan',
+  大众点评: 'com.dianping.v1',
+  淘宝: 'com.taobao.taobao',
+  京东: 'com.jingdong.app.mall',
+  拼多多: 'com.xunmeng.pinduoduo',
+  支付宝: 'com.eg.android.AlipayGphone',
+  高德地图: 'com.autonavi.minimap',
+  百度地图: 'com.baidu.BaiduMap',
+  哔哩哔哩: 'tv.danmaku.bili',
+  b站: 'tv.danmaku.bili',
+  bilibili: 'tv.danmaku.bili',
+  知乎: 'com.zhihu.android',
+  微博: 'com.sina.weibo',
+  飞书: 'com.ss.android.lark',
+  钉钉: 'com.alibaba.android.rimet',
+  企业微信: 'com.tencent.wework',
+  qq: 'com.tencent.mobileqq',
+  网易云音乐: 'com.netease.cloudmusic',
+  饿了么: 'me.ele',
+  携程: 'ctrip.android.view',
+  chrome: 'com.android.chrome',
+  浏览器: 'com.android.chrome',
+  设置: 'com.android.settings',
+  settings: 'com.android.settings',
+  相机: 'com.android.camera',
+  whatsapp: 'com.whatsapp',
+  telegram: 'org.telegram.messenger',
+  x: 'com.twitter.android',
+  twitter: 'com.twitter.android',
+  instagram: 'com.instagram.android',
+  youtube: 'com.google.android.youtube',
+};
+
+const KEYCODES: Record<Exclude<MobileKey, 'wake' | 'lock'>, number> = {
+  home: 3,
+  back: 4,
+  enter: 66,
+  delete: 67,
+  recents: 187,
+  power: 26,
+  volume_up: 24,
+  volume_down: 25,
+  escape: 111,
+};
+
+let cachedAdbBin: string | null = null;
+
+/** 自动定位本机 adb 可执行文件 */
+export function resolveAdbBinary(): string {
+  if (cachedAdbBin && (cachedAdbBin === 'adb' || existsSync(cachedAdbBin))) return cachedAdbBin;
+  const home = os.homedir();
+  const candidates = [
+    process.env.ADB_PATH,
+    path.join(home, '.local/bin/adb'),
+    path.join(home, '.local/opt/platform-tools/adb'),
+    path.join(home, 'Library/Android/sdk/platform-tools/adb'),
+    '/opt/homebrew/bin/adb',
+    '/usr/local/bin/adb',
+    '/usr/bin/adb',
+  ].filter((p): p is string => !!p);
+  for (const c of candidates) {
+    if (existsSync(c)) {
+      cachedAdbBin = c;
+      return c;
+    }
+  }
+  cachedAdbBin = 'adb';
+  return 'adb';
+}
+
+export async function adbAvailable(): Promise<{ ok: boolean; bin: string; version?: string; error?: string }> {
+  const bin = resolveAdbBinary();
+  try {
+    const { stdout } = await execFileAsync(bin, ['version'], { timeout: 5000 });
+    const first = stdout.trim().split('\n')[0] ?? '';
+    return { ok: true, bin, version: first };
+  } catch (e: any) {
+    return { ok: false, bin, error: e?.message ?? String(e) };
+  }
+}
+
+async function execAdbText(args: string[], timeoutMs = 15_000): Promise<string> {
+  const bin = resolveAdbBinary();
+  const { stdout } = await execFileAsync(bin, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
+  return stdout;
+}
+
+async function execAdbBuffer(args: string[], timeoutMs = 15_000): Promise<Buffer> {
+  const bin = resolveAdbBinary();
+  const { stdout } = await execFileAsync(bin, args, {
+    timeout: timeoutMs,
+    maxBuffer: 32 * 1024 * 1024,
+    encoding: 'buffer',
+  });
+  return stdout as unknown as Buffer;
+}
+
+/** 扫描当前本机已连接的 ADB 设备（USB + 已连接的无线/远程设备） */
+export async function discoverAdbDevices(): Promise<DiscoveredAdbDevice[]> {
+  const out = await execAdbText(['devices', '-l'], 8000);
+  const lines = out.split('\n').slice(1);
+  const devices: DiscoveredAdbDevice[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('*')) continue;
+    const parts = line.split(/\s+/);
+    const serial = parts[0];
+    const state = parts[1] ?? 'unknown';
+    if (!serial) continue;
+    const kv: Record<string, string> = {};
+    for (const p of parts.slice(2)) {
+      const idx = p.indexOf(':');
+      if (idx > 0) kv[p.slice(0, idx)] = p.slice(idx + 1);
+    }
+    devices.push({
+      serial,
+      state,
+      model: kv.model?.replace(/_/g, ' '),
+      product: kv.product,
+      transport: serial.includes(':') ? 'tcp' : 'usb',
+    });
+  }
+  return devices;
+}
+
+/** 连接远程 / 局域网 TCP ADB（如 192.168.1.20:5555 或云真机 ADB 端口） */
+export async function connectRemoteAdb(endpoint: string): Promise<string> {
+  const target = endpoint.trim();
+  const out = await execAdbText(['connect', target], 12_000);
+  if (/failed|unable|refused|cannot/i.test(out)) throw new Error(out.trim() || `无法连接到 ${target}`);
+  return out.trim();
+}
+
+export async function disconnectRemoteAdb(endpoint: string): Promise<string> {
+  return (await execAdbText(['disconnect', endpoint.trim()], 8000)).trim();
+}
+
+function unescapeXml(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseBounds(raw: string): { x1: number; y1: number; x2: number; y2: number } | null {
+  const m = raw.match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
+  if (!m) return null;
+  const x1 = Number(m[1]);
+  const y1 = Number(m[2]);
+  const x2 = Number(m[3]);
+  const y2 = Number(m[4]);
+  if (x2 <= x1 || y2 <= y1) return null;
+  return { x1, y1, x2, y2 };
+}
+
+/** 轻量解析 uiautomator XML，提取可交互/有文本的界面元素 */
+function parseUiAutomatorXml(xml: string): MobileElement[] {
+  const elements: MobileElement[] = [];
+  const nodeRe = /<node\b([^>]*?)\/?>/g;
+  const attrRe = /([\w:-]+)="([^"]*)"/g;
+  let m: RegExpExecArray | null;
+  let ref = 1;
+  while ((m = nodeRe.exec(xml)) !== null) {
+    const attrs: Record<string, string> = {};
+    let am: RegExpExecArray | null;
+    while ((am = attrRe.exec(m[1])) !== null) {
+      attrs[am[1]] = unescapeXml(am[2]);
+    }
+    const text = (attrs.text ?? '').trim();
+    const contentDesc = (attrs['content-desc'] ?? '').trim();
+    const resourceId = (attrs['resource-id'] ?? '').replace(/^[^/]+\//, '').trim();
+    const className = (attrs.class ?? '').split('.').pop() ?? '';
+    const clickable = attrs.clickable === 'true';
+    const scrollable = attrs.scrollable === 'true';
+    const editable = /EditText|AutoCompleteTextView/i.test(attrs.class ?? '');
+    const bounds = parseBounds(attrs.bounds ?? '');
+    if (!bounds) continue;
+    // 只保留有语义信息或可交互的节点，减少 token 噪音
+    if (!text && !contentDesc && !clickable && !editable) continue;
+    const label = text || contentDesc || (editable ? `[输入框 ${resourceId || className}]` : resourceId || className);
+    elements.push({
+      ref: ref++,
+      text,
+      contentDesc,
+      resourceId,
+      className,
+      bounds,
+      center: { x: Math.round((bounds.x1 + bounds.x2) / 2), y: Math.round((bounds.y1 + bounds.y2) / 2) },
+      clickable,
+      editable,
+      scrollable,
+      label,
+    });
+    if (elements.length >= 160) break;
+  }
+  return elements;
+}
+
+/** 解析 DroidRun Portal 返回的 JSON a11y 树 */
+function parsePortalJson(raw: string): MobileElement[] | null {
+  const jsonStart = raw.indexOf('{');
+  const arrStart = raw.indexOf('[');
+  const start = jsonStart === -1 ? arrStart : arrStart === -1 ? jsonStart : Math.min(jsonStart, arrStart);
+  if (start === -1) return null;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(raw.slice(start));
+  } catch {
+    return null;
+  }
+  const nodes: any[] = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.data)
+      ? parsed.data
+      : Array.isArray(parsed?.elements)
+        ? parsed.elements
+        : Array.isArray(parsed?.a11y_tree)
+          ? parsed.a11y_tree
+          : [];
+  if (!nodes.length) return null;
+
+  const elements: MobileElement[] = [];
+  let ref = 1;
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object' || elements.length >= 160) return;
+    const text = String(node.text ?? '').trim();
+    const contentDesc = String(node.contentDescription ?? node.content_desc ?? '').trim();
+    const resourceId = String(node.resourceId ?? node.resource_id ?? '').replace(/^[^/]+\//, '').trim();
+    const className = String(node.className ?? node.class ?? '').split('.').pop() ?? '';
+    const clickable = Boolean(node.clickable ?? node.isClickable);
+    const scrollable = Boolean(node.scrollable ?? node.isScrollable);
+    const editable = Boolean(node.editable ?? node.isEditable) || /EditText/i.test(className);
+    let bounds: { x1: number; y1: number; x2: number; y2: number } | null = null;
+    if (typeof node.bounds === 'string') {
+      bounds = parseBounds(node.bounds);
+    } else if (node.bounds && typeof node.bounds === 'object') {
+      const b = node.bounds;
+      const x1 = Number(b.left ?? b.x1 ?? 0);
+      const y1 = Number(b.top ?? b.y1 ?? 0);
+      const x2 = Number(b.right ?? b.x2 ?? 0);
+      const y2 = Number(b.bottom ?? b.y2 ?? 0);
+      if (x2 > x1 && y2 > y1) bounds = { x1, y1, x2, y2 };
+    }
+    if (bounds && (text || contentDesc || clickable || editable)) {
+      const label = text || contentDesc || (editable ? `[输入框 ${resourceId || className}]` : resourceId || className);
+      elements.push({
+        ref: ref++,
+        text,
+        contentDesc,
+        resourceId,
+        className,
+        bounds,
+        center: { x: Math.round((bounds.x1 + bounds.x2) / 2), y: Math.round((bounds.y1 + bounds.y2) / 2) },
+        clickable,
+        editable,
+        scrollable,
+        label,
+      });
+    }
+    if (Array.isArray(node.children)) {
+      for (const c of node.children) walk(c);
+    }
+  };
+  for (const n of nodes) walk(n);
+  return elements.length ? elements : null;
+}
+
+function formatTextTree(elements: MobileElement[], meta: { width: number; height: number; pkg?: string; act?: string }): string {
+  const header = `屏幕尺寸: ${meta.width}x${meta.height}${meta.pkg ? ` | 当前应用: ${meta.pkg}${meta.act ? ` (${meta.act})` : ''}` : ''}`;
+  const lines = elements.map((el) => {
+    const flags = [el.editable && '可输入', el.clickable && '可点击', el.scrollable && '可滚动'].filter(Boolean).join(',');
+    const extra = el.contentDesc && el.contentDesc !== el.text ? ` (${el.contentDesc})` : '';
+    return `[${el.ref}] ${el.label}${extra}${flags ? ` <${flags}>` : ''} @(${el.center.x},${el.center.y})`;
+  });
+  return [header, ...lines].join('\n');
+}
+
+/** Android 真机 / 远程 ADB / DroidRun Portal 统一驱动 */
+export class AdbPortalDriver implements MobileDriver {
+  constructor(public readonly serial: string) {}
+
+  private adb(args: string[], timeoutMs = 15_000) {
+    return execAdbText(['-s', this.serial, ...args], timeoutMs);
+  }
+
+  private shell(cmd: string, timeoutMs = 15_000) {
+    return this.adb(['shell', cmd], timeoutMs);
+  }
+
+  private async ensureTcpConnected() {
+    if (!this.serial.includes(':')) return;
+    const devs = await discoverAdbDevices().catch(() => []);
+    const found = devs.find((d) => d.serial === this.serial && d.state === 'device');
+    if (!found) {
+      await connectRemoteAdb(this.serial).catch(() => {});
+    }
+  }
+
+  async getScreenSize(): Promise<{ width: number; height: number }> {
+    const out = await this.shell('wm size', 5000).catch(() => '');
+    const override = out.match(/Override size:\s*(\d+)x(\d+)/);
+    const physical = out.match(/Physical size:\s*(\d+)x(\d+)/);
+    const m = override ?? physical;
+    return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 1080, height: 2400 };
+  }
+
+  private async getCurrentApp(): Promise<{ pkg?: string; act?: string }> {
+    const out = await this.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | head -n 3", 5000).catch(() => '');
+    const m = out.match(/([a-zA-Z0-9_.]+\/[a-zA-Z0-9_.$]+)/);
+    if (!m) return {};
+    const [pkg, act] = m[1].split('/');
+    return { pkg, act };
+  }
+
+  private async checkPortal(): Promise<{ installed: boolean; enabled: boolean; pkg?: string }> {
+    const pkgOut = await this.shell('pm list packages | grep -E "com\\.(mobilerun|droidrun)\\.portal"', 5000).catch(() => '');
+    const pkg = PORTAL_PKGS.find((p) => pkgOut.includes(`package:${p}`));
+    if (!pkg) return { installed: false, enabled: false };
+    const a11y = await this.shell('settings get secure enabled_accessibility_services', 5000).catch(() => '');
+    const enabled = a11y.includes(pkg);
+    return { installed: true, enabled, pkg };
+  }
+
+  async status(): Promise<MobileDeviceStatus> {
+    try {
+      await this.ensureTcpConnected();
+      const devs = await discoverAdbDevices();
+      const match = devs.find((d) => d.serial === this.serial);
+      if (!match) return { online: false, state: 'disconnected', error: '设备未连接' };
+      if (match.state !== 'device') {
+        return {
+          online: false,
+          state: match.state,
+          model: match.model,
+          error: match.state === 'unauthorized' ? '请在手机屏幕上点击「允许 USB 调试」' : `设备状态异常：${match.state}`,
+        };
+      }
+      const [size, modelOut, verOut, portal] = await Promise.all([
+        this.getScreenSize(),
+        this.shell('getprop ro.product.model', 5000).catch(() => ''),
+        this.shell('getprop ro.build.version.release', 5000).catch(() => ''),
+        this.checkPortal(),
+      ]);
+      return {
+        online: true,
+        state: 'device',
+        model: modelOut.trim() || match.model,
+        androidVersion: verOut.trim() || undefined,
+        width: size.width,
+        height: size.height,
+        portalInstalled: portal.installed,
+        portalEnabled: portal.enabled,
+      };
+    } catch (e: any) {
+      return { online: false, state: 'error', error: e?.message ?? String(e) };
+    }
+  }
+
+  async screenshot(): Promise<Buffer> {
+    await this.ensureTcpConnected();
+    return execAdbBuffer(['-s', this.serial, 'exec-out', 'screencap', '-p'], 12_000);
+  }
+
+  private async isScreenAwake(): Promise<boolean> {
+    const out = await this.shell('dumpsys power | grep -m 1 mWakefulness', 4000).catch(() => '');
+    return /Awake/i.test(out);
+  }
+
+  async wake(): Promise<void> {
+    await this.ensureTcpConnected();
+    // 224 = KEYCODE_WAKEUP（仅唤醒，不会把亮着的屏按灭）；随后划开无密码锁屏
+    await this.shell('input keyevent 224 && wm dismiss-keyguard', 6000);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  async lock(): Promise<void> {
+    await this.ensureTcpConnected();
+    // 223 = KEYCODE_SLEEP（仅息屏锁屏）
+    await this.shell('input keyevent 223', 6000);
+  }
+
+  async snapshot(opts: { includeScreenshot?: boolean } = {}): Promise<MobileSnapshot> {
+    await this.ensureTcpConnected();
+    if (!(await this.isScreenAwake())) await this.wake().catch(() => {});
+    const [size, app, portal] = await Promise.all([this.getScreenSize(), this.getCurrentApp(), this.checkPortal()]);
+    let elements: MobileElement[] | null = null;
+    let source: 'portal' | 'uiautomator' = 'uiautomator';
+
+    if (portal.enabled && portal.pkg) {
+      const portalOut = await this.shell(`content query --uri content://${portal.pkg}/a11y_tree`, 8000).catch(() => '');
+      const parsed = parsePortalJson(portalOut);
+      if (parsed) {
+        elements = parsed;
+        source = 'portal';
+      }
+    }
+
+    if (!elements) {
+      await this.shell('uiautomator dump /sdcard/.openbot_ui.xml', 12_000).catch(() => '');
+      const xml = await this.shell('cat /sdcard/.openbot_ui.xml', 8000).catch(() => '');
+      elements = parseUiAutomatorXml(xml);
+      source = 'uiautomator';
+    }
+
+    let screenshotBase64: string | undefined;
+    if (opts.includeScreenshot) {
+      const buf = await this.screenshot().catch(() => null);
+      if (buf && buf.length > 0) screenshotBase64 = buf.toString('base64');
+    }
+
+    return {
+      width: size.width,
+      height: size.height,
+      currentPackage: app.pkg,
+      currentActivity: app.act,
+      elements,
+      textTree: formatTextTree(elements, { width: size.width, height: size.height, pkg: app.pkg, act: app.act }),
+      screenshotBase64,
+      source,
+    };
+  }
+
+  async tap(x: number, y: number): Promise<void> {
+    await this.ensureTcpConnected();
+    await this.shell(`input tap ${Math.round(x)} ${Math.round(y)}`, 8000);
+  }
+
+  async longPress(x: number, y: number, durationMs = 700): Promise<void> {
+    await this.ensureTcpConnected();
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    await this.shell(`input swipe ${rx} ${ry} ${rx} ${ry} ${Math.max(200, Math.round(durationMs))}`, 8000);
+  }
+
+  async swipe(x1: number, y1: number, x2: number, y2: number, durationMs = 300): Promise<void> {
+    await this.ensureTcpConnected();
+    await this.shell(
+      `input swipe ${Math.round(x1)} ${Math.round(y1)} ${Math.round(x2)} ${Math.round(y2)} ${Math.max(80, Math.round(durationMs))}`,
+      10_000,
+    );
+  }
+
+  async typeText(text: string, opts: { clear?: boolean; submit?: boolean } = {}): Promise<{ method: string }> {
+    await this.ensureTcpConnected();
+    const portal = await this.checkPortal();
+    const isAscii = /^[\x20-\x7e]*$/.test(text);
+    let method = 'adb';
+
+    if (portal.enabled && portal.pkg) {
+      const b64 = Buffer.from(text, 'utf8').toString('base64');
+      const clearArg = opts.clear ? ' --bind clear:b:true' : '';
+      const insertOut = await this.shell(
+        `content insert --uri content://${portal.pkg}/keyboard/input --bind base64_text:s:${b64}${clearArg}`,
+        8000,
+      ).catch(() => '');
+      if (/error|unknown|exception/i.test(insertOut)) {
+        const clearFlag = opts.clear ? ' --ez clear true' : '';
+        await this.shell(`am broadcast -a ${portal.pkg}.INPUT_TEXT --es base64_text "${b64}"${clearFlag}`, 8000);
+      }
+      method = 'portal';
+    } else if (isAscii) {
+      if (opts.clear) {
+        await this.shell('input keyevent 123 && input keyevent --longpress 67', 5000).catch(() => {});
+      }
+      const escaped = text.replace(/([\\'"`$&|;<>()[\]{}*?~!#])/g, '\\$1').replace(/ /g, '%s');
+      await this.shell(`input text "${escaped}"`, 8000);
+      method = 'adb-ascii';
+    } else {
+      // 检查是否安装了 ADBKeyboard
+      const imeList = await this.shell('ime list -s', 5000).catch(() => '');
+      if (imeList.includes('com.android.adbkeyboard/.AdbIME')) {
+        const b64 = Buffer.from(text, 'utf8').toString('base64');
+        await this.shell(`am broadcast -a ADB_INPUT_B64 --es msg "${b64}"`, 8000);
+        method = 'adb-keyboard';
+      } else {
+        // 兜底：尝试通过剪贴板粘贴（Android 10+ 部分机型可用）
+        const escaped = text.replace(/'/g, `'\\''`);
+        const clipRes = await this.shell(`cmd clipboard set-text '${escaped}'`, 5000).catch(() => 'err');
+        if (!/error|unknown|permission|denied/i.test(clipRes)) {
+          await this.shell('input keyevent 279', 5000); // KEYCODE_PASTE
+          method = 'clipboard-paste';
+        } else {
+          throw new Error(
+            '当前输入包含中文/非 ASCII 字符，但手机尚未启用 DroidRun Portal 无障碍服务。请到「设置 → 手机设备」点击「安装 Portal」并在手机无障碍设置里开启它。',
+          );
+        }
+      }
+    }
+
+    if (opts.submit) {
+      await this.pressKey('enter');
+    }
+    return { method };
+  }
+
+  async pressKey(key: MobileKey): Promise<void> {
+    await this.ensureTcpConnected();
+    if (key === 'wake') return this.wake();
+    if (key === 'lock') return this.lock();
+    const code = KEYCODES[key];
+    await this.shell(`input keyevent ${code}`, 6000);
+  }
+
+  async openApp(appOrPackage: string): Promise<{ packageName: string }> {
+    await this.ensureTcpConnected();
+    if (!(await this.isScreenAwake())) await this.wake().catch(() => {});
+    const raw = appOrPackage.trim();
+    const lower = raw.toLowerCase();
+    let pkg = APP_ALIASES[raw] ?? APP_ALIASES[lower] ?? raw;
+    if (!pkg.includes('.')) {
+      const installed = await this.listApps({ userOnly: false });
+      const hit = installed.find((p) => p.toLowerCase().includes(lower));
+      if (!hit) throw new Error(`未找到匹配「${raw}」的应用，请先用 mobile_list_apps 查看包名`);
+      pkg = hit;
+    }
+    const out = await this.shell(`monkey -p ${pkg} -c android.intent.category.LAUNCHER 1`, 10_000);
+    if (/No activities found/i.test(out)) {
+      throw new Error(`无法启动应用 ${pkg}（未安装或没有桌面入口）`);
+    }
+    return { packageName: pkg };
+  }
+
+  async listApps(opts: { userOnly?: boolean } = {}): Promise<string[]> {
+    await this.ensureTcpConnected();
+    const flag = opts.userOnly === false ? '' : '-3';
+    const out = await this.shell(`pm list packages ${flag}`, 10_000);
+    return out
+      .split('\n')
+      .map((l) => l.trim().replace(/^package:/, ''))
+      .filter(Boolean)
+      .sort();
+  }
+
+  async installPortal(): Promise<{ installed: boolean; message: string }> {
+    await this.ensureTcpConnected();
+    const dir = path.join(dataDir, 'mobile');
+    mkdirSync(dir, { recursive: true });
+    const apkPath = path.join(dir, 'droidrun-portal.apk');
+    if (!existsSync(apkPath)) {
+      let downloadUrl = PORTAL_APK_FALLBACK_URL;
+      try {
+        const rel = await fetch(PORTAL_RELEASE_API, { signal: AbortSignal.timeout(15_000) });
+        if (rel.ok) {
+          const json = (await rel.json()) as { assets?: { name: string; browser_download_url: string }[] };
+          const apkAsset = json.assets?.find((a) => a.name.endsWith('.apk'));
+          if (apkAsset?.browser_download_url) downloadUrl = apkAsset.browser_download_url;
+        }
+      } catch {}
+      const res = await fetch(downloadUrl, { redirect: 'follow', signal: AbortSignal.timeout(90_000) });
+      if (!res.ok) throw new Error(`下载 DroidRun Portal APK 失败（HTTP ${res.status}）`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      writeFileSync(apkPath, buf);
+    }
+    const out = await this.adb(['install', '-r', '-g', apkPath], 120_000);
+    if (!/Success/i.test(out)) throw new Error(`安装 Portal 失败：${out.trim()}`);
+    // 启用 Portal 自带输入法（支持中文/Unicode 直接注入）并打开手机无障碍设置页
+    await this.shell('ime enable com.mobilerun.portal/.input.MobilerunKeyboardIME', 5000).catch(() => {});
+    await this.shell('am start -a android.settings.ACCESSIBILITY_SETTINGS', 5000).catch(() => {});
+    return {
+      installed: true,
+      message: '已安装 Mobilerun / DroidRun Portal，并在手机上打开了「无障碍」设置页，请找到 Mobilerun Portal 并开启开关。',
+    };
+  }
+
+  async enableTcpip(port = 5555): Promise<{ endpoint: string | null; message: string }> {
+    await this.adb(['tcpip', String(port)], 10_000);
+    const ipOut = await this.shell("ip route | awk '/src/ {for(i=1;i<=NF;i++) if($i==\"src\") print $(i+1)}' | head -n 1", 5000).catch(() => '');
+    const ip = ipOut.trim();
+    if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) {
+      const endpoint = `${ip}:${port}`;
+      await connectRemoteAdb(endpoint).catch(() => {});
+      return { endpoint, message: `已开启无线调试：${endpoint}（现在可以拔掉数据线）` };
+    }
+    return { endpoint: null, message: `已开启端口 ${port}，请在手机 Wi-Fi 详情里查看 IP 后用 IP:${port} 连接` };
+  }
+}

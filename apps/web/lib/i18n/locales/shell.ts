@@ -123,6 +123,7 @@ export const shellMessages = {
   'settings.title': { 'zh-CN': '设置中心', en: 'Settings' },
   'settings.models': { 'zh-CN': '模型与服务', en: 'Models & Services' },
   'settings.connectors': { 'zh-CN': '连接器', en: 'Connectors' },
+  'settings.mobile': { 'zh-CN': '手机设备', en: 'Mobile Devices' },
   'settings.vault': { 'zh-CN': '凭据保险箱', en: 'Vault' },
   'settings.usage': { 'zh-CN': '用量统计', en: 'Usage' },
   'settings.team': { 'zh-CN': '团队设置', en: 'Team' },

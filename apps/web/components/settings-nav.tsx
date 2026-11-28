@@ -7,6 +7,7 @@ import { shellMessages } from '@/lib/i18n/locales/shell';
 const SETTINGS_TABS = [
   { href: '/models', labelKey: 'settings.models' },
   { href: '/connectors', labelKey: 'settings.connectors' },
+  { href: '/mobile', labelKey: 'settings.mobile' },
   { href: '/vault', labelKey: 'settings.vault' },
   { href: '/usage', labelKey: 'settings.usage' },
   { href: '/team', labelKey: 'settings.team' },

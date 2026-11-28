@@ -1,0 +1,331 @@
+import { tool, type ToolSet } from 'ai';
+import { z } from 'zod';
+import { audit } from '../../lib/audit.js';
+import { getSecret } from '../../lib/vault.js';
+import {
+  createMobileDriver,
+  getCachedMobileElement,
+  listTeamMobileDevices,
+  probeMobileDevice,
+  rememberMobileSnapshot,
+  resolveMobileDevice,
+} from '../../mobile/index.js';
+import { getMobileLockOwner, withMobileLock } from '../../mobile/lock.js';
+import type { MobileKey } from '../../mobile/types.js';
+import { annotateAndCompressScreenshot, compressMobileScreenshot } from '../../mobile/visual.js';
+import type { RunContext } from '../approval.js';
+
+/**
+ * 原生手机工具集：仅在当前团队配置了手机设备时注入。
+ * - 设备级互斥锁（withMobileLock）：多 Bot 并发操作同一台手机自动排队
+ * - Set-of-Marks 编号叠加 + JPEG 压缩：提升多模态视觉定位精度并大幅节省 Token
+ * - 返回 mobileLabels 给 guard/policy：按 ref 点击“付款/删除”等高风险按钮时精准触发审批
+ */
+export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
+  const devices = await listTeamMobileDevices(ctx.bot.teamId);
+  if (!devices.length) return {};
+
+  const botDeviceId = ctx.bot.agentConfig?.mobileDeviceId ?? null;
+  const resolve = (deviceId?: string) => resolveMobileDevice(ctx.bot.teamId, { deviceId, botDeviceId });
+  const summary = devices.map((d) => `${d.name}(id=${d.id}, ${d.os.toUpperCase()}, ${d.meta?.model || d.serial})`).join('；');
+
+  return {
+    mobile_list_devices: tool({
+      description: `查看当前团队已配置的手机设备及在线/占用状态。已配置：${summary}`,
+      inputSchema: z.object({}),
+      execute: async () => {
+        const list = await listTeamMobileDevices(ctx.bot.teamId);
+        const items = await Promise.all(
+          list.map(async (d) => {
+            const [st, busyBy] = await Promise.all([probeMobileDevice(d), getMobileLockOwner(d.id)]);
+            return {
+              id: d.id,
+              name: d.name,
+              serial: d.serial,
+              os: d.os,
+              online: st.online,
+              busyBy,
+              model: st.model ?? d.meta?.model,
+              version: st.androidVersion ?? d.meta?.iosVersion ?? d.meta?.androidVersion,
+              portalEnabled: st.portalEnabled ?? false,
+              error: st.error,
+            };
+          }),
+        );
+        return { devices: items };
+      },
+    }),
+
+    mobile_snapshot: tool({
+      description:
+        '获取手机当前界面的结构化元素列表（每个元素带编号 [ref] 和中心坐标），多模态模型默认附带叠加了 [ref] 编号框的压缩截图（Set-of-Marks）。操作手机前必须先调用此工具看清界面。',
+      inputSchema: z.object({
+        deviceId: z.string().optional().describe('手机设备 ID；团队只有一台手机或使用 Bot 默认手机时可省略'),
+        withScreenshot: z.boolean().optional().describe('是否同时附带编号标注截图（多模态模型默认开启）'),
+      }),
+      execute: async ({ deviceId, withScreenshot }: { deviceId?: string; withScreenshot?: boolean }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          const includeScreenshot = withScreenshot ?? ctx.imagesInToolResults;
+          const snap = await driver.snapshot({ includeScreenshot });
+          rememberMobileSnapshot(dev.id, snap);
+
+          let screenshotBase64: string | undefined;
+          let mediaType: 'image/jpeg' | 'image/png' = 'image/png';
+          if (includeScreenshot && snap.screenshotBase64) {
+            try {
+              const rawBuf = Buffer.from(snap.screenshotBase64, 'base64');
+              const annotated = await annotateAndCompressScreenshot(rawBuf, snap.width, snap.height, snap.elements);
+              screenshotBase64 = annotated.base64;
+              mediaType = annotated.mediaType;
+            } catch {
+              screenshotBase64 = snap.screenshotBase64;
+              mediaType = 'image/png';
+            }
+          }
+
+          const mobileLabels: Record<string, string> = {};
+          for (const el of snap.elements) mobileLabels[String(el.ref)] = el.label;
+
+          return {
+            deviceId: dev.id,
+            deviceName: dev.name,
+            os: dev.os,
+            width: snap.width,
+            height: snap.height,
+            currentPackage: snap.currentPackage,
+            source: snap.source,
+            elementCount: snap.elements.length,
+            textTree: snap.textTree,
+            mobileLabels,
+            screenshotBase64,
+            mediaType,
+          };
+        });
+      },
+      toModelOutput: ({ output }: { output: any }) => {
+        const header = `手机「${output?.deviceName ?? ''}」(id=${output?.deviceId ?? ''}, ${String(output?.os ?? '').toUpperCase()}, ${output?.source ?? ''})：\n${output?.textTree ?? ''}`;
+        if (ctx.imagesInToolResults && output?.screenshotBase64) {
+          return {
+            type: 'content',
+            value: [
+              { type: 'text', text: `${header}\n（附图已叠加 [ref] 编号框，点击时直接传对应 ref 即可）` },
+              { type: 'file', mediaType: output.mediaType ?? 'image/jpeg', data: { type: 'data', data: output.screenshotBase64 } },
+            ],
+          };
+        }
+        return { type: 'text', value: header };
+      },
+    } as any),
+
+    mobile_screenshot: tool({
+      description: '对手机当前屏幕截图（纯视觉查看，已自动压缩）。需要点击元素时优先用 mobile_snapshot。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+      }),
+      execute: async ({ deviceId }: { deviceId?: string }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          const rawBuf = await driver.screenshot();
+          try {
+            const compressed = await compressMobileScreenshot(rawBuf);
+            return { deviceId: dev.id, deviceName: dev.name, base64: compressed.base64, mediaType: compressed.mediaType };
+          } catch {
+            return { deviceId: dev.id, deviceName: dev.name, base64: rawBuf.toString('base64'), mediaType: 'image/png' };
+          }
+        });
+      },
+      toModelOutput: ({ output }: { output: any }) =>
+        ctx.imagesInToolResults && output?.base64
+          ? {
+              type: 'content',
+              value: [
+                { type: 'text', text: `手机「${output.deviceName}」当前截图：` },
+                { type: 'file', mediaType: output.mediaType ?? 'image/jpeg', data: { type: 'data', data: output.base64 } },
+              ],
+            }
+          : { type: 'text', value: `已获取手机「${output?.deviceName}」截图（当前模型不支持直接看图，请使用 mobile_snapshot 读取文字界面树）。` },
+    } as any),
+
+    mobile_tap: tool({
+      description: '点击手机屏幕：优先传 mobile_snapshot 返回的元素编号 ref；元素没有编号时再传坐标 x, y 和说明 label。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        ref: z.number().int().positive().optional().describe('mobile_snapshot 返回的元素编号'),
+        x: z.number().optional().describe('屏幕 X 坐标（未传 ref 时必填）'),
+        y: z.number().optional().describe('屏幕 Y 坐标（未传 ref 时必填）'),
+        label: z.string().optional().describe('点击目标的名称说明（用于风险审计）'),
+        longPress: z.boolean().optional().describe('是否长按（约 700ms）'),
+      }),
+      execute: async ({ deviceId, ref, x, y, longPress }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          let tx = x;
+          let ty = y;
+          let targetLabel = '';
+          if (ref !== undefined) {
+            const el = getCachedMobileElement(dev.id, ref);
+            if (!el) return { error: `找不到编号 [${ref}]，请先重新调用 mobile_snapshot` };
+            tx = el.center.x;
+            ty = el.center.y;
+            targetLabel = el.label;
+          }
+          if (tx === undefined || ty === undefined) return { error: '请提供 ref 或 (x, y) 坐标' };
+          if (longPress) await driver.longPress(tx, ty);
+          else await driver.tap(tx, ty);
+          return { ok: true, x: tx, y: ty, label: targetLabel || undefined };
+        });
+      },
+    }),
+
+    mobile_swipe: tool({
+      description: '在手机屏幕上滑动/翻页。可以传方向 direction（up=向上滑看下方内容、down=向下拉刷新、left、right），或自定义起止坐标。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        direction: z.enum(['up', 'down', 'left', 'right']).optional().describe('常用滑动方向'),
+        x1: z.number().optional(),
+        y1: z.number().optional(),
+        x2: z.number().optional(),
+        y2: z.number().optional(),
+        durationMs: z.number().int().min(100).max(2000).optional(),
+      }),
+      execute: async ({ deviceId, direction, x1, y1, x2, y2, durationMs }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          const w = dev.meta?.width || (dev.os === 'ios' ? 402 : 1080);
+          const h = dev.meta?.height || (dev.os === 'ios' ? 874 : 2400);
+          let sx = x1;
+          let sy = y1;
+          let ex = x2;
+          let ey = y2;
+          if (direction) {
+            if (direction === 'up') { sx = w * 0.5; sy = h * 0.72; ex = w * 0.5; ey = h * 0.25; }
+            else if (direction === 'down') { sx = w * 0.5; sy = h * 0.28; ex = w * 0.5; ey = h * 0.75; }
+            else if (direction === 'left') { sx = w * 0.8; sy = h * 0.5; ex = w * 0.2; ey = h * 0.5; }
+            else if (direction === 'right') { sx = w * 0.2; sy = h * 0.5; ex = w * 0.8; ey = h * 0.5; }
+          }
+          if (sx === undefined || sy === undefined || ex === undefined || ey === undefined) {
+            return { error: '请提供 direction 或完整坐标 (x1, y1, x2, y2)' };
+          }
+          await driver.swipe(sx, sy, ex, ey, durationMs ?? 320);
+          return { ok: true, from: [Math.round(sx), Math.round(sy)], to: [Math.round(ex), Math.round(ey)] };
+        });
+      },
+    }),
+
+    mobile_type: tool({
+      description: '在手机当前聚焦的输入框里输入文字（支持中文）。可先传 ref 自动点击聚焦再输入。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        ref: z.number().int().positive().optional().describe('可选：先点击这个输入框元素再输入'),
+        text: z.string().describe('要输入的文字'),
+        clear: z.boolean().optional().describe('输入前是否清空原有内容'),
+        submit: z.boolean().optional().describe('输入完成后是否按回车/搜索键'),
+      }),
+      execute: async ({ deviceId, ref, text, clear, submit }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          if (ref !== undefined) {
+            const el = getCachedMobileElement(dev.id, ref);
+            if (!el) return { error: `找不到编号 [${ref}]，请先重新调用 mobile_snapshot` };
+            await driver.tap(el.center.x, el.center.y);
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          const res = await driver.typeText(text, { clear, submit });
+          return { ok: true, method: res.method };
+        });
+      },
+    }),
+
+    mobile_fill_secret: tool({
+      description:
+        '把保险箱里的凭据安全填进手机输入框（模型全程看不到明文）。field：username / password / value。先用 list_secrets 查看可用凭据名称，再用 mobile_snapshot 拿到输入框编号 ref。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        name: z.string().min(1).describe('保险箱里的凭据名称'),
+        field: z.enum(['username', 'password', 'value']),
+        ref: z.number().int().positive().optional().describe('可选：先点击该输入框编号再填入'),
+        clear: z.boolean().optional(),
+        submit: z.boolean().optional(),
+      }),
+      execute: async ({ deviceId, name, field, ref, clear, submit }) => {
+        const s = await getSecret(ctx.bot.teamId, name);
+        if (!s) return { error: `保险箱里没有名为 ${name} 的凭据` };
+        const text = s.value[field];
+        if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          if (ref !== undefined) {
+            const el = getCachedMobileElement(dev.id, ref);
+            if (!el) return { error: `找不到编号 [${ref}]，请先重新调用 mobile_snapshot` };
+            await driver.tap(el.center.x, el.center.y);
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          await audit({
+            teamId: ctx.bot.teamId,
+            actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+            action: 'secret.use',
+            target: { type: 'secret', id: s.row.id },
+            summary: `把凭据 ${name} 的 ${field} 填入手机「${dev.name}」`,
+            detail: { runId: ctx.runId, deviceId: dev.id },
+          });
+          const res = await driver.typeText(text, { clear, submit });
+          return { ok: true, method: res.method, note: `已安全填入凭据 ${name}.${field}` };
+        });
+      },
+    }),
+
+    mobile_press_key: tool({
+      description: '按下手机系统按键：home（桌面）、back（返回）、enter（回车/搜索）、recents（多任务）、delete（退格）、wake（亮屏解锁）、lock（息屏锁屏）。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        key: z.enum(['home', 'back', 'enter', 'recents', 'delete', 'power', 'wake', 'lock', 'volume_up', 'volume_down', 'escape']),
+      }),
+      execute: async ({ deviceId, key }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          await driver.pressKey(key as MobileKey);
+          return { ok: true, key };
+        });
+      },
+    }),
+
+    mobile_open_app: tool({
+      description:
+        '在手机上打开指定 App，支持常用中文名（如 微信、小红书、抖音、美团、淘宝、支付宝、设置、Safari）以及 Android 包名或 iOS Bundle ID（如 com.tencent.mm / com.tencent.xin）。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        app: z.string().min(1).describe('应用名称、Android 包名或 iOS Bundle ID'),
+      }),
+      execute: async ({ deviceId, app }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          const res = await driver.openApp(app);
+          return { ok: true, packageName: res.packageName };
+        });
+      },
+    }),
+
+    mobile_list_apps: tool({
+      description: '列出手机上已安装的第三方应用包名（用于找不到 App 名称时查询包名）。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        includeSystem: z.boolean().optional().describe('是否包含系统内置应用，默认 false'),
+      }),
+      execute: async ({ deviceId, includeSystem }) => {
+        const dev = await resolve(deviceId);
+        const driver = createMobileDriver(dev);
+        const packages = await driver.listApps({ userOnly: !includeSystem });
+        return { count: packages.length, packages };
+      },
+    }),
+  };
+}

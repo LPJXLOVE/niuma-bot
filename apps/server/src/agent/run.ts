@@ -37,6 +37,7 @@ import { annotateStaleBotReferences } from '../lib/bot-health.js';
 import { buildDelegationFailureSummary } from '../lib/delegation.js';
 import { webSearchTools } from './tools/web-search.js';
 import { localNodeTools } from './tools/local-node.js';
+import { mobileTools } from './tools/mobile.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
 import { markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
@@ -434,6 +435,7 @@ export async function executeRun(runId: string) {
     let tools: ToolSet = {
       ...cloud.tools,
       ...await localNodeTools(ctx),
+      ...await mobileTools(ctx),
       ...await webSearchTools(ctx),
       ...userFormTools(ctx, { notify: true }),
       ...secretRequestTools(ctx),

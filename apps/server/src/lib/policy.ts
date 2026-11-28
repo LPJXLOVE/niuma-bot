@@ -43,6 +43,7 @@ export const SAFE_TOOLS = new Set([
   'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'update_plan', 'remember', 'recall', 'forget', 'use_skill',
   'list_bots', 'generate_image', 'list_pollable_tools', 'preview_event_source', 'get_current_time', 'delegate_task', 'transfer_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_factories', 'list_routines', 'run_routine',
   'local_list_nodes', 'local_list_files', 'local_read_file',
+  'mobile_list_devices', 'mobile_snapshot', 'mobile_screenshot', 'mobile_list_apps', 'mobile_swipe', 'mobile_open_app',
 ]);
 
 /** 规则匹配的“主参数”：命令、网址、路径、元素名称 */
@@ -50,6 +51,10 @@ export function primaryArg(tool: string, input: any, labels?: Map<string, string
   if (!input || typeof input !== 'object') return '';
   if (tool === 'bash' || tool === 'Bash') return String(input.command ?? '');
   if (tool === 'browser_click_xy') return String(input.label ?? '');
+  if (tool === 'mobile_tap' || tool === 'mobile_type') {
+    const fromCache = input.ref !== undefined && labels ? labels.get(`m:${input.ref}`) : undefined;
+    return String(fromCache ?? input.label ?? '');
+  }
   if (input.url) return String(input.url);
   if (input.path || input.file_path) return String(input.path ?? input.file_path);
   if (input.ref !== undefined && labels) return labels.get(String(input.ref)) ?? String(input.ref);
@@ -344,6 +349,8 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
     }
     case 'browser_fill_secret':
       return { action: 'ask', reason: `要把凭据 ${input?.name ?? ''} 填进网页` };
+    case 'mobile_fill_secret':
+      return { action: 'ask', reason: `要把凭据 ${input?.name ?? ''} 填进手机应用` };
     case 'Read':
     case 'Glob':
     case 'Grep':
@@ -368,6 +375,18 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
       return { action: 'ask', reason: `将在你的本机电脑执行命令：${String(input?.command ?? '').slice(0, 80)}` };
     case 'local_agent_task':
       return { action: 'ask', reason: `将在你的本机电脑调用 ${input?.agent ?? '本机 Agent'}（目录：${input?.cwd ?? ''}）` };
+    case 'mobile_tap': {
+      const label = (arg || String(input?.label ?? '')).trim();
+      if (label && RISKY_LABEL.test(label)) return { action: 'ask', reason: `点击手机上的「${label.slice(0, 30)}」可能涉及付款、提交或删除` };
+      if (!label && input?.ref === undefined) return { action: 'ask', reason: '按坐标点击手机屏幕，无法判断点击目标是什么' };
+      return { action: 'allow', reason: label ? `点击手机上的「${label.slice(0, 30)}」` : '普通手机点击操作' };
+    }
+    case 'mobile_type':
+      return input?.submit && (RISKY_LABEL.test(arg) || RISKY_LABEL.test(String(input?.text ?? '')))
+        ? { action: 'ask', reason: '在手机上输入并提交' }
+        : { action: 'allow', reason: '在手机输入框中输入文字' };
+    case 'mobile_press_key':
+      return { action: 'allow', reason: '按下手机系统按键' };
     default:
       return { action: 'ask', reason: '未知操作' };
   }

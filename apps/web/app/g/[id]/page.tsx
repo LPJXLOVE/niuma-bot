@@ -9,9 +9,10 @@ import { Composer } from '@/components/composer';
 import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
-import { BackIcon, ChevronDownIcon, EditIcon, GearIcon, ListIcon, MonitorIcon, PlusIcon, StarIcon, TrashIcon } from '@/components/icons';
+import { BackIcon, ChevronDownIcon, EditIcon, GearIcon, ListIcon, MonitorIcon, PlusIcon, SmartphoneIcon, StarIcon, TrashIcon } from '@/components/icons';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
 import { LiveView } from '@/components/live-view';
+import { MobileLiveView } from '@/components/mobile-live-view';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
 import { ApprovalCard } from '@/components/approval-card';
@@ -77,13 +78,20 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   // 群聊里任何成员发布的 Canvas 或云电脑画面都在右侧打开（和单聊一样，与工作区互斥）
   const [canvasId, setCanvasId] = useState<string | null>(null);
   const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
+  const [mobileScreen, setMobileScreen] = useState<{ open: boolean; control: boolean; deviceId?: string }>({ open: false, control: false });
+  const [hasMobileDevices, setHasMobileDevices] = useState(false);
+  useEffect(() => {
+    api<{ id: string }[]>('/api/mobile/devices').then((list) => setHasMobileDevices(list.length > 0)).catch(() => {});
+  }, []);
   const finishTakeover = useCallback(() => {
     const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 64rem)').matches;
     setScreen((x) => (isDesktop ? { ...x, control: false } : { open: false, control: false }));
+    setMobileScreen((x) => (isDesktop ? { ...x, control: false } : { open: false, control: false }));
   }, []);
   const openCanvas = useCallback((cid: string) => {
     setCanvasId(cid);
     setScreen((x) => (x.open ? { open: false, control: false } : x));
+    setMobileScreen((x) => (x.open ? { open: false, control: false } : x));
   }, []);
   const canvasCtx = useMemo(() => ({ openId: canvasId, open: openCanvas }), [canvasId, openCanvas]);
   const [boardKey, setBoardKey] = useState(0);
@@ -150,7 +158,13 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') {
       setCanvasId(null);
       setSettings(false);
-      setScreen({ open: true, control: true });
+      if ((event.input as any)?.target === 'mobile') {
+        setScreen({ open: false, control: false });
+        setMobileScreen({ open: true, control: true, deviceId: (event.input as any)?.deviceId });
+      } else {
+        setMobileScreen({ open: false, control: false });
+        setScreen({ open: true, control: true });
+      }
     }
     if (event.type === 'run-end') refreshSidebar();
   });
@@ -391,22 +405,42 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
                 setSettings(false);
                 setTopicMenuOpen(false);
                 setScreen((x) => ({ open: !x.open, control: false }));
+                setMobileScreen({ open: false, control: false });
               }}
             >
               <MonitorIcon className="size-4" />
             </button>
           )}
+          {d && hasMobileDevices && (
+            <button
+              type="button"
+              className={`icon-btn max-md:size-11 ${mobileScreen.open ? 'bg-active' : ''}`}
+              title="手机画面"
+              aria-label="手机画面"
+              aria-expanded={mobileScreen.open}
+              onClick={() => {
+                setCanvasId(null);
+                setSettings(false);
+                setTopicMenuOpen(false);
+                setScreen({ open: false, control: false });
+                setMobileScreen((x) => ({ open: !x.open, control: false }));
+              }}
+            >
+              <SmartphoneIcon className="size-4" />
+            </button>
+          )}
           {d && (
             <button
               type="button"
-              className={`icon-btn max-md:size-11 ${!canvasId && !screen.open && (workspaceOpen === null ? 'lg:bg-active' : workspaceOpen ? 'bg-active' : '')}`}
+              className={`icon-btn max-md:size-11 ${!canvasId && !screen.open && !mobileScreen.open && (workspaceOpen === null ? 'lg:bg-active' : workspaceOpen ? 'bg-active' : '')}`}
               title={t('chat.workspaceTitle')}
               aria-label={t('chat.boardAria')}
-              aria-expanded={canvasId || screen.open ? false : workspaceOpen ?? undefined}
+              aria-expanded={canvasId || screen.open || mobileScreen.open ? false : workspaceOpen ?? undefined}
               onClick={() => {
-                if (canvasId || screen.open) {
+                if (canvasId || screen.open || mobileScreen.open) {
                   setCanvasId(null);
                   setScreen({ open: false, control: false });
+                  setMobileScreen({ open: false, control: false });
                   setWorkspaceOpen(true);
                   setSettings(false);
                   return;
@@ -523,7 +557,11 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
                 <div className="font-medium">{tChat('page.takeoverTitle', { name: lb?.name ?? 'Bot' })}</div>
                 <p className="text-sm">{String((a.input as any)?.reason ?? '')}</p>
                 <div className="flex flex-wrap gap-2">
-                  <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setScreen({ open: true, control: true }); }}><MonitorIcon className="size-4" /> {tChat('page.openLiveView')}</button>
+                  {(a.input as any)?.target === 'mobile' ? (
+                    <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setScreen({ open: false, control: false }); setMobileScreen({ open: true, control: true, deviceId: (a.input as any)?.deviceId }); }}><SmartphoneIcon className="size-4" /> 打开手机画面</button>
+                  ) : (
+                    <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setMobileScreen({ open: false, control: false }); setScreen({ open: true, control: true }); }}><MonitorIcon className="size-4" /> {tChat('page.openLiveView')}</button>
+                  )}
                   <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tChat('page.handBackToBot')}</button>
                   <button className="btn-danger" onClick={() => decide(a, 'deny')}>{tc('cancel')}</button>
                 </div>
@@ -553,7 +591,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
         queueWhileRunning
       />
     </div>
-    {workspaceOpen !== false && !canvasId && !screen.open && d && (
+    {workspaceOpen !== false && !canvasId && !screen.open && !mobileScreen.open && d && (
       <>
         {workspaceOpen === true && (
           <button type="button" className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={() => setWorkspaceOpen(false)} aria-label={t('chat.closeWorkspaceBackdrop')} />
@@ -590,6 +628,25 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
             .map((a) => (
               <div key={a.id} className="flex items-center justify-between gap-3 border-b border-line bg-accent-soft px-3 py-2 text-sm">
                 <span>{String((a.input as any)?.reason ?? '')}</span>
+                <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tChat('page.handBackToBot')}</button>
+              </div>
+            ))}
+        />
+      </div>
+    )}
+    {mobileScreen.open && (
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(36vw,420px)] lg:shrink-0 lg:border-l lg:border-line">
+        <MobileLiveView
+          initialDeviceId={mobileScreen.deviceId}
+          onClose={() => setMobileScreen({ open: false, control: false })}
+          control={mobileScreen.control}
+          onControlChange={(control) => setMobileScreen((x) => ({ ...x, control }))}
+          botId={liveBot ?? members[0]?.id}
+          banner={approvals
+            .filter((a) => a.toolName === 'request_human_takeover' && (a.input as any)?.target === 'mobile')
+            .map((a) => (
+              <div key={a.id} className="flex items-center justify-between gap-3 border-b border-line bg-accent-soft px-3 py-2 text-sm">
+                <span>📱 {String((a.input as any)?.reason ?? '')}</span>
                 <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tChat('page.handBackToBot')}</button>
               </div>
             ))}

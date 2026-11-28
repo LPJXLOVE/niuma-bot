@@ -1,0 +1,70 @@
+export interface MobileBounds {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface MobileElement {
+  ref: number;
+  text: string;
+  contentDesc: string;
+  resourceId: string;
+  className: string;
+  bounds: MobileBounds;
+  center: { x: number; y: number };
+  clickable: boolean;
+  editable: boolean;
+  scrollable: boolean;
+  label: string;
+}
+
+export interface MobileSnapshot {
+  width: number;
+  height: number;
+  currentPackage?: string;
+  currentActivity?: string;
+  elements: MobileElement[];
+  textTree: string;
+  screenshotBase64?: string;
+  source: 'portal' | 'uiautomator';
+}
+
+export interface DiscoveredAdbDevice {
+  serial: string;
+  state: string;
+  model?: string;
+  product?: string;
+  transport: 'usb' | 'tcp';
+}
+
+export interface MobileDeviceStatus {
+  online: boolean;
+  state: string;
+  model?: string;
+  androidVersion?: string;
+  width?: number;
+  height?: number;
+  portalInstalled?: boolean;
+  portalEnabled?: boolean;
+  error?: string;
+}
+
+export type MobileKey = 'home' | 'back' | 'enter' | 'recents' | 'delete' | 'power' | 'wake' | 'lock' | 'volume_up' | 'volume_down' | 'escape';
+
+export interface MobileDriver {
+  status(): Promise<MobileDeviceStatus>;
+  wake(): Promise<void>;
+  lock(): Promise<void>;
+  screenshot(): Promise<Buffer>;
+  snapshot(opts?: { includeScreenshot?: boolean }): Promise<MobileSnapshot>;
+  tap(x: number, y: number): Promise<void>;
+  longPress(x: number, y: number, durationMs?: number): Promise<void>;
+  swipe(x1: number, y1: number, x2: number, y2: number, durationMs?: number): Promise<void>;
+  typeText(text: string, opts?: { clear?: boolean; submit?: boolean }): Promise<{ method: string }>;
+  pressKey(key: MobileKey): Promise<void>;
+  openApp(appOrPackage: string): Promise<{ packageName: string }>;
+  listApps(opts?: { userOnly?: boolean }): Promise<string[]>;
+  installPortal(): Promise<{ installed: boolean; message: string }>;
+  enableTcpip(port?: number): Promise<{ endpoint: string | null; message: string }>;
+}

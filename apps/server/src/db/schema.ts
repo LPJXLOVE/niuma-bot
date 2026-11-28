@@ -55,6 +55,8 @@ export interface AgentConfig {
   cloudComputer?: boolean;
   /** 云电脑浏览器使用的身份（Profile ID）；留空或 default 使用团队默认共享身份 */
   browserProfileId?: string | null;
+  /** 绑定的手机设备 ID（mobile_devices.id）；留空时默认使用团队第一台可用手机 */
+  mobileDeviceId?: string | null;
   deliveryLocation?: 'local' | 'cloud';
   /** 云电脑上的操作交给这个模型（cloud_task）；不设置就是 Agent 自己操作 */
   cloudDelegate?: { providerId: string; modelId: string } | null;
@@ -663,3 +665,34 @@ export const reviews = pgTable('reviews', {
   createdAt: createdAt(),
   decidedAt: timestamp('decided_at', { withTimezone: true }),
 });
+
+export interface MobileDeviceMeta {
+  model?: string;
+  androidVersion?: string;
+  iosVersion?: string;
+  width?: number;
+  height?: number;
+  portalInstalled?: boolean;
+  portalEnabled?: boolean;
+  wdaUrl?: string;
+  cloudProvider?: string;
+  cloudEndpoint?: string;
+}
+
+/** 手机设备（本地 USB/无线真机 或 远程云真机）：按团队隔离，Bot 可通过原生 mobile_* 工具操控 */
+export const mobileDevices = pgTable(
+  'mobile_devices',
+  {
+    id: id(),
+    teamId: teamId(),
+    name: text('name').notNull(),
+    driver: text('driver', { enum: ['adb', 'wda', 'cloud'] }).notNull().default('adb'),
+    os: text('os', { enum: ['android', 'ios'] }).notNull().default('android'),
+    /** ADB 序列号（USB serial 或 host:port）、iOS WDA 地址/UDID、或云真机实例 ID */
+    serial: text('serial').notNull(),
+    meta: jsonb('meta').$type<MobileDeviceMeta>().notNull().default({}),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('mobile_devices_team_serial_idx').on(t.teamId, t.serial)],
+);

@@ -18,6 +18,13 @@ export const TOOL_GROUPS = {
       'browser_screenshot', 'request_human_takeover',
     ],
   },
+  mobile: {
+    label: '手机设备：操作已连接的 Android / iOS 真机、模拟器或云真机（查看界面树与截图、点击、滑动、中文输入、安全填凭据、按键、打开 App、请用户接管）',
+    tools: [
+      'mobile_list_devices', 'mobile_snapshot', 'mobile_screenshot', 'mobile_tap', 'mobile_swipe',
+      'mobile_type', 'mobile_fill_secret', 'mobile_press_key', 'mobile_open_app', 'mobile_list_apps', 'request_human_takeover',
+    ],
+  },
   vault: { label: '保险箱：查看保存的账号和密钥，向用户私密请求缺少的凭据，把凭据填进网页（需要同时加载 browser）', tools: ['list_secrets', 'request_secret', 'browser_fill_secret'] },
   team: {
     label: '团队：查看团队成员、创建/修改 Bot、管理浏览器身份并分配给 Bot、创建群聊、委派任务',
@@ -39,6 +46,7 @@ export const wantsImage = (text: string) => HINTS.image.test(text);
 
 const HINTS: Record<ToolGroup, RegExp> = {
   browser: /https?:\/\/|file:\/\/|www\.|\.(com|cn|org|net|io)\b|网页|网站|浏览器|页面|网址|链接|登录|搜索|截图|点击|表单|下载|上传|打开.{0,6}(站|页)|看一下.{0,4}(站|页)/i,
+  mobile: /手机|真机|云手机|安卓|android|\bios\b|iphone|ipad|苹果手机|\bapp\b|微信|小红书|抖音|美团|淘宝|支付宝|高德|safari|点开.{0,6}(应用|软件|app)|打开.{0,6}(手机|微信|小红书|抖音|美团|淘宝|支付宝|app)/i,
   vault: /密码|账号|帐号|登录|凭据|密钥|口令|token|api[ _-]?key|secret/i,
   team: /create_bot|create_group|浏览器身份|账号身份|多账号|委派|分派|交给|转给|让\s*\S{1,10}\s*(去|来|帮)|团队里|其他\s*bot|别的\s*bot|拉个?群|建个?群|流水线|接力|pipeline|按(固定)?顺序.{0,10}(bot|做|完成|交给)|(?:创建|新建|建|加|开|组)(?:.{0,12})(?:bot|机器人|同事|助理|群聊|讨论群|协作群|小组|产线|群)|\b(?:create|add|start|open)\b.{0,24}\b(?:bot|agent|teammate|group)\b/i,
   email: /邮件|邮箱|发信|回信|回复.{0,4}(邮件|他|她|对方)|e-?mail|【收到邮件】/i,

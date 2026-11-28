@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from '@/components/avatar';
-import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SearchIcon, SendIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
+import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SearchIcon, SendIcon, SmartphoneIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
 import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
 import { LiveView } from '@/components/live-view';
+import { MobileLiveView } from '@/components/mobile-live-view';
 import { BotSettings } from '@/components/bot-settings';
 import { BotContext } from '@/components/media';
 import { Composer } from '@/components/composer';
@@ -68,9 +69,15 @@ function BotChatPage({ botId }: { botId: string }) {
   const [pendingUser, setPendingUser] = useState<{ text: string; attachments: Attachment[]; previews: Record<string, string>; error?: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [screen, setScreen] = useState<{ open: boolean; control: boolean }>({ open: false, control: false });
+  const [mobileScreen, setMobileScreen] = useState<{ open: boolean; control: boolean; deviceId?: string }>({ open: false, control: false });
+  const [hasMobileDevices, setHasMobileDevices] = useState(false);
+  useEffect(() => {
+    api<{ id: string }[]>('/api/mobile/devices').then((list) => setHasMobileDevices(list.length > 0)).catch(() => {});
+  }, []);
   const finishTakeover = useCallback(() => {
     const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 64rem)').matches;
     setScreen((x) => (isDesktop ? { ...x, control: false } : { open: false, control: false }));
+    setMobileScreen((x) => (isDesktop ? { ...x, control: false } : { open: false, control: false }));
   }, []);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -231,7 +238,15 @@ function BotChatPage({ botId }: { botId: string }) {
   }, [convId, loadDetail]);
 
   const { run: streamedRun, synced, live, approvals, dismissApproval, followups: streamedFollowups } = useConversationRun(convId, (event) => {
-    if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') setScreen({ open: true, control: true });
+    if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') {
+      if ((event.input as any)?.target === 'mobile') {
+        setScreen({ open: false, control: false });
+        setMobileScreen({ open: true, control: true, deviceId: (event.input as any)?.deviceId });
+      } else {
+        setMobileScreen({ open: false, control: false });
+        setScreen({ open: true, control: true });
+      }
+    }
     if (convId && ['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) {
       loadDetail(convId).catch((e) => { if (viewing.current === convId) setError(e.message); });
     }
@@ -511,9 +526,12 @@ function BotChatPage({ botId }: { botId: string }) {
             )}
             {/* 本机 Codex / Claude Code / Antigravity 开了「可以使用云电脑」时，也能看它在云电脑里的操作 */}
             {bot && (bot.engine === 'model' || bot.agentConfig?.cloudComputer !== false) && (
-              <HeaderIconBtn label={tc('page.cloudScreen')} active={screen.open} expanded={screen.open} alignRight={!(currentDetail && !screen.open && !canvasId)} onClick={() => { setCanvasId(null); closeSettings(); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon className="size-4" /></HeaderIconBtn>
+              <HeaderIconBtn label={tc('page.cloudScreen')} active={screen.open} expanded={screen.open} alignRight={!hasMobileDevices && !(currentDetail && !screen.open && !mobileScreen.open && !canvasId)} onClick={() => { setCanvasId(null); closeSettings(); setMobileScreen({ open: false, control: false }); setScreen((x) => ({ open: !x.open, control: false })); }}><MonitorIcon className="size-4" /></HeaderIconBtn>
             )}
-            {currentDetail && !screen.open && !canvasId && (
+            {hasMobileDevices && (
+              <HeaderIconBtn label="手机画面" active={mobileScreen.open} expanded={mobileScreen.open} alignRight={!(currentDetail && !screen.open && !mobileScreen.open && !canvasId)} onClick={() => { setCanvasId(null); closeSettings(); setScreen({ open: false, control: false }); setMobileScreen((x) => ({ open: !x.open, control: false })); }}><SmartphoneIcon className="size-4" /></HeaderIconBtn>
+            )}
+            {currentDetail && !screen.open && !mobileScreen.open && !canvasId && (
               <HeaderIconBtn label={tc('page.library')} active={libraryOpen} expanded={libraryOpen} alignRight onClick={() => { setLibraryOpen((open) => !open); setShowHistory(false); closeSettings(); }}><FolderIcon className="size-4" /></HeaderIconBtn>
             )}
           </div>
@@ -639,7 +657,11 @@ function BotChatPage({ botId }: { botId: string }) {
                 <div className="font-medium">{tc('page.takeoverTitle', { name: bot?.name ?? 'Bot' })}</div>
                 <p className="mt-1 text-sm">{String((a.input as any)?.reason ?? '')}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button className="btn" onClick={() => setScreen({ open: true, control: true })}><MonitorIcon className="size-4" /> {tc('page.openLiveView')}</button>
+                  {(a.input as any)?.target === 'mobile' ? (
+                    <button className="btn" onClick={() => { setScreen({ open: false, control: false }); setMobileScreen({ open: true, control: true, deviceId: (a.input as any)?.deviceId }); }}><SmartphoneIcon className="size-4" /> 打开手机画面</button>
+                  ) : (
+                    <button className="btn" onClick={() => { setMobileScreen({ open: false, control: false }); setScreen({ open: true, control: true }); }}><MonitorIcon className="size-4" /> {tc('page.openLiveView')}</button>
+                  )}
                   <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tc('page.handBackToBot')}</button>
                   <button className="btn-danger" onClick={() => decide(a, 'deny')}>{t('cancel')}</button>
                 </div>
@@ -792,7 +814,27 @@ function BotChatPage({ botId }: { botId: string }) {
         />
       </div>
     )}
-    {settings.open && !screen.open && !canvasId && (
+    {mobileScreen.open && (
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(36vw,420px)] lg:shrink-0 lg:border-l lg:border-line">
+        <MobileLiveView
+          initialDeviceId={mobileScreen.deviceId ?? bot?.agentConfig?.mobileDeviceId ?? undefined}
+          onClose={() => setMobileScreen({ open: false, control: false })}
+          control={mobileScreen.control}
+          onControlChange={(control) => setMobileScreen((x) => ({ ...x, control }))}
+          botId={botId}
+          onSkillSaved={() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => {})}
+          banner={approvals
+            .filter((a) => a.toolName === 'request_human_takeover' && (a.input as any)?.target === 'mobile')
+            .map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-4 py-2.5 text-sm">
+                <span className="min-w-0 flex-1">📱 {String((a.input as any)?.reason ?? '')}</span>
+                <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tc('page.handBackToBot')}</button>
+              </div>
+            ))}
+        />
+      </div>
+    )}
+    {settings.open && !screen.open && !mobileScreen.open && !canvasId && (
       <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(46vw,640px)] lg:shrink-0 lg:border-l lg:border-line">
         <BotSettings key={botId} id={botId} initialTab={settings.tab} onClose={closeSettings} onUpdated={setBot} />
       </div>

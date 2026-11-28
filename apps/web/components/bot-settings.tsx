@@ -245,6 +245,7 @@ function formPayload(f: Bot) {
       sandbox: ac.sandbox,
       cloudComputer: ac.cloudComputer,
       browserProfileId: ac.browserProfileId || null,
+      mobileDeviceId: ac.mobileDeviceId || null,
       cloudDelegate: ac.cloudDelegate ?? null,
     },
     temperature: f.temperature,
@@ -298,10 +299,12 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
   // 云电脑是否可用（Docker 连不上 / 镜像还没构建时给出提示，而不是等任务跑到一半才报错）
   const [sandbox, setSandbox] = useState<{ ready: boolean; message?: string } | null>(null);
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
+  const [mobileDevices, setMobileDevices] = useState<{ id: string; name: string; os: string; serial: string }[]>([]);
   useEffect(() => {
     api<Provider[]>('/api/providers').then(setProviders).catch(() => {});
     api<{ ready: boolean; message?: string }>('/api/sandbox/status').then(setSandbox).catch(() => {});
     api<BrowserProfile[]>('/api/sandbox/browser-profiles').then(setBrowserProfiles).catch(() => {});
+    api<{ id: string; name: string; os: string; serial: string }[]>('/api/mobile/devices').then(setMobileDevices).catch(() => {});
     api<LocalAgent[]>('/api/local-agents').then(setAgents).catch(() => {});
   }, []);
   const ac = f.agentConfig ?? {};
@@ -812,6 +815,34 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
                 <option key={p.id} value={p.id}>
                   {p.isDefault ? (locale === 'en' ? 'Default Shared' : p.name) : p.name}
                   {p.description ? ` · ${p.description}` : ''}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {mobileDevices.length > 0 && (
+          <Field
+            label={locale === 'en' ? 'Mobile device' : '绑定手机设备'}
+            hint={
+              <span>
+                {locale === 'en'
+                  ? 'Assign a dedicated Android / iOS device to this bot, or leave default to use the first available team device. '
+                  : '可为不同 Bot 分配专属 Android / iOS 真机或云真机；留空默认使用团队第一台设备。'}
+                <Link href="/mobile" className="text-accent hover:underline">
+                  {locale === 'en' ? 'Manage devices →' : '管理手机 →'}
+                </Link>
+              </span>
+            }
+          >
+            <select
+              className="input"
+              value={ac.mobileDeviceId || ''}
+              onChange={(e) => setAc({ mobileDeviceId: e.target.value || null })}
+            >
+              <option value="">{locale === 'en' ? 'Team default device' : '跟随团队默认手机'}</option>
+              {mobileDevices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.os === 'ios' ? 'iOS' : 'Android'} · {d.serial})
                 </option>
               ))}
             </select>

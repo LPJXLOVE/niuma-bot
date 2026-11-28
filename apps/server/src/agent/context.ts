@@ -36,21 +36,30 @@ function trimOldToolOutput(m: ModelMessage): ModelMessage {
 }
 
 /**
- * 折叠单次多步运行中较早的 browser_snapshot 快照，只保留最近 keepLast（默认 2）次完整 DOM/截图，
- * 避免长链路浏览网页时每一轮把几十 KB 的旧快照反复塞给模型。
+ * 折叠单次多步运行中较早的 browser_snapshot 与 mobile_snapshot / mobile_screenshot 快照，
+ * 浏览器只保留最近 keepLast（默认 2）次、手机只保留最近 1 次完整界面树/截图，
+ * 避免长链路操作网页或手机时每一轮把几十 KB 的旧快照与图片反复塞给模型。
  */
 export function pruneOldBrowserSnapshots<T extends { role: string; content: any }>(messages: T[], keepLast = 2): T[] {
-  const positions: { msgIdx: number; partIdx: number }[] = [];
+  const browserPos: { msgIdx: number; partIdx: number }[] = [];
+  const mobilePos: { msgIdx: number; partIdx: number }[] = [];
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     if (m.role !== 'tool' || !Array.isArray(m.content)) continue;
     for (let j = 0; j < m.content.length; j++) {
       const p = m.content[j];
-      if (p?.type === 'tool-result' && p.toolName === 'browser_snapshot') positions.push({ msgIdx: i, partIdx: j });
+      if (p?.type !== 'tool-result') continue;
+      if (p.toolName === 'browser_snapshot') browserPos.push({ msgIdx: i, partIdx: j });
+      else if (p.toolName === 'mobile_snapshot' || p.toolName === 'mobile_screenshot') mobilePos.push({ msgIdx: i, partIdx: j });
     }
   }
-  if (positions.length <= keepLast) return messages;
-  const toPrune = new Set(positions.slice(0, positions.length - keepLast).map((x) => `${x.msgIdx}:${x.partIdx}`));
+  const toPruneBrowser = new Set(
+    browserPos.length > keepLast ? browserPos.slice(0, browserPos.length - keepLast).map((x) => `${x.msgIdx}:${x.partIdx}`) : [],
+  );
+  const toPruneMobile = new Set(
+    mobilePos.length > 1 ? mobilePos.slice(0, mobilePos.length - 1).map((x) => `${x.msgIdx}:${x.partIdx}`) : [],
+  );
+  if (!toPruneBrowser.size && !toPruneMobile.size) return messages;
   const extractMeta = (output: any): { url?: string; title?: string } => {
     const pick = (o: any) => (o && typeof o === 'object' ? { ...(o.url ? { url: String(o.url) } : {}), ...(o.title ? { title: String(o.title) } : {}) } : {});
     if (!output) return {};
@@ -74,13 +83,23 @@ export function pruneOldBrowserSnapshots<T extends { role: string; content: any 
     if (m.role !== 'tool' || !Array.isArray(m.content)) return m;
     let changed = false;
     const content = m.content.map((p: any, j: number) => {
-      if (!toPrune.has(`${i}:${j}`)) return p;
-      changed = true;
-      const meta = extractMeta(p.output);
-      return {
-        ...p,
-        output: { type: 'text', value: JSON.stringify({ ...meta, note: '较早的页面快照已折叠；如需当前页面详情请重新调用 browser_snapshot' }) },
-      };
+      const key = `${i}:${j}`;
+      if (toPruneBrowser.has(key)) {
+        changed = true;
+        const meta = extractMeta(p.output);
+        return {
+          ...p,
+          output: { type: 'text', value: JSON.stringify({ ...meta, note: '较早的页面快照已折叠；如需当前页面详情请重新调用 browser_snapshot' }) },
+        };
+      }
+      if (toPruneMobile.has(key)) {
+        changed = true;
+        return {
+          ...p,
+          output: { type: 'text', value: '较早的手机界面快照与截图已折叠以节省上下文；如需当前屏幕状态请调用 mobile_snapshot。' },
+        };
+      }
+      return p;
     });
     return changed ? ({ ...m, content } as T) : m;
   });

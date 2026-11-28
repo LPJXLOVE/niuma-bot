@@ -50,7 +50,12 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
     conversationId: ctx.conversationId,
     runId: ctx.runId,
     kind: toolName === 'request_human_takeover' ? 'takeover' : 'approval',
-    title: toolName === 'request_human_takeover' ? '需要你接管云电脑' : `等待你批准：${toolTitle(toolName)}`,
+    title:
+      toolName === 'request_human_takeover'
+        ? (input as any)?.target === 'mobile'
+          ? '需要你接管手机'
+          : '需要你接管云电脑'
+        : `等待你批准：${toolTitle(toolName)}`,
     body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : `${reason ? `${reason}\n` : ''}${JSON.stringify(input).slice(0, 300)}`,
     approvalId,
   }).catch((e) => console.error('[notify]', e));

@@ -20,6 +20,7 @@ import { groupTools } from './group-tools.js';
 import { guardTools } from './guard.js';
 import { groupMembers } from '../lib/groups.js';
 import { deliveryTools, pageTools, sandboxTools, teamTools, vaultTools } from './tools/builtin.js';
+import { mobileTools } from './tools/mobile.js';
 import { getEngineCapabilities } from './adapters/types.js';
 import { userFormTools } from '../lib/user-forms.js';
 import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
@@ -180,16 +181,16 @@ async function bridgeTeamTools(ctx: RunContext) {
   );
 }
 
-/** 本次运行可用的团队、群聊与云电脑工具，给本机 MCP 桥注册用。 */
+/** 本次运行可用的团队、群聊、手机与云电脑工具，给本机 MCP 桥注册用。 */
 export async function listCloudTools(ctx: RunContext) {
   const cloud = ctx.bot.agentConfig?.cloudComputer !== false;
   const delegate = cloud && await cloudDelegate(ctx.bot);
-  const team = await bridgeTeamTools(ctx);
-  const tools = { ...team, ...(cloud && !delegate ? rawTools(ctx) : {}) };
+  const [team, mobile] = await Promise.all([bridgeTeamTools(ctx), mobileTools(ctx)]);
+  const tools = { ...team, ...mobile, ...(cloud && !delegate ? rawTools(ctx) : {}) };
   const GROUP_ONLY = new Set(['board_update', 'handoff', 'ask_members']);
   const definitions = await Promise.all(Object.entries(tools).map(async ([name, t]) => ({
     name: cloudToolName(name),
-    description: `${GROUP_ONLY.has(name) ? '【群聊】' : Object.hasOwn(team, name) ? '【团队】' : '【云电脑】'}${t.description ?? ''}`,
+    description: `${GROUP_ONLY.has(name) ? '【群聊】' : Object.hasOwn(mobile, name) ? '【手机】' : Object.hasOwn(team, name) ? '【团队】' : '【云电脑】'}${t.description ?? ''}`,
     inputSchema: await asSchema((t as any).inputSchema).jsonSchema,
   })));
   return delegate ? [...definitions, CLOUD_TASK] : definitions;
@@ -197,15 +198,22 @@ export async function listCloudTools(ctx: RunContext) {
 
 /** 执行桥接工具，与模型引擎共用审批、审计和脱敏规则。 */
 export async function callCloudTool(ctx: RunContext, name: string, input: unknown): Promise<unknown> {
-  const team = await bridgeTeamTools(ctx);
+  const [team, mobile] = await Promise.all([bridgeTeamTools(ctx), mobileTools(ctx)]);
   const cloud = ctx.bot.agentConfig?.cloudComputer !== false;
-  const d = cloud && !(Object.hasOwn(team, name)) ? await cloudDelegate(ctx.bot) : null;
+  const isTeamOrMobile = Object.hasOwn(team, name) || Object.hasOwn(mobile, name);
+  const d = cloud && !isTeamOrMobile ? await cloudDelegate(ctx.bot) : null;
   if (d && name === CLOUD_TASK.name) {
     const task = typeof (input as any)?.task === 'string' ? (input as any).task.trim() : '';
     if (!task) throw Object.assign(new Error('参数不对：task 不能为空'), { statusCode: 400 });
     return runCloudTask(ctx, d, task);
   }
-  const raw = Object.hasOwn(team, name) ? team : cloud && !d && cloudToolName(name) === name ? rawTools(ctx) : {};
+  const raw = Object.hasOwn(mobile, name)
+    ? mobile
+    : Object.hasOwn(team, name)
+      ? team
+      : cloud && !d && cloudToolName(name) === name
+        ? rawTools(ctx)
+        : {};
   const tools = guardTools(ctx, raw, await sensitiveStrings(ctx.bot.teamId));
   const t = tools[originalToolName(name)] as any;
   if (typeof t?.execute !== 'function') throw Object.assign(new Error(`没有这个工具：${name}`), { statusCode: 404 });
@@ -228,9 +236,10 @@ export async function runContextFor(runId: string): Promise<RunContext | null> {
 /** 工具结果 → MCP content：截图单独作为图片，其余转成 JSON 文字 */
 export function toMcpContent(result: any) {
   const content: any[] = [];
-  if (result && typeof result === 'object' && typeof result.base64 === 'string') {
-    const { base64, ...rest } = result;
-    content.push({ type: 'text', text: JSON.stringify(rest) }, { type: 'image', data: base64, mimeType: 'image/png' });
+  if (result && typeof result === 'object' && (typeof result.base64 === 'string' || typeof result.screenshotBase64 === 'string')) {
+    const { base64, screenshotBase64, mediaType, mobileLabels: _labels, ...rest } = result;
+    const imgData = base64 ?? screenshotBase64;
+    content.push({ type: 'text', text: JSON.stringify(rest) }, { type: 'image', data: imgData, mimeType: mediaType ?? 'image/png' });
   } else {
     content.push({ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result ?? null) });
   }
