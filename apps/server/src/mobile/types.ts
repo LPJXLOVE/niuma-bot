@@ -67,4 +67,7 @@ export interface MobileDriver {
   listApps(opts?: { userOnly?: boolean }): Promise<string[]>;
   installPortal(): Promise<{ installed: boolean; message: string }>;
   enableTcpip(port?: number): Promise<{ endpoint: string | null; message: string }>;
+  pushFile(localPath: string, opts?: { remotePath?: string; toGallery?: boolean }): Promise<{ remotePath: string; galleryRefreshed?: boolean; note?: string }>;
+  pullFile(remotePath: string, localDestPath: string): Promise<{ bytes: number; remotePath: string }>;
+  listFiles(dir?: string): Promise<{ path: string; size?: number; modified?: string }[]>;
 }

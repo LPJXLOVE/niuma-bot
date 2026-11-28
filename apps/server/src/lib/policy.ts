@@ -387,6 +387,11 @@ function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = 
         : { action: 'allow', reason: '在手机输入框中输入文字' };
     case 'mobile_press_key':
       return { action: 'allow', reason: '按下手机系统按键' };
+    case 'mobile_push_file':
+      return { action: 'allow', reason: `把云电脑文件 ${String(input?.cloudPath ?? '')} 推送到手机` };
+    case 'mobile_pull_file':
+      if (input?.listOnly || !input?.remotePath) return { action: 'allow', reason: '查看手机目录中的最近文件' };
+      return { action: 'ask', reason: `将从手机拉取文件 ${String(input.remotePath)} 到云电脑` };
     default:
       return { action: 'ask', reason: '未知操作' };
   }
@@ -574,6 +579,7 @@ export function decide(
   if (tool === 'request_human_takeover') return { action: 'ask', reason: '需要你本人操作', basis: 'human' };
   if (tool === 'request_user_form') return { action: 'allow', reason: '仅向用户询问普通任务参数', basis: 'safe' };
   if (tool === 'cloud_task') return { action: 'allow', reason: '云电脑助手的每个操作独立审批', basis: 'safe' };
+  if (tool === 'mobile_task') return { action: 'allow', reason: '手机助手的每个操作独立审批', basis: 'safe' };
   if (SAFE_TOOLS.has(tool)) {
     const allow = allowRuleFor(bot.approvalRules ?? [], tool, primaryArg(tool, input, labels), null);
     if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow, basis: 'rule' };

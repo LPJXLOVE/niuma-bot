@@ -247,6 +247,7 @@ function formPayload(f: Bot) {
       browserProfileId: ac.browserProfileId || null,
       mobileDeviceId: ac.mobileDeviceId || null,
       cloudDelegate: ac.cloudDelegate ?? null,
+      mobileDelegate: ac.mobileDelegate ?? null,
     },
     temperature: f.temperature,
     maxSteps: f.maxSteps,
@@ -774,108 +775,143 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
         )}
       </Section>
 
-      <Section title={m('bot.section.cloud')}>
-        {sandbox && !sandbox.ready && (
-          <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{sandbox.message}</p>
-        )}
-        {local && <Toggle
-          checked={ac.cloudComputer !== false}
-          onChange={(v) => setAc({ cloudComputer: v })}
-          title={m('bot.cloudToggleTitle')}
-          desc={m('bot.cloudToggleDesc')}
-        />}
-        {local && cloud && (
-          <Field label={m('bot.deliveryLabel')} hint={m('bot.deliveryHint')}>
-            <select className="input" value={ac.deliveryLocation ?? 'cloud'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'local' ? 'local' : 'cloud' })}>
-              <option value="cloud">{m('bot.delivery.cloud')}</option>
-              <option value="local">{m('bot.delivery.local')}</option>
-            </select>
-          </Field>
-        )}
-        {cloud && browserProfiles.length > 0 && (
-          <Field
-            label={locale === 'en' ? 'Browser profile' : '浏览器身份'}
-            hint={
-              <span>
-                {locale === 'en'
-                  ? 'Assign an isolated browser profile so this bot can stay logged into its own account on the same site. '
-                  : '可为不同 Bot 分配隔离的浏览器身份，同一个网址同时登录不同账号、互不串号。'}
-                <Link href="/vault" className="text-accent hover:underline">
-                  {locale === 'en' ? 'Manage profiles →' : '管理身份 →'}
-                </Link>
-              </span>
-            }
-          >
-            <select
-              className="input"
-              value={ac.browserProfileId || 'default'}
-              onChange={(e) => setAc({ browserProfileId: e.target.value === 'default' ? null : e.target.value })}
-            >
-              {browserProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.isDefault ? (locale === 'en' ? 'Default Shared' : p.name) : p.name}
-                  {p.description ? ` · ${p.description}` : ''}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        {mobileDevices.length > 0 && (
-          <Field
-            label={locale === 'en' ? 'Mobile device' : '绑定手机设备'}
-            hint={
-              <span>
-                {locale === 'en'
-                  ? 'Assign a dedicated Android / iOS device to this bot, or leave default to use the first available team device. '
-                  : '可为不同 Bot 分配专属 Android / iOS 真机或云真机；留空默认使用团队第一台设备。'}
-                <Link href="/mobile" className="text-accent hover:underline">
-                  {locale === 'en' ? 'Manage devices →' : '管理手机 →'}
-                </Link>
-              </span>
-            }
-          >
-            <select
-              className="input"
-              value={ac.mobileDeviceId || ''}
-              onChange={(e) => setAc({ mobileDeviceId: e.target.value || null })}
-            >
-              <option value="">{locale === 'en' ? 'Team default device' : '跟随团队默认手机'}</option>
-              {mobileDevices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} ({d.os === 'ios' ? 'iOS' : 'Android'} · {d.serial})
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        {cloud && (
-          <details className="group border-t border-line pt-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
-              <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>{m('bot.cloudDelegateSummary')}</span>
-              <span className="text-[11px] text-muted/80">{ac.cloudDelegate?.modelId ?? m('bot.followMainModel')}</span>
-            </summary>
-            <Field label={m('bot.cloudDelegateLabel')} hint={m('bot.cloudDelegateHint')}>
-              <select
-                className="input"
-                value={ac.cloudDelegate ? `${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}` : ''}
-                onChange={(e) => {
-                  const [providerId, ...rest] = e.target.value.split('::');
-                  setAc({ cloudDelegate: e.target.value ? { providerId, modelId: rest.join('::') } : null });
-                }}
-              >
-                <option value="">{local ? m('bot.followEngine', { engine: engineName }) : m('bot.followMainModel')}</option>
-                {providers.filter((p) => p.models.length).map((p) => (
-                  <optgroup key={p.id} label={p.name}>
-                    {p.models.map((mod) => <option key={mod} value={`${p.id}::${mod}`}>{p.name} · {mod}</option>)}
-                  </optgroup>
-                ))}
-                {ac.cloudDelegate && providers.length > 0 && !providers.some((p) => p.id === ac.cloudDelegate!.providerId) && (
-                  <option value={`${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}`}>{m('bot.providerDeletedOpt')}</option>
-                )}
+      <Section title={m('bot.section.cloud')} desc={m('bot.section.cloudDesc')}>
+        <div className="space-y-3.5">
+          <div className="text-xs font-medium text-muted">{m('bot.sub.cloudComputer')}</div>
+          {sandbox && !sandbox.ready && (
+            <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">{sandbox.message}</p>
+          )}
+          {local && <Toggle
+            checked={ac.cloudComputer !== false}
+            onChange={(v) => setAc({ cloudComputer: v })}
+            title={m('bot.cloudToggleTitle')}
+            desc={m('bot.cloudToggleDesc')}
+          />}
+          {local && cloud && (
+            <Field label={m('bot.deliveryLabel')} hint={m('bot.deliveryHint')}>
+              <select className="input" value={ac.deliveryLocation ?? 'cloud'} onChange={(e) => setAc({ deliveryLocation: e.target.value === 'local' ? 'local' : 'cloud' })}>
+                <option value="cloud">{m('bot.delivery.cloud')}</option>
+                <option value="local">{m('bot.delivery.local')}</option>
               </select>
             </Field>
-          </details>
-        )}
+          )}
+          {cloud && browserProfiles.length > 0 && (
+            <Field
+              label={m('bot.browserProfileLabel')}
+              hint={
+                <span>
+                  {m('bot.browserProfileHint')}{' '}
+                  <Link href="/mobile?tab=cloud" className="text-accent hover:underline">
+                    {m('bot.manageProfiles')}
+                  </Link>
+                </span>
+              }
+            >
+              <select
+                className="input"
+                value={ac.browserProfileId || 'default'}
+                onChange={(e) => setAc({ browserProfileId: e.target.value === 'default' ? null : e.target.value })}
+              >
+                {browserProfiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.isDefault ? (locale === 'en' ? 'Default Shared' : p.name) : p.name}
+                    {p.description ? ` · ${p.description}` : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {cloud && (
+            <details className="group rounded-xl border border-line/70 bg-bg/40 px-3 py-2.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
+                <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>{m('bot.cloudDelegateSummary')}</span>
+                <span className="text-[11px] text-muted/80">{ac.cloudDelegate?.modelId ?? m('bot.followMainModel')}</span>
+              </summary>
+              <Field label={m('bot.cloudDelegateLabel')} hint={m('bot.cloudDelegateHint')}>
+                <select
+                  className="input"
+                  value={ac.cloudDelegate ? `${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}` : ''}
+                  onChange={(e) => {
+                    const [providerId, ...rest] = e.target.value.split('::');
+                    setAc({ cloudDelegate: e.target.value ? { providerId, modelId: rest.join('::') } : null });
+                  }}
+                >
+                  <option value="">{local ? m('bot.followEngine', { engine: engineName }) : m('bot.followMainModel')}</option>
+                  {providers.filter((p) => p.models.length).map((p) => (
+                    <optgroup key={p.id} label={p.name}>
+                      {p.models.map((mod) => <option key={mod} value={`${p.id}::${mod}`}>{p.name} · {mod}</option>)}
+                    </optgroup>
+                  ))}
+                  {ac.cloudDelegate && providers.length > 0 && !providers.some((p) => p.id === ac.cloudDelegate!.providerId) && (
+                    <option value={`${ac.cloudDelegate.providerId}::${ac.cloudDelegate.modelId}`}>{m('bot.providerDeletedOpt')}</option>
+                  )}
+                </select>
+              </Field>
+            </details>
+          )}
+        </div>
+
+        <div className="space-y-3.5 border-t border-line pt-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted">{m('bot.sub.mobileDevice')}</span>
+            <Link href="/mobile" className="text-xs text-accent hover:underline">
+              {m('bot.manageMobile')}
+            </Link>
+          </div>
+          {mobileDevices.length > 0 ? (
+            <>
+              <Field label={m('bot.mobileDeviceLabel')} hint={m('bot.mobileDeviceHint')}>
+                <select
+                  className="input"
+                  value={ac.mobileDeviceId || ''}
+                  onChange={(e) => setAc({ mobileDeviceId: e.target.value || null })}
+                >
+                  <option value="">{m('bot.mobileDeviceDefault')}</option>
+                  {mobileDevices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.os === 'ios' ? 'iOS' : 'Android'} · {d.serial})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <details className="group rounded-xl border border-line/70 bg-bg/40 px-3 py-2.5">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
+                  <span>
+                    <span className="mr-1 inline-block transition group-open:rotate-90">›</span>
+                    {m('bot.mobileDelegateSummary')}
+                  </span>
+                  <span className="text-[11px] text-muted/80">{ac.mobileDelegate?.modelId ?? m('bot.followMainModel')}</span>
+                </summary>
+                <Field label={m('bot.mobileDelegateLabel')} hint={m('bot.mobileDelegateHint')}>
+                  <select
+                    className="input"
+                    value={ac.mobileDelegate ? `${ac.mobileDelegate.providerId}::${ac.mobileDelegate.modelId}` : ''}
+                    onChange={(e) => {
+                      const [providerId, ...rest] = e.target.value.split('::');
+                      setAc({ mobileDelegate: e.target.value ? { providerId, modelId: rest.join('::') } : null });
+                    }}
+                  >
+                    <option value="">{local ? m('bot.followEngine', { engine: engineName }) : m('bot.followMainModel')}</option>
+                    {providers.filter((p) => p.models.length).map((p) => (
+                      <optgroup key={p.id} label={p.name}>
+                        {p.models.map((mod) => (
+                          <option key={mod} value={`${p.id}::${mod}`}>
+                            {p.name} · {mod}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    {ac.mobileDelegate && providers.length > 0 && !providers.some((p) => p.id === ac.mobileDelegate!.providerId) && (
+                      <option value={`${ac.mobileDelegate.providerId}::${ac.mobileDelegate.modelId}`}>{m('bot.providerDeletedOpt')}</option>
+                    )}
+                  </select>
+                </Field>
+              </details>
+            </>
+          ) : (
+            <p className="text-xs text-muted">{m('bot.mobileEmptyHint')}</p>
+          )}
+        </div>
       </Section>
 
       <details className="group rounded-2xl border border-line bg-panel px-4 py-3 [&[open]]:pb-4">

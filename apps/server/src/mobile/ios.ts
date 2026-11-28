@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import type { MobileDeviceStatus, MobileDriver, MobileElement, MobileKey, MobileSnapshot } from './types.js';
 
@@ -502,5 +505,94 @@ export class WdaIosDriver implements MobileDriver {
       endpoint: this.baseUrl,
       message: `当前 iOS WebDriverAgent 地址：${this.baseUrl}`,
     };
+  }
+
+  private simulatorRoot(): string | null {
+    if (!/^[0-9A-F-]{32,40}$/i.test(this.serial)) return null;
+    const root = path.join(os.homedir(), 'Library/Developer/CoreSimulator/Devices', this.serial, 'data');
+    return existsSync(root) ? root : null;
+  }
+
+  async pushFile(
+    localPath: string,
+    opts: { remotePath?: string; toGallery?: boolean } = {},
+  ): Promise<{ remotePath: string; galleryRefreshed?: boolean; note?: string }> {
+    const fileName = path.basename(localPath);
+    const isMedia = /\.(png|jpe?g|webp|gif|heic|mp4|mov)$/i.test(fileName);
+    const simRoot = this.simulatorRoot();
+
+    // 1. 本地 Xcode 模拟器：图片/视频直接用 simctl addmedia 写入系统相册
+    if (simRoot && (opts.toGallery ?? isMedia) && isMedia) {
+      await execFileAsync('xcrun', ['simctl', 'addmedia', this.serial, localPath], { timeout: 30_000 });
+      return {
+        remotePath: `Photos://${fileName}`,
+        galleryRefreshed: true,
+        note: '已直接导入 iOS 模拟器「照片」App 相册，可立即在任意 App 中选用。',
+      };
+    }
+
+    // 2. 本地模拟器普通文件：写入 Media/Downloads
+    if (simRoot && !opts.remotePath) {
+      const destDir = path.join(simRoot, 'Media/Downloads');
+      mkdirSync(destDir, { recursive: true });
+      const dest = path.join(destDir, fileName);
+      copyFileSync(localPath, dest);
+      return { remotePath: dest, note: '已复制到 iOS 模拟器 Media/Downloads 目录。' };
+    }
+
+    // 3. 真机 / 云 iPhone 或指定沙箱路径：走 WDA / Appium push_file 接口
+    const sid = await this.ensureSession();
+    const target = opts.remotePath?.trim() || `@com.apple.DocumentsApp:Documents/${fileName}`;
+    const b64 = readFileSync(localPath).toString('base64');
+    await this.wda(`/session/${sid}/appium/device/push_file`, {
+      method: 'POST',
+      body: { path: target, data: b64 },
+      timeoutMs: 60_000,
+    });
+    return { remotePath: target, note: '已通过 WebDriverAgent 推送到 iOS 目标容器。' };
+  }
+
+  async pullFile(remotePath: string, localDestPath: string): Promise<{ bytes: number; remotePath: string }> {
+    mkdirSync(path.dirname(localDestPath), { recursive: true });
+    const simRoot = this.simulatorRoot();
+    if (simRoot && remotePath.startsWith(simRoot) && existsSync(remotePath)) {
+      copyFileSync(remotePath, localDestPath);
+      return { bytes: statSync(localDestPath).size, remotePath };
+    }
+    const sid = await this.ensureSession();
+    const res = await this.wda<{ value?: string }>(`/session/${sid}/appium/device/pull_file`, {
+      method: 'POST',
+      body: { path: remotePath },
+      timeoutMs: 60_000,
+    });
+    if (!res?.value) throw new Error(`无法从 iOS 拉取文件：${remotePath}`);
+    const buf = Buffer.from(res.value, 'base64');
+    writeFileSync(localDestPath, buf);
+    return { bytes: buf.length, remotePath };
+  }
+
+  async listFiles(dir?: string): Promise<{ path: string; size?: number; modified?: string }[]> {
+    const simRoot = this.simulatorRoot();
+    if (!simRoot) return [];
+    const searchDirs = dir?.trim()
+      ? [dir.trim()]
+      : [path.join(simRoot, 'Media/DCIM/100APPLE'), path.join(simRoot, 'Media/Downloads')];
+    const items: { path: string; size?: number; modified?: string; mtimeMs: number }[] = [];
+    for (const d of searchDirs) {
+      if (!existsSync(d)) continue;
+      for (const name of readdirSync(d)) {
+        if (name.startsWith('.')) continue;
+        const full = path.join(d, name);
+        try {
+          const st = statSync(full);
+          if (!st.isFile()) continue;
+          items.push({ path: full, size: st.size, modified: st.mtime.toISOString(), mtimeMs: st.mtimeMs });
+        } catch {}
+      }
+    }
+    return items
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, 30)
+      .map(({ mtimeMs: _m, ...rest }) => rest);
   }
 }

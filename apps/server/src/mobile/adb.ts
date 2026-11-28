@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -604,5 +604,64 @@ export class AdbPortalDriver implements MobileDriver {
       return { endpoint, message: `已开启无线调试：${endpoint}（现在可以拔掉数据线）` };
     }
     return { endpoint: null, message: `已开启端口 ${port}，请在手机 Wi-Fi 详情里查看 IP 后用 IP:${port} 连接` };
+  }
+
+  async pushFile(
+    localPath: string,
+    opts: { remotePath?: string; toGallery?: boolean } = {},
+  ): Promise<{ remotePath: string; galleryRefreshed?: boolean; note?: string }> {
+    await this.ensureTcpConnected();
+    const fileName = path.basename(localPath);
+    const isMedia = /\.(png|jpe?g|webp|gif|heic|mp4|mov|mkv)$/i.test(fileName);
+    const toGallery = opts.toGallery ?? isMedia;
+    const remotePath =
+      opts.remotePath?.trim() ||
+      (toGallery ? `/sdcard/Pictures/OpenBot/${fileName}` : `/sdcard/Download/${fileName}`);
+    const remoteDir = path.posix.dirname(remotePath);
+    await this.shell(`mkdir -p "${remoteDir.replace(/"/g, '\\"')}"`, 8000);
+    await this.adb(['push', localPath, remotePath], 120_000);
+
+    let galleryRefreshed = false;
+    if (toGallery || isMedia) {
+      await this.shell(
+        `am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://${remotePath.replace(/"/g, '\\"')}"`,
+        8000,
+      ).catch(() => {});
+      galleryRefreshed = true;
+    }
+    return {
+      remotePath,
+      galleryRefreshed,
+      note: galleryRefreshed ? '已推送到手机相册并触发媒体库刷新，App 相册选择器可直接选用。' : '已推送到手机存储目录。',
+    };
+  }
+
+  async pullFile(remotePath: string, localDestPath: string): Promise<{ bytes: number; remotePath: string }> {
+    await this.ensureTcpConnected();
+    mkdirSync(path.dirname(localDestPath), { recursive: true });
+    await this.adb(['pull', remotePath, localDestPath], 120_000);
+    const bytes = statSync(localDestPath).size;
+    return { bytes, remotePath };
+  }
+
+  async listFiles(dir?: string): Promise<{ path: string; size?: number; modified?: string }[]> {
+    await this.ensureTcpConnected();
+    const targets = dir?.trim()
+      ? [dir.trim()]
+      : ['/sdcard/Download', '/sdcard/Pictures/Screenshots', '/sdcard/Pictures/OpenBot', '/sdcard/DCIM/Camera'];
+    const items: { path: string; size?: number; modified?: string }[] = [];
+    for (const t of targets) {
+      const escaped = t.replace(/"/g, '\\"');
+      const out = await this.shell(`ls -lt "${escaped}" 2>/dev/null | head -n 16`, 6000).catch(() => '');
+      for (const line of out.split('\n')) {
+        const m = line.trim().match(/^-\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(.+)$/);
+        if (!m) continue;
+        const name = m[3].trim();
+        if (!name || name.startsWith('.')) continue;
+        items.push({ path: `${t.replace(/\/+$/, '')}/${name}`, size: Number(m[1]), modified: m[2] });
+        if (items.length >= 30) return items;
+      }
+    }
+    return items;
   }
 }

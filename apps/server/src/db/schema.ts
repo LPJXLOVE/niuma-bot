@@ -60,6 +60,8 @@ export interface AgentConfig {
   deliveryLocation?: 'local' | 'cloud';
   /** 云电脑上的操作交给这个模型（cloud_task）；不设置就是 Agent 自己操作 */
   cloudDelegate?: { providerId: string; modelId: string } | null;
+  /** 手机上的操作交给这个模型（mobile_task，建议选多模态视觉模型）；不设置就是主模型自己操作 */
+  mobileDelegate?: { providerId: string; modelId: string } | null;
   /** 能用哪些团队连接器（ID）；不设置就是全部 */
   connectors?: string[] | null;
   /** 每个 MCP 工具（mcp__服务__工具）的处理方式：自动执行 / 每次询问 / 禁用；没写的按审批模式 */

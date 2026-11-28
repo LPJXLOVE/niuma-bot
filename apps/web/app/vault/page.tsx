@@ -1,11 +1,10 @@
 'use client';
 import { useDeleteConfirmation } from '@/components/delete-confirmation';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { KeyIcon, XIcon } from '@/components/icons';
 import { PageHeader } from '@/components/shell';
-import { api, relTime, type BrowserProfile } from '@/lib/api';
-import { BrowserProfiles } from '@/components/browser-profiles';
-import { ChromeImport } from '@/components/chrome-import';
+import { api, relTime } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
 
@@ -52,7 +51,6 @@ export default function VaultPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [opTesting, setOpTesting] = useState(false);
   const [opTestMsg, setOpTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
   const load = () => api<Secret[]>('/api/secrets').then(setList).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
@@ -229,11 +227,12 @@ export default function VaultPage() {
             )}
           </section>
 
-          <section className="space-y-2 pt-1">
-            <h2 className="text-xs font-medium text-muted">{t('vault.quickImport')}</h2>
-            <BrowserProfiles onChange={setBrowserProfiles} />
-            <ChromeImport targetProfiles={browserProfiles} />
-          </section>
+          <p className="pt-1 text-xs text-muted">
+            {locale === 'en' ? 'Browser profiles and Chrome login import have moved to ' : '云电脑浏览器身份与本机 Chrome 登录导入已移至 '}
+            <Link href="/mobile?tab=cloud" className="text-accent hover:underline">
+              {locale === 'en' ? 'Cloud & Devices →' : '云电脑与设备 →'}
+            </Link>
+          </p>
         </div>
       </div>
 

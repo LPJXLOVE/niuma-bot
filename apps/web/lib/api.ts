@@ -56,7 +56,7 @@ export interface BrowserProfile {
   createdAt: string;
   usedBy: { id: string; name: string }[];
 }
-export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; reasoningEffort?: ReasoningEffort | null; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; browserProfileId?: string | null; mobileDeviceId?: string | null; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null; /** 通用 ACP 启动命令 */ acpCommand?: string; /** 通用 ACP 启动参数 */ acpArgs?: string[]; /** 通用 ACP 环境变量 */ acpEnv?: Record<string, string> }
+export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; reasoningEffort?: ReasoningEffort | null; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; browserProfileId?: string | null; mobileDeviceId?: string | null; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; mobileDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null; /** 通用 ACP 启动命令 */ acpCommand?: string; /** 通用 ACP 启动参数 */ acpArgs?: string[]; /** 通用 ACP 环境变量 */ acpEnv?: Record<string, string> }
 export type ToolPolicy = 'allow' | 'ask' | 'block';
 export interface McpToolInfo { name: string; description: string; key: string }
 export interface AgentModel { id: string; name: string; description: string }
@@ -237,8 +237,10 @@ export const TOOL_LABELS: Record<string, string> = {
   transfer_task: '转交任务', request_user_form: '请求补充信息', AskUserQuestion: '向你提问', request_secret: '请求提供凭据',
   save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能', list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务',
   mobile_list_devices: '查看手机设备', mobile_snapshot: '读取手机界面', mobile_screenshot: '手机截图',
+  mobile_task: '交给手机助手',
   mobile_tap: '点击手机', mobile_swipe: '滑动手机', mobile_type: '在手机输入', mobile_fill_secret: '在手机填入凭据',
   mobile_press_key: '按手机按键', mobile_open_app: '打开手机应用', mobile_list_apps: '列出手机应用',
+  mobile_push_file: '传文件到手机', mobile_pull_file: '从手机取文件',
 };
 export const toolLabel = (n: string, locale: Locale = getLocale()) => {
   const key = `tool.${n}` as keyof typeof commonMessages;

@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { audit } from '../../lib/audit.js';
 import { getSecret } from '../../lib/vault.js';
+import { sandboxCall, sandboxRaw } from '../../sandbox/index.js';
 import {
   createMobileDriver,
   getCachedMobileElement,
@@ -325,6 +329,77 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
         const driver = createMobileDriver(dev);
         const packages = await driver.listApps({ userOnly: !includeSystem });
         return { count: packages.length, packages };
+      },
+    }),
+
+    mobile_push_file: tool({
+      description:
+        '把云电脑里的文件（如 /workspace/images/cover.png、视频或文档）传输到手机。图片/视频默认自动写入手机相册并刷新媒体库（Android MediaScanner / iOS 相册），可直接用于发小红书、微信、抖音。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        cloudPath: z.string().min(1).describe('云电脑里的文件路径，例如 /workspace/images/demo.png'),
+        remotePath: z.string().optional().describe('可选：指定手机目标路径；留空时图片/视频自动进相册，其余文件进 Download'),
+        toGallery: z.boolean().optional().describe('是否作为相册媒体导入（图片/视频默认 true）'),
+      }),
+      execute: async ({ deviceId, cloudPath, remotePath, toGallery }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const res = await sandboxRaw(ctx.userId, cloudPath, undefined, ctx.bot.id, 60_000);
+          if (!res.ok) return { error: `无法从云电脑读取文件 ${cloudPath}（HTTP ${res.status}）` };
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > 100 * 1024 * 1024) return { error: '单次传输文件不能超过 100MB' };
+
+          const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'openbot-mob-push-'));
+          try {
+            const safeName = path.basename(cloudPath) || 'file.bin';
+            const tmpFile = path.join(tmpDir, safeName);
+            writeFileSync(tmpFile, buf);
+            const driver = createMobileDriver(dev);
+            const pushed = await driver.pushFile(tmpFile, { remotePath, toGallery });
+            return { ok: true, deviceName: dev.name, cloudPath, bytes: buf.length, ...pushed };
+          } finally {
+            rmSync(tmpDir, { recursive: true, force: true });
+          }
+        });
+      },
+    }),
+
+    mobile_pull_file: tool({
+      description:
+        '从手机列出最近文件或拉取文件到云电脑（/workspace/mobile/）。传 listOnly=true（或不传 remotePath）时列出手机下载/截图/相册里的最新文件；传 remotePath 时拉取到云电脑。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        remotePath: z.string().optional().describe('手机上的文件绝对路径；不传或 listOnly=true 时列出最近文件'),
+        cloudPath: z.string().optional().describe('保存到云电脑的路径，默认 /workspace/mobile/<文件名>'),
+        listOnly: z.boolean().optional().describe('仅列出手机目录里的最近文件，不拉取'),
+      }),
+      execute: async ({ deviceId, remotePath, cloudPath, listOnly }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          if (listOnly || !remotePath?.trim()) {
+            const files = await driver.listFiles(remotePath?.trim() || undefined);
+            return { deviceName: dev.name, count: files.length, files };
+          }
+          const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'openbot-mob-pull-'));
+          try {
+            const fileName = path.basename(remotePath) || `mobile-${Date.now()}.bin`;
+            const tmpFile = path.join(tmpDir, fileName);
+            const pulled = await driver.pullFile(remotePath, tmpFile);
+            const buf = readFileSync(tmpFile);
+            if (buf.length > 100 * 1024 * 1024) return { error: '拉取文件超过 100MB 上限' };
+            const dest = cloudPath?.trim() || `/workspace/mobile/${fileName}`;
+            await sandboxCall(
+              ctx.userId,
+              '/fs/write',
+              { path: dest, content: buf.toString('base64'), encoding: 'base64', as: ctx.bot.id },
+              120_000,
+            );
+            return { ok: true, deviceName: dev.name, remotePath: pulled.remotePath, cloudPath: dest, bytes: pulled.bytes };
+          } finally {
+            rmSync(tmpDir, { recursive: true, force: true });
+          }
+        });
       },
     }),
   };

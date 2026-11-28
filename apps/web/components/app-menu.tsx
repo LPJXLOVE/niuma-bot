@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, teamRoleLabel, type AuthState, type SessionUser } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
-import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, GridIcon, ListIcon, LogoutIcon, MoreIcon, UserIcon, UsersIcon } from './icons';
+import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, GridIcon, ListIcon, LogoutIcon, MonitorIcon, MoreIcon, UserIcon, UsersIcon } from './icons';
 import { LanguageSwitcher } from './language-switcher';
 import { ThemeSwitcher } from './theme-switcher';
 
@@ -18,6 +18,7 @@ const GROUPS: { titleKey: ShellKey; items: Item[] }[] = [
   ] },
   { titleKey: 'menu.settingsCenter', items: [
     { href: '/models', labelKey: 'menu.modelsAndCaps', icon: <ChipIcon className="size-4" />, match: ['/models', '/connectors', '/vault'] },
+    { href: '/mobile', labelKey: 'settings.mobile', icon: <MonitorIcon className="size-4" /> },
     { href: '/usage', labelKey: 'menu.usage', icon: <ChartIcon className="size-4" /> },
     { href: '/team', labelKey: 'menu.teamAndSecurity', icon: <UsersIcon className="size-4" />, match: ['/team', '/audit'] },
   ] },

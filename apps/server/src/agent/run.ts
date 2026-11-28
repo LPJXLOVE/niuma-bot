@@ -11,7 +11,7 @@ import { skillMatchHint } from '../lib/skill-match.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
 import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, factoryTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools } from './tools/builtin.js';
-import { modelCloudTools } from './cloud-tools.js';
+import { modelCloudTools, modelMobileTools } from './cloud-tools.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, groupHistoryFor, groupMembers, groupPromptForAgent, renderBoard } from '../lib/groups.js';
 import { groupTools } from './group-tools.js';
@@ -37,7 +37,6 @@ import { annotateStaleBotReferences } from '../lib/bot-health.js';
 import { buildDelegationFailureSummary } from '../lib/delegation.js';
 import { webSearchTools } from './tools/web-search.js';
 import { localNodeTools } from './tools/local-node.js';
-import { mobileTools } from './tools/mobile.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
 import { markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
@@ -432,10 +431,11 @@ export async function executeRun(runId: string) {
     // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
     const imageOn = !!(await (await import('../lib/image-gen.js')).resolveImageTarget(bot).catch(() => null));
     const cloud = await modelCloudTools(ctx);
+    const mobile = await modelMobileTools(ctx);
     let tools: ToolSet = {
       ...cloud.tools,
       ...await localNodeTools(ctx),
-      ...await mobileTools(ctx),
+      ...mobile.tools,
       ...await webSearchTools(ctx),
       ...userFormTools(ctx, { notify: true }),
       ...secretRequestTools(ctx),
@@ -462,7 +462,7 @@ export async function executeRun(runId: string) {
       if (allow.has('bash')) allow.add('request_network_access');
       // 申请任务级授权本身什么也不做，只是请用户批准范围：总是可用
       allow.add('request_task_permissions');
-      tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__') || (n === 'cloud_task' && cloud.delegated)));
+      tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__') || (n === 'cloud_task' && cloud.delegated) || (n === 'mobile_task' && mobile.delegated)));
     }
     // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到
     for (const [k, v] of Object.entries(bot.agentConfig?.mcpToolPolicy ?? {})) if (v === 'block') delete tools[k];

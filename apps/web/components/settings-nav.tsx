@@ -34,16 +34,18 @@ export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
       {SETTINGS_TABS.filter((tab) => !('adminOnly' in tab && tab.adminOnly) || isAdmin).map((tab) => {
         const active = path.startsWith(tab.href);
         return (
-          <Link
-            key={tab.href}
-            href={tab.href}
-            aria-current={active ? 'page' : undefined}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs transition ${
-              active ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover hover:text-fg'
-            }`}
-          >
-            {t(tab.labelKey)}
-          </Link>
+          <div key={tab.href} className="flex shrink-0 items-center gap-1">
+            {tab.href === '/usage' && <span className="mx-1 h-3.5 w-px bg-line" aria-hidden="true" />}
+            <Link
+              href={tab.href}
+              aria-current={active ? 'page' : undefined}
+              className={`shrink-0 rounded-full px-3 py-1 text-xs transition ${
+                active ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover hover:text-fg'
+              }`}
+            >
+              {t(tab.labelKey)}
+            </Link>
+          </div>
         );
       })}
     </nav>
