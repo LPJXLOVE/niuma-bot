@@ -75,6 +75,7 @@ export function MobileLiveView({
   const [notice, setNotice] = useState<string | null>(null);
   const [tapRipple, setTapRipple] = useState<{ xPct: number; yPct: number; id: number } | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; xPct: number; yPct: number; at: number } | null>(null);
+  const lastWheelAtRef = useRef<number>(0);
   const [recording, setRecording] = useState(false);
   const [recElapsed, setRecElapsed] = useState(0);
   const [recordedSteps, setRecordedSteps] = useState<RecordedMobileStep[]>([]);
@@ -251,6 +252,19 @@ export function MobileLiveView({
     }
   };
 
+  const onWheel = (e: React.WheelEvent<HTMLImageElement>) => {
+    if (!control || !active || busy) return;
+    if (Math.abs(e.deltaY) < 12) return;
+    const now = Date.now();
+    if (now - lastWheelAtRef.current < 360) return;
+    lastWheelAtRef.current = now;
+    const cx = Math.round(phoneW * 0.5);
+    const down = e.deltaY > 0;
+    const y1 = Math.round(phoneH * (down ? 0.68 : 0.32));
+    const y2 = Math.round(phoneH * (down ? 0.32 : 0.68));
+    void sendInput({ action: 'swipe', x1: cx, y1, x2: cx, y2, durationMs: 260 });
+  };
+
   const submitText = async (e: React.FormEvent, submit = false) => {
     e.preventDefault();
     const value = textInput.trim();
@@ -259,97 +273,106 @@ export function MobileLiveView({
     await sendInput({ action: 'type', text: value, submit });
   };
 
+  const osVer = active?.status?.androidVersion || active?.meta?.iosVersion || active?.meta?.androidVersion;
+
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col bg-sidebar">
-      {/* 顶部栏：与云电脑 LiveView 保持一致的 56px 高度与分段切换 */}
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
-        <SmartphoneIcon className="size-[18px] shrink-0 text-fg" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            {devices.length > 1 ? (
-              <select
-                className="h-7 max-w-36 truncate rounded-full border border-line bg-panel px-2 text-xs font-medium text-fg outline-none hover:bg-hover"
-                value={active?.id ?? ''}
-                onChange={(e) => {
-                  setDeviceId(e.target.value);
-                  setStreamError(false);
-                  setStreamKey((k) => k + 1);
-                }}
-              >
-                {devices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} {d.status?.online ? '' : '(离线)'}
-                  </option>
-                ))}
-              </select>
-            ) : (
+      {/* 顶栏第一行：设备身份与窗口操作，窄栏绝不拥挤 */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span
+            className={`size-2 shrink-0 rounded-full ${online ? 'bg-ok' : 'bg-muted/60'}`}
+            title={loading ? '连接中' : online ? '在线' : '离线'}
+          />
+          {devices.length > 1 ? (
+            <select
+              className="h-7 min-w-0 max-w-full truncate rounded-full border border-line bg-panel px-2.5 text-xs font-medium text-fg outline-none hover:bg-hover"
+              value={active?.id ?? ''}
+              onChange={(e) => {
+                setDeviceId(e.target.value);
+                setStreamError(false);
+                setStreamKey((k) => k + 1);
+              }}
+            >
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.os === 'ios' ? 'iOS' : 'Android'}){d.status?.online ? '' : ' · 离线'}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <SmartphoneIcon className="size-4 shrink-0 text-muted" />
               <span className="truncate text-sm font-semibold">{active ? active.name : '手机画面'}</span>
-            )}
-            {active && (
-              <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted uppercase">
-                {active.os === 'ios' ? 'iOS' : 'Android'}
-              </span>
-            )}
-            <span className={`flex shrink-0 items-center gap-1 text-xs ${online ? 'text-ok' : 'text-muted'}`}>
-              <span className={`size-1.5 rounded-full ${online ? 'bg-ok' : 'bg-muted/60'}`} />
-              {loading ? '连接中' : online ? '在线' : '离线'}
-            </span>
-          </div>
+            </div>
+          )}
         </div>
 
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            className="icon-btn"
+            title="刷新画面"
+            onClick={() => {
+              setStreamError(false);
+              setStreamKey((k) => k + 1);
+              loadDevices();
+            }}
+          >
+            <RefreshIcon className={`size-[17px] ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          <button type="button" className="icon-btn" onClick={toggleFull} title={full ? '退出全屏' : '全屏'}>
+            {full ? <ShrinkIcon className="size-[17px]" /> : <ExpandIcon className="size-[17px]" />}
+          </button>
+          {!full && (
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+              <XIcon className="size-[18px]" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 顶栏第二行：模式切换、录制与系统标签 */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel/60 px-3">
         <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-hover p-0.5 text-xs whitespace-nowrap">
           <button
             type="button"
-            className={`rounded-full px-2.5 py-1 transition ${!control ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}
+            className={`rounded-full px-2.5 py-0.5 transition ${!control ? 'bg-panel font-medium text-fg shadow-soft' : 'text-muted hover:text-fg'}`}
             onClick={() => onControlChange(false)}
           >
             观看
           </button>
           <button
             type="button"
-            className={`rounded-full px-2.5 py-1 transition ${control ? 'bg-accent font-medium text-white' : 'text-muted hover:text-fg'}`}
+            className={`rounded-full px-2.5 py-0.5 transition ${control ? 'bg-accent font-medium text-white' : 'text-muted hover:text-fg'}`}
             onClick={() => onControlChange(true)}
           >
             接管
           </button>
         </div>
 
-        {botId && online && (
-          <button
-            type="button"
-            className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs transition ${
-              recording ? 'bg-err/10 font-medium text-err' : 'text-muted hover:bg-hover hover:text-fg'
-            }`}
-            onClick={toggleRecording}
-            title={recording ? '停止录制并生成技能草稿' : '录制手机操作生成可复用技能'}
-          >
-            <span className={`size-2 rounded-full bg-err ${recording ? 'animate-pulse' : ''}`} />
-            {recording
-              ? `停止 ${Math.floor(recElapsed / 60000)}:${String(Math.floor(recElapsed / 1000) % 60).padStart(2, '0')} (${recordedSteps.length})`
-              : '录制'}
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="icon-btn"
-          title="刷新画面"
-          onClick={() => {
-            setStreamError(false);
-            setStreamKey((k) => k + 1);
-            loadDevices();
-          }}
-        >
-          <RefreshIcon className={`size-[17px] ${loading ? 'animate-spin' : ''}`} />
-        </button>
-        <button type="button" className="icon-btn" onClick={toggleFull} title={full ? '退出全屏' : '全屏'}>
-          {full ? <ShrinkIcon className="size-[17px]" /> : <ExpandIcon className="size-[17px]" />}
-        </button>
-        {!full && (
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
-            <XIcon className="size-[18px]" />
-          </button>
-        )}
+        <div className="flex min-w-0 items-center gap-1.5">
+          {active && (
+            <span className="truncate rounded-full bg-hover px-2 py-0.5 text-[10px] font-medium text-muted">
+              {isIos ? 'iOS' : 'Android'}{osVer ? ` ${osVer}` : ''}
+            </span>
+          )}
+          {botId && online && (
+            <button
+              type="button"
+              className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs transition ${
+                recording ? 'bg-err/10 font-medium text-err' : 'text-muted hover:bg-hover hover:text-fg'
+              }`}
+              onClick={toggleRecording}
+              title={recording ? '停止录制并生成技能草稿' : '录制手机操作生成可复用技能'}
+            >
+              <span className={`size-2 rounded-full bg-err ${recording ? 'animate-pulse' : ''}`} />
+              {recording
+                ? `停止 ${Math.floor(recElapsed / 60000)}:${String(Math.floor(recElapsed / 1000) % 60).padStart(2, '0')} (${recordedSteps.length})`
+                : '录制'}
+            </button>
+          )}
+        </div>
       </div>
 
       {banner}
@@ -426,6 +449,7 @@ export function MobileLiveView({
                       draggable={false}
                       onPointerDown={onPointerDown}
                       onPointerUp={onPointerUp}
+                      onWheel={onWheel}
                       onError={() => setStreamError(true)}
                       className={`size-full object-fill select-none ${control ? 'cursor-pointer' : 'cursor-default'}`}
                     />
@@ -444,29 +468,44 @@ export function MobileLiveView({
         )}
       </div>
 
-      {/* 底部操控坞：居中导航键 + 接管态文字输入框 */}
+      {/* 底部操控坞：导航键与电源键分离，保持 Home 严格对称不拥挤 */}
       {active && online && (
-        <div className="shrink-0 space-y-2 border-t border-line bg-panel/90 px-3 py-2.5 backdrop-blur-xs">
+        <div className="shrink-0 space-y-2 border-t border-line bg-panel/90 px-3 py-2 backdrop-blur-xs">
           {control && (
             <form onSubmit={(e) => submitText(e, false)} className="flex items-center gap-1.5">
               <input
                 className="input h-8 min-w-0 flex-1 text-xs"
-                placeholder="输入文字发送到手机当前输入框（支持中文）…"
+                placeholder="输入文字（Enter 发送 / ⌘+Enter 发送并回车）…"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    void submitText(e, true);
+                  }
+                }}
                 disabled={busy}
               />
-              <button type="submit" className="btn-primary h-8 shrink-0 px-3 text-xs" disabled={busy || !textInput.trim()}>
+              <button type="submit" className="btn-primary h-8 shrink-0 px-2.5 text-xs" disabled={busy || !textInput.trim()}>
                 发送
+              </button>
+              <button
+                type="button"
+                className="btn h-8 shrink-0 px-2 text-xs"
+                disabled={busy || !textInput.trim()}
+                title="发送文字并按回车/搜索（⌘+Enter）"
+                onClick={(e) => void submitText(e, true)}
+              >
+                ↵
               </button>
             </form>
           )}
           <div className="flex items-center justify-between gap-2">
+            {/* 左侧/主体：纯粹的 3 键系统导航胶囊，Home 居中 */}
             {isIos ? (
-              <div className="mx-auto flex items-center gap-1.5 rounded-full border border-line bg-sidebar px-2 py-1">
+              <div className="flex min-w-0 flex-1 items-center justify-around rounded-full border border-line bg-sidebar px-1.5 py-1">
                 <button
                   type="button"
-                  className="rounded-full px-2.5 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                  className="shrink-0 rounded-full px-2.5 py-1 text-xs whitespace-nowrap text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
                   disabled={busy}
                   onClick={() => sendInput({ action: 'key', key: 'back' })}
                   title="从左边缘右滑返回"
@@ -475,74 +514,90 @@ export function MobileLiveView({
                 </button>
                 <button
                   type="button"
-                  className="group flex h-7 items-center justify-center rounded-full px-4 transition hover:bg-hover disabled:opacity-40"
+                  className="group flex h-7 shrink-0 items-center justify-center rounded-full px-4 transition hover:bg-hover disabled:opacity-40"
                   disabled={busy}
                   onClick={() => sendInput({ action: 'key', key: 'home' })}
                   title="回到主屏幕"
                   aria-label="回到主屏幕"
                 >
-                  <span className="h-1 w-14 rounded-full bg-fg/55 transition group-hover:bg-fg" />
+                  <span className="h-1 w-12 rounded-full bg-fg/55 transition group-hover:bg-fg" />
                 </button>
                 <button
                   type="button"
-                  className="rounded-full px-2.5 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                  className="shrink-0 rounded-full px-2.5 py-1 text-xs whitespace-nowrap text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
                   disabled={busy}
                   onClick={() => sendInput({ action: 'key', key: 'recents' })}
                   title="打开后台应用切换器"
                 >
                   切换器
                 </button>
-                <button
-                  type="button"
-                  className="rounded-full px-2.5 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
-                  disabled={busy}
-                  onClick={() => sendInput({ action: 'key', key: 'wake' })}
-                  title="唤醒并解锁无密码锁屏"
-                >
-                  亮屏
-                </button>
               </div>
             ) : (
-              <div className="mx-auto flex items-center gap-1 rounded-full border border-line bg-sidebar px-1.5 py-1">
+              <div className="flex min-w-0 flex-1 items-center justify-around rounded-full border border-line bg-sidebar px-1.5 py-1">
                 <button
                   type="button"
-                  className="rounded-full px-3 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                  className="shrink-0 rounded-full px-2.5 py-1 text-xs whitespace-nowrap text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
                   disabled={busy}
                   onClick={() => sendInput({ action: 'key', key: 'back' })}
+                  title="返回"
                 >
                   ◁ 返回
                 </button>
                 <button
                   type="button"
-                  className="rounded-full px-3 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                  className="shrink-0 rounded-full px-2.5 py-1 text-xs whitespace-nowrap text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
                   disabled={busy}
                   onClick={() => sendInput({ action: 'key', key: 'home' })}
+                  title="回到桌面"
                 >
                   ○ 桌面
                 </button>
                 <button
                   type="button"
-                  className="rounded-full px-3 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                  className="shrink-0 rounded-full px-2.5 py-1 text-xs whitespace-nowrap text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
                   disabled={busy}
                   onClick={() => sendInput({ action: 'key', key: 'recents' })}
+                  title="多任务"
                 >
                   ▢ 多任务
                 </button>
-                <button
-                  type="button"
-                  className="rounded-full px-2.5 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
-                  disabled={busy}
-                  onClick={() => sendInput({ action: 'key', key: 'wake' })}
-                  title="唤醒并解锁无密码锁屏"
-                >
-                  亮屏
-                </button>
               </div>
             )}
+
+            {/* 右侧独立电源控制胶囊：亮屏 / 息屏，与导航键语义分离 */}
+            <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-sidebar p-1">
+              <button
+                type="button"
+                className="flex size-7 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                disabled={busy}
+                onClick={() => sendInput({ action: 'key', key: 'wake' })}
+                title="亮屏并解锁"
+                aria-label="亮屏并解锁"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="flex size-7 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                disabled={busy}
+                onClick={() => sendInput({ action: 'key', key: 'lock' })}
+                title="息屏锁屏"
+                aria-label="息屏锁屏"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+                </svg>
+              </button>
+            </div>
           </div>
-          <p className="text-center text-[11px] text-muted">
-            {control ? '点击、长按或拖拽画面直接操控手机' : '只读观看中 · 切到右上角「接管」可直接触控'}
-          </p>
+          {!control && (
+            <p className="text-center text-[11px] text-muted">
+              只读观看中 · 点右上角「接管」可直接触控与输入
+            </p>
+          )}
         </div>
       )}
 
