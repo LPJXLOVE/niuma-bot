@@ -357,6 +357,35 @@ export function MobileLiveView({
               {isIos ? 'iOS' : 'Android'}{osVer ? ` ${osVer}` : ''}
             </span>
           )}
+          {active && online && (
+            <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-sidebar p-0.5">
+              <button
+                type="button"
+                className="flex size-6 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                disabled={busy}
+                onClick={() => sendInput({ action: 'key', key: 'wake' })}
+                title="亮屏并解锁"
+                aria-label="亮屏并解锁"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="flex size-6 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                disabled={busy}
+                onClick={() => sendInput({ action: 'key', key: 'lock' })}
+                title="息屏锁屏"
+                aria-label="息屏锁屏"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+                </svg>
+              </button>
+            </div>
+          )}
           {botId && online && (
             <button
               type="button"
@@ -499,10 +528,10 @@ export function MobileLiveView({
               </button>
             </form>
           )}
-          <div className="flex items-center justify-between gap-2">
-            {/* 左侧/主体：纯粹的 3 键系统导航胶囊，Home 居中 */}
+          <div className="flex items-center justify-center">
+            {/* 纯粹居中的 3 键系统导航胶囊，与手机机身中轴严格对齐 */}
             {isIos ? (
-              <div className="flex min-w-0 flex-1 items-center justify-around rounded-full border border-line bg-sidebar px-1.5 py-1">
+              <div className="mx-auto flex w-full max-w-[260px] items-center justify-around rounded-full border border-line bg-sidebar px-2 py-1">
                 <button
                   type="button"
                   className="shrink-0 rounded-full px-2.5 py-1 text-xs whitespace-nowrap text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
@@ -533,7 +562,7 @@ export function MobileLiveView({
                 </button>
               </div>
             ) : (
-              <div className="flex min-w-0 flex-1 items-center justify-around rounded-full border border-line bg-sidebar px-1.5 py-1">
+              <div className="mx-auto flex w-full max-w-[260px] items-center justify-around rounded-full border border-line bg-sidebar px-2 py-1">
                 <button
                   type="button"
                   className="shrink-0 rounded-full px-2.5 py-1 text-xs whitespace-nowrap text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
@@ -563,35 +592,6 @@ export function MobileLiveView({
                 </button>
               </div>
             )}
-
-            {/* 右侧独立电源控制胶囊：亮屏 / 息屏，与导航键语义分离 */}
-            <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-sidebar p-1">
-              <button
-                type="button"
-                className="flex size-7 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
-                disabled={busy}
-                onClick={() => sendInput({ action: 'key', key: 'wake' })}
-                title="亮屏并解锁"
-                aria-label="亮屏并解锁"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="flex size-7 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
-                disabled={busy}
-                onClick={() => sendInput({ action: 'key', key: 'lock' })}
-                title="息屏锁屏"
-                aria-label="息屏锁屏"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-                </svg>
-              </button>
-            </div>
           </div>
           {!control && (
             <p className="text-center text-[11px] text-muted">
