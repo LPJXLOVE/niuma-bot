@@ -67,7 +67,21 @@ fs.rmSync(path.join(out, 'sandbox', 'node_modules'), { recursive: true, force: t
 const cache = path.resolve(here, '../.cache');
 fs.mkdirSync(cache, { recursive: true });
 const PG_VERSION = '17.12.0-beta.19';
-const REDIS_VERSION = '7.2.4'; // 7.2.x 是最后一个 BSD 许可的版本
+// 7.2.x 是最后一个 BSD 许可的系列（7.4 起改了许可证），跟着它的补丁版本走，拿安全修复。
+// 升级时同时改版本号和 sha256（官方公布在 https://github.com/redis/redis-hashes）。
+const REDIS_VERSION = '7.2.17';
+const REDIS_SHA256 = '07c679c013fd82513299733bddf91999bbbc830351ec9ea985a533b09a595d76';
+
+/** 下载 Redis 源码并核对官方公布的 sha256，不对就停止打包 */
+async function downloadRedisSource(file) {
+  const url = `https://download.redis.io/releases/redis-${REDIS_VERSION}.tar.gz`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`下载 Redis 源码失败：${res.status} ${url}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const sha = createHash('sha256').update(buf).digest('hex');
+  if (sha !== REDIS_SHA256) throw new Error(`Redis 源码校验不通过：期望 sha256 ${REDIS_SHA256}，实际 ${sha}（${url}）`);
+  fs.writeFileSync(file, buf);
+}
 
 /** 内容完全相同的文件换成软链接（Postgres 的 lib 里同一个 dylib 有多个版本名，不去重会多出 100MB+） */
 function dedupe(dir) {
@@ -162,9 +176,7 @@ async function buildRedisWindows(outDir) {
   const work = path.join(cache, 'redis-src-win');
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
-  const res = await fetch(`https://download.redis.io/releases/redis-${REDIS_VERSION}.tar.gz`);
-  if (!res.ok) throw new Error(`下载 Redis 源码失败：${res.status}`);
-  fs.writeFileSync(path.join(work, 'redis.tgz'), Buffer.from(await res.arrayBuffer()));
+  await downloadRedisSource(path.join(work, 'redis.tgz'));
   const script = [
     'set -euo pipefail',
     'tar xzf redis.tgz',
@@ -206,7 +218,7 @@ if (process.platform === 'win32') {
     const work = path.join(cache, 'redis-src');
     fs.rmSync(work, { recursive: true, force: true });
     fs.mkdirSync(work, { recursive: true });
-    run('curl', ['-fsSL', '-o', 'redis.tgz', `https://download.redis.io/releases/redis-${REDIS_VERSION}.tar.gz`], work);
+    await downloadRedisSource(path.join(work, 'redis.tgz'));
     run('tar', ['xzf', 'redis.tgz'], work);
     run('make', ['-j4', 'BUILD_TLS=no', 'MALLOC=libc'], path.join(work, `redis-${REDIS_VERSION}`));
     fs.mkdirSync(path.dirname(bin), { recursive: true });
