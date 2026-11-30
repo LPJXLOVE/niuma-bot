@@ -46,6 +46,15 @@ try {
   const ready = await manager.waitUntilReady(180000);
   if (!ready.ok) throw new Error(ready.error);
 
+  // 数据库端口通了不代表看护进程正常：它要是卡在 pg_ctl start 里（Windows 上出现过），就收不到停止请求、关不了库
+  if (process.env.NIUMA_PG_SUPERVISOR !== '0' || process.platform === 'win32') {
+    const t0 = Date.now();
+    while (!logs.some((l) => l.includes('pg_ctl start 完成')) && Date.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 300));
+    const line = logs.find((l) => l.includes('pg_ctl start 完成'));
+    if (!line) throw new Error('数据库已经能连上，但看护进程 15 秒内没有报告 pg_ctl start 完成：它卡住了，之后会收不到停止请求');
+    console.log(line);
+  }
+
   // Worker 没有端口，「就绪」只是活过了 1.8 秒：多等一会儿，确认它连上数据库和队列后没有崩
   await new Promise((r) => setTimeout(r, 5000));
   const bad = manager.getStates().filter((s) => s.status !== 'running');

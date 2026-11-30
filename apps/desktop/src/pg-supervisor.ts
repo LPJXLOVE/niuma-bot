@@ -105,12 +105,31 @@ try {
 } catch {
   logPos = 0;
 }
-const start = pgctl(['start', '-w', '-t', '60', '-l', logFile, '-o', `-p ${port} -c listen_addresses=127.0.0.1`], 90000);
+// pg_ctl start 的输出写到临时文件，不能用管道：Windows 上 pg_ctl 启动的 postgres 会继承 pg_ctl 的输出句柄，
+// 管道一直不关，spawnSync 就一直等到超时（第一版就是这样：看护进程卡在这里，收不到停止请求，数据库停不下来）。
+// 继承文件句柄没有这个问题，pg_ctl 一退出 spawnSync 就返回。
+const startOut = `${logFile}.pg_ctl-start`;
+const fd = fs.openSync(startOut, 'w');
+const startedAt = Date.now();
+const start = spawnSync(pgCtl, ['-D', dataDir, 'start', '-w', '-t', '60', '-l', logFile, '-o', `-p ${port} -c listen_addresses=127.0.0.1`], {
+  stdio: ['ignore', fd, fd],
+  timeout: 90000,
+  windowsHide: true,
+});
+fs.closeSync(fd);
+const startText = (() => {
+  try {
+    return fs.readFileSync(startOut, 'utf8').trim();
+  } catch {
+    return '';
+  }
+})();
 pumpLog();
 if (start.status !== 0) {
-  console.error(`pg_ctl start 失败（退出码 ${start.status}）：${(start.stderr || start.stdout || String(start.error ?? '')).trim()}`);
+  console.error(`pg_ctl start 失败（退出码 ${start.status ?? start.signal ?? start.error?.message}）：${startText.slice(-400)}`);
   process.exit(1);
 }
+console.log(`pg_ctl start 完成，用时 ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 
 const logTimer = setInterval(pumpLog, 500);
 // 数据库自己停了（崩溃、被结束）：看护进程跟着退出，桌面端据此显示「异常退出」
