@@ -2,6 +2,7 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { StartMode } from './boot-mode.js';
 
 export interface SavedServer {
   url: string;
@@ -21,8 +22,6 @@ export interface LocalServicesConfig {
   projectDir: string;
   mode: 'dev' | 'prod';
   autoStart: boolean;
-  /** 用户主动选择过「使用本机内置服务」：之后打开应用才会走本机启动页（默认是连接团队服务器） */
-  useBundled: boolean;
 }
 
 export interface NodeBridgeConfig {
@@ -43,6 +42,8 @@ export interface DesktopConfig {
   windowBounds: WindowBounds;
   localServices: LocalServicesConfig;
   nodeBridge: NodeBridgeConfig;
+  /** 第一次打开时选的「在这台电脑上使用 / 连接团队服务器」；没选过是 null（见 boot-mode.ts） */
+  startMode: StartMode;
 }
 
 function detectDefaultProjectDir(): string {
@@ -65,11 +66,11 @@ const DEFAULT_CONFIG: DesktopConfig = {
   minimizeToTray: true,
   launchAtLogin: false,
   windowBounds: { width: 1280, height: 840 },
+  startMode: null,
   localServices: {
     projectDir: '',
     mode: 'dev',
     autoStart: false,
-    useBundled: false,
   },
   nodeBridge: {
     enabled: false,
@@ -122,6 +123,7 @@ export function loadConfig(): DesktopConfig {
       windowBounds: { ...DEFAULT_CONFIG.windowBounds, ...(parsed.windowBounds ?? {}) },
       localServices,
       nodeBridge,
+      startMode: parsed.startMode === 'local' || parsed.startMode === 'server' ? parsed.startMode : null,
       recentServers: Array.isArray(parsed.recentServers) && parsed.recentServers.length > 0
         ? parsed.recentServers
         : DEFAULT_CONFIG.recentServers,

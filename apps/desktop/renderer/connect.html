@@ -294,6 +294,7 @@
       font-size: 12px;
       color: var(--muted);
     }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
@@ -328,6 +329,7 @@
           <input id="serverName" type="text" placeholder="备注名称（可选，如：公司团队）" />
         </div>
         <div class="hint">地址由团队管理员提供，就是你在浏览器里打开 Niuma Bot 登录页的网址。</div>
+        <div class="hint" id="useLocalHint" hidden>没有团队服务器？<a href="#" id="useLocalLink">改为在这台电脑上使用</a></div>
       </form>
 
       <section class="section">
@@ -394,6 +396,8 @@
 
     <!-- Tab 3: 本机服务托管 -->
     <div id="pane-local" class="tab-pane">
+      <div id="bundledHint" class="hint" hidden>这个安装包自带数据库和服务，不需要安装别的软件。打开应用时会自动启动；连接了团队服务器后就不再自动启动，想切回本机用，点「一键启动并打开」。</div>
+      <div id="repoDirBlock">
       <label class="field" for="projectDir">Niuma Bot 仓库目录</label>
       <div class="row">
         <input id="projectDir" type="text" placeholder="/path/to/openbot" />
@@ -401,12 +405,13 @@
         <button type="button" id="saveDirBtn">保存</button>
       </div>
       <div class="hint">需确保本机 Postgres / Redis 已启动（如 <code>docker compose up -d</code>）。</div>
+      </div>
 
       <div class="deps-bar">
         <span id="depPg" class="dep-pill"><span class="dot"></span>Postgres</span>
         <span id="depRedis" class="dep-pill"><span class="dot"></span>Redis</span>
-        <span id="depApi" class="dep-pill"><span class="dot"></span>API :4000</span>
-        <span id="depWeb" class="dep-pill"><span class="dot"></span>Web :3000</span>
+        <span id="depApi" class="dep-pill"><span class="dot"></span>API</span>
+        <span id="depWeb" class="dep-pill"><span class="dot"></span>Web</span>
         <button type="button" id="refreshDepsBtn" class="sm" style="margin-left: auto;">刷新环境检测</button>
       </div>
 
@@ -780,7 +785,7 @@
 
     startAndOpenBtn.addEventListener('click', async () => {
       startAndOpenBtn.disabled = true;
-      showStatus('ok', '正在启动本机服务并等待 API (:4000) 与 Web (:3000) 端口就绪…');
+      showStatus('ok', '正在启动本机服务，等待 API 和网页就绪…');
       try {
         const res = await api.startAndOpenLocal();
         if (!res.ok) {
@@ -1086,6 +1091,18 @@
       projectDirEl.value = config.localServices?.projectDir || '';
       localModeEl.value = config.localServices?.mode || 'dev';
       localAutoStartEl.checked = Boolean(config.localServices?.autoStart);
+      // 带内置服务的安装包：不需要选源码仓库，也没有开发 / 生产模式之分
+      if (state.bundled) {
+        document.getElementById('useLocalHint').hidden = false;
+        document.getElementById('useLocalLink').addEventListener('click', async (e) => {
+          e.preventDefault();
+          const res = await window.openbotWelcome.choose('local');
+          if (!res || !res.ok) showStatus('err', (res && res.error) || '切换失败');
+        });
+        document.getElementById('bundledHint').hidden = false;
+        document.getElementById('repoDirBlock').hidden = true;
+        localModeEl.hidden = true;
+      }
       // 本机节点桥接初始化
       nodeEnabledEl.checked = Boolean(config.nodeBridge?.enabled);
       nodeDeviceNameEl.value = config.nodeBridge?.deviceName || '';

@@ -3,6 +3,9 @@ productName: Niuma Bot
 copyright: Copyright © 2026 Niuma Bot
 electronVersion: 35.7.5
 
+# 安装包文件名带上系统和架构（mac / linux 的 arm64、x64 分别在两台机器上构建，名字不能撞）
+artifactName: Niuma-Bot-${version}-${os}-${arch}.${ext}
+
 directories:
   output: release
   buildResources: assets
@@ -23,6 +26,10 @@ extraResources:
   - from: bundle
     to: bundle
 
+# 内置的 Postgres / Redis 按 CPU 架构编译：mac、linux 只生成和本机相同架构的安装包（arm64、x64 各用一台机器构建，见 RELEASING.md），
+# afterPack 再核对一遍，防止用 --x64 / --arm64 打出架构不对的包
+afterPack: scripts/check-bundle-arch.cjs
+
 mac:
   category: public.app-category.productivity
   icon: assets/icon.png
@@ -33,14 +40,8 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   notarize: true
   target:
-    - target: dmg
-      arch:
-        - arm64
-        - x64
-    - target: zip
-      arch:
-        - arm64
-        - x64
+    - dmg
+    - zip
 
 dmg:
   title: Niuma Bot
@@ -60,8 +61,7 @@ nsis:
 
 linux:
   icon: assets/icon.png
+  executableName: niuma-bot
   category: Utility
   target:
-    - target: AppImage
-      arch:
-        - x64
+    - AppImage

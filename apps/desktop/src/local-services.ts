@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { BUNDLED_PORTS, DEV_PORTS, type AppPorts } from './ports.js';
+import { buildSpawnEnv } from './shell-env.js';
 
 export type ServiceName = 'postgres' | 'redis' | 'api' | 'worker' | 'web';
 /** 内置依赖（只在使用安装包自带服务时由桌面端托管） */
@@ -37,14 +39,13 @@ export interface LocalDepsStatus {
   webPort: { port: number; ok: boolean };
 }
 
-const SERVICE_META: Record<ServiceName, { label: string; devArgs: string[]; prodArgs: string[]; healthUrl?: string }> = {
+const SERVICE_META: Record<ServiceName, { label: string; devArgs: string[]; prodArgs: string[] }> = {
   postgres: { label: `Postgres (:${EMBEDDED_PG_PORT})`, devArgs: [], prodArgs: [] },
   redis: { label: `Redis (:${EMBEDDED_REDIS_PORT})`, devArgs: [], prodArgs: [] },
   api: {
-    label: 'API (:4000)',
+    label: 'API',
     devArgs: ['run', 'dev:api', '-w', '@openbot/server'],
     prodArgs: ['run', 'start:api', '-w', '@openbot/server'],
-    healthUrl: 'http://127.0.0.1:4000/api/auth/state',
   },
   worker: {
     label: 'Worker',
@@ -52,12 +53,18 @@ const SERVICE_META: Record<ServiceName, { label: string; devArgs: string[]; prod
     prodArgs: ['run', 'start:worker', '-w', '@openbot/server'],
   },
   web: {
-    label: 'Web (:3000)',
+    label: 'Web',
     devArgs: ['run', 'dev', '-w', '@openbot/web'],
     prodArgs: ['run', 'start', '-w', '@openbot/web'],
-    healthUrl: 'http://127.0.0.1:3000',
   },
 };
+
+/** API / Web 的就绪探测地址；Worker 没有 HTTP 端口 */
+function healthUrl(name: ServiceName, ports: AppPorts): string | null {
+  if (name === 'api') return `http://127.0.0.1:${ports.api}/api/auth/state`;
+  if (name === 'web') return `http://127.0.0.1:${ports.web}`;
+  return null;
+}
 
 export const ALL_SERVICES: ServiceName[] = [...DEP_SERVICES, ...APP_SERVICES];
 const MAX_LOGS = 400;
@@ -116,19 +123,23 @@ function parseEnvEndpoints(projectDir: string): { pg: { host: string; port: numb
 }
 
 /** 检测本机依赖（Postgres / Redis）及 API/Web 端口状态 */
-export async function checkLocalDeps(projectDir: string): Promise<LocalDepsStatus> {
-  const { pg, redis } = parseEnvEndpoints(projectDir);
+export async function checkLocalDeps(projectDir: string, mode: 'dev' | 'prod' = 'dev'): Promise<LocalDepsStatus> {
+  const bundled = shouldUseBundle(projectDir, mode);
+  const { pg, redis } = bundled
+    ? { pg: { host: '127.0.0.1', port: EMBEDDED_PG_PORT }, redis: { host: '127.0.0.1', port: EMBEDDED_REDIS_PORT } }
+    : parseEnvEndpoints(projectDir);
+  const ports = appPorts(projectDir, mode);
   const [pgOk, redisOk, apiOk, webOk] = await Promise.all([
     probeTcp(pg.host, pg.port),
     probeTcp(redis.host, redis.port),
-    probeHttp(SERVICE_META.api.healthUrl!),
-    probeHttp(SERVICE_META.web.healthUrl!),
+    probeHttp(healthUrl('api', ports)!),
+    probeHttp(healthUrl('web', ports)!),
   ]);
   return {
     postgres: { ...pg, ok: pgOk },
     redis: { ...redis, ok: redisOk },
-    apiPort: { port: 4000, ok: apiOk },
-    webPort: { port: 3000, ok: webOk },
+    apiPort: { port: ports.api, ok: apiOk },
+    webPort: { port: ports.web, ok: webOk },
   };
 }
 
@@ -145,29 +156,8 @@ export function validateProjectDir(dir: string): { ok: boolean; error?: string }
   return { ok: true };
 }
 
-/** 补全 macOS/Linux GUI 启动时缺失的常用 PATH（Homebrew / nvm / volta 等） */
-export function buildSpawnEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: '0' };
-  if (process.platform === 'darwin' || process.platform === 'linux') {
-    const extra = [
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      // Docker Desktop 的命令行工具（GUI 启动的应用拿不到 shell 的 PATH）
-      '/Applications/Docker.app/Contents/Resources/bin',
-      `${process.env.HOME ?? ''}/.docker/bin`,
-      `${process.env.HOME ?? ''}/.volta/bin`,
-      `${process.env.HOME ?? ''}/.nodenv/shims`,
-    ];
-    const current = (env.PATH ?? '').split(':').filter(Boolean);
-    const merged = Array.from(new Set([...extra, ...current]));
-    env.PATH = merged.join(':');
-    // Docker Desktop 新版默认不再创建 /var/run/docker.sock，只有 ~/.docker/run/docker.sock
-    const userSock = `${process.env.HOME ?? ''}/.docker/run/docker.sock`;
-    if (!env.DOCKER_HOST && !fs.existsSync('/var/run/docker.sock') && fs.existsSync(userSock)) env.DOCKER_HOST = `unix://${userSock}`;
-  }
-  return env;
-}
-
+// 子进程的 PATH（从访达打开时读登录 shell 的 PATH）见 shell-env.ts；这里转出去，保持原来的导入路径可用
+export { buildSpawnEnv };
 
 /** 安装包里自带的 server / web（由 scripts/bundle.mjs 生成，electron-builder 放进 resources/bundle） */
 let userDataDir = '';
@@ -237,12 +227,14 @@ export interface PortConflict {
   command: string | null;
 }
 
-const SERVICE_PORTS: Array<{ service: ServiceName; port: number }> = [
-  { service: 'postgres', port: EMBEDDED_PG_PORT },
-  { service: 'redis', port: EMBEDDED_REDIS_PORT },
-  { service: 'api', port: 4000 },
-  { service: 'web', port: 3000 },
-];
+function servicePorts(ports: AppPorts): Array<{ service: ServiceName; port: number }> {
+  return [
+    { service: 'postgres', port: EMBEDDED_PG_PORT },
+    { service: 'redis', port: EMBEDDED_REDIS_PORT },
+    { service: 'api', port: ports.api },
+    { service: 'web', port: ports.web },
+  ];
+}
 
 /** 谁在监听这个端口（macOS / Linux 用 lsof；Windows 暂不查进程，只知道被占用） */
 function findListener(port: number): { pid: number; command: string } | null {
@@ -255,9 +247,9 @@ function findListener(port: number): { pid: number; command: string } | null {
 }
 
 /** 启动前检查端口是否被别的程序占用（排除本管理器自己已启动的服务），避免启动后才报一堆难懂的 EADDRINUSE */
-export async function checkPortConflicts(owned: Set<ServiceName>): Promise<PortConflict[]> {
+export async function checkPortConflicts(owned: Set<ServiceName>, ports: AppPorts): Promise<PortConflict[]> {
   const out: PortConflict[] = [];
-  for (const { service, port } of SERVICE_PORTS) {
+  for (const { service, port } of servicePorts(ports)) {
     if (owned.has(service)) continue;
     const listener = findListener(port);
     const busy = listener ? true : await probeTcp('127.0.0.1', port, 400);
@@ -277,6 +269,11 @@ export function resetEmbeddedData(): void {
 function shouldUseBundle(projectDir: string, mode: 'dev' | 'prod'): boolean {
   if (!findBundle()) return false;
   return !(mode === 'dev' && projectDir && validateProjectDir(projectDir).ok);
+}
+
+/** 这次启动的 API / Web 用哪组端口：自带服务用专用端口，源码仓库用开发端口 */
+export function appPorts(projectDir: string, mode: 'dev' | 'prod'): AppPorts {
+  return shouldUseBundle(projectDir, mode) ? BUNDLED_PORTS : DEV_PORTS;
 }
 
 export function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
@@ -307,6 +304,8 @@ export class LocalServiceManager {
   private logs: ServiceLogEntry[] = [];
   private onStateChange: (states: ServiceState[]) => void;
   private onLog: (entry: ServiceLogEntry) => void;
+  /** 最近一次启动用的端口（就绪探测、等待就绪都看它） */
+  private ports: AppPorts = DEV_PORTS;
 
   constructor(opts: {
     onStateChange: (states: ServiceState[]) => void;
@@ -381,7 +380,7 @@ export class LocalServiceManager {
   /** 启动后持续探测端口真实就绪，避免“假运行” */
   private watchReadiness(name: ServiceName) {
     this.clearHealthTimer(name);
-    const healthUrl = SERVICE_META[name].healthUrl;
+    const url = healthUrl(name, this.ports);
     if (DEP_SERVICES.includes(name)) {
       const port = name === 'postgres' ? EMBEDDED_PG_PORT : EMBEDDED_REDIS_PORT;
       const timer = setInterval(async () => {
@@ -400,7 +399,7 @@ export class LocalServiceManager {
       this.healthTimers.set(name, timer);
       return;
     }
-    if (!healthUrl) {
+    if (!url) {
       // Worker 无 HTTP 端口：存活 1.8 秒未崩溃即视为就绪
       const timer = setTimeout(() => {
         this.healthTimers.delete(name);
@@ -418,12 +417,12 @@ export class LocalServiceManager {
         this.clearHealthTimer(name);
         return;
       }
-      const ok = await probeHttp(healthUrl);
+      const ok = await probeHttp(url);
       if (ok && this.children.has(name)) {
         this.clearHealthTimer(name);
         if (this.states.get(name)?.status !== 'running') {
           this.setState(name, { status: 'running' });
-          this.pushLog(name, 'system', `${SERVICE_META[name].label} 端口已就绪`);
+          this.pushLog(name, 'system', `${SERVICE_META[name].label} 已就绪（${url}）`);
         }
       }
     }, 800);
@@ -451,6 +450,7 @@ export class LocalServiceManager {
     }
     const bundle = shouldUseBundle(projectDir, mode) ? findBundle() : null;
     const embedded = !!(bundle && bundle.postgres && bundle.redis);
+    this.ports = appPorts(projectDir, mode);
 
     if (DEP_SERVICES.includes(name)) {
       // 内置依赖只在使用安装包自带服务时才托管；开发模式用 docker compose
@@ -581,7 +581,9 @@ export class LocalServiceManager {
           SECRET_KEY: process.env.SECRET_KEY || ensureSecretKey(),
           RUN_MIGRATIONS: '1',
           ...(embedded && !isWeb ? { DATABASE_URL: embeddedDatabaseUrl(), REDIS_URL: `redis://127.0.0.1:${EMBEDDED_REDIS_PORT}` } : {}),
-          ...(isWeb ? { PORT: '3000', HOSTNAME: '127.0.0.1' } : {}),
+          // API 要知道网页的地址（跨域、通知里的链接）；网页里的 API 地址是 bundle.mjs 构建时写进去的
+          ...(!isWeb ? { API_HOST: '127.0.0.1', API_PORT: String(this.ports.api), WEB_ORIGIN: `http://localhost:${this.ports.web}`, WEB_URL: `http://localhost:${this.ports.web}` } : {}),
+          ...(isWeb ? { PORT: String(this.ports.web), HOSTNAME: '127.0.0.1' } : {}),
         },
         detached,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -680,8 +682,8 @@ export class LocalServiceManager {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const [apiOk, webOk] = await Promise.all([
-        probeHttp(SERVICE_META.api.healthUrl!),
-        probeHttp(SERVICE_META.web.healthUrl!),
+        probeHttp(healthUrl('api', this.ports)!),
+        probeHttp(healthUrl('web', this.ports)!),
       ]);
       if (apiOk && webOk) return { ok: true };
 

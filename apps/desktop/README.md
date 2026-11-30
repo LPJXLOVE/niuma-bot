@@ -7,16 +7,27 @@
 - **服务器连接与切换**：支持连接本机开发服务（`http://localhost:3000`）或远程自建 Niuma Bot 服务器，提供连通性与延迟检测、历史服务器列表管理。
 - **系统托盘常驻**：关闭窗口时默认最小化到托盘，托盘菜单支持快速打开/隐藏、切换服务器、开机自启动与退出。
 - **全局快捷对话**：默认 `Cmd/Ctrl + Shift + K` 在任意应用中唤出 Niuma Bot 并直接打开 `⌘K` 快捷对话弹窗（可在设置页修改或禁用）。
-- **本机服务托管**：内置 `API (:4000)` / `Worker` / `Web (:3000)` 进程管理器，支持自动识别或选择 Niuma Bot 仓库目录、一键启停/重启、单服务控制、实时日志过滤查看、启动桌面端时自动拉起，以及退出时自动清理整个进程树。
+- **本机服务托管**：内置 `API` / `Worker` / `Web` 进程管理器，支持自动识别或选择 Niuma Bot 仓库目录、一键启停/重启、单服务控制、实时日志过滤查看、启动桌面端时自动拉起，以及退出时自动清理整个进程树。
 - **原生通知与未读角标**：后台收到任务完成、审批或人工接管通知时发送系统原生通知，点击直达对应对话，并同步未读角标到 Dock / 托盘。
 
 ## 定位与首次使用
 
-桌面端是**团队 Niuma Bot 服务器的客户端**：首次打开先填服务器地址（由团队管理员提供，就是浏览器里打开 Niuma Bot 登录页的网址），「检测」通过后点「连接」，用服务端账号登录即可。
+mac、Linux 的安装包是**单机版**：自带数据库（Postgres、Redis）和 Niuma Bot 服务，不需要服务器、Docker、Node 或源码。
+
+第一次打开会先问用户怎么用（`renderer/welcome.html`），选择会记在 `config.json` 的 `startMode` 里，以后打开直接进对应的页面（规则见 `src/boot-mode.ts`）：
+
+- **在这台电脑上使用**：启动内置服务。第一次会初始化数据库，大约十几秒，然后进入网页，创建管理员账号就可以用。数据保存在本机的应用数据目录里（macOS：`~/Library/Application Support/Niuma Bot/data`）。
+- **连接团队服务器**：进入连接页，填团队管理员给的地址（就是浏览器里打开 Niuma Bot 登录页的网址），检测后连接。还没连上之前不会启动本机服务。连接页上有「改为在这台电脑上使用」可以改选。
+
+连上团队服务器之后再打开应用，会直接进团队服务器。想切回本机，可以在菜单的「切换服务器」里选「本机服务」，或者在「本机服务托管」页点「一键启动并打开」。
+
+单机版用专用端口（网页 38930、API 38940，见 `src/bundled-ports.json`），不会和你自己在跑的开发服务（3000、4000）冲突。端口被别的程序占用时，启动页会列出占用的程序，可以一键结束。
 
 **邀请链接**：团队管理员在网页「团队设置 → 成员」点「复制链接」，发给成员；点开 `niumabot://connect?url=…` 后桌面端会自动填好服务器地址并检测，成员确认后点「连接」。链接不会自动连接，防止被恶意链接带到陌生服务器。
 
-「本机服务托管」是可选的单机试用：只有用带内置服务的安装包（见下），并在该页点「一键启动并打开」之后，应用才会在每次打开时先拉起本机服务。
+单机版里不需要 Docker 的功能都能直接用（模型 Bot、本机 Agent 引擎、定时任务、连接器等）。从访达 / Dock 打开的应用拿不到终端里的 PATH，桌面端启动时会用你的登录 shell 读一次 PATH 交给本机服务（`src/shell-env.ts`），所以用 npm、nvm、volta、安装脚本装在 `~/.local/bin` 等位置的 Codex、Claude Code、Antigravity 都能检测到。**云电脑**仍需要本机装好 Docker，并在「本机服务托管」页点「构建云电脑镜像」。
+
+Windows 暂时只有纯客户端（没有可内置的 Redis），需要连接团队服务器。
 
 ## 开发运行
 
@@ -48,10 +59,18 @@ npm run dist:win -w @openbot/desktop
 npm run dist:linux -w @openbot/desktop
 ```
 
-默认打包的是**纯客户端**（不含 server、数据库）。要带上本机内置服务（Postgres、Redis、API、Web，安装包会大 400MB+），加环境变量：
+默认打包的是**单机版**（带上内置的 Postgres、Redis、API、Web，安装包会大 400MB+）。只连接团队服务器的纯客户端（Windows 默认就是它）：
 
 ```bash
-NIUMA_BUNDLE_LOCAL=1 npm run dist:mac -w @openbot/desktop
+NIUMA_BUNDLE_THIN=1 npm run dist:mac -w @openbot/desktop
+```
+
+内置的 Postgres、Redis 是按 CPU 架构编译的，**只能打和本机相同架构的包**（Apple 芯片的 Mac 打 arm64，Intel Mac 打 x64）；用 `--x64` / `--arm64` 交叉打包会被 `scripts/check-bundle-arch.cjs` 拦下。
+
+打包后检查内置服务能不能全部拉起来（用安装包自己的 Electron，数据放临时目录，跑完删掉）：
+
+```bash
+ELECTRON_RUN_AS_NODE=1 "release/mac-arm64/Niuma Bot.app/Contents/MacOS/Niuma Bot" scripts/smoke-bundle.mjs
 ```
 
 打包产物位于 `apps/desktop/release/`。

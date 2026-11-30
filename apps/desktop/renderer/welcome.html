@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:" />
+  <title>Niuma Bot</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9; --panel: #ffffff; --fg: #111827; --muted: #6b7280; --line: #e5e7eb;
+      --accent: #2563eb; --accent-soft: #eff4ff; --err: #b91c1c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115; --panel: #171a21; --fg: #f3f4f6; --muted: #9ca3af; --line: #2a2f3a;
+        --accent: #3b82f6; --accent-soft: #172033; --err: #fca5a5;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", sans-serif;
+      background: var(--bg); color: var(--fg);
+    }
+    main { width: min(520px, calc(100vw - 32px)); padding: 24px 0; }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+    .brand img { width: 40px; height: 40px; border-radius: 10px; }
+    h1 { font-size: 22px; margin: 0; }
+    .sub { color: var(--muted); font-size: 14px; margin: 0 0 22px; }
+    .choice {
+      display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      padding: 16px 18px; margin-bottom: 12px; transition: border-color 0.12s, background 0.12s;
+    }
+    .choice:hover, .choice:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+    .choice:disabled { opacity: 0.6; cursor: default; }
+    .title { display: flex; align-items: baseline; gap: 8px; font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .tag { font-size: 11px; font-weight: 500; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 1px 7px; }
+    .desc { color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .foot { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .error { color: var(--err); font-size: 13px; margin-top: 8px; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">
+      <img src="../assets/icon.png" alt="" />
+      <h1>欢迎使用 Niuma Bot</h1>
+    </div>
+    <p class="sub">你打算怎么用？</p>
+
+    <button type="button" class="choice" id="local">
+      <div class="title">在这台电脑上使用 <span class="tag">个人使用推荐</span></div>
+      <div class="desc">不需要服务器，打开就能用。对话、Bot 和文件都保存在这台电脑上。第一次准备大约需要十几秒。</div>
+    </button>
+
+    <button type="button" class="choice" id="server">
+      <div class="title">连接团队服务器</div>
+      <div class="desc">团队已经在用 Niuma Bot。填写管理员给你的地址，用团队账号登录，和同事共用 Bot。</div>
+    </button>
+
+    <div class="error" id="error"></div>
+    <div class="foot">之后可以随时在菜单的「切换服务器」里更换。</div>
+  </main>
+
+  <script>
+    const welcome = window.openbotWelcome;
+    const buttons = [document.getElementById('local'), document.getElementById('server')];
+    async function choose(mode) {
+      for (const b of buttons) b.disabled = true;
+      document.getElementById('error').textContent = '';
+      try {
+        const res = await welcome.choose(mode);
+        if (!res || !res.ok) throw new Error((res && res.error) || '操作没有成功');
+      } catch (err) {
+        document.getElementById('error').textContent = String((err && err.message) || err);
+        for (const b of buttons) b.disabled = false;
+      }
+    }
+    document.getElementById('local').addEventListener('click', () => choose('local'));
+    document.getElementById('server').addEventListener('click', () => choose('server'));
+  </script>
+</body>
+</html>

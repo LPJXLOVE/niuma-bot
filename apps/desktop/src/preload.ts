@@ -97,6 +97,11 @@ if (window.location.protocol === 'file:') {
     },
   });
 
+  // 第一次打开的选择页：在这台电脑上使用 / 连接团队服务器
+  contextBridge.exposeInMainWorld('openbotWelcome', {
+    choose: (mode: 'local' | 'server') => ipcRenderer.invoke('welcome:choose', mode),
+  });
+
   // 启动页接口（使用安装包自带服务时）
   contextBridge.exposeInMainWorld('openbotBoot', {
     run: () => ipcRenderer.invoke('boot:run'),

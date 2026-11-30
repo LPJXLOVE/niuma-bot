@@ -18,6 +18,9 @@ import { SandboxImageBuilder } from './sandbox-image.js';
 import { describeConnectError, notNiumaBotMessage } from './connect-errors.js';
 import { recordVerifiedChain } from './trusted-chain.js';
 import { INVITE_SCHEME, findInviteArg, parseInviteLink } from './invite-link.js';
+import { needsWelcome, shouldBootLocal, type StartMode, type StartupInput } from './boot-mode.js';
+import { BUNDLED_PORTS, localApiFor } from './ports.js';
+import { primeLoginShellPath } from './shell-env.js';
 import {
   loadConfig,
   normalizeServerUrl,
@@ -28,6 +31,7 @@ import {
 } from './config.js';
 import {
   ALL_SERVICES,
+  appPorts,
   checkLocalDeps,
   checkPortConflicts,
   findBundle,
@@ -58,7 +62,9 @@ const APP_NAME = 'Niuma Bot';
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const CONNECT_HTML = path.join(__dirname, '..', 'renderer', 'connect.html');
 const BOOT_HTML = path.join(__dirname, '..', 'renderer', 'boot.html');
-const LOCAL_URL = 'http://localhost:3000';
+const WELCOME_HTML = path.join(__dirname, '..', 'renderer', 'welcome.html');
+/** 安装包自带服务的网页地址（专用端口，见 ports.ts） */
+const LOCAL_URL = `http://localhost:${BUNDLED_PORTS.web}`;
 const QUICK_HTML = path.join(__dirname, '..', 'renderer', 'quick-chat.html');
 const PRELOAD_JS = path.join(__dirname, 'preload.js');
 
@@ -177,7 +183,7 @@ function triggerQuickChat() {
   quickWindow.webContents.send('quick:shown');
 }
 
-/** 根据已配置的 serverUrl 解析实际 API 基址（兼容本地开发 :3000 -> :4000 与生产同域 Caddy） */
+/** 根据已配置的 serverUrl 解析实际 API 基址（兼容本机网页、API 分两个端口与生产同域 Caddy） */
 async function resolveApiBase(): Promise<string | null> {
   if (!config.serverUrl) return null;
   const base = config.serverUrl;
@@ -188,11 +194,10 @@ async function resolveApiBase(): Promise<string | null> {
     // 尝试开发端口回退
   }
   try {
-    const u = new URL(base);
-    if ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') && u.port === '3000') {
-      const devApi = `${u.protocol}//${u.hostname}:4000`;
-      const res = await session.defaultSession.fetch(`${devApi}/api/auth/state`);
-      if (res.ok) return devApi;
+    const localApi = localApiFor(base);
+    if (localApi) {
+      const res = await session.defaultSession.fetch(`${localApi}/api/auth/state`);
+      if (res.ok) return localApi;
     }
   } catch {
     // ignore
@@ -232,18 +237,36 @@ function handleInvite(raw: string) {
   if (wasMissing) showWindow(true);
 }
 
+function bundleComplete(): boolean {
+  const b = findBundle();
+  return !!(b && b.postgres && b.redis);
+}
+
 /**
  * 使用安装包自带的本机服务：此时打开应用要先走启动页（拉起数据库和服务、显示进度、出错给修复办法），
- * 就绪后再进入网页。
- * 默认定位是团队服务器的客户端，所以只有用户主动选择过「使用本机内置服务」才走这里；
- * 首次打开、开发模式（选了源码仓库）、已连接远程服务器时都不走启动页。
+ * 就绪后再进入网页。规则见 boot-mode.ts：带内置服务的安装包第一次打开就直接走这里。
  */
-function bootModeActive(): boolean {
-  if (!findBundle()) return false;
-  if (!config.localServices.useBundled) return false;
+function startupInput(): StartupInput {
   const { projectDir, mode } = config.localServices;
-  if (mode === 'dev' && projectDir && validateProjectDir(projectDir).ok) return false;
-  return !config.serverUrl || config.serverUrl === LOCAL_URL;
+  return {
+    bundleComplete: bundleComplete(),
+    devRepo: mode === 'dev' && !!projectDir && validateProjectDir(projectDir).ok,
+    serverUrl: config.serverUrl,
+    localUrl: LOCAL_URL,
+    startMode: config.startMode,
+  };
+}
+
+function bootModeActive(): boolean {
+  return shouldBootLocal(startupInput());
+}
+
+function welcomeActive(): boolean {
+  return needsWelcome(startupInput());
+}
+
+function setStartMode(mode: StartMode) {
+  if (config.startMode !== mode) config = saveConfig({ ...config, startMode: mode });
 }
 
 let bootRunning = false;
@@ -251,6 +274,10 @@ let sandboxBuilder: SandboxImageBuilder | null = null;
 
 function loadConfiguredServer(skipBoot = false) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (welcomeActive()) {
+    void mainWindow.loadFile(WELCOME_HTML);
+    return;
+  }
   if (!skipBoot && bootModeActive()) {
     void mainWindow.loadFile(BOOT_HTML);
     return;
@@ -632,7 +659,7 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
     openConnectPage(`无法连接到 ${validatedURL}（${errorDescription || `错误码 ${errorCode}`}）`);
   });
 
-  if (forceConnectPage || (!config.serverUrl && !bootModeActive())) {
+  if (forceConnectPage || (!config.serverUrl && !bootModeActive() && !welcomeActive())) {
     void mainWindow.loadFile(CONNECT_HTML, { query: { tab: initialTab } });
   } else {
     loadConfiguredServer();
@@ -658,13 +685,9 @@ async function testOpenBotServer(rawUrl: string): Promise<{
   // 用和窗口相同的 Chromium 网络栈检测：证书信任（含系统钥匙串里的公司根证书）、代理设置都和真正打开页面时一致。
   // 用 Node 的 fetch 会出现「检测失败但其实能连」或反过来的情况。
   const candidates = [url];
-  try {
-    const u = new URL(url);
-    // 本机开发：网页在 :3000、API 在 :4000
-    if ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') && u.port === '3000') candidates.push(`${u.protocol}//${u.hostname}:4000`);
-  } catch {
-    // 忽略
-  }
+  // 本机：网页和 API 是两个端口
+  const localApi = localApiFor(url);
+  if (localApi) candidates.push(localApi);
 
   const started = Date.now();
   let netErr: unknown = null;
@@ -725,6 +748,7 @@ function registerIpc() {
       platform: process.platform,
       version: app.getVersion(),
       lastError: lastLoadError,
+      bundled: bundleComplete(),
       localStates: localServices.getStates(),
       localLogs: localServices.getLogs('all'),
       nodeStatus: nodeClient.getStatus(),
@@ -842,20 +866,19 @@ function registerIpc() {
 
   ipcMain.handle('local:check-deps', async (event) => {
     if (!isFileSender(event)) throw new Error('Forbidden');
-    return checkLocalDeps(config.localServices.projectDir);
+    return checkLocalDeps(config.localServices.projectDir, config.localServices.mode);
   });
 
   ipcMain.handle('local:start-and-open', async (event) => {
     if (!isFileSender(event)) throw new Error('Forbidden');
-    // 记住用户的选择：之后打开应用会先拉起内置服务，而不是停在连接页
-    if (findBundle() && !config.localServices.useBundled) {
-      config = saveConfig({ ...config, localServices: { ...config.localServices, useBundled: true } });
-    }
+    if (bundleComplete()) setStartMode('local');
     const started = localServices.startAll(config.localServices.projectDir, config.localServices.mode);
     if (!started.ok) return started;
     const ready = await localServices.waitUntilReady(30000);
     if (!ready.ok) return ready;
-    config = recordServer(config, 'http://localhost:3000', '本机开发服务');
+    const { projectDir, mode } = config.localServices;
+    const webUrl = `http://localhost:${appPorts(projectDir, mode).web}`;
+    config = recordServer(config, webUrl, webUrl === LOCAL_URL ? '本机服务' : '本机开发服务');
     refreshMenus();
     loadConfiguredServer();
     return { ok: true };
@@ -868,12 +891,19 @@ function registerIpc() {
     if (bootRunning) return { ok: false, kind: 'busy', error: '正在启动中' };
     bootRunning = true;
     try {
-      const conflicts = await checkPortConflicts(localServices.ownedServices());
+      const conflicts = await checkPortConflicts(localServices.ownedServices(), appPorts(config.localServices.projectDir, config.localServices.mode));
       if (conflicts.length > 0) return { ok: false, kind: 'ports', conflicts };
       const started = localServices.startAll(config.localServices.projectDir, config.localServices.mode);
       if (!started.ok) return { ok: false, kind: 'start', error: started.error ?? '启动失败' };
       const ready = await localServices.waitUntilReady();
       if (!ready.ok) return { ok: false, kind: 'start', error: ready.error ?? '启动失败' };
+      // 启动期间用户可能点了「连接其他服务器」或邀请链接，已经离开启动页：不能把地址改回本机、把窗口拽回来。
+      // 已经连上别的服务器时，本机服务没人用了，停掉省资源
+      const stillOnBootPage = !!mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.getURL().endsWith('/boot.html');
+      if (!stillOnBootPage || !bootModeActive()) {
+        if (!bootModeActive()) await localServices.stopAll();
+        return { ok: false, kind: 'busy', error: '已离开启动页' };
+      }
       config = recordServer(config, LOCAL_URL, '本机服务');
       refreshMenus();
       loadConfiguredServer(true);
@@ -895,7 +925,7 @@ function registerIpc() {
     if (!isFileSender(event)) throw new Error('Forbidden');
     if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return { ok: false, error: '无效的进程' };
     // 只允许结束确实在监听我们需要的端口的进程，防止被滥用成任意 kill
-    const conflicts = await checkPortConflicts(localServices.ownedServices());
+    const conflicts = await checkPortConflicts(localServices.ownedServices(), appPorts(config.localServices.projectDir, config.localServices.mode));
     if (!conflicts.some((c) => c.pid === pid)) return { ok: false, error: '该进程已不再占用所需端口' };
     const c = conflicts.find((x) => x.pid === pid)!;
     const { response } = await dialog.showMessageBox(mainWindow!, {
@@ -929,6 +959,22 @@ function registerIpc() {
     if (response !== 0) return { ok: false, error: '已取消' };
     await localServices.stopAll();
     resetEmbeddedData();
+    return { ok: true };
+  });
+
+  // ── 第一次打开：选「在这台电脑上使用」还是「连接团队服务器」 ──
+  ipcMain.handle('welcome:choose', (event, mode: unknown) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    if (mode !== 'local' && mode !== 'server') return { ok: false, error: '无效的选择' };
+    setStartMode(mode);
+    if (mode === 'local') {
+      // 从连接页改回本机：当前选中的远程服务器不再自动打开（仍留在「已保存的服务器」里）
+      if (config.serverUrl && config.serverUrl !== LOCAL_URL) config = saveConfig({ ...config, serverUrl: '' });
+      refreshMenus();
+      loadConfiguredServer();
+    } else {
+      openConnectPage(null, 'connect');
+    }
     return { ok: true };
   });
 
@@ -1137,7 +1183,19 @@ app.on('second-instance', (_event, argv) => {
 });
 
 app.whenReady().then(() => {
+  // 在后台读登录 shell 的 PATH，后面启动本机服务、检测本机 Agent（codex / claude / agy）都要用
+  void primeLoginShellPath();
   config = loadConfig();
+  // 旧版内置服务用的是 :3000，现在换成了专用端口：把记下的旧地址改过来（数据库在 userData 里，不受端口影响）
+  const OLD_LOCAL_URL = 'http://localhost:3000';
+  const oldEntry = config.recentServers.find((s) => s.url === OLD_LOCAL_URL);
+  if (bundleComplete() && oldEntry?.name === '本机服务') {
+    config = saveConfig({
+      ...config,
+      serverUrl: config.serverUrl === OLD_LOCAL_URL ? LOCAL_URL : config.serverUrl,
+      recentServers: config.recentServers.map((s) => (s === oldEntry ? { ...s, url: LOCAL_URL } : s)),
+    });
+  }
 
   localServices = new LocalServiceManager({
     onStateChange: (states: ServiceState[]) => {

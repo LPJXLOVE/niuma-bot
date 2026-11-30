@@ -6,6 +6,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { tlsTrustForHost } from './trusted-chain.js';
 import type { NodeBridgeConfig } from './config.js';
+import { buildSpawnEnv } from './shell-env.js';
 
 export type LocalAgentCli = 'codex' | 'claude-code' | 'antigravity';
 export type NodeConnectionState = 'disabled' | 'connecting' | 'connected' | 'error';
@@ -31,22 +32,9 @@ const MAX_ACTIVITY = 100;
 const MAX_READ_BYTES = 200 * 1024;
 const MAX_OUTPUT_CHARS = 80_000;
 
+/** 和本机服务用同一份 PATH（登录 shell 的 PATH + 常见安装目录），见 shell-env.ts */
 function enrichedEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: '0' };
-  if (process.platform === 'darwin' || process.platform === 'linux') {
-    const home = os.homedir();
-    const extra = [
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      `${home}/.local/bin`,
-      `${home}/.volta/bin`,
-      `${home}/.nodenv/shims`,
-      `${home}/.npm-global/bin`,
-    ];
-    const current = (env.PATH ?? '').split(':').filter(Boolean);
-    env.PATH = Array.from(new Set([...extra, ...current])).join(':');
-  }
-  return env;
+  return buildSpawnEnv();
 }
 
 function commandExists(cmd: string): boolean {

@@ -6,7 +6,7 @@
 
 1. 改 `apps/desktop/package.json` 的 `version`，提交。
 2. 打 tag 并推送：`git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`
-3. GitHub Actions 的 `desktop-release` 会在 macOS / Windows / Linux 上构建，macOS 逐项验证签名和公证，最后创建一个**草稿 Release**。检查产物后手动发布。
+3. GitHub Actions 的 `desktop-release` 会在五台机器上构建：mac arm64（`macos-14`）、mac x64（`macos-15-intel`）、Linux x64、Linux arm64（`ubuntu-24.04-arm`）、Windows x64。mac 和 Linux 是单机版，每个都会用打好的安装包跑一遍内置服务冒烟测试（`scripts/smoke-bundle.mjs`）；macOS 逐项验证签名和公证（包括内置的 Postgres / Redis 每个程序的签名和 hardened runtime），最后创建一个**草稿 Release**。检查产物后手动发布。
 
 也可以在 Actions 页面手动触发 `desktop-release`（不会创建 Release，只产出构建产物）。
 
@@ -49,7 +49,8 @@ xcrun stapler validate "Niuma Bot.app"                            # 公证票据
 
 - 已验证：`build/entitlements.mac.plist` 里的 JIT 两项授权是 hardened runtime 下启动所必需的。不带它们，应用在启动阶段就崩溃（`Failed to reserve virtual memory for CodeRange`）；带上后正常启动。
 - **没有验证**：真实的 Developer ID 签名、公证、Windows 签名，以及 `desktop-release` 工作流本身（这些需要你的证书和 GitHub 环境，开发机上无法执行）。首次发布前建议先用 `workflow_dispatch` 跑一遍，确认三个平台都能产出、macOS 的验证步骤通过。
-- 带内置本机服务的版本（`NIUMA_BUNDLE_LOCAL=1`）里的 Postgres / Redis 二进制也必须被签名并带 hardened runtime 才能通过公证；electron-builder 会签名 `.app` 里发现的所有 Mach-O 文件，但这一点**没有验证**。并且该版本包含按 CPU 架构编译的二进制，必须在对应架构的机器上分别构建，不能在一台机器上同时产出 arm64 和 x64。默认的纯客户端没有这个限制。
+- 单机版（现在是默认）里的 Postgres / Redis 二进制也必须被签名并带 hardened runtime 才能通过公证；electron-builder 会签名 `.app` 里发现的所有 Mach-O 文件，工作流里也加了逐个检查，但用真实证书签名后这些程序还能不能正常启动**没有验证**（hardened runtime 默认开启库验证，Postgres 加载自己的 dylib 时要求同一个团队签名）。首次发布前先用 `workflow_dispatch` 跑一遍，冒烟测试会直接暴露这类问题。
+- 单机版包含按 CPU 架构编译的二进制，必须在对应架构的机器上分别构建；`scripts/check-bundle-arch.cjs` 会拦下架构不对的打包。纯客户端（`NIUMA_BUNDLE_THIN=1`，Windows 默认）没有这个限制。
 
 ## 没有证书时
 

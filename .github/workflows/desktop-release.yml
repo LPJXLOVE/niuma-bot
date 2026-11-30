@@ -1,7 +1,8 @@
 name: desktop-release
 
-# 打 tag（desktop-v0.1.0）或手动触发：在三个平台上构建桌面客户端，macOS 签名并公证，最后创建草稿 Release。
-# 需要的密钥见 apps/desktop/RELEASING.md。
+# 打 tag（desktop-v0.1.0）或手动触发：构建桌面端，macOS 签名并公证，最后创建草稿 Release。
+# mac、linux 是「单机版」（自带 Postgres / Redis / 服务，装好就能用），这些程序按 CPU 架构编译，所以每个架构各用一台机器构建；
+# Windows 暂时没有可内置的 Redis，出纯客户端。需要的密钥见 apps/desktop/RELEASING.md。
 on:
   push:
     tags: ['desktop-v*']
@@ -16,11 +17,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - name: mac-arm64
+            os: macos-14
             script: dist:mac
-          - os: windows-latest
+          - name: mac-x64
+            os: macos-15-intel
+            script: dist:mac
+          - name: windows-x64
+            os: windows-latest
             script: dist:win
-          - os: ubuntu-latest
+          - name: linux-x64
+            os: ubuntu-latest
+            script: dist:linux
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
             script: dist:linux
     runs-on: ${{ matrix.os }}
     env:
@@ -31,7 +41,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --workspace @openbot/desktop --include-workspace-root
+      # 单机版要在这里编译 server、构建网页，所以装全部依赖
+      - run: npm ci
       - run: npm test -w @openbot/desktop
 
       # 发布 tag 时，macOS 缺证书就直接失败：未签名的包会被系统拦下，不能当成正式版发出去
@@ -69,6 +80,23 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run ${{ matrix.script }} -w @openbot/desktop
 
+      # 用安装包自己的 Electron 和 Resources/bundle 把内置服务全部拉起来，确认装好就能用（数据库能初始化、迁移能跑完、网页能打开）
+      - name: Smoke test the bundled services (macOS)
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop
+        run: |
+          set -e
+          app=$(ls -d release/mac*/*.app | head -1)
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Niuma Bot" scripts/smoke-bundle.mjs
+
+      - name: Smoke test the bundled services (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          set -e
+          dir=$(ls -d release/linux*-unpacked | head -1)
+          ELECTRON_RUN_AS_NODE=1 "$dir/niuma-bot" scripts/smoke-bundle.mjs
+
       # 构建成功不等于签名和公证真的生效：逐项验证
       - name: Verify signature and notarization (macOS)
         if: runner.os == 'macOS' && env.MAC_CSC_LINK != ''
@@ -81,11 +109,17 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$app"
             spctl --assess --type execute --verbose=4 "$app"
             xcrun stapler validate "$app"
+            # 内置的 Postgres / Redis 是 Resources 里的独立程序，--deep 不一定覆盖到：逐个检查签名和 hardened runtime
+            find "$app/Contents/Resources/bundle" -type f \( -perm -u+x -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
+              file -b "$f" | grep -q 'Mach-O' || continue
+              codesign --verify --strict "$f"
+              codesign -dv "$f" 2>&1 | grep -q 'runtime' || { echo "::error::没有 hardened runtime：$f"; exit 1; }
+            done
           done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ runner.os }}
+          name: desktop-${{ matrix.name }}
           if-no-files-found: error
           path: |
             apps/desktop/release/*.dmg

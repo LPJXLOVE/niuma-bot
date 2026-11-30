@@ -14,12 +14,18 @@ const copy = (from, to) => fs.cpSync(from, to, { recursive: true, dereference: t
 
 fs.rmSync(out, { recursive: true, force: true });
 
-// 默认只打「纯客户端」：桌面端的主要用途是连接团队服务器，不需要带 server / 数据库 / Redis（能把安装包从 600MB+ 降到只剩 Electron 本体）。
-// 需要「单机试用」的版本才打内置服务：NIUMA_BUNDLE_LOCAL=1 npm run dist:mac -w @openbot/desktop（或 node scripts/bundle.mjs --local）
-if (process.env.NIUMA_BUNDLE_LOCAL !== '1' && !process.argv.includes('--local')) {
+// 默认打「单机版」：安装包自带 Postgres / Redis / server / web，下载安装后打开就能用，不需要服务器、Docker 或 Node。
+// 只连接团队服务器的「纯客户端」（安装包只剩 Electron 本体）：NIUMA_BUNDLE_THIN=1 npm run dist:mac -w @openbot/desktop（或 --thin）
+// Windows 没有可用的官方 Redis，暂时只能出纯客户端。
+const thinReason = process.env.NIUMA_BUNDLE_THIN === '1' || process.argv.includes('--thin')
+  ? '按要求打纯客户端'
+  : process.platform === 'win32'
+    ? 'Windows 没有可内置的 Redis，打纯客户端'
+    : null;
+if (thinReason) {
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, '.thin'), 'thin client build: no bundled local services\n');
-  console.log('==> thin client build（不含本机内置服务；需要时加 NIUMA_BUNDLE_LOCAL=1）');
+  console.log(`==> thin client build（${thinReason}）`);
   process.exit(0);
 }
 
@@ -40,8 +46,10 @@ fs.rmSync(path.join(srv, 'package-lock.json'));
 
 // 2. web：Next standalone
 console.log('==> build web');
-// 桌面端里网页（:3000）和 API（:4000）是两个端口，所以把 API 地址在构建时写死；服务器部署版是同域，不受影响
-execFileSync('npx', ['next', 'build'], { cwd: path.join(root, 'apps/web'), stdio: 'inherit', env: { ...process.env, NEXT_PUBLIC_API_URL: 'http://localhost:4000' } });
+// 桌面端里网页和 API 是两个端口，所以把 API 地址在构建时写死；服务器部署版是同域，不受影响。
+// 端口和桌面端共用 src/bundled-ports.json（故意避开 3000 / 4000，不和用户自己的开发服务冲突）
+const ports = JSON.parse(fs.readFileSync(path.resolve(here, '../src/bundled-ports.json'), 'utf8'));
+execFileSync('npx', ['next', 'build'], { cwd: path.join(root, 'apps/web'), stdio: 'inherit', env: { ...process.env, NEXT_PUBLIC_API_URL: `http://localhost:${ports.api}` } });
 const standalone = path.join(root, 'apps/web/.next/standalone');
 const web = path.join(out, 'web');
 copy(standalone, web);
@@ -119,5 +127,8 @@ if (process.platform === 'win32') {
   fs.copyFileSync(bin, path.join(out, 'redis', 'redis-server'));
   fs.chmodSync(path.join(out, 'redis', 'redis-server'), 0o755);
 }
+
+// Postgres、Redis 是按 CPU 架构编译的：记下这次打包的平台和架构，electron-builder 的 afterPack 会核对，防止打出架构不对的安装包
+fs.writeFileSync(path.join(out, '.arch'), `${process.platform}-${process.arch}\n`);
 
 console.log('==> bundle ready:', out);
