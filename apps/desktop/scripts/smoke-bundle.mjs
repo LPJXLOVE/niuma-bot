@@ -89,8 +89,22 @@ try {
 } catch (err) {
   failed = err;
 } finally {
+  const stopStarted = Date.now();
   await manager.stopAll();
-  fs.rmSync(userData, { recursive: true, force: true });
+  const stopMs = Date.now() - stopStarted;
+  // 停完以后端口必须都释放：留下的进程会让用户下次打开时提示端口被占用（Windows 上数据库是 pg_ctl 启动的，最容易漏）
+  const left = [];
+  for (const port of [ports.web, ports.api, ls.EMBEDDED_PG_PORT, ls.EMBEDDED_REDIS_PORT]) if (await ls.probeTcp('127.0.0.1', port, 400)) left.push(port);
+  // 关库的过程每次都打印出来，CI 日志里能看到是正常关闭还是强制结束的
+  const pgStop = logs.filter((l) => l.startsWith('[postgres]')).filter((l) => /关闭|停止|pg_ctl|强制|shut|stop/i.test(l)).slice(-12);
+  console.log(`停止全部服务用时 ${(stopMs / 1000).toFixed(1)}s；数据库关闭过程：\n${pgStop.map((l) => '  ' + l).join('\n') || '  （无）'}`);
+  if (left.length && !failed) failed = new Error(`停止后这些端口还被占用：${left.join('、')}`);
+  if (stopMs > 30000 && !failed) failed = new Error(`停止全部服务用了 ${(stopMs / 1000).toFixed(1)}s，说明有服务没能正常停下（看上面的关闭过程）`);
+  try {
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  } catch (err) {
+    if (!failed) failed = new Error(`删除临时数据目录失败（文件还被占用，说明有进程没退出）：${err.message}`);
+  }
 }
 
 if (failed) {

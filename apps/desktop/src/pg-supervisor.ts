@@ -43,24 +43,61 @@ function pumpLog() {
   }
 }
 
+const out = (r: ReturnType<typeof pgctl>) => `退出码 ${r.status ?? r.signal ?? r.error?.message}：${`${r.stdout ?? ''}${r.stderr ?? ''}`.trim().slice(-400)}`;
+const running = () => pgctl(['status'], 5000).status === 0;
+
+/** postmaster.pid 第一行是主进程号 */
+function postmasterPid(): number | null {
+  try {
+    const pid = Number(fs.readFileSync(path.join(dataDir, 'postmaster.pid'), 'utf8').split(/\r?\n/)[0]);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 最后的办法：直接结束数据库主进程（连同它的子进程），下次启动会做崩溃恢复 */
+function killPostmaster(): void {
+  const pid = postmasterPid();
+  if (!pid) return;
+  console.log(`强制结束数据库进程 ${pid}`);
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+  else {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // 已经退出
+    }
+  }
+}
+
 let stopping = false;
 function stopAndExit(code: number) {
   if (stopping) return;
   stopping = true;
+  clearInterval(statusTimer);
   pumpLog();
-  const r = pgctl(['stop', '-m', 'fast', '-w', '-t', '20'], 30000);
-  if (r.status !== 0 && pgctl(['status'], 5000).status === 0) {
+  console.log('正在关闭数据库（pg_ctl stop -m fast）');
+  // 总用时要比桌面端等待看护进程退出的时间（local-services.ts 里 45 秒）短，否则桌面端会先把看护进程结束掉
+  const fast = pgctl(['stop', '-m', 'fast', '-w', '-t', '15'], 20000);
+  console.log(`pg_ctl stop -m fast ${out(fast)}`);
+  if (running()) {
     // fast 停不下来（比如有连接卡住）：立即关闭，下次启动会做崩溃恢复
-    pgctl(['stop', '-m', 'immediate', '-w', '-t', '10'], 15000);
+    const imm = pgctl(['stop', '-m', 'immediate', '-w', '-t', '8'], 12000);
+    console.log(`pg_ctl stop -m immediate ${out(imm)}`);
   }
+  if (running()) killPostmaster();
   pumpLog();
   process.exit(code);
 }
 
+let statusTimer: NodeJS.Timeout | undefined;
+
 // 已经在运行（上次应用异常退出，看护进程没来得及关）：先关掉再按本次的参数启动
 if (pgctl(['status'], 5000).status === 0) {
   console.log('发现上次没有关掉的数据库，先关闭');
-  pgctl(['stop', '-m', 'fast', '-w', '-t', '20'], 30000);
+  console.log(`pg_ctl stop -m fast ${out(pgctl(['stop', '-m', 'fast', '-w', '-t', '15'], 20000))}`);
+  if (running()) killPostmaster();
 }
 
 try {
@@ -77,7 +114,7 @@ if (start.status !== 0) {
 
 const logTimer = setInterval(pumpLog, 500);
 // 数据库自己停了（崩溃、被结束）：看护进程跟着退出，桌面端据此显示「异常退出」
-const statusTimer = setInterval(() => {
+statusTimer = setInterval(() => {
   if (stopping) return;
   if (pgctl(['status'], 5000).status !== 0) {
     clearInterval(logTimer);

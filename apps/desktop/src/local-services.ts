@@ -306,6 +306,25 @@ function unpackedScript(name: string): string {
   return unpacked !== p && fs.existsSync(unpacked) ? unpacked : p;
 }
 
+/** 按 postmaster.pid 结束数据库主进程（连同子进程）：看护进程没能正常关库时的最后手段，下次启动会做崩溃恢复 */
+function killPostmasterOf(dataDir: string): void {
+  let pid: number;
+  try {
+    pid = Number(fs.readFileSync(path.join(dataDir, 'postmaster.pid'), 'utf8').split(/\r?\n/)[0]);
+  } catch {
+    return;
+  }
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+  else {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // 已经退出
+    }
+  }
+}
+
 /**
  * 内置 Postgres 默认交给看护进程（pg-supervisor.ts）管理：
  * Windows 上必须这样（Postgres 拒绝在管理员权限下直接运行，pg_ctl 会降权）；
@@ -725,10 +744,13 @@ export class LocalServiceManager {
       }
       const forceTimer = setTimeout(() => {
         if (this.children.has(name)) {
+          this.pushLog(name, 'system', `${SERVICE_META[name].label} 没有按时停下，强制结束`);
+          // 看护进程管的数据库是 pg_ctl 启动的，不在看护进程的进程树里（Windows 上尤其如此）：只结束看护进程会留下数据库，所以按 postmaster.pid 一起结束
+          if (this.supervised.has(name)) killPostmasterOf(path.join(userDataDir, 'data', 'pgdata'));
           killProcessTree(child, 'SIGKILL');
         }
         done();
-      }, this.supervised.has(name) ? 40000 : name === 'postgres' ? 10000 : 3000);
+      }, this.supervised.has(name) ? 45000 : name === 'postgres' ? 10000 : 3000);
     });
   }
 

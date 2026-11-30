@@ -120,7 +120,19 @@ if (!fs.existsSync(path.join(pgCache, 'native'))) {
   fs.rmSync(path.join(pgCache, tgz));
 }
 copy(path.join(pgCache, 'native'), path.join(out, 'postgres'));
-for (const junk of ['pg-symlinks.json']) fs.rmSync(path.join(out, 'postgres', junk), { force: true });
+// 动态库的别名（libicuuc.so.60 → libicuuc.so.60.2 之类）记在 pg-symlinks.json 里，平时由 embedded-postgres 的安装脚本创建。
+// 我们直接拿包里的文件，所以要自己建；漏了的话 Linux 上 initdb / postgres 一启动就报找不到 libicuuc.so.60。
+// 目前只有 Linux 的包有这份清单（macOS、Windows 是空的）；Windows 上建软链接要特殊权限，万一有就复制
+const links = JSON.parse(fs.readFileSync(path.join(pgCache, 'native', 'pg-symlinks.json'), 'utf8'));
+for (const { source, target } of links) {
+  const rel = (p) => p.replace(/^native[\\/]/, '');
+  const to = path.join(out, 'postgres', rel(target));
+  fs.rmSync(to, { force: true });
+  if (process.platform === 'win32') fs.copyFileSync(path.join(out, 'postgres', rel(source)), to);
+  else fs.symlinkSync(path.relative(path.dirname(to), path.join(out, 'postgres', rel(source))), to);
+}
+if (links.length) console.log(`    created ${links.length} library aliases`);
+fs.rmSync(path.join(out, 'postgres', 'pg-symlinks.json'), { force: true });
 // Windows 上建软链接要管理员或开发者模式，安装器也不一定保留；Windows 版的 Postgres 也没有那么多重复的库，不去重
 if (process.platform !== 'win32') console.log(`    deduped ${(dedupe(path.join(out, 'postgres')) / 1048576).toFixed(0)} MB`);
 if (process.platform === 'win32') prepareWindowsPostgres(path.join(out, 'postgres'));
