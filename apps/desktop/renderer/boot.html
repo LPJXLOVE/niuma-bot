@@ -6,109 +6,254 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:" />
   <title>Niuma Bot</title>
   <style>
+    /* 启动页固定用品牌深绿（和应用图标一致），不随系统明暗切换 */
     :root {
-      color-scheme: light dark;
-      --bg: #f6f7f9; --panel: #ffffff; --fg: #111827; --muted: #6b7280; --line: #e5e7eb;
-      --accent: #2563eb; --accent-hover: #1d4ed8; --ok: #15803d; --err: #b91c1c; --err-bg: #fee2e2;
-      --log-bg: #111318; --log-fg: #e5e7eb;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f1115; --panel: #171a21; --fg: #f3f4f6; --muted: #9ca3af; --line: #2a2f3a;
-        --accent: #3b82f6; --accent-hover: #60a5fa; --ok: #4ade80; --err: #fca5a5; --err-bg: #3b1a1a;
-      }
+      color-scheme: dark;
+      --bg-1: #0f3a33; --bg-2: #081a17;
+      --fg: #ecfdf7; --muted: #8fb8ad; --line: rgba(236, 253, 247, 0.12);
+      --mint: #6ff7cc; --mint-soft: rgba(111, 247, 204, 0.35);
+      --err: #fca5a5; --err-bg: rgba(248, 113, 113, 0.12); --err-line: rgba(248, 113, 113, 0.35);
+      --panel: rgba(8, 26, 23, 0.72);
+      --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     * { box-sizing: border-box; }
+    html, body { height: 100%; }
     body {
-      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", sans-serif;
-      background: var(--bg); color: var(--fg);
+      color: var(--fg); overflow: hidden;
+      background: radial-gradient(120% 90% at 50% 38%, var(--bg-1) 0%, var(--bg-2) 70%);
+      -webkit-user-select: none; user-select: none;
     }
-    main { width: min(460px, calc(100vw - 32px)); padding: 24px 0; }
-    h1 { font-size: 22px; margin: 0 0 4px; }
-    .sub { color: var(--muted); font-size: 14px; margin: 0 0 20px; min-height: 20px; }
-    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 16px; }
-    .step { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-    .step:last-child { border-bottom: 0; }
-    .step .name { flex: 1; }
-    .step .state { color: var(--muted); font-size: 12px; }
-    .dot { width: 18px; height: 18px; flex: none; display: grid; place-items: center; font-size: 13px; }
-    .dot.wait::before { content: ''; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--line); }
-    .dot.run::before { content: ''; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
-    .dot.ok { color: var(--ok); } .dot.ok::before { content: '✓'; font-weight: 700; }
-    .dot.err { color: var(--err); } .dot.err::before { content: '✕'; font-weight: 700; }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .error { margin-top: 16px; background: var(--err-bg); color: var(--err); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.5; }
-    .error b { display: block; margin-bottom: 4px; }
-    .hint { margin-top: 12px; color: var(--muted); font-size: 12px; min-height: 16px; }
+    main { width: min(480px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center; text-align: center; }
+
+    /* ── 舞台：进度环 + 机器人 ── */
+    .stage { position: relative; width: 240px; height: 240px; margin-bottom: 18px; transition: transform 0.6s var(--spring); }
+    .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    .halo { position: absolute; inset: 40px; border-radius: 50%; background: radial-gradient(circle, var(--mint-soft) 0%, transparent 68%);
+      opacity: calc(0.15 + var(--p, 0) * 0.55); transition: opacity 0.8s ease; filter: blur(6px); }
+
+    .seg { fill: none; stroke-width: 5; stroke-linecap: round; stroke: var(--line); transition: stroke 0.4s ease, filter 0.4s ease; }
+    .seg.run { stroke: var(--mint); animation: segPulse 1.1s ease-in-out infinite; }
+    .seg.ok { stroke: var(--mint); filter: drop-shadow(0 0 4px var(--mint)); }
+    .seg.err { stroke: var(--err); filter: drop-shadow(0 0 4px var(--err)); }
+    @keyframes segPulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.9; } }
+
+    .bot { transform-origin: 120px 130px; animation: bob 3.2s ease-in-out infinite; }
+    @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+    .horn { transform-box: fill-box; transition: transform 0.4s ease; }
+    .horn.l { transform-origin: 100% 100%; }
+    .horn.r { transform-origin: 0% 100%; }
+    .visor { transition: stroke 0.5s ease; }
+    .eye { transform-box: fill-box; transform-origin: center; fill: var(--mint);
+      transform: scaleY(0.16); opacity: calc(0.35 + var(--p, 0) * 0.45);
+      transition: transform 0.5s var(--spring), opacity 0.6s ease, fill 0.4s ease; }
+    .eyes-glow { opacity: calc(var(--p, 0) * 0.6); transition: opacity 0.6s ease; }
+
+    /* 睡觉冒的 Z */
+    .z { font: 700 15px -apple-system, sans-serif; fill: var(--muted); opacity: 0; animation: zFloat 3s ease-out infinite; }
+    .z:nth-of-type(2) { animation-delay: 1s; font-size: 12px; }
+    .z:nth-of-type(3) { animation-delay: 2s; font-size: 10px; }
+    @keyframes zFloat {
+      0% { opacity: 0; transform: translate(0, 0); }
+      20% { opacity: 0.9; }
+      100% { opacity: 0; transform: translate(18px, -34px); }
+    }
+    .zzz { transition: opacity 0.4s ease; }
+
+    /* 全部服务起来、还在等网页就绪：眼睛半睁 */
+    body.stirring .eye { transform: scaleY(0.55); }
+    body.stirring .zzz { opacity: 0; }
+
+    /* 就绪：睁眼、眨一下、犄角一抖、光圈扩散 */
+    body.awake .bot { animation: hop 0.6s var(--spring) both; }
+    body.awake .zzz { opacity: 0; }
+    body.awake .eye { transform: scaleY(1); opacity: 1; animation: blink 0.32s ease-in-out 0.65s 1; }
+    body.awake .eyes-glow { opacity: 0.85; }
+    body.awake .horn.l { animation: wiggleL 0.5s ease-in-out 0.25s 1; }
+    body.awake .horn.r { animation: wiggleR 0.5s ease-in-out 0.25s 1; }
+    body.awake .burst { animation: burst 0.9s ease-out 0.15s 1 both; }
+    body.awake .stage { transform: scale(1.04); }
+    body.awake main { animation: leave 0.45s ease-in 0.95s 1 both; }
+    @keyframes hop { 0% { transform: translateY(0); } 40% { transform: translateY(-12px); } 100% { transform: translateY(0); } }
+    @keyframes blink { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.1); } }
+    @keyframes wiggleL { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-12deg); } 65% { transform: rotate(6deg); } }
+    @keyframes wiggleR { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(12deg); } 65% { transform: rotate(-6deg); } }
+    @keyframes burst { 0% { opacity: 0.8; r: 96; stroke-width: 6; } 100% { opacity: 0; r: 150; stroke-width: 1; } }
+    @keyframes leave { to { opacity: 0; transform: scale(0.97); } }
+    .burst { fill: none; stroke: var(--mint); opacity: 0; }
+
+    /* 出错：歪头、眼睛变红 */
+    body.failed .bot { animation: none; transform: rotate(-7deg); transition: transform 0.5s var(--spring); }
+    body.failed .eye { fill: var(--err); transform: scaleY(0.4); opacity: 0.9; }
+    body.failed .visor { stroke: #7a2c2c; }
+    body.failed .zzz { opacity: 0; }
+
+    h1 { font-size: 22px; font-weight: 650; letter-spacing: 0.02em; margin: 0 0 6px; }
+    .sub { color: var(--fg); opacity: 0.9; font-size: 15px; margin: 0; min-height: 22px; }
+    .meta { color: var(--muted); font-size: 12px; margin-top: 6px; min-height: 16px; font-variant-numeric: tabular-nums; }
+    .hint { margin-top: 14px; color: var(--muted); font-size: 12px; line-height: 1.6; min-height: 16px; max-width: 360px; }
+
+    .error { width: 100%; margin-top: 18px; text-align: left; background: var(--err-bg); border: 1px solid var(--err-line); color: var(--err);
+      border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.5; -webkit-user-select: text; user-select: text; }
+    .error b { display: block; margin-bottom: 4px; color: #fecaca; }
     .conflict { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--fg); background: var(--panel); border-radius: 8px; padding: 8px 10px; }
     .conflict span { flex: 1; word-break: break-all; }
-    pre { margin: 10px 0 0; background: var(--log-bg); color: var(--log-fg); border-radius: 8px; padding: 10px; font-size: 11px; line-height: 1.5; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-    button { font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
-    button:hover { border-color: var(--accent); }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    button.primary:hover { background: var(--accent-hover); }
+    pre { margin: 10px 0 0; background: rgba(0, 0, 0, 0.35); color: #d1fae5; border-radius: 8px; padding: 10px; font-size: 11px; line-height: 1.5; max-height: 150px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+    button { font: inherit; font-size: 13px; padding: 7px 16px; border-radius: 8px; border: 1px solid var(--line); background: rgba(236, 253, 247, 0.06); color: var(--fg); cursor: pointer; }
+    button:hover { border-color: var(--mint); }
+    button.primary { background: var(--mint); border-color: var(--mint); color: #06302a; font-weight: 600; }
+    button.primary:hover { filter: brightness(1.08); }
     button.danger { color: var(--err); }
     button:disabled { opacity: 0.5; cursor: default; }
-    .links { margin-top: 18px; font-size: 12px; color: var(--muted); }
-    .links a { color: var(--muted); cursor: pointer; text-decoration: underline; }
+    .links { position: fixed; bottom: 18px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--muted); }
+    .links a { color: var(--muted); cursor: pointer; text-decoration: none; border-bottom: 1px dotted currentColor; }
+    .links a:hover { color: var(--fg); }
     [hidden] { display: none !important; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }
+      .zzz { display: none; }
+    }
   </style>
 </head>
 <body>
   <main>
+    <div class="stage" id="stage" aria-hidden="true">
+      <div class="halo"></div>
+      <svg viewBox="0 0 240 240">
+        <defs>
+          <linearGradient id="headGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#f4fffb" />
+            <stop offset="1" stop-color="#bfeee0" />
+          </linearGradient>
+          <linearGradient id="hornGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffffff" />
+            <stop offset="1" stop-color="#cdf3e7" />
+          </linearGradient>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="4" />
+          </filter>
+        </defs>
+        <g id="ring"></g>
+        <circle class="burst" cx="120" cy="120" r="96" />
+        <g class="bot">
+          <!-- 犄角 -->
+          <path class="horn l" fill="url(#hornGrad)" d="M74 82 C 58 74, 52 56, 60 40 C 64 54, 74 62, 88 66 Z" />
+          <path class="horn r" fill="url(#hornGrad)" d="M166 82 C 182 74, 188 56, 180 40 C 176 54, 166 62, 152 66 Z" />
+          <!-- 耳朵 -->
+          <rect x="52" y="112" width="14" height="34" rx="7" fill="#bfeee0" />
+          <rect x="174" y="112" width="14" height="34" rx="7" fill="#bfeee0" />
+          <!-- 脑袋 -->
+          <circle cx="120" cy="128" r="56" fill="url(#headGrad)" />
+          <!-- 面罩 -->
+          <rect class="visor" x="78" y="106" width="84" height="46" rx="23" fill="#0e4d45" stroke="#1d7a6b" stroke-width="3" />
+          <g class="eyes-glow" filter="url(#glow)">
+            <rect x="99" y="116" width="10" height="26" rx="5" fill="#6ff7cc" />
+            <rect x="131" y="116" width="10" height="26" rx="5" fill="#6ff7cc" />
+          </g>
+          <rect class="eye" x="99" y="116" width="10" height="26" rx="5" />
+          <rect class="eye" x="131" y="116" width="10" height="26" rx="5" />
+          <g class="zzz">
+            <text class="z" x="170" y="86">Z</text>
+            <text class="z" x="176" y="78">z</text>
+            <text class="z" x="181" y="72">z</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+
     <h1>Niuma Bot</h1>
-    <p class="sub" id="sub">正在启动本机服务…</p>
-    <div class="card" id="steps"></div>
+    <p class="sub" id="sub">正在叫醒你的 AI 同事…</p>
+    <div class="meta" id="meta"></div>
     <div class="hint" id="hint"></div>
     <div class="error" id="error" hidden></div>
     <div class="actions" id="actions" hidden></div>
-    <div class="links"><a id="otherServer">连接其他服务器</a> · <a id="openLogs">查看完整日志</a></div>
   </main>
+  <div class="links"><a id="otherServer">连接其他服务器</a> · <a id="openLogs">查看完整日志</a></div>
 
   <script>
     const boot = window.openbotBoot;
+    // [服务名, 技术名（报错时用）, 启动中时的说法]
     const STEPS = [
-      ['postgres', '数据库'],
-      ['redis', '任务队列'],
-      ['api', '服务'],
-      ['worker', '执行器'],
-      ['web', '界面'],
+      ['postgres', '数据库', '翻出记事本…'],
+      ['redis', '任务队列', '把待办排好…'],
+      ['api', '服务', '接通电话…'],
+      ['worker', '执行器', '撸起袖子…'],
+      ['web', '界面', '洗把脸…'],
     ];
-    const LABEL = Object.fromEntries(STEPS);
-    const STATE_TEXT = { stopped: '等待', starting: '启动中…', running: '已就绪', error: '失败' };
+    const LABEL = Object.fromEntries(STEPS.map(([n, l]) => [n, l]));
     const $ = (id) => document.getElementById(id);
 
     let states = [];
     let logs = [];
     let running = false;
     let firstRun = false;
+    let awake = false;
 
-    function renderSteps() {
-      const box = $('steps');
-      box.textContent = '';
-      for (const [name, label] of STEPS) {
-        const st = states.find((s) => s.name === name);
-        const status = st ? st.status : 'stopped';
-        const row = document.createElement('div');
-        row.className = 'step';
-        const dot = document.createElement('span');
-        dot.className = 'dot ' + (status === 'running' ? 'ok' : status === 'error' ? 'err' : status === 'starting' ? 'run' : 'wait');
-        const nm = document.createElement('span');
-        nm.className = 'name';
-        nm.textContent = label;
-        const stt = document.createElement('span');
-        stt.className = 'state';
-        stt.textContent = STATE_TEXT[status] || status;
-        row.append(dot, nm, stt);
-        box.append(row);
-      }
-      $('hint').textContent = running && firstRun ? '首次启动需要初始化数据库，大约需要十几秒，之后每次都会很快。' : '';
+    // 进度环：五段弧，从正上方顺时针，每段之间留缝
+    const SEG_PATHS = (() => {
+      const cx = 120, cy = 120, r = 108, gap = 9;
+      const pt = (deg) => {
+        const a = ((deg - 90) * Math.PI) / 180;
+        return `${(cx + r * Math.cos(a)).toFixed(2)} ${(cy + r * Math.sin(a)).toFixed(2)}`;
+      };
+      return STEPS.map((_, i) => {
+        const a0 = i * 72 + gap / 2;
+        const a1 = (i + 1) * 72 - gap / 2;
+        return `M ${pt(a0)} A ${r} ${r} 0 0 1 ${pt(a1)}`;
+      });
+    })();
+    const segs = SEG_PATHS.map((d) => {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('class', 'seg');
+      $('ring').append(p);
+      return p;
+    });
+
+    function statusOf(name) {
+      const st = states.find((s) => s.name === name);
+      return st ? st.status : 'stopped';
     }
 
-    function tail(service, n = 12) {
-      return logs.filter((l) => l.service === service).slice(-n).map((l) => l.line).join('\n');
+    function render() {
+      let done = 0;
+      let current = null;
+      let failed = false;
+      STEPS.forEach(([name], i) => {
+        const status = statusOf(name);
+        if (status === 'running') done++;
+        if (status === 'error') failed = true;
+        if (status === 'starting' && !current) current = i;
+        segs[i].setAttribute('class', 'seg ' + (status === 'running' ? 'ok' : status === 'error' ? 'err' : status === 'starting' ? 'run' : ''));
+      });
+      document.body.style.setProperty('--p', String(done / STEPS.length));
+      if (awake) return;
+      document.body.classList.toggle('stirring', done === STEPS.length && !failed);
+
+      if (running && !failed) {
+        if (done === STEPS.length) {
+          $('sub').textContent = '马上就好…';
+          $('meta').textContent = '';
+        } else {
+          const idx = current ?? STEPS.findIndex(([n]) => statusOf(n) !== 'running');
+          $('sub').textContent = idx >= 0 ? STEPS[idx][2] : '正在叫醒你的 AI 同事…';
+          $('meta').textContent = idx >= 0 ? `${done} / ${STEPS.length} · ${STEPS[idx][1]}` : '';
+        }
+      }
+      $('hint').textContent = running && firstRun ? '第一次打开要准备一下，大约十几秒，以后每次都很快。' : '';
+    }
+
+    function wake() {
+      if (awake) return;
+      awake = true;
+      document.body.classList.remove('stirring', 'failed');
+      document.body.classList.add('awake');
+      $('sub').textContent = '早上好，开工！';
+      $('meta').textContent = '';
+      $('hint').textContent = '';
     }
 
     function button(text, cls, onClick) {
@@ -120,6 +265,7 @@
     }
 
     function showError(title, detail, extra, actions) {
+      document.body.classList.add('failed');
       const err = $('error');
       err.hidden = false;
       err.textContent = '';
@@ -131,10 +277,13 @@
       acts.hidden = false;
       acts.textContent = '';
       acts.append(...actions);
-      $('sub').textContent = '启动没有成功';
+      $('sub').textContent = '没能顺利起床';
+      $('meta').textContent = '';
+      $('hint').textContent = '';
     }
 
     function clearError() {
+      document.body.classList.remove('failed');
       $('error').hidden = true;
       $('actions').hidden = true;
     }
@@ -143,13 +292,13 @@
       if (running) return;
       running = true;
       clearError();
-      $('sub').textContent = '正在启动本机服务…';
+      $('sub').textContent = '正在叫醒你的 AI 同事…';
       if (retry) await boot.retry();
       const snapshot = await boot.getState();
       states = snapshot.states;
       logs = snapshot.logs;
       firstRun = !logs.some((l) => l.service === 'postgres' && l.line.includes('启动 Postgres')) && !states.some((s) => s.name === 'postgres' && s.startedAt);
-      renderSteps();
+      render();
 
       let res;
       try {
@@ -158,11 +307,8 @@
         res = { ok: false, kind: 'start', error: String((err && err.message) || err) };
       }
       running = false;
-      renderSteps();
-      if (res.ok) {
-        $('sub').textContent = '已就绪，正在进入…';
-        return;
-      }
+      render();
+      if (res.ok) return wake();
       if (res.kind === 'busy') return;
       if (res.kind === 'ports') return showPortConflicts(res.conflicts);
       showStartFailure(res.error);
@@ -211,12 +357,14 @@
       ]);
     }
 
-    boot.onStatus((s) => { states = s; renderSteps(); });
+    boot.onStatus((s) => { states = s; render(); });
     boot.onLog((entry) => { logs.push(entry); if (logs.length > 400) logs.shift(); });
+    // 主进程在跳转进应用前发这个信号，并留出约一秒给睁眼动画
+    if (boot.onReady) boot.onReady(wake);
     $('otherServer').addEventListener('click', () => boot.openSettings());
     $('openLogs').addEventListener('click', () => boot.openLogs());
 
-    renderSteps();
+    render();
     start(false);
   </script>
 </body>

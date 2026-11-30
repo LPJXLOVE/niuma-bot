@@ -121,6 +121,11 @@ if (window.location.protocol === 'file:') {
       ipcRenderer.on('local:log', handler);
       return () => ipcRenderer.removeListener('local:log', handler);
     },
+    onReady: (callback: () => void) => {
+      const handler = () => callback();
+      ipcRenderer.on('boot:ready', handler);
+      return () => ipcRenderer.removeListener('boot:ready', handler);
+    },
   });
 
   // Spotlight 式悬浮快捷对话窗接口

@@ -62,6 +62,8 @@ const APP_NAME = 'Niuma Bot';
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const CONNECT_HTML = path.join(__dirname, '..', 'renderer', 'connect.html');
 const BOOT_HTML = path.join(__dirname, '..', 'renderer', 'boot.html');
+/** 本机服务就绪后在启动页多停留的时间，和 boot.html 里睁眼 + 淡出动画的总时长对应 */
+const BOOT_READY_HOLD_MS = 1400;
 const WELCOME_HTML = path.join(__dirname, '..', 'renderer', 'welcome.html');
 /** 安装包自带服务的网页地址（专用端口，见 ports.ts） */
 const LOCAL_URL = `http://localhost:${BUNDLED_PORTS.web}`;
@@ -899,8 +901,13 @@ function registerIpc() {
       if (!ready.ok) return { ok: false, kind: 'start', error: ready.error ?? '启动失败' };
       // 启动期间用户可能点了「连接其他服务器」或邀请链接，已经离开启动页：不能把地址改回本机、把窗口拽回来。
       // 已经连上别的服务器时，本机服务没人用了，停掉省资源
-      const stillOnBootPage = !!mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.getURL().endsWith('/boot.html');
-      if (!stillOnBootPage || !bootModeActive()) {
+      const onBootPage = () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.getURL().endsWith('/boot.html');
+      if (onBootPage() && bootModeActive()) {
+        // 让启动页播完「睁眼」动画再跳转；等待期间用户仍可能离开，下面会再检查一次
+        event.sender.send('boot:ready');
+        await new Promise((r) => setTimeout(r, BOOT_READY_HOLD_MS));
+      }
+      if (!onBootPage() || !bootModeActive()) {
         if (!bootModeActive()) await localServices.stopAll();
         return { ok: false, kind: 'busy', error: '已离开启动页' };
       }
