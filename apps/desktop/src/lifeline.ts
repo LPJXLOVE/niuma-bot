@@ -9,6 +9,7 @@
  * Postgres 有专门的看护进程（pg-supervisor.ts），要正常关库，不走这里。
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { redisShutdown } from './redis-shutdown.js';
 
 function onParentGone(fn: () => void) {
   process.stdin.on('end', fn);
@@ -24,8 +25,7 @@ if (wrapAt !== -1 && process.argv[1] && /lifeline(\.js)?$/.test(process.argv[1])
     process.exit(2);
   }
   const child = spawn(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
-  const kill = () => {
-    if (child.exitCode !== null) return process.exit(0);
+  const force = () => {
     if (process.platform === 'win32' && child.pid) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
     else child.kill('SIGTERM');
     setTimeout(() => {
@@ -36,6 +36,19 @@ if (wrapAt !== -1 && process.argv[1] && /lifeline(\.js)?$/.test(process.argv[1])
       }
       process.exit(0);
     }, 3000).unref();
+  };
+  // 包的是内置 Redis 时（NIUMA_REDIS_PORT）：先发 SHUTDOWN 让它写盘后自己退出，10 秒没退出再强制结束
+  const redisPort = Number(process.env.NIUMA_REDIS_PORT) || 0;
+  let stopping = false;
+  const kill = () => {
+    if (child.exitCode !== null) return process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    if (!redisPort) return force();
+    void redisShutdown(redisPort).then((ok) => {
+      if (!ok) return force();
+      setTimeout(force, 10000).unref();
+    });
   };
   child.on('error', (err) => {
     console.error(`启动失败：${err.message}`);

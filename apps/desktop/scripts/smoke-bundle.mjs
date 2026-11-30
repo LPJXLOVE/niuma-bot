@@ -107,6 +107,11 @@ try {
   // 关库的过程每次都打印出来，CI 日志里能看到是正常关闭还是强制结束的
   const pgStop = logs.filter((l) => l.startsWith('[postgres]')).filter((l) => /关闭|停止|pg_ctl|强制|shut|stop/i.test(l)).slice(-12);
   console.log(`停止全部服务用时 ${(stopMs / 1000).toFixed(1)}s；数据库关闭过程：\n${pgStop.map((l) => '  ' + l).join('\n') || '  （无）'}`);
+  // Redis 要正常关闭（SHUTDOWN 写盘后自己退出），不能是被强制结束的：Windows 上强制结束会丢最近约 1 秒的队列数据
+  const redisStop = logs.filter((l) => l.startsWith('[redis]')).filter((l) => /ready to exit|Saving|SHUTDOWN|强制|已停止|异常退出|stop/i.test(l)).slice(-6);
+  console.log(`Redis 关闭过程：\n${redisStop.map((l) => '  ' + l).join('\n') || '  （无）'}`);
+  const redisGraceful = logs.some((l) => l.startsWith('[redis]') && /ready to exit/i.test(l)) && logs.some((l) => l === '[redis] 已停止 (code 0)');
+  if (!redisGraceful && !failed) failed = new Error('Redis 不是正常关闭的（没有看到 "ready to exit" 或退出码不是 0），说明 SHUTDOWN 没生效、退回了强制结束');
   if (left.length && !failed) failed = new Error(`停止后这些端口还被占用：${left.join('、')}`);
   if (stopMs > 30000 && !failed) failed = new Error(`停止全部服务用了 ${(stopMs / 1000).toFixed(1)}s，说明有服务没能正常停下（看上面的关闭过程）`);
   try {

@@ -26,6 +26,7 @@ protocols:
 asarUnpack:
   - dist/pg-supervisor.js
   - dist/lifeline.js
+  - dist/redis-shutdown.js
 
 extraResources:
   - from: bundle

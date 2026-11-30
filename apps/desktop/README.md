@@ -27,7 +27,7 @@ macOS、Windows、Linux 的安装包都是**单机版**：自带数据库（Post
 
 单机版里不需要 Docker 的功能都能直接用（模型 Bot、本机 Agent 引擎、定时任务、连接器等）。从访达 / Dock 打开的应用拿不到终端里的 PATH，桌面端启动时会用你的登录 shell 读一次 PATH 交给本机服务（`src/shell-env.ts`），所以用 npm、nvm、volta、安装脚本装在 `~/.local/bin` 等位置的 Codex、Claude Code、Antigravity 都能检测到。**云电脑**仍需要本机装好 Docker，并在「本机服务托管」页点「构建云电脑镜像」。
 
-**本机服务怎么管理**：数据库由看护进程（`src/pg-supervisor.ts`）通过 `pg_ctl` 启停（Windows 上 Postgres 拒绝在管理员权限下直接运行，`pg_ctl` 会先降权）；其余服务都挂着 `src/lifeline.ts`。桌面端崩溃或被任务管理器 / `kill -9` 结束时，数据库会被正常关闭，其余服务也跟着退出，不会留下占着端口的进程。
+**本机服务怎么管理**：数据库由看护进程（`src/pg-supervisor.ts`）通过 `pg_ctl` 启停（Windows 上 Postgres 拒绝在管理员权限下直接运行，`pg_ctl` 会先降权）；Redis 停止时发 `SHUTDOWN` 命令（`src/redis-shutdown.ts`），写盘后自己退出（Windows 上没有 SIGTERM，不这样只能强制结束）；其余服务都挂着 `src/lifeline.ts`。桌面端崩溃或被任务管理器 / `kill -9` 结束时，数据库和 Redis 都会正常关闭、数据写盘，其余服务也跟着退出，不会留下占着端口的进程。
 
 **Windows**：Redis 官方没有 Windows 版，打包时用 MSYS2 从官方源码编译（和 macOS / Linux 同一个版本），带上它依赖的 MSYS2 运行库。Postgres 依赖的 VC++ 运行库（`vcruntime140.dll` 等）也一起带上，干净的 Windows 不需要另装。本机 Agent 用 npm 装的（`codex.cmd`、`claude.cmd`）会解析出实际的脚本直接用 node 运行，不经过 `cmd.exe`（提示词里的换行、引号不会被改写），见 `apps/server/src/lib/command.ts`。
 

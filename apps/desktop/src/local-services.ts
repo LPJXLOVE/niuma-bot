@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BUNDLED_PORTS, DEV_PORTS, type AppPorts } from './ports.js';
 import { buildSpawnEnv } from './shell-env.js';
+import { redisShutdown } from './redis-shutdown.js';
 
 export type ServiceName = 'postgres' | 'redis' | 'api' | 'worker' | 'web';
 /** 内置依赖（只在使用安装包自带服务时由桌面端托管） */
@@ -359,6 +360,8 @@ export class LocalServiceManager {
   private stopping = new Set<ServiceName>();
   /** 由看护进程（pg-supervisor）管理的服务：停止时请它正常关库，而不是直接结束进程 */
   private supervised = new Set<ServiceName>();
+  /** 内置 Redis：停止时发 SHUTDOWN 让它写盘后自己退出（Windows 上没有 SIGTERM，否则只能强制结束） */
+  private gracefulRedis = false;
   /** 正在等内置数据库就绪、还没真正启动的服务 */
   private depsWait = new Set<ServiceName>();
   private states = new Map<ServiceName, ServiceState>();
@@ -633,11 +636,13 @@ export class LocalServiceManager {
         const redisDir = process.platform === 'win32' ? dir.replace(/\\/g, '/') : dir;
         // 包一层 lifeline：桌面端崩溃或被结束时 Redis 跟着退出，不留下占着端口的进程
         child = spawn(process.execPath, [unpackedScript('lifeline.js'), '--wrap', bundle.redis!, '--port', String(EMBEDDED_REDIS_PORT), '--bind', '127.0.0.1', '--dir', redisDir, '--appendonly', 'yes', '--save', '60 1'], {
-          env: { ...buildSpawnEnv(), ELECTRON_RUN_AS_NODE: '1' },
+          // NIUMA_REDIS_PORT：桌面端崩溃时 lifeline 先发 SHUTDOWN 让 Redis 写盘再退出，而不是直接结束它
+          env: { ...buildSpawnEnv(), ELECTRON_RUN_AS_NODE: '1', NIUMA_REDIS_PORT: String(EMBEDDED_REDIS_PORT) },
           detached,
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
         });
+        this.gracefulRedis = true;
       }
     } else if (bundle) {
       // 用 Electron 自带的 Node 运行打包好的产物：用户不需要安装 Node / npm，也不需要源码仓库
@@ -738,6 +743,14 @@ export class LocalServiceManager {
       if (this.supervised.has(name) && child.stdin && !child.stdin.destroyed) {
         // 看护进程会用 pg_ctl stop 正常关库，然后自己退出
         child.stdin.write('stop\n');
+      } else if (name === 'redis' && this.gracefulRedis) {
+        // Redis 收到 SHUTDOWN 会写盘后退出，包着它的 lifeline 随之退出；发不出去才强制结束
+        void redisShutdown(EMBEDDED_REDIS_PORT).then((ok) => {
+          if (!ok) {
+            this.pushLog(name, 'system', 'Redis 没有接受 SHUTDOWN，强制结束');
+            killProcessTree(child, 'SIGTERM');
+          }
+        });
       } else {
         // Postgres 收到 SIGTERM 会等所有连接断开；SIGINT 是快速关闭，并给它时间写完检查点，避免下次启动做崩溃恢复
         killProcessTree(child, name === 'postgres' ? 'SIGINT' : 'SIGTERM');
@@ -750,7 +763,7 @@ export class LocalServiceManager {
           killProcessTree(child, 'SIGKILL');
         }
         done();
-      }, this.supervised.has(name) ? 45000 : name === 'postgres' ? 10000 : 3000);
+      }, this.supervised.has(name) ? 45000 : name === 'postgres' ? 10000 : name === 'redis' && this.gracefulRedis ? 15000 : 3000);
     });
   }
 
