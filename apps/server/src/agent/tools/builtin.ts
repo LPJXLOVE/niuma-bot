@@ -16,6 +16,7 @@ import { publishTeam } from '../../lib/notify.js';
 import { eventSourceSchema } from '../../lib/event-source-rules.js';
 import { listFiles, readSkillFile, skillDir } from '../../lib/skill-files.js';
 import { recordHistory } from '../../lib/skills.js';
+import { lintMessage, lintSkill } from '../../lib/skill-lint.js';
 import type { RunContext } from '../approval.js';
 
 /**
@@ -1281,7 +1282,9 @@ export function skillSaveTools(ctx: RunContext): ToolSet {
         }
         else await db.insert(schema.skills).values({ id: newId('skill'), botId: ctx.bot.id, name: name.trim(), description, content });
         await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: old ? 'skill.update' : 'skill.create', target: { type: 'skill', id: old?.id ?? name }, summary: `${old ? '更新' : '保存'}技能「${name}」`, detail: { runId: ctx.runId } });
-        return { ok: true, updated: !!old, note: `技能「${name}」已${old ? '更新' : '保存'}，以后可以用 /${name.trim()} 调用` };
+        // 要求确认、却没写怎么算确认：告诉 Bot，让它补上再存一次（只提示，已经保存了）
+        const check = lintMessage(lintSkill(content));
+        return { ok: true, updated: !!old, note: `技能「${name}」已${old ? '更新' : '保存'}，以后可以用 /${name.trim()} 调用`, ...(check ? { check: `${check}\n可以补上后用 save_skill 再保存一次（同名会覆盖）。` } : {}) };
       },
     }),
   };

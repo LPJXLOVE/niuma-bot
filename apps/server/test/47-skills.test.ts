@@ -364,3 +364,32 @@ describe('本机 Agent 原生技能同步', () => {
     await stat(path.join(cwd, '.agents', 'skills', 'review-code', 'SKILL.md'));
   });
 });
+
+describe('技能检查：要求确认却没写怎么算确认', () => {
+  let c: Client;
+  let bot: string;
+  before(async () => {
+    ({ c } = await newTeam('技能检查'));
+    bot = (await mockBot(c, { approvalMode: 'auto' })).id;
+  });
+
+  it('接口保存和列表都带上检查结果；补上判定标准和兜底后提示消失', async () => {
+    const s = await c.ok<any>('POST', `/api/bots/${bot}/skills`, { name: '发布声明', description: '发布', content: '## 发布\n设置AI声明，必须确认设置生效。' });
+    assert.equal(s.lint.length, 1);
+    assert.deepEqual(s.lint[0].missing, ['evidence', 'fallback']);
+    const list = await c.ok<any[]>('GET', `/api/bots/${bot}/skills`);
+    assert.equal(list.find((x) => x.id === s.id).lint.length, 1);
+    const fixed = await c.ok<any>('PATCH', `/api/skills/${s.id}`, { content: '## 发布\n设置AI声明，必须确认设置生效：以详情页显示「作者声明」为准；最多复查一次，确认不了就停下来问用户。' });
+    assert.deepEqual(fixed.lint, []);
+  });
+
+  it('Bot 用 save_skill 存了含糊的技能：工具结果里告诉它哪里没写清，可以补上再存', async () => {
+    const r = await chat(c, bot, '存成含糊技能');
+    const d = await waitRun(c, r.conversationId);
+    const result = d.messages.flatMap((m: any) => (Array.isArray(m.content.content) ? m.content.content : [])).find((p: any) => p.type === 'tool-result' && p.toolName === 'save_skill');
+    const out = result.output.value;
+    assert.equal(out.ok, true, '只提示，照样保存');
+    assert.match(out.check, /必须确认设置生效/);
+    assert.match(out.check, /再保存一次/);
+  });
+});

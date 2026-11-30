@@ -3,7 +3,7 @@ import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { Dialog } from '@/components/dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillPolicy, type TeamSkill } from '@/lib/api';
+import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillLintWarning, type SkillPolicy, type TeamSkill } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { Markdown } from '@/components/markdown';
@@ -106,8 +106,10 @@ export function SkillsTab({ botId }: { botId: string }) {
                       {!!s.files?.length && <Badge>{m('skills.filesCount', { count: s.files.length })}</Badge>}
                       {s.source && <Badge tone="accent">{s.source.required ? m('skills.requiredBadge') : m('skills.libraryBadge')} v{s.source.version}</Badge>}
                       {newer && <Badge tone="warn">{m('skills.hasUpdateBadge')}</Badge>}
+                      {!!s.lint?.length && <Badge tone="warn">{m('skills.lintBadge', { count: s.lint.length })}</Badge>}
                     </div>
                     {s.description && <div className="mt-0.5 text-xs text-muted">{s.description}</div>}
+                    {!!s.lint?.length && <SkillLintNote warnings={s.lint} />}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     {newer && (
@@ -316,6 +318,7 @@ function EditorDialog({ edit, setEdit, saving, error, onSave, onCancel, onFiles 
               <button type="button" className={`rounded-full px-2.5 py-0.5 transition ${preview ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => setPreview(true)}>{m('bot.preview')}</button>
             </div>
           </div>
+          {!!edit.lint?.length && <div className="mb-2"><SkillLintNote warnings={edit.lint} /></div>}
           {preview
             ? <div className="input min-h-48 max-h-96 overflow-auto"><Markdown text={edit.content ?? ''} /></div>
             : <textarea className="input font-mono text-xs" rows={12} value={edit.content ?? ''} onChange={(e) => setEdit({ ...edit, content: e.target.value })} />}
@@ -324,6 +327,25 @@ function EditorDialog({ edit, setEdit, saving, error, onSave, onCancel, onFiles 
         {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
       </div>
     </Dialog>
+  );
+}
+
+/** 要求确认、却没写怎么算确认的地方：列出来，提示补上判定标准和兜底 */
+function SkillLintNote({ warnings }: { warnings: SkillLintWarning[] }) {
+  const m = useMessages(botSettingsMessages);
+  const missing = (w: SkillLintWarning) => w.missing.map((x) => m(x === 'evidence' ? 'skills.lintMissingEvidence' : 'skills.lintMissingFallback')).join(' · ');
+  return (
+    <div className="mt-1.5 rounded-lg bg-warn-soft px-2.5 py-2 text-[11px] leading-relaxed text-warn">
+      <div>{m('skills.lintTitle')}</div>
+      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+        {warnings.slice(0, 5).map((w, i) => (
+          <li key={i}>
+            <span className="text-fg">「{w.excerpt}」</span>（{w.section}）：{missing(w)}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-1">{m('skills.lintHint')}</div>
+    </div>
   );
 }
 

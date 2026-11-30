@@ -10,6 +10,7 @@ import { uploadsDir } from '../lib/paths.js';
 import { finishImport, importDirOf, normalizeName, previewImport, takeImport } from '../lib/skill-import.js';
 import { contentTypeOf, listFiles, readSkillFile, removeSkillFile, replaceDir, skillDir, teamSkillDir, writeSkillFile } from '../lib/skill-files.js';
 import { deleteTeamSkill, filesOf, getHistory, getPublishPolicy, getSource, getTeamSkills, isPrivate, publishTeamSkill, purgeSkill, recordHistory, saveTeamSkills, setPublishPolicy, setSource, skillUsage, visibleTo } from '../lib/skills.js';
+import { lintSkill } from '../lib/skill-lint.js';
 import { botOf, childOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { applyTeamSkill } from '../lib/skill-install.js';
 
@@ -56,6 +57,8 @@ export async function skillRoutes(app: FastifyInstance) {
           files: await filesOf(s.id),
           source: src ? { teamSkillId: src.teamSkillId, version: src.version, latestVersion: lib.find((x) => x.id === src.teamSkillId)?.version ?? src.version, required: !!lib.find((x) => x.id === src.teamSkillId)?.required } : null,
           usage: usage[s.name] ?? null,
+          // 要求确认、却没写怎么算确认的地方（只提示，见 lib/skill-lint.ts）
+          lint: lintSkill(s.content),
         };
       }),
     );
@@ -65,7 +68,7 @@ export async function skillRoutes(app: FastifyInstance) {
     await botOf(req, req.params.id);
     const b = skillBody.parse(req.body);
     const [s] = await db.insert(schema.skills).values({ id: newId('skill'), botId: req.params.id, ...b }).returning();
-    return s;
+    return { ...s, lint: lintSkill(s.content) };
   });
 
   app.patch<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {
@@ -73,7 +76,7 @@ export async function skillRoutes(app: FastifyInstance) {
     const b = skillBody.extend({ description: z.string() }).partial().parse(req.body);
     await recordHistory(old.id, old, b, byOf(req));
     const [s] = await db.update(schema.skills).set(b).where(eq(schema.skills.id, req.params.sid)).returning();
-    return s;
+    return { ...s, lint: lintSkill(s.content) };
   });
 
   app.delete<{ Params: { sid: string } }>('/api/skills/:sid', async (req) => {

@@ -102,6 +102,8 @@ function decide(messages, tools) {
   else if (hasMarker && latestKind === '【交接：') text = fullText.slice(fullText.lastIndexOf('【交接：'));
   const latest = text;
   if (/我是谁/.test(text)) return { text: `你是 ${speaker ?? '用户'}` };
+  // 「存成含糊技能」：只写了「必须确认设置生效」，没写怎么算确认（测试技能检查）
+  if (/存成含糊技能/.test(text) && has('save_skill')) return { tool: 'save_skill', args: { name: '含糊发布', description: '发布并设置声明', content: '## 发布\n上传视频，设置AI声明，必须确认设置生效，然后发布。' } };
   if (/存成技能/.test(text) && has('save_skill')) return { tool: 'save_skill', args: { name: '整理发票', description: '把收到的发票整理成表格', content: '## 步骤\n1. 读取 /workspace/invoices 里的文件\n2. 汇总成表格\n## 需要确认\n发送前先问用户' } };
   if (/每分钟/.test(text) && has('create_routine')) return { tool: 'create_routine', args: { name: '太频繁', cron: '* * * * *', prompt: '检查' } };
   if (/明天.*提醒我/.test(text) && has('create_routine')) {

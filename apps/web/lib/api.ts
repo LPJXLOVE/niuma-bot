@@ -207,7 +207,10 @@ export interface Skill {
   files?: SkillFile[];
   source?: { teamSkillId: string; version: number; latestVersion: number; required?: boolean } | null;
   usage?: { count: number; lastUsedAt: string | null } | null;
+  /** 要求确认、却没写怎么算确认的地方（服务端 lib/skill-lint.ts 检查，只提示） */
+  lint?: SkillLintWarning[];
 }
+export interface SkillLintWarning { excerpt: string; section: string; missing: Array<'evidence' | 'fallback'> }
 export interface TeamSkill {
   id: string; name: string; description: string; content: string; files: SkillFile[]; version: number;
   publishedBy: { userId: string; botId: string; botName: string }; updatedAt: string;
