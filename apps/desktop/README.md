@@ -12,7 +12,7 @@
 
 ## 定位与首次使用
 
-mac、Linux 的安装包是**单机版**：自带数据库（Postgres、Redis）和 Niuma Bot 服务，不需要服务器、Docker、Node 或源码。
+macOS、Windows、Linux 的安装包都是**单机版**：自带数据库（Postgres、Redis）和 Niuma Bot 服务，不需要服务器、Docker、Node 或源码。
 
 第一次打开会先问用户怎么用（`renderer/welcome.html`），选择会记在 `config.json` 的 `startMode` 里，以后打开直接进对应的页面（规则见 `src/boot-mode.ts`）：
 
@@ -27,7 +27,9 @@ mac、Linux 的安装包是**单机版**：自带数据库（Postgres、Redis）
 
 单机版里不需要 Docker 的功能都能直接用（模型 Bot、本机 Agent 引擎、定时任务、连接器等）。从访达 / Dock 打开的应用拿不到终端里的 PATH，桌面端启动时会用你的登录 shell 读一次 PATH 交给本机服务（`src/shell-env.ts`），所以用 npm、nvm、volta、安装脚本装在 `~/.local/bin` 等位置的 Codex、Claude Code、Antigravity 都能检测到。**云电脑**仍需要本机装好 Docker，并在「本机服务托管」页点「构建云电脑镜像」。
 
-Windows 暂时只有纯客户端（没有可内置的 Redis），需要连接团队服务器。
+**本机服务怎么管理**：数据库由看护进程（`src/pg-supervisor.ts`）通过 `pg_ctl` 启停（Windows 上 Postgres 拒绝在管理员权限下直接运行，`pg_ctl` 会先降权）；其余服务都挂着 `src/lifeline.ts`。桌面端崩溃或被任务管理器 / `kill -9` 结束时，数据库会被正常关闭，其余服务也跟着退出，不会留下占着端口的进程。
+
+**Windows**：Redis 官方没有 Windows 版，打包时用 MSYS2 从官方源码编译（和 macOS / Linux 同一个版本），带上它依赖的 MSYS2 运行库。Postgres 依赖的 VC++ 运行库（`vcruntime140.dll` 等）也一起带上，干净的 Windows 不需要另装。本机 Agent 用 npm 装的（`codex.cmd`、`claude.cmd`）会解析出实际的脚本直接用 node 运行，不经过 `cmd.exe`（提示词里的换行、引号不会被改写），见 `apps/server/src/lib/command.ts`。
 
 ## 开发运行
 
@@ -59,11 +61,13 @@ npm run dist:win -w @openbot/desktop
 npm run dist:linux -w @openbot/desktop
 ```
 
-默认打包的是**单机版**（带上内置的 Postgres、Redis、API、Web，安装包会大 400MB+）。只连接团队服务器的纯客户端（Windows 默认就是它）：
+默认打包的是**单机版**（带上内置的 Postgres、Redis、API、Web，安装包会大 400MB+）。只连接团队服务器的纯客户端：
 
 ```bash
 NIUMA_BUNDLE_THIN=1 npm run dist:mac -w @openbot/desktop
 ```
+
+Windows 上打单机版需要先装 [MSYS2](https://www.msys2.org/)（默认 `C:\msys64`，别的位置用 `MSYS2_ROOT` 指定）并装好 `gcc make`（`pacman -S gcc make`），以及 Visual Studio 的 C++ 组件（提供可随应用分发的 VC++ 运行库）。没有 MSYS2 时会自动打纯客户端。打完可以检查依赖是否都带上了：`node scripts/check-win-deps.mjs`（只读文件，macOS 上也能检查 Windows 的包）。
 
 内置的 Postgres、Redis 是按 CPU 架构编译的，**只能打和本机相同架构的包**（Apple 芯片的 Mac 打 arm64，Intel Mac 打 x64）；用 `--x64` / `--arm64` 交叉打包会被 `scripts/check-bundle-arch.cjs` 拦下。
 

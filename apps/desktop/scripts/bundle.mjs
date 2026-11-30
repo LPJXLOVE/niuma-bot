@@ -16,11 +16,13 @@ fs.rmSync(out, { recursive: true, force: true });
 
 // 默认打「单机版」：安装包自带 Postgres / Redis / server / web，下载安装后打开就能用，不需要服务器、Docker 或 Node。
 // 只连接团队服务器的「纯客户端」（安装包只剩 Electron 本体）：NIUMA_BUNDLE_THIN=1 npm run dist:mac -w @openbot/desktop（或 --thin）
-// Windows 没有可用的官方 Redis，暂时只能出纯客户端。
+// Windows 的 Redis 用 MSYS2 从官方源码编译（见下面的 buildRedisWindows），需要先装好 MSYS2（CI 里由 msys2/setup-msys2 安装）。
+const msys2Root = process.env.MSYS2_ROOT || 'C:\\msys64';
+const msys2Bash = path.join(msys2Root, 'usr', 'bin', 'bash.exe');
 const thinReason = process.env.NIUMA_BUNDLE_THIN === '1' || process.argv.includes('--thin')
   ? '按要求打纯客户端'
-  : process.platform === 'win32'
-    ? 'Windows 没有可内置的 Redis，打纯客户端'
+  : process.platform === 'win32' && !fs.existsSync(msys2Bash)
+    ? `没有找到 MSYS2（${msys2Bash}），编译不了 Windows 版 Redis，打纯客户端。装好 MSYS2 或设置 MSYS2_ROOT 后重试`
     : null;
 if (thinReason) {
   fs.mkdirSync(out, { recursive: true });
@@ -49,7 +51,7 @@ console.log('==> build web');
 // 桌面端里网页和 API 是两个端口，所以把 API 地址在构建时写死；服务器部署版是同域，不受影响。
 // 端口和桌面端共用 src/bundled-ports.json（故意避开 3000 / 4000，不和用户自己的开发服务冲突）
 const ports = JSON.parse(fs.readFileSync(path.resolve(here, '../src/bundled-ports.json'), 'utf8'));
-execFileSync('npx', ['next', 'build'], { cwd: path.join(root, 'apps/web'), stdio: 'inherit', env: { ...process.env, NEXT_PUBLIC_API_URL: `http://localhost:${ports.api}` } });
+execFileSync('npx', ['next', 'build'], { cwd: path.join(root, 'apps/web'), stdio: 'inherit', shell: process.platform === 'win32', env: { ...process.env, NEXT_PUBLIC_API_URL: `http://localhost:${ports.api}` } });
 const standalone = path.join(root, 'apps/web/.next/standalone');
 const web = path.join(out, 'web');
 copy(standalone, web);
@@ -105,10 +107,98 @@ if (!fs.existsSync(path.join(pgCache, 'native'))) {
 }
 copy(path.join(pgCache, 'native'), path.join(out, 'postgres'));
 for (const junk of ['pg-symlinks.json']) fs.rmSync(path.join(out, 'postgres', junk), { force: true });
-console.log(`    deduped ${(dedupe(path.join(out, 'postgres')) / 1048576).toFixed(0)} MB`);
+// Windows 上建软链接要管理员或开发者模式，安装器也不一定保留；Windows 版的 Postgres 也没有那么多重复的库，不去重
+if (process.platform !== 'win32') console.log(`    deduped ${(dedupe(path.join(out, 'postgres')) / 1048576).toFixed(0)} MB`);
+if (process.platform === 'win32') prepareWindowsPostgres(path.join(out, 'postgres'));
+
+/**
+ * Windows 版 Postgres 是 MSVC 编译的，依赖 VC++ 运行库（vcruntime140.dll、vcruntime140_1.dll、msvcp140.dll），安装包里不带。
+ * 构建机（装了 Visual Studio）上都有，干净的用户电脑上不一定有：缺了就启动不了数据库。
+ * 微软允许把这几个文件随应用一起分发（Visual Studio 的「可再发行代码」），从 VS 的 Redist 目录复制到 postgres\bin（exe 旁边优先加载）。
+ * 顺便删掉用不到、又会依赖外部程序的文件：
+ * - bin\wx*.dll：pgAdmin 图形工具用的
+ * - lib 里的 PL/Perl、PL/Python、PL/Tcl 及其转换扩展：要用户电脑上装了 Perl / Python / Tcl 才能加载，Niuma Bot 不用
+ * 改完由 scripts/check-win-deps.mjs 检查每个 exe / dll 的依赖都带上了。
+ */
+function prepareWindowsPostgres(pgDir) {
+  const binDir = path.join(pgDir, 'bin');
+  const DLLS = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll'];
+  for (const f of fs.readdirSync(binDir)) if (/^wx.*\.dll$/i.test(f)) fs.rmSync(path.join(binDir, f));
+  for (const f of fs.readdirSync(path.join(pgDir, 'lib'))) if (/pl(perl|python\d*|tcl)u?\.dll$/i.test(f)) fs.rmSync(path.join(pgDir, 'lib', f));
+  let source = null;
+  const vswhere = path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+  if (fs.existsSync(vswhere)) {
+    const inst = execFileSync(vswhere, ['-latest', '-products', '*', '-property', 'installationPath'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+    const redist = inst && path.join(inst, 'VC', 'Redist', 'MSVC');
+    if (redist && fs.existsSync(redist)) {
+      // 版本目录里找 x64\Microsoft.VC14x.CRT，取最新的
+      const crts = fs.readdirSync(redist)
+        .filter((v) => /^\d/.test(v))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+        .flatMap((v) => {
+          const x64 = path.join(redist, v, 'x64');
+          return fs.existsSync(x64) ? fs.readdirSync(x64).filter((d) => /^Microsoft\.VC\d+\.CRT$/i.test(d)).map((d) => path.join(x64, d)) : [];
+        });
+      source = crts.find((d) => DLLS.every((f) => fs.existsSync(path.join(d, f)))) ?? null;
+    }
+  }
+  if (!source) {
+    // 没有 Visual Studio：退回系统目录里已安装的运行库（同样是微软的可再发行文件）
+    const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+    if (DLLS.every((f) => fs.existsSync(path.join(sys, f)))) source = sys;
+  }
+  if (!source) throw new Error(`找不到 VC++ 运行库（${DLLS.join('、')}）。请安装 Visual Studio 的 C++ 组件或 VC++ 可再发行组件后重试`);
+  for (const f of DLLS) fs.copyFileSync(path.join(source, f), path.join(binDir, f));
+  console.log(`    VC++ 运行库：${source}`);
+}
+
+/**
+ * Windows 版 Redis：官方不提供，用 MSYS2 从官方源码编译（和 macOS / Linux 同一个版本）。
+ * 做法参考 redis-windows/redis-windows 项目的构建流程：dlfcn.h 需要打开 GNU 扩展、去掉 module_tests。
+ * 这里不改 MSYS2 自己的头文件，而是复制一份改好的放在单独的 include 目录里。
+ * 编出来的 redis-server.exe 依赖 MSYS2 运行库（msys-2.0.dll 等），用 ldd 找出来一起带上。
+ */
+async function buildRedisWindows(outDir) {
+  const work = path.join(cache, 'redis-src-win');
+  fs.rmSync(work, { recursive: true, force: true });
+  fs.mkdirSync(work, { recursive: true });
+  const res = await fetch(`https://download.redis.io/releases/redis-${REDIS_VERSION}.tar.gz`);
+  if (!res.ok) throw new Error(`下载 Redis 源码失败：${res.status}`);
+  fs.writeFileSync(path.join(work, 'redis.tgz'), Buffer.from(await res.arrayBuffer()));
+  const script = [
+    'set -euo pipefail',
+    'tar xzf redis.tgz',
+    'mkdir -p inc && sed "s/__GNU_VISIBLE/1/" /usr/include/dlfcn.h > inc/dlfcn.h',
+    `cd redis-${REDIS_VERSION}`,
+    "sed -i 's/all: \\(.*\\) module_tests$/all: \\1/' src/Makefile",
+    'make -j4 BUILD_TLS=no MALLOC=libc CFLAGS="-I$(pwd)/../inc -Wno-char-subscripts -O0"',
+    './src/redis-server.exe --version',
+    // ldd 的输出形如：msys-2.0.dll => /usr/bin/msys-2.0.dll (0x...)
+    "ldd src/redis-server.exe | awk '$3 ~ /^\\/usr\\/bin\\// {print $3}' > ../dlls.txt",
+  ].join('\n');
+  execFileSync(msys2Bash, ['-lc', script], {
+    cwd: work,
+    stdio: 'inherit',
+    // MSYSTEM=MSYS：用 MSYS2 运行库编译（Redis 需要 fork 等 POSIX 接口，MinGW 没有）；CHERE_INVOKING：登录 shell 不要切回家目录
+    env: { ...process.env, MSYSTEM: 'MSYS', CHERE_INVOKING: '1' },
+  });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.copyFileSync(path.join(work, `redis-${REDIS_VERSION}`, 'src', 'redis-server.exe'), path.join(outDir, 'redis-server.exe'));
+  const dlls = fs.readFileSync(path.join(work, 'dlls.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
+  if (!dlls.some((d) => d.endsWith('msys-2.0.dll'))) throw new Error(`redis-server.exe 应该依赖 msys-2.0.dll，ldd 却只找到：${dlls.join(', ') || '（无）'}`);
+  for (const dll of dlls) fs.copyFileSync(path.join(msys2Root, ...dll.split('/').filter(Boolean)), path.join(outDir, path.posix.basename(dll)));
+  console.log(`    redis-server.exe + ${dlls.map((d) => path.posix.basename(d)).join(', ')}`);
+  fs.rmSync(work, { recursive: true, force: true });
+}
 
 if (process.platform === 'win32') {
-  console.warn('!! Windows 没有官方 Redis，跳过内置 Redis（Windows 版需要用户自备 Redis 兼容服务）');
+  console.log(`==> embedded redis ${REDIS_VERSION}（MSYS2 编译）`);
+  const dir = path.join(cache, `redis-${REDIS_VERSION}-win32-${process.arch}`);
+  if (!fs.existsSync(path.join(dir, 'redis-server.exe'))) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    await buildRedisWindows(dir);
+  }
+  copy(dir, path.join(out, 'redis'));
 } else {
   console.log(`==> embedded redis ${REDIS_VERSION}`);
   const bin = path.join(cache, `redis-${REDIS_VERSION}-${process.platform}-${process.arch}`, 'redis-server');

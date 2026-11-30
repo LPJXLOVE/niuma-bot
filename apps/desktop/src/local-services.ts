@@ -238,12 +238,35 @@ function servicePorts(ports: AppPorts): Array<{ service: ServiceName; port: numb
 
 /** 谁在监听这个端口（macOS / Linux 用 lsof；Windows 暂不查进程，只知道被占用） */
 function findListener(port: number): { pid: number; command: string } | null {
-  if (process.platform === 'win32') return null;
+  if (process.platform === 'win32') return findListenerWindows(port);
   const r = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc'], { encoding: 'utf8' });
   if (r.status !== 0 || !r.stdout) return null;
   const pid = /^p(\d+)/m.exec(r.stdout);
   const cmd = /^c(.+)$/m.exec(r.stdout);
   return pid ? { pid: Number(pid[1]), command: cmd ? cmd[1] : '' } : null;
+}
+
+/** 解析 `netstat -ano -p TCP` 的输出，找监听这个端口的进程号 */
+export function parseNetstatListener(out: string, port: number): number | null {
+  for (const line of out.split(/\r?\n/)) {
+    const cols = line.trim().split(/\s+/);
+    // TCP    127.0.0.1:38940    0.0.0.0:0    LISTENING    1234
+    if (cols.length >= 5 && cols[0] === 'TCP' && /LISTEN/i.test(cols[3]) && cols[1].endsWith(`:${port}`)) {
+      const pid = Number(cols[4]);
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
+  }
+  return null;
+}
+
+/** Windows：netstat 找进程号，tasklist 查进程名（端口冲突时在启动页显示「被谁占用」并可以结束它） */
+function findListenerWindows(port: number): { pid: number; command: string } | null {
+  const r = spawnSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  const pid = r.status === 0 && r.stdout ? parseNetstatListener(r.stdout, port) : null;
+  if (!pid) return null;
+  const t = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  const name = /^"([^"]+)"/m.exec(t.stdout ?? '')?.[1] ?? '';
+  return { pid, command: name };
 }
 
 /** 启动前检查端口是否被别的程序占用（排除本管理器自己已启动的服务），避免启动后才报一堆难懂的 EADDRINUSE */
@@ -276,6 +299,23 @@ export function appPorts(projectDir: string, mode: 'dev' | 'prod'): AppPorts {
   return shouldUseBundle(projectDir, mode) ? BUNDLED_PORTS : DEV_PORTS;
 }
 
+/** 看护脚本（pg-supervisor、lifeline）的位置：安装包里在 app.asar.unpacked（electron-builder.yml 的 asarUnpack） */
+function unpackedScript(name: string): string {
+  const p = path.join(__dirname, name);
+  const unpacked = p.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+  return unpacked !== p && fs.existsSync(unpacked) ? unpacked : p;
+}
+
+/**
+ * 内置 Postgres 默认交给看护进程（pg-supervisor.ts）管理：
+ * Windows 上必须这样（Postgres 拒绝在管理员权限下直接运行，pg_ctl 会降权）；
+ * macOS / Linux 也这样：桌面端崩溃或被强制结束时，看护进程会正常关库，不留下占着端口的数据库，三个平台走同一套代码。
+ * NIUMA_PG_SUPERVISOR=0 可以退回直接运行 postgres（排查问题用，Windows 上无效）。
+ */
+function usePgSupervisor(): boolean {
+  return process.platform === 'win32' || process.env.NIUMA_PG_SUPERVISOR !== '0';
+}
+
 export function killProcessTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
   const pid = child.pid;
   if (!pid) return;
@@ -298,6 +338,8 @@ export class LocalServiceManager {
   private children = new Map<ServiceName, ChildProcess>();
   private healthTimers = new Map<ServiceName, NodeJS.Timeout>();
   private stopping = new Set<ServiceName>();
+  /** 由看护进程（pg-supervisor）管理的服务：停止时请它正常关库，而不是直接结束进程 */
+  private supervised = new Set<ServiceName>();
   /** 正在等内置数据库就绪、还没真正启动的服务 */
   private depsWait = new Set<ServiceName>();
   private states = new Map<ServiceName, ServiceState>();
@@ -544,21 +586,38 @@ export class LocalServiceManager {
         this.stopping.delete(name);
         this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
         this.pushLog(name, 'system', `启动 ${meta.label}（内置）`);
-        child = spawn(path.join(pgDir, 'bin', `postgres${exe}`), ['-D', dir, '-p', String(EMBEDDED_PG_PORT), '-c', 'listen_addresses=127.0.0.1', '-c', 'unix_socket_directories='], {
-          env: { ...buildSpawnEnv(), LC_ALL: 'C' },
-          detached,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
+        if (usePgSupervisor()) {
+          // 交给 pg_ctl + 看护进程（Windows 上 Postgres 拒绝在管理员权限下直接运行；崩溃时也能正常关库），见 pg-supervisor.ts
+          const logFile = path.join(dataRoot, 'postgres.log');
+          child = spawn(process.execPath, [unpackedScript('pg-supervisor.js'), pgDir, dir, String(EMBEDDED_PG_PORT), logFile], {
+            env: { ...buildSpawnEnv(), ELECTRON_RUN_AS_NODE: '1' },
+            detached,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true,
+          });
+          this.supervised.add(name);
+        } else {
+          child = spawn(path.join(pgDir, 'bin', `postgres${exe}`), ['-D', dir, '-p', String(EMBEDDED_PG_PORT), '-c', 'listen_addresses=127.0.0.1', '-c', 'unix_socket_directories='], {
+            env: { ...buildSpawnEnv(), LC_ALL: 'C' },
+            detached,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+          this.supervised.delete(name);
+        }
       } else {
         const dir = path.join(dataRoot, 'redis');
         fs.mkdirSync(dir, { recursive: true });
         this.stopping.delete(name);
         this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
         this.pushLog(name, 'system', `启动 ${meta.label}（内置）`);
-        child = spawn(bundle.redis!, ['--port', String(EMBEDDED_REDIS_PORT), '--bind', '127.0.0.1', '--dir', dir, '--appendonly', 'yes', '--save', '60 1'], {
-          env: buildSpawnEnv(),
+        // Windows 版 Redis 用 MSYS2 编译，路径写成 C:/Users/… 最稳（反斜杠在它那里不一定认）
+        const redisDir = process.platform === 'win32' ? dir.replace(/\\/g, '/') : dir;
+        // 包一层 lifeline：桌面端崩溃或被结束时 Redis 跟着退出，不留下占着端口的进程
+        child = spawn(process.execPath, [unpackedScript('lifeline.js'), '--wrap', bundle.redis!, '--port', String(EMBEDDED_REDIS_PORT), '--bind', '127.0.0.1', '--dir', redisDir, '--appendonly', 'yes', '--save', '60 1'], {
+          env: { ...buildSpawnEnv(), ELECTRON_RUN_AS_NODE: '1' },
           detached,
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
         });
       }
     } else if (bundle) {
@@ -570,11 +629,13 @@ export class LocalServiceManager {
       this.stopping.delete(name);
       this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
       this.pushLog(name, 'system', `启动 ${meta.label}（内置运行时）: ${entry}`);
-      child = spawn(process.execPath, [entry], {
+      // -r lifeline：桌面端崩溃或被结束时（stdin 管道断开）服务跟着退出
+      child = spawn(process.execPath, ['-r', unpackedScript('lifeline.js'), entry], {
         cwd: isWeb ? bundle.web : bundle.server,
         env: {
           ...buildSpawnEnv(),
           ELECTRON_RUN_AS_NODE: '1',
+          NIUMA_LIFELINE: '1',
           OPENBOT_DESKTOP: '1',
           NODE_ENV: 'production',
           DATA_DIR: dataDir,
@@ -586,7 +647,8 @@ export class LocalServiceManager {
           ...(isWeb ? { PORT: String(this.ports.web), HOSTNAME: '127.0.0.1' } : {}),
         },
         detached,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
       });
     } else {
       this.stopping.delete(name);
@@ -654,14 +716,19 @@ export class LocalServiceManager {
         resolve();
       };
       child.once('exit', done);
-      // Postgres 收到 SIGTERM 会等所有连接断开；SIGINT 是快速关闭，并给它时间写完检查点，避免下次启动做崩溃恢复
-      killProcessTree(child, name === 'postgres' ? 'SIGINT' : 'SIGTERM');
+      if (this.supervised.has(name) && child.stdin && !child.stdin.destroyed) {
+        // 看护进程会用 pg_ctl stop 正常关库，然后自己退出
+        child.stdin.write('stop\n');
+      } else {
+        // Postgres 收到 SIGTERM 会等所有连接断开；SIGINT 是快速关闭，并给它时间写完检查点，避免下次启动做崩溃恢复
+        killProcessTree(child, name === 'postgres' ? 'SIGINT' : 'SIGTERM');
+      }
       const forceTimer = setTimeout(() => {
         if (this.children.has(name)) {
           killProcessTree(child, 'SIGKILL');
         }
         done();
-      }, name === 'postgres' ? 10000 : 3000);
+      }, this.supervised.has(name) ? 40000 : name === 'postgres' ? 10000 : 3000);
     });
   }
 

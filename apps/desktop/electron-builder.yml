@@ -22,6 +22,11 @@ protocols:
     schemes:
       - niumabot
 
+# 看护脚本由 Electron 自带的 Node 当独立脚本运行（Postgres 看护、服务跟随桌面端退出）：放在 asar 外面，不依赖 asar 读取
+asarUnpack:
+  - dist/pg-supervisor.js
+  - dist/lifeline.js
+
 extraResources:
   - from: bundle
     to: bundle

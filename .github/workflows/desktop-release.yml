@@ -1,8 +1,8 @@
 name: desktop-release
 
 # 打 tag（desktop-v0.1.0）或手动触发：构建桌面端，macOS 签名并公证，最后创建草稿 Release。
-# mac、linux 是「单机版」（自带 Postgres / Redis / 服务，装好就能用），这些程序按 CPU 架构编译，所以每个架构各用一台机器构建；
-# Windows 暂时没有可内置的 Redis，出纯客户端。需要的密钥见 apps/desktop/RELEASING.md。
+# 三个平台都是「单机版」（自带 Postgres / Redis / 服务，装好就能用），这些程序按 CPU 架构编译，所以每个架构各用一台机器构建。
+# Windows 的 Redis 用 MSYS2 从官方源码编译。需要的密钥见 apps/desktop/RELEASING.md。
 on:
   push:
     tags: ['desktop-v*']
@@ -41,6 +41,20 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Windows 版 Redis 用 MSYS2 编译（scripts/bundle.mjs 的 buildRedisWindows）
+      - name: Set up MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          update: true
+          install: gcc make pkg-config
+      - name: Point the bundle script at MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "MSYS2_ROOT=$(cygpath -w '${{ steps.msys2.outputs.msys2-location }}')" >> "$GITHUB_ENV"
+
       # 单机版要在这里编译 server、构建网页，所以装全部依赖
       - run: npm ci
       - run: npm test -w @openbot/desktop
@@ -88,6 +102,21 @@ jobs:
           set -e
           app=$(ls -d release/mac*/*.app | head -1)
           ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Niuma Bot" scripts/smoke-bundle.mjs
+
+      # 构建机装了 Visual Studio / MSYS2，缺 DLL 也能跑，冒烟测试发现不了：静态检查每个 exe / dll 的依赖都随安装包带上了
+      - name: Check bundled DLL dependencies (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        run: node scripts/check-win-deps.mjs
+
+      # GitHub 的 Windows 机器以管理员身份运行：这一步同时验证了 pg_ctl 降权启动 Postgres 的路径
+      - name: Smoke test the bundled services (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          set -e
+          ELECTRON_RUN_AS_NODE=1 "release/win-unpacked/Niuma Bot.exe" scripts/smoke-bundle.mjs
 
       - name: Smoke test the bundled services (Linux)
         if: runner.os == 'Linux'
