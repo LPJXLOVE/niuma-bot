@@ -14,7 +14,8 @@
     "db:generate": "drizzle-kit generate",
     "test": "node --import tsx --test --test-concurrency=1 --test-timeout=300000 --test-global-setup=test/global-setup.ts test/*.test.ts",
     "eval": "node --import tsx evals/run.ts",
-    "canvas:build": "node canvas/build.mjs"
+    "canvas:build": "node canvas/build.mjs",
+    "eval:progress": "node --import tsx evals/replay-progress.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.104",

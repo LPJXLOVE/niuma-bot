@@ -41,6 +41,9 @@ import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.
 import { markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
+import { createProgressGuard, stallStep } from './progress.js';
+import { inspectScreen } from './visual-check.js';
+import { progressAuditHooks } from './progress-audit.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
 
@@ -265,6 +268,12 @@ export async function executeRun(runId: string) {
   let error: string | undefined;
   let persistedFollowups = false;
   let stopFollowing: () => void = () => {};
+  // 已经完成的步骤（模型回复 + 对应的工具结果）：任务被停止或失败时也写进记录，
+  // 排查卡在哪里、下一轮接着做时都要用到；没做完的那一步不写（工具调用没有结果，历史会不合法）
+  const completedSteps: ModelMessage[][] = [];
+  let persistedSteps = false;
+  // 追加消息是在第几步之前交给 Bot 的：写记录时插在那一步前面
+  const deliveredByStep = new Map<number, string[]>();
 
   try {
     if (!bot) throw new Error('Bot 已被删除');
@@ -504,7 +513,6 @@ export async function executeRun(runId: string) {
     const fu = await import('../lib/followups.js');
     const steering = group ? undefined : createSteering();
     const outcomes: Promise<void>[] = [];
-    const deliveredByStep = new Map<number, string[]>();
     let steerChain = Promise.resolve();
     const steerPending = () => {
       steerChain = steerChain.then(async () => {
@@ -527,9 +535,37 @@ export async function executeRun(runId: string) {
       followSub.on('message', steerPending);
     }
 
+    // 进展检测：连续很多次工具调用都没有新结果时分级提醒，最后让 Bot 停下来向用户说明卡点（见 progress.ts）
+    let stallNotified = false;
+    const progressHooks = progressAuditHooks({ teamId: bot.teamId, bot, conversationId, runId });
+    const progress = createProgressGuard({
+      ...progressHooks,
+      onEscalate: (c) => {
+        progressHooks.onEscalate(c);
+        // 第一次卡住就告诉用户：人看一眼往往就能判断，比 Bot 自己再转几圈便宜。每次运行只通知一次；
+        // 最后让 Bot 停下来时不再单独通知（运行结束本来就有通知）
+        if (!stallNotified && !c.stop) {
+          stallNotified = true;
+          const doing = c.repeating.slice(0, 3).map(toolTitle).join('、');
+          notify({
+            botId: bot.id,
+            conversationId,
+            runId,
+            kind: 'stalled',
+            title: '可能卡住了',
+            // 群聊不支持运行中途追加消息（没有 steering），只能停止后再说
+            body: `连续 ${c.sinceNew} 次操作没有新进展${doing ? `，一直在重复：${doing}` : ''}。${group ? '可以停止任务后告诉它卡点' : '可以直接发消息告诉它（比如“已经设置好了，直接下一步”），或者停止任务'}；不管的话它会再试一会儿，仍然没有进展就自己停下来说明卡点。`,
+          }).catch((e) => console.error('[notify]', e));
+        }
+      },
+    });
+
     const result = streamText({
       experimental_steering: steering,
       onLanguageModelCallEnd: usageRecorder({ runId }),
+      onStepEnd: (st) => {
+        completedSteps.push(st.response.messages as ModelMessage[]);
+      },
       model,
       // 固定的提示词在前、每次不同的背景作为第二条系统消息：让工具定义能命中服务商的提示词缓存（见 prompt.ts）
       system: STABLE_PROMPT,
@@ -563,8 +599,12 @@ export async function executeRun(runId: string) {
         ...modelMessages,
       ],
       tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId), mcp.toolAccess),
-      prepareStep: ({ stepNumber, messages }) => {
+      prepareStep: async ({ stepNumber, messages, steps }) => {
         const pruned = pruneOldBrowserSnapshots(messages);
+        // 进展检测；第一次卡住时，能看图的模型再请一个独立观察者看一眼当前截图（换观察者，而不是让它再看仔细点）
+        const { stall: _stall, ...stallResult } = await stallStep(progress, steps, messages, pruned, {
+          inspect: ctx.imagesInToolResults ? (img) => inspectScreen(model, img, { abortSignal: abort.signal, onLanguageModelCallEnd: usageRecorder({ runId }) }) : undefined,
+        });
         // 到了步数上限的最后一步：不能再调用工具，必须给出最终回复。否则运行会停在半路——没有结论，却被记为「成功」
         if (bot.maxSteps > 0 && stepNumber >= bot.maxSteps - 1) {
           return {
@@ -573,9 +613,10 @@ export async function executeRun(runId: string) {
             messages: [...pruned, { role: 'user' as const, content: `【系统提示】已经到了步数上限（${bot.maxSteps} 步），这是最后一步，不能再调用工具。请基于目前已经得到的信息，直接给出最终回复：先说结论和已完成的部分，再明确列出还没做完的事和下一步该怎么继续。不要说你还要去查。` }],
           };
         }
+        // 提示只在升级的那一步追加一次：返回的 messages 会延续到后面的步骤
         return {
           activeTools: loading.activeTools() as any,
-          ...(pruned !== messages ? { messages: pruned } : {}),
+          ...stallResult,
         };
       },
       // 0 = 不限制：让模型自己决定什么时候做完（用户随时可以停止）
@@ -653,6 +694,7 @@ export async function executeRun(runId: string) {
         responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: m as any, seq: seq++ })),
       );
     }
+    persistedSteps = true;
     const total = await result.totalUsage;
     // 每一步的用量（分析 token 花在哪一步、哪个工具结果上）
     const steps = (await result.steps).map((st: any) => ({
@@ -670,6 +712,29 @@ export async function executeRun(runId: string) {
     } else {
       status = 'failed';
       error = e?.responseBody ? `${e.message}: ${String(e.responseBody).slice(0, 500)}` : (e?.message ?? String(e));
+    }
+    // 已经完成的步骤：停止 / 失败也写进记录（追加消息按交给 Bot 的位置插在对应步骤前面）
+    if (!persistedSteps && completedSteps.length) {
+      try {
+        const { listFollowups, removeFollowups } = await import('../lib/followups.js');
+        const items = new Map((await listFollowups(conversationId)).filter((f) => f.status === 'delivered' && f.runId === runId).map((f) => [f.id, f]));
+        const placed: string[] = [];
+        let seq = await nextSeq(conversationId);
+        const rows: (typeof schema.messages.$inferInsert)[] = [];
+        completedSteps.forEach((msgs, i) => {
+          for (const id of deliveredByStep.get(i) ?? []) {
+            const f = items.get(id);
+            if (!f) continue;
+            placed.push(id);
+            rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: seq++ });
+          }
+          for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: run.botId, content: m as any, seq: seq++ });
+        });
+        if (rows.length) await db.insert(schema.messages).values(rows);
+        if (placed.length) await removeFollowups(conversationId, placed);
+      } catch (err: any) {
+        console.error('[run] 保存已完成的步骤失败', err?.message ?? err);
+      }
     }
     // 已经交给 Bot 的追加消息：这一轮失败 / 停止也要留在记录里
     if (!persistedFollowups) {

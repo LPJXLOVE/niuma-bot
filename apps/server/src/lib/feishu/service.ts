@@ -280,8 +280,8 @@ export async function handleFeishuCardAction(teamId: string, cfg: FsLoaded, ev: 
 
 // ---------------- 通知和结果 ----------------
 
-const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' } as const;
-const TEMPLATE = { done: 'green', failed: 'red', approval: 'orange', takeover: 'orange', suggestion: 'blue' } as const;
+const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' } as const;
+const TEMPLATE = { done: 'green', failed: 'red', approval: 'orange', takeover: 'orange', suggestion: 'blue', stalled: 'orange' } as const;
 
 /** 通知推送给已绑定、开了通知的成员；审批带按钮。发起任务的聊天会单独收到结果，这里跳过 */
 export async function feishuNotify(
@@ -295,7 +295,7 @@ export async function feishuNotify(
     const [fc] = await db.select().from(schema.feishuConversations).where(eq(schema.feishuConversations.conversationId, n.conversationId));
     origin = fc ? { chatId: fc.chatId, replyTo: fc.replyTo } : null;
   }
-  const isApproval = n.kind === 'approval' || n.kind === 'takeover';
+  const isApproval = n.kind === 'approval' || n.kind === 'takeover' || n.kind === 'stalled';
   const links = await db.select().from(schema.feishuLinks).where(and(eq(schema.feishuLinks.teamId, teamId), eq(schema.feishuLinks.notify, true)));
   const targets: { chatId?: string; openId?: string; replyTo?: string | null }[] = [];
   for (const l of links) {

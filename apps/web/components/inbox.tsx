@@ -14,6 +14,7 @@ const KIND = {
   failed: { icon: '⚠️', color: 'text-err' },
   approval: { icon: '🛡️', color: 'text-warn' },
   takeover: { icon: '🖐️', color: 'text-warn' },
+  stalled: { icon: '🔁', color: 'text-warn' },
   suggestion: { icon: '💡', color: 'text-accent' },
 } as const;
 
@@ -142,7 +143,7 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
       }
     }
     setToasts((list) => [incoming, ...list].slice(0, 3));
-    setTimeout(() => setToasts((list) => list.filter((x) => x.id !== incoming.id)), incoming.kind === 'approval' || incoming.kind === 'takeover' ? 15000 : 6000);
+    setTimeout(() => setToasts((list) => list.filter((x) => x.id !== incoming.id)), incoming.kind === 'approval' || incoming.kind === 'takeover' || incoming.kind === 'stalled' ? 15000 : 6000);
   }, [incoming, load, router, t]);
 
   const unread = items.filter((n) => !n.read).length;
@@ -238,7 +239,7 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
             <button className="min-w-0 flex-1 text-left" onClick={() => openItem(n)}>
               <div className="text-sm"><span className="font-medium">{n.botName}</span> <span className={KIND[n.kind].color}>{KIND[n.kind].icon} {n.title}</span></div>
               {n.body && <div className="line-clamp-2 text-xs text-muted">{n.body}</div>}
-              {(n.kind === 'approval' || n.kind === 'takeover') && <div className="mt-1 text-xs font-medium text-accent">{t('inbox.goHandle')}</div>}
+              {(n.kind === 'approval' || n.kind === 'takeover' || n.kind === 'stalled') && <div className="mt-1 text-xs font-medium text-accent">{t('inbox.goHandle')}</div>}
             </button>
             <button className="text-muted" onClick={() => setToasts((list) => list.filter((x) => x.id !== n.id))} aria-label={tc('close')}><XIcon className="size-4" /></button>
           </div>

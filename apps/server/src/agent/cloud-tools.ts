@@ -16,6 +16,9 @@ import { buildModel, supportsImagesInToolResults } from '../models/registry.js';
 import { cancelKey, startRun } from '../queue/index.js';
 import type { RunContext } from './approval.js';
 import { pruneOldBrowserSnapshots } from './context.js';
+import { createProgressGuard, stallStep } from './progress.js';
+import { inspectScreen } from './visual-check.js';
+import { progressAuditHooks } from './progress-audit.js';
 import { groupTools } from './group-tools.js';
 import { guardTools } from './guard.js';
 import { groupMembers } from '../lib/groups.js';
@@ -180,15 +183,20 @@ async function runMobileTask(
       createdAt: startedAt,
     });
     const prompt = deviceId ? `指定手机设备 ID：${deviceId}\n\n任务：${task}` : task;
+    // 进展检测：子任务在原地打转时同样分级提醒，最后停下来把卡点交回给主 Bot（见 progress.ts）
+    const progress = createProgressGuard(progressAuditHooks({ teamId: ctx.bot.teamId, bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, sub: 'mobile_task' }));
     const result = streamText({
       onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
       model,
       system: MOBILE_TASK_PROMPT,
       prompt,
       tools,
-      prepareStep: ({ messages }) => {
-        const pruned = pruneOldBrowserSnapshots(messages);
-        return pruned !== messages ? { messages: pruned } : {};
+      prepareStep: async ({ messages, steps }) => {
+        // 子任务卡住时同样请独立观察者看一眼当前截图（只有工具结果里带截图时才会看）
+        const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruneOldBrowserSnapshots(messages), {
+          inspect: (img) => inspectScreen(model, img, { abortSignal: signal, onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }) }),
+        });
+        return r;
       },
       stopWhen: stepCountIs(MAX_CLOUD_STEPS),
       abortSignal: signal,
@@ -277,15 +285,20 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
   const usageRunId = newId('run');
   try {
     await db.insert(schema.runs).values({ id: usageRunId, teamId: ctx.bot.teamId, conversationId: ctx.conversationId, botId: ctx.bot.id, providerId: d.provider.id, modelId: d.modelId, trigger: 'cloud', status: 'running', createdAt: startedAt });
+    // 进展检测：子任务在原地打转时同样分级提醒，最后停下来把卡点交回给主 Bot（见 progress.ts）
+    const progress = createProgressGuard(progressAuditHooks({ teamId: ctx.bot.teamId, bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, sub: 'cloud_task' }));
     const result = streamText({
       onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
       model,
       system: CLOUD_TASK_PROMPT,
       prompt: task,
       tools,
-      prepareStep: ({ messages }) => {
-        const pruned = pruneOldBrowserSnapshots(messages);
-        return pruned !== messages ? { messages: pruned } : {};
+      prepareStep: async ({ messages, steps }) => {
+        // 子任务卡住时同样请独立观察者看一眼当前截图（只有工具结果里带截图时才会看）
+        const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruneOldBrowserSnapshots(messages), {
+          inspect: (img) => inspectScreen(model, img, { abortSignal: signal, onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }) }),
+        });
+        return r;
       },
       stopWhen: stepCountIs(MAX_CLOUD_STEPS),
       abortSignal: signal,

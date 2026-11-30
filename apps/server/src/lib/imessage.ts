@@ -214,11 +214,11 @@ async function handleIncoming(teams: string[], m: Incoming) {
 
 /** 从 iMessage 发起的对话：审批发到手机，回复「允许 / 拒绝」 */
 export async function imessageNotify(n: { kind: string; title: string; body: string; botName: string; conversationId: string | null }) {
-  if (!n.conversationId || (n.kind !== 'approval' && n.kind !== 'takeover')) return;
+  if (!n.conversationId || (n.kind !== 'approval' && n.kind !== 'takeover' && n.kind !== 'stalled')) return;
   const origin = JSON.parse((await redis.get(ORIGIN(n.conversationId))) ?? 'null');
   if (!origin) return;
-  const tail = n.kind === 'approval' ? '\n\n回复「允许」或「拒绝」' : '\n\n请在 Niuma Bot 网页上打开云电脑画面完成操作';
-  await sendImessage(origin.handle, `🛡️ ${n.botName}：${n.title}\n${(n.body || '').slice(0, 800)}${tail}`).catch((e) => console.error('[imessage] notify', e?.message ?? e));
+  const tail = n.kind === 'approval' ? '\n\n回复「允许」或「拒绝」' : n.kind === 'stalled' ? '' : '\n\n请在 Niuma Bot 网页上打开云电脑画面完成操作';
+  await sendImessage(origin.handle, `${n.kind === 'stalled' ? '🔁' : '🛡️'} ${n.botName}：${n.title}\n${(n.body || '').slice(0, 800)}${tail}`).catch((e) => console.error('[imessage] notify', e?.message ?? e));
 }
 
 /** 任务结束：把结果发回手机（纯文字，去掉 Markdown 记号） */

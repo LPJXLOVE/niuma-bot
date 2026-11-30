@@ -54,10 +54,19 @@ function decide(messages, tools) {
   if (/## 图片生成没有配置/.test(sysText) && last.role === 'user' && !explicitToolCall && /生成.{0,8}图|画/.test(typeof last.content === 'string' ? last.content : '')) return { text: `还没有选图片模型：请先在「模型」页登记图片模型，再到 Bot 设置（${sysText.match(/\/b\/[\w]+\/settings/)?.[0] ?? '/b/…/settings'}）里选择「图片模型」。` };
   // 步数上限：最后一步系统会要求直接给出最终回复；「一直查」的任务否则会一直调用工具
   if (last.role === 'user' && /^【系统提示】已经到了步数上限/.test(typeof last.content === 'string' ? last.content : '')) return { text: '已到步数上限：先给出目前的结论，没做完的下次继续。' };
+  // 「原地打转」：固执的模型，同一个调用反复失败也不换做法，无视前两级进展提醒；
+  // 直到系统说「不能再调用工具」才给出文字（测试进展检测，见 src/agent/progress.ts）
+  if (messages.some((m) => m.role === 'user' && /^原地打转/.test(String(m.content))) && has('get_current_time')) {
+    const lastText = typeof last.content === 'string' ? last.content : '';
+    if (last.role === 'user' && /进展检测/.test(lastText) && /不能再调用工具/.test(lastText)) return { text: '卡住了：同一个操作一直失败，需要你确认时区设置后再继续。' };
+    return { tool: 'get_current_time', args: { timezone: 'Invalid/Zone' } };
+  }
   // 「连续查N次」：调用 N 次工具后再给出文字（测试不限制步数）
   const rep = firstUser.match(/^连续查(\d+)次/);
   if (rep && has('get_current_time')) return messages.filter((m) => m.role === 'tool').length < Number(rep[1]) ? { tool: 'get_current_time', args: {} } : { text: `查完了：共 ${rep[1]} 次` };
   if (/^一直查/.test(firstUser) && has('get_current_time')) return { tool: 'get_current_time', args: {} };
+  // 「慢慢一直查」：每一步停 300ms，一直不结束（测试中途停止任务）
+  if (messages.some((m) => m.role === 'user' && /^慢慢一直查/.test(String(m.content))) && has('get_current_time')) return { delay: 300, tool: 'get_current_time', args: {} };
   // 别的 Bot 来问问题：回答；读到了原对话的背景就注明（「慢慢想」：故意拖 3 秒）
   const lastText = typeof last.content === 'string' ? last.content : '';
   const askedQ = last.role === 'user' && lastText.match(/^【来自 (.+?) 的问题】\n([^\n]*)/);

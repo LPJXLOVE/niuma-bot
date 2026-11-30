@@ -25,7 +25,7 @@ export type GlobalEvent =
 export const publishTeam = (teamId: string, e: GlobalEvent) => redis.publish(teamChannel(teamId), JSON.stringify(e));
 
 /** 生成一条通知：写入收件箱、实时推给页面、转发到外部渠道 */
-export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion'; title: string; body?: string; approvalId?: string }) {
+export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion' | 'stalled'; title: string; body?: string; approvalId?: string }) {
   const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar, teamId: schema.bots.teamId, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.id, n.botId));
   if (!bot) return;
   // 静音的 Bot：完成、建议类不通知；要你处理的（审批、接管、失败）照常
@@ -69,7 +69,7 @@ export async function notify(n: { botId: string; conversationId?: string | null;
   await pushToTeam(bot.teamId, { title: `${bot.name}：${n.title}`, body: (n.body ?? '').slice(0, 180), url: path, tag: n.approvalId ?? n.runId ?? row.id }, { botId: n.botId, conversationId: n.conversationId }).catch((e) => console.error('[push]', e));
 
   const link = `${config.webUrl}${path}`;
-  const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' }[n.kind];
+  const icon = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' }[n.kind];
   const text = `${icon} ${bot.name}：${n.title}${n.body ? `\n\n${n.body.slice(0, 500)}` : ''}\n\n${link}`;
   await Promise.allSettled([
     config.telegramBotToken && config.telegramChatId

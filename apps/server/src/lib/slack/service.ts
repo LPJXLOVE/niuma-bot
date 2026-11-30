@@ -215,14 +215,14 @@ export async function handleSlackAction(teamId: string, cfg: SlackLoaded, p: any
 
 // ---------------- 通知和结果 ----------------
 
-const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' } as const;
+const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' } as const;
 
 /** 通知发给已绑定、开了通知的成员私聊；审批带按钮；从频道发起的任务，审批也发回那个消息串 */
 export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string }) {
   const cfg = await getSlackConfig(teamId).catch(() => null);
   if (!cfg) return;
   const origin = n.conversationId ? (JSON.parse((await redis.get(ORIGIN(n.conversationId))) ?? 'null') as { channel: string; threadTs: string | null } | null) : null;
-  const isApproval = n.kind === 'approval' || n.kind === 'takeover';
+  const isApproval = n.kind === 'approval' || n.kind === 'takeover' || n.kind === 'stalled';
   const targets: { channel: string; threadTs: string | null }[] = [];
   for (const l of Object.values(await slackLinks(teamId))) {
     if (!l.dm || !l.notify) continue;

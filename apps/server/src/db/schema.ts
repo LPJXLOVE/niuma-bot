@@ -393,7 +393,7 @@ export const notifications = pgTable(
     botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
     conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
     runId: text('run_id'),
-    kind: text('kind', { enum: ['done', 'failed', 'approval', 'takeover', 'suggestion'] }).notNull(),
+    kind: text('kind', { enum: ['done', 'failed', 'approval', 'takeover', 'suggestion', 'stalled'] }).notNull(),
     title: text('title').notNull(),
     body: text('body').notNull().default(''),
     read: boolean('read').notNull().default(false),

@@ -344,7 +344,7 @@ export function findMediaPaths(text: string): string[] {
 // ---------- 通知 ----------
 export interface AppNotification {
   id: string; botId: string; conversationId: string | null; runId: string | null;
-  kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion'; title: string; body: string; read: boolean; createdAt: string;
+  kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion' | 'stalled'; title: string; body: string; read: boolean; createdAt: string;
   botName: string; botAvatar: string;
   conversationKind?: string | null;
   rootGroupId?: string | null;

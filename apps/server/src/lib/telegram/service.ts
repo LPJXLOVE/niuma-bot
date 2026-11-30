@@ -205,7 +205,7 @@ async function handleCallback(teamId: string, token: string, cq: any) {
 
 // ---------------- 发消息 ----------------
 
-const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡' } as const;
+const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' } as const;
 
 /** 通知推送到团队里已连接的聊天；审批类附带按钮。发起任务的那个聊天会单独收到结果，这里跳过 */
 export async function telegramNotify(
@@ -223,7 +223,7 @@ export async function telegramNotify(
   }
   for (const l of links) {
     if (!cfg.notify && l.chatId !== owner) continue;
-    const isApproval = n.kind === 'approval' || n.kind === 'takeover';
+    const isApproval = n.kind === 'approval' || n.kind === 'takeover' || n.kind === 'stalled';
     if (!isApproval && l.chatId === owner) continue;
     const text = `${ICON[n.kind]} ${n.botName}：${n.title}${n.body ? `\n\n${n.body.slice(0, 1500)}` : ''}`;
     const keyboard =

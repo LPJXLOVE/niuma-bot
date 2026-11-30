@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
-import { chat, Client, mockBot, newTeam, waitRun } from './helpers.js';
+import { chat, Client, lastText, mockBot, newTeam, sleep, waitRun } from './helpers.js';
 
 describe('步数上限：不能停在半路', () => {
   let c: Client, bot: string;
@@ -36,6 +36,45 @@ describe('步数上限：不能停在半路', () => {
     const last = d.messages[d.messages.length - 1];
     assert.equal(last.role, 'assistant');
     assert.match(JSON.stringify(last.content), /查完了：共 45 次/);
+  });
+
+  it('原地打转（同一个调用反复失败）：分级提醒后停下来向用户说明卡点，并记进审计', async () => {
+    const { c: c3 } = await newTeam('原地打转');
+    const stuck = await mockBot(c3, { approvalMode: 'auto' });
+    const r = await chat(c3, stuck.id, '原地打转');
+    const d = await waitRun(c3, r.conversationId, 'idle', 180_000);
+    const calls = d.messages.flatMap((m: any) => (Array.isArray(m.content.content) ? m.content.content : [])).filter((p: any) => p.type === 'tool-call').length;
+    // 第一次失败是新结果，之后再重复 36 次就停（STALL_LEVELS.stop）；没有进展检测的话会一直转下去
+    assert.equal(calls, 37);
+    const last = d.messages[d.messages.length - 1];
+    assert.equal(last.role, 'assistant');
+    assert.match(JSON.stringify(last.content), /卡住了/);
+    const { items } = await c3.ok<any>('GET', '/api/audit?limit=200');
+    const stalls = items.filter((i: any) => i.action === 'run.stalled');
+    assert.deepEqual(stalls.map((i: any) => i.detail.level).sort(), [1, 2, 3]);
+    // 第一次卡住就通知用户（只通知一次），说清在重复什么、用户可以做什么
+    const notes = (await c3.ok<any[]>('GET', '/api/notifications')).filter((n) => n.botId === stuck.id && n.kind === 'stalled');
+    assert.equal(notes.length, 1);
+    assert.match(notes[0].body, /一直在重复：查看时间/);
+    assert.match(notes[0].body, /发消息/);
+  });
+
+  it('中途停止：已经完成的步骤留在记录里，每个工具调用都有结果，之后还能接着聊', async () => {
+    const { c: c4 } = await newTeam('中途停止');
+    const slow = await mockBot(c4, { approvalMode: 'auto' });
+    const r = await chat(c4, slow.id, '慢慢一直查时间');
+    await sleep(2500);
+    await c4.ok('POST', `/api/runs/${r.runId}/cancel`);
+    const d = await waitRun(c4, r.conversationId);
+    const parts = d.messages.filter((m: any) => m.runId === r.runId).flatMap((m: any) => (Array.isArray(m.content.content) ? m.content.content : []));
+    const calls = parts.filter((p: any) => p.type === 'tool-call').map((p: any) => p.toolCallId);
+    const results = new Set(parts.filter((p: any) => p.type === 'tool-result').map((p: any) => p.toolCallId));
+    assert.ok(calls.length >= 3, `停止前做过的步骤应该保留，实际 ${calls.length} 个`);
+    assert.ok(calls.every((id: string) => results.has(id)), '没做完的那一步不写：每个工具调用都要有结果');
+    assert.match(lastText(d), /已停止/);
+    const r2 = await chat(c4, slow.id, '连续查1次时间', r.conversationId);
+    const d2 = await waitRun(c4, r2.conversationId);
+    assert.match(lastText(d2), /查完了/);
   });
 
   it('仍然可以给某个 Bot 单独设上限；设置接受 0（不限制），拒绝负数', async () => {
