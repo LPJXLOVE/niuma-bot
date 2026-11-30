@@ -3,10 +3,13 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { antigravityModels, claudeModels, codexModels, parseAntigravityModels } from '../src/lib/agent-models.js';
-import { agyToolCall, agyToolOutput } from '../src/agent/external.js';
-import { nativeSkillsDir } from '../src/lib/skill-native.js';
-import { normalizeUsage } from '../src/lib/usage.js';
+
+// external.js 会加载服务端配置（要求 SECRET_KEY）：和其他单元测试一样，先设环境变量再动态导入（静态 import 会先于这里执行）
+process.env.SECRET_KEY ??= 'unit-test-key';
+const { antigravityModels, claudeModels, codexModels, parseAntigravityModels } = await import('../src/lib/agent-models.js');
+const { agyToolCall, agyToolOutput } = await import('../src/agent/external.js');
+const { nativeSkillsDir } = await import('../src/lib/skill-native.js');
+const { normalizeUsage } = await import('../src/lib/usage.js');
 
 describe('本机 Agent 的模型列表', () => {
   it('Codex：读取模型缓存（不含隐藏的）和顶层默认模型', () => {

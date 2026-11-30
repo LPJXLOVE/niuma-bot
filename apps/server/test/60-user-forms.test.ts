@@ -5,7 +5,8 @@ import { chat, lastText, lastToolOutput, mockBot, newTeam, sleep, waitRun, type 
 const definition = {
   title: '确认视频规格',
   fields: [
-    { id: 'ratio', type: 'select', label: '视频比例', required: true, defaultValue: '9:16', options: [{ value: '9:16', label: '竖屏' }, { value: '16:9', label: '横屏' }] },
+    // 单选默认允许填「其他」（4702658 起）；这里要测「不在选项里会被拒绝」，所以显式关掉
+    { id: 'ratio', type: 'select', label: '视频比例', required: true, defaultValue: '9:16', allowOther: false, options: [{ value: '9:16', label: '竖屏' }, { value: '16:9', label: '横屏' }] },
     { id: 'duration', type: 'text', label: '目标时长', required: true },
   ],
 };
@@ -86,4 +87,14 @@ it('视频表单跟随同一个任务，校验失败可重试，并发提交只�
   assert.match(lastToolOutput(skipFinished).note, /跳过/);
   const inboxAfter = await c.ok<any>('GET', '/api/inbox');
   assert.equal(inboxAfter.forms.length, 0);
+});
+
+it('单选默认接受「其他」（不在选项里的文字）；allowOther: false 时只接受选项', async () => {
+  const { validateFormValues } = await import('../src/lib/user-form-fields.js');
+  const field = { id: 'ratio', type: 'select' as const, label: '视频比例', required: true, options: [{ value: '9:16', label: '竖屏' }, { value: '16:9', label: '横屏' }] };
+  const open = validateFormValues({ title: '规格', fields: [field] }, { ratio: ' 4:3 ' });
+  assert.deepEqual(Object.keys(open.errors), []);
+  assert.equal(open.values.ratio, '4:3');
+  const strict = validateFormValues({ title: '规格', fields: [{ ...field, allowOther: false }] }, { ratio: '4:3' });
+  assert.deepEqual(Object.keys(strict.errors), ['ratio']);
 });

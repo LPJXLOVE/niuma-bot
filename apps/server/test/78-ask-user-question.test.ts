@@ -116,14 +116,15 @@ describe('Claude Code 的 AskUserQuestion：显示成表单，答案交回给模
     assert.equal((d.userForms ?? []).filter((f: any) => f.status === 'pending').length, 0, '没有留下等待填写的表单');
   });
 
-  it('提问时给用户发通知（人可能不在界面前），提示回到对话里回答，不带「允许」按钮', async () => {
+  it('提问时给用户发通知（人可能不在界面前），告诉他在对话或「待我处理」里填写，不带「允许」按钮', async () => {
     const pending = ask({ questions: [QUESTIONS.questions[0]] }, 'toolu_ntf');
     const { form } = await pendingForm();
     const list = await c.ok<any>('GET', '/api/notifications');
     const items = Array.isArray(list) ? list : list.items ?? list.notifications ?? [];
     const n = items.find((x: any) => /想问你/.test(x.title));
     assert.ok(n, JSON.stringify(items.slice(0, 2)));
-    assert.match(n.body, /回到对话里回答/);
+    // c82f5a3 起「待我处理」里也能直接填表单，通知文案随之改成两个入口都提到
+    assert.match(n.body, /可在对话或「待我处理」里填写/);
     assert.ok(!n.approvalId, '渠道里不会出现「允许 / 拒绝」按钮');
     await c.ok('POST', `/api/user-forms/${form.id}/submit`, { values: { q1: 'AI 虚拟真人' } });
     await pending;
