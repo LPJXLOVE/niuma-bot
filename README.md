@@ -53,6 +53,8 @@
 | 🧳 导入记忆 | 把一段提示词发给 ChatGPT / Claude 等，粘贴它列出的关于你的信息，逐条确认后存成记忆 |
 | 📱 iMessage | 用手机给 Bot 发 iMessage，结果和审批请求发回手机（回复「允许」「拒绝」）；需要 macOS 的「完全磁盘访问权限」；先从手机发绑定码证明号码是你的，陌生号码一律忽略 |
 | ⚡ 快捷对话 | 任何页面按 ⌘K 直接发消息；生成快捷对话令牌（只能用来发快捷消息），配合「快捷指令」App 绑定全局快捷键，`wait: true` 时直接返回回复 |
+| 📲 操作手机 | Bot 可以操作连在电脑上的 Android 手机（ADB + DroidRun Portal，也支持远程 ADB）和 iPhone / iOS 模拟器（WebDriverAgent）：读界面树、截图、点击、滑动、输入、打开应用、传文件；保险箱里的凭据可直接填进手机输入框，模型看不到明文；网页「云电脑与设备」页能看实时画面和接管，也能录制操作生成技能；可以给手机操作单独选一个模型 |
+| 🌐 中英文界面 | 网页界面有简体中文和英文，按浏览器语言自动选择 |
 | ⚡ 实时 | 通过 SSE 实时显示模型输出和每一步工具调用，可随时停止 |
 
 ## 架构
@@ -68,6 +70,20 @@ Next.js（apps/web）──REST + SSE──▶ Fastify API（apps/server/src/api
                                 ├─ MCP 客户端
                                 └─ 云电脑：Docker 容器内的 sandbox daemon（sandbox/daemon.mjs）
 ```
+
+## 客户端
+
+| 客户端 | 说明 |
+|---|---|
+| 🖥️ 桌面版（[apps/desktop](apps/desktop/README.md)） | macOS / Windows / Linux。安装包自带数据库和 Niuma Bot 服务，**装上就能用**，不需要 Docker、Node 或服务器；第一次打开选「在这台电脑上使用」或「连接团队服务器」。还有托盘常驻、全局快捷对话、系统通知 |
+| 📱 iPhone（[apps/ios](apps/ios/README.md)） | SwiftUI 原生 App，iOS 17+：对话、附件、成果预览、审批、问卷、待办收件箱 |
+| 🤖 Android（[apps/android](apps/android/README.md)） | 原生 App，Android 8.0+，功能同 iPhone |
+| 🧩 Chrome 扩展（[apps/extension](apps/extension/README.md)） | 让 Bot 用你自己的浏览器上网 |
+| 🌍 网页 / PWA | 任何浏览器打开部署地址即可，手机上可添加到主屏幕 |
+
+### 桌面版
+
+从 [Releases](../../releases) 或 desktop-release 工作流的产物下载对应平台的安装包（`Niuma-Bot-<版本>-<系统>-<架构>`）。目前安装包**没有签名**，只适合内部测试：macOS 第一次打开需要在「系统设置 → 隐私与安全性」里点「仍要打开」，Windows 会弹 SmartScreen 提示。打包、发布和签名见 [apps/desktop/RELEASING.md](apps/desktop/RELEASING.md)。
 
 ## 部署到服务器
 
@@ -169,8 +185,12 @@ Codex / Claude Code 始终在本机运行，但可以通过 Niuma Bot 的 MCP �
 
 ```bash
 docker compose up -d && npm run sandbox:build   # 需要 Postgres、Redis 和云电脑镜像
-npm test -w @openbot/server                     # 约 1 分钟
+npm test -w @openbot/server                     # 全部服务端测试，约 1 分钟
+(cd apps/server && node --import tsx --test --test-global-setup=test/global-setup.ts test/86-migrations-in-sync.test.ts)   # 只跑某个文件
+npm test -w @openbot/desktop                    # 桌面端
 ```
+
+改了 `apps/server/src/db/schema.ts` 要用 `npm run db:generate -w @openbot/server` 生成迁移：`86-migrations-in-sync` 测试会检查迁移文件和表结构是否一致（开发时用的 `db:push` 不会生成迁移，桌面版和服务器升级只认迁移）。
 
 测试会自建独立环境（`openbot_test` 数据库、Redis 第 1 号库、独立端口、假模型、模拟 Telegram、测试邮件服务器、单独的云电脑容器前缀），跑完自动清理，不影响开发数据。
 
@@ -183,14 +203,20 @@ apps/server/src
   agent/prompt.ts           系统提示词
   agent/approval.ts         审批策略
   agent/tools/              内置工具、MCP 桥接
-  agent/external.ts         本机 Agent（Codex / Claude Code）驱动
+  agent/external.ts         本机 Agent（Codex / Claude Code / Antigravity）驱动
+  mobile/                   操作手机（adb.ts：Android，ios.ts：iPhone / 模拟器）
+  lib/command.ts            找到并启动本机 CLI（含 Windows 的 npm .cmd 解析）
   models/registry.ts        模型服务商与预设
   sandbox/index.ts          云电脑管理（docker / local 驱动）
   queue/index.ts            任务队列、定时任务
   routes/                   REST API
 apps/web                    Next.js 前端
+apps/desktop                Electron 桌面版（内置 Postgres、Redis 和服务）
+apps/ios / apps/android     手机 App
 apps/extension              Chrome 扩展（让 Bot 用你自己的浏览器）
 sandbox/                    云电脑镜像（Dockerfile + daemon）
+deploy/                     服务器部署（Docker Compose + Caddy）
+website/                    官网
 ```
 
 ## 安全说明
@@ -214,5 +240,8 @@ sandbox/                    云电脑镜像（Dockerfile + daemon）
 - [x] 智能审批、Bot 模板、每日简报
 - [x] PWA（可安装、系统推送）
 - [x] 飞书入口（长连接 / 事件回调）
-- [ ] Slack / 企业微信入口
-- [ ] 原生桌面端和手机 App
+- [x] Slack 入口
+- [x] 桌面版（自带服务，装上就能用）、iPhone / Android App
+- [x] Bot 操作手机（Android / iPhone）
+- [ ] 企业微信入口
+- [ ] 桌面版签名与自动更新；手机 App 后台推送
