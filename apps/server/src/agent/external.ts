@@ -34,6 +34,7 @@ import { takeSnapshot } from '../lib/workdir-snapshots.js';
 import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv, deepseekMcpCommand } from './adapters/deepseek-harness.js';
 import { isStaleSessionFailure } from '../lib/stale-session.js';
 import { INJECTION_RULE } from './prompt.js';
+import { resolveCommand } from '../lib/command.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export { defaultAgentCwd } from '../lib/paths.js';
@@ -150,6 +151,9 @@ function openbotBridge(runId: string, cwd: string, cloud: boolean, engine: strin
     command: process.execPath,
     args: [path.resolve(here, '../../agent-bridge/approval-mcp.mjs')],
     env: {
+      // 桌面版里 process.execPath 是 Electron 本体：不带这个变量就会再打开一个应用窗口，而不是运行脚本。
+      // Codex / Antigravity 启动 MCP 服务时不一定把完整环境变量传下去，所以显式带上
+      ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       OPENBOT_API: `http://127.0.0.1:${config.apiPort}`,
       OPENBOT_RUN_ID: runId,
       OPENBOT_TOKEN: approvalToken(runId),
@@ -775,7 +779,9 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const env: Record<string, string> = applyGitCeiling(agentEnv());
   delete env.CLAUDECODE; // 避免被识别成嵌套在另一个 Claude Code 会话里
   env.MCP_TOOL_TIMEOUT = String(60 * 60 * 1000); // Claude Code：云电脑工具可能要等审批
-  const child = spawn(spec.command, spec.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env });
+  // Windows：npm 装的 codex / claude 是 .cmd 包装脚本，要解析成 node + 脚本再启动（见 lib/command.ts）
+  const resolved = resolveCommand(spec.command, spec.args, { env });
+  const child = spawn(resolved.command, resolved.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env });
   trackAgent(child);
   let stderr = '';
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)));

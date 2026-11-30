@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { resolveCommand } from './command.js';
 
 const run = promisify(execFile);
 
@@ -82,7 +83,8 @@ export async function antigravityModels(opts?: { home?: string; command?: string
     return { models: agyCache.models, defaultModel };
   }
   try {
-    const { stdout } = await run(opts?.command ?? 'agy', ['models'], { timeout: 10_000 });
+    const r = resolveCommand(opts?.command ?? 'agy', ['models']);
+    const { stdout } = await run(r.command, r.args, { timeout: 10_000 });
     const models = parseAntigravityModels(stdout);
     if (useCache) agyCache = { at: Date.now(), models };
     return { models, defaultModel };

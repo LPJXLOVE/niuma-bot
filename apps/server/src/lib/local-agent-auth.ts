@@ -8,6 +8,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
+import { resolveCommand } from './command.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -68,7 +69,8 @@ export async function detectAgentAuth(id: LocalAgentId, installed: boolean): Pro
 
   if (id === 'codex') {
     try {
-      const { stdout, stderr } = await execFileAsync('codex', ['login', 'status'], { timeout: 6_000, env: cleanEnv() });
+      const r = resolveCommand('codex', ['login', 'status']);
+      const { stdout, stderr } = await execFileAsync(r.command, r.args, { timeout: 6_000, env: cleanEnv() });
       const text = stripAnsi(`${stdout}\n${stderr}`).trim();
       if (/logged\s+in/i.test(text) && !/not\s+logged\s+in/i.test(text)) {
         const method = text.replace(/^logged\s+in\s*(?:using|with)?\s*/i, '').split('\n')[0]?.trim();
@@ -82,7 +84,8 @@ export async function detectAgentAuth(id: LocalAgentId, installed: boolean): Pro
 
   if (id === 'claude-code') {
     try {
-      const { stdout } = await execFileAsync('claude', ['auth', 'status'], { timeout: 6_000, env: cleanEnv() });
+      const r = resolveCommand('claude', ['auth', 'status']);
+      const { stdout } = await execFileAsync(r.command, r.args, { timeout: 6_000, env: cleanEnv() });
       const clean = stripAnsi(stdout);
       const start = clean.indexOf('{');
       const end = clean.lastIndexOf('}');
@@ -145,7 +148,8 @@ export function startAgentLogin(agentId: 'codex' | 'claude-code'): LoginSessionS
   const sessionId = `auth_${randomBytes(8).toString('hex')}`;
   const [cmd, args] = agentId === 'codex' ? ['codex', ['login']] : ['claude', ['auth', 'login']];
 
-  const proc = spawn(cmd, args, {
+  const r = resolveCommand(cmd, args as string[]);
+  const proc = spawn(r.command, r.args, {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: cleanEnv(),
   });
@@ -238,6 +242,7 @@ export function cancelLoginSession(sessionId: string): LoginSessionSnapshot | nu
 /** 退出官方 CLI 登录态 */
 export async function logoutAgent(agentId: 'codex' | 'claude-code'): Promise<AgentAuthStatus> {
   const [cmd, args] = agentId === 'codex' ? ['codex', ['logout']] : ['claude', ['auth', 'logout']];
-  await execFileAsync(cmd, args, { timeout: 10_000, env: cleanEnv() });
+  const r = resolveCommand(cmd, args as string[]);
+  await execFileAsync(r.command, r.args, { timeout: 10_000, env: cleanEnv() });
   return detectAgentAuth(agentId, true);
 }

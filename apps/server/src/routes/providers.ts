@@ -19,6 +19,7 @@ import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv } f
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
 import { providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
+import { resolveCommand, WHICH } from '../lib/command.js';
 
 const providerBody = z.object({
   name: z.string().min(1),
@@ -51,9 +52,10 @@ const run = promisify(execFile);
 /** 检测本机安装的 Agent CLI */
 async function detect(command: string) {
   try {
-    const { stdout } = await run(command, ['--version'], { timeout: 10_000 });
-    const { stdout: where } = await run('which', [command], { timeout: 5_000 }).catch(() => ({ stdout: '' }));
-    return { installed: true, version: stdout.trim().split('\n')[0], path: where.trim() };
+    const r = resolveCommand(command, ['--version']);
+    const { stdout } = await run(r.command, r.args, { timeout: 10_000 });
+    const { stdout: where } = await run(WHICH, [command], { timeout: 5_000 }).catch(() => ({ stdout: '' }));
+    return { installed: true, version: stdout.trim().split('\n')[0], path: where.trim().split(/\r?\n/)[0] };
   } catch {
     return { installed: false, version: null, path: null };
   }

@@ -15,6 +15,7 @@ import readline from 'node:readline';
 import { requestApproval, type RunContext } from '../approval.js';
 import { publish } from '../../lib/events.js';
 import { newId } from '../../lib/id.js';
+import { resolveCommand } from '../../lib/command.js';
 
 export interface AcpRunOptions {
   command: string;
@@ -234,7 +235,8 @@ export async function probeAcpCommand(
   if (!command.trim()) return { ok: false, error: '请先填写 ACP 可执行命令' };
   let proc: ChildProcessWithoutNullStreams;
   try {
-    proc = spawn(command.trim(), args, { cwd, env: env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    const r = resolveCommand(command.trim(), args, { env: env as NodeJS.ProcessEnv });
+    proc = spawn(r.command, r.args, { cwd, env: env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'] });
   } catch (err: any) {
     return { ok: false, error: String(err?.message ?? err) };
   }
@@ -361,7 +363,8 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
 
   let proc: ChildProcessWithoutNullStreams;
   try {
-    proc = spawn(opts.command, opts.args ?? [], {
+    const r = resolveCommand(opts.command, opts.args ?? [], { env: opts.env as NodeJS.ProcessEnv });
+    proc = spawn(r.command, r.args, {
       cwd: opts.cwd,
       env: opts.env as NodeJS.ProcessEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
