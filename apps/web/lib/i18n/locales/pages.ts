@@ -639,6 +639,12 @@ export const pagesMessages = {
     en: 'Shared workspace for all bots and groups. Archived outputs link back to their source conversation.',
   },
   'files.parentDir': { 'zh-CN': '↑ 上一级', en: '↑ Up' },
+  'files.localTitle': { 'zh-CN': 'Bot 的文件', en: 'Bot Files' },
+  'files.localDesc': {
+    'zh-CN': '现在没有云电脑，每个 Bot 的文件（附件、生成的图片、写的文档）都保存在这台电脑上它自己的工作目录里。',
+    en: 'No cloud computer right now. Each bot keeps its files (attachments, generated images, documents) in its own folder on this computer.',
+  },
+  'files.loading': { 'zh-CN': '加载中…', en: 'Loading…' },
   'files.envNotReady': { 'zh-CN': '执行环境未就绪：{error}', en: 'Execution environment not ready: {error}' },
   'files.loadingHint': { 'zh-CN': '加载中…（首次访问会启动云电脑，需要几秒）', en: 'Loading… (starting cloud computer on first visit)' },
   'files.emptyDir': { 'zh-CN': '空目录', en: 'Empty folder' },

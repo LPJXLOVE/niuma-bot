@@ -26,6 +26,8 @@ interface Item {
   type: 'dir' | 'file';
   size: number;
   modified?: string;
+  /** 没有云电脑时根目录下的条目是 Bot：显示 Bot 名字 */
+  label?: string;
   source?: FileSource;
   groupProject?: { id: string; title: string };
 }
@@ -60,6 +62,8 @@ function FilesBrowser() {
   const [htmlMode, setHtmlMode] = useState<'render' | 'source'>('render');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // 没有云电脑：列的是各个 Bot 在这台电脑上的工作目录
+  const [local, setLocal] = useState(false);
 
   const openFile = useCallback(async (full: string, it: Item) => {
     const isHtml = /\.html?$/i.test(it.name);
@@ -80,8 +84,9 @@ function FilesBrowser() {
     setLoading(true);
     setError(null);
     try {
-      const r = await api<{ path: string; items: Item[] }>(`/api/workspace/files?path=${encodeURIComponent(p)}`);
+      const r = await api<{ path: string; items: Item[]; local?: boolean }>(`/api/workspace/files?path=${encodeURIComponent(p)}`);
       setPath(r.path);
+      setLocal(!!r.local);
       const sorted = (Array.isArray(r.items) ? r.items : []).sort((a, b) =>
         a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1,
       );
@@ -120,8 +125,8 @@ function FilesBrowser() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
           <div>
-            <h1 className="text-xl font-semibold">{t('files.title')}</h1>
-            <p className="text-muted">{t('files.desc')}</p>
+            <h1 className="text-xl font-semibold">{t(local ? 'files.localTitle' : 'files.title')}</h1>
+            <p className="text-muted">{t(local ? 'files.localDesc' : 'files.desc')}</p>
           </div>
           <div className="flex items-center gap-2">
             <button className="btn" onClick={() => load(parent)} disabled={path === '/'}>{t('files.parentDir')}</button>
@@ -130,7 +135,7 @@ function FilesBrowser() {
           </div>
           {error && <div className="text-err">{error.includes('sandbox') || error.includes('fetch') ? t('files.envNotReady', { error }) : error}</div>}
           <div className="card divide-y divide-line">
-            {loading && <div className="p-3 text-muted">{t('files.loadingHint')}</div>}
+            {loading && <div className="p-3 text-muted">{t(local ? 'files.loading' : 'files.loadingHint')}</div>}
             {!loading && items.length === 0 && <div className="p-3 text-muted">{t('files.emptyDir')}</div>}
             {items.map((it) => {
               const full = `${path.replace(/\/$/, '')}/${it.name}`;
@@ -142,8 +147,8 @@ function FilesBrowser() {
                   className={`flex items-center gap-2 px-3 py-2 transition hover:bg-bg ${highlighted ? 'bg-accent-soft/40' : ''}`}
                 >
                   <button type="button" onClick={() => void open(it)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
-                    <span>{it.type === 'dir' ? '📁' : '📄'}</span>
-                    <span className="min-w-0 flex-1 truncate">{it.name}</span>
+                    <span>{it.label ? '🤖' : it.type === 'dir' ? '📁' : '📄'}</span>
+                    <span className="min-w-0 flex-1 truncate">{it.label ?? it.name}</span>
                   </button>
                   {it.groupProject && (
                     <Link
