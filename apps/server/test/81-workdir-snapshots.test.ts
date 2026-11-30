@@ -149,11 +149,13 @@ describe('工作目录快照的接口', () => {
     assert.ok(logs.items.some((l: any) => l.action === 'workdir.restore'));
   });
 
-  it('别的团队看不到也恢复不了；模型 Bot 没有快照', async () => {
+  it('别的团队看不到也恢复不了；模型 Bot 也能查（没有云电脑时它在本机执行命令前同样做快照）', async () => {
     const { c: other } = await newTeam('别的团队');
     assert.equal((await other.req('GET', `/api/runs/${runId}/workdir-changes`)).status, 404);
     assert.equal((await other.req('POST', `/api/runs/${runId}/workdir-restore`, {})).status, 404);
     await c.ok('PATCH', `/api/bots/${botId}`, { engine: 'model' });
-    assert.equal((await c.req('GET', `/api/runs/${runId}/workdir-changes`)).status, 404);
+    const r = await c.req('GET', `/api/runs/${runId}/workdir-changes`);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.available, true);
   });
 });

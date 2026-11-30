@@ -71,9 +71,20 @@ async function cloudDelegate(bot: RunContext['bot']) {
 const MAX_CLOUD_STEPS = 40;
 const CLOUD_TASK_TIMEOUT_MS = 30 * 60_000;
 
-/** 模型 API Bot 选择了操作模型时，将执行工具换成一个委派入口。 */
-export async function modelCloudTools(ctx: RunContext) {
+/**
+ * 模型 API Bot 选择了操作模型时，将执行工具换成一个委派入口。
+ * 没有云电脑时不委派（助手模型也是在云电脑上干活），直接给 Bot 能在本机工作区用的那部分工具。
+ */
+export async function modelCloudTools(ctx: RunContext): Promise<{ tools: ToolSet; delegated: boolean; local?: { browser: boolean; commands: boolean } }> {
   const direct = { ...sandboxTools(ctx), ...vaultTools(ctx) };
+  const { withoutCloudOnly, workspaceKind } = await import('../lib/workspace.js');
+  if ((await workspaceKind(ctx.bot)) === 'local') {
+    const { hasBrowserNode } = await import('../lib/nodes.js');
+    const { localExecSupported } = await import('../lib/local-exec.js');
+    const browser = await hasBrowserNode(ctx.bot.teamId).catch(() => false);
+    const commands = localExecSupported();
+    return { tools: withoutCloudOnly(direct, { browser, commands }), delegated: false, local: { browser, commands } };
+  }
   const enabled = ctx.bot.enabledTools;
   if (enabled && !Object.keys(direct).some((name) => enabled.includes(name))) return { tools: direct, delegated: false };
   const delegate = await cloudDelegate(ctx.bot);

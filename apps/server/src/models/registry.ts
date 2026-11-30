@@ -114,6 +114,11 @@ export function supportsImagesInToolResults(model: LanguageModel): boolean {
   return provider === 'anthropic.messages' || provider === 'openai.responses';
 }
 
+/** 能直接读 PDF 附件的接口（Anthropic Messages、OpenAI Responses）；OpenAI 兼容接口大多不支持 */
+export function supportsPdfInput(model: LanguageModel): boolean {
+  return supportsImagesInToolResults(model);
+}
+
 /** 调用服务商的 /models 接口拉取可用模型（OpenAI 兼容格式 & Anthropic） */
 export async function fetchRemoteModels(p: Provider): Promise<string[]> {
   return listModels({ kind: p.kind, baseUrl: p.baseUrl, apiKey: p.apiKeyEnc ? decrypt(p.apiKeyEnc) : '' });

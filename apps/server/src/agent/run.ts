@@ -39,7 +39,7 @@ import { webSearchTools } from './tools/web-search.js';
 import { localNodeTools } from './tools/local-node.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
 import { markTainted } from '../lib/auto-review.js';
-import { attachmentsOf, copyToSandbox, resolveForModel } from './attachments.js';
+import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
@@ -126,6 +126,8 @@ export async function executeRun(runId: string) {
   // 停止时把这次运行在云电脑上启动的命令（包括后台进程）一起结束；本机 Agent 通过 MCP 发的命令也在内
   abort.signal.addEventListener('abort', () => {
     sandboxCall(userId, '/exec/kill', { tag: runId }, 10_000).catch(() => {});
+    // 没有云电脑时在本机跑的命令（lib/local-exec.ts）
+    import('../lib/local-exec.js').then((m) => m.localExecKill(runId)).catch(() => {});
   });
   // 本机 Agent（Codex / Claude Code）同一时间只做一件事：同一个 Bot 共用一个工作目录，同时做会互相覆盖文件
   // 回答别的 Bot 的问题（exchange）不排队：提问方在等，本机 Agent 回答时只读，不会和手头的任务冲突
@@ -421,12 +423,28 @@ export async function executeRun(runId: string) {
     const model = await getModelForBot(activeBot!);
     ctx.imagesInToolResults = supportsImagesInToolResults(model);
 
-    // 本次消息的附件放进云电脑，历史里的附件引用换成真实内容
+    // 本次消息的附件放进 Bot 工作区（有云电脑放云电脑，没有时放本机工作目录），历史里的附件引用换成真实内容
+    const { botWorkspace, localWorkspaceNote, CLOUD_OFFLINE } = await import('../lib/workspace.js');
+    const workspace = await botWorkspace(activeBot!, userId);
     const lastUser = [...history].reverse().find((m) => m.role === 'user');
     const newAtts = attachmentsOf((lastUser?.content as any)?.content);
-    if (newAtts.length) await copyToSandbox(userId, newAtts);
+    // 云电脑暂时连不上时不让整轮失败：图片照样直接给模型，其他附件告诉它现在拿不到
+    let attachmentsOffline = false;
+    if (newAtts.length) {
+      if (workspace.kind === 'local') await copyToDir(workspace.root, newAtts);
+      else await copyToSandbox(userId, newAtts).catch((e) => {
+        if (e?.code !== 'sandbox_unavailable' && !/fetch failed|ECONNREFUSED|超时/.test(String(e?.message))) throw e;
+        attachmentsOffline = true;
+      });
+    }
     const fitted = await fitContext(model, conv!, group ? groupHistoryFor(history, bot.id, names) : history);
-    const modelMessages = await resolveForModel(fitted.messages);
+    if (workspace.kind === 'local') {
+      // 之前在云电脑上发的附件（或别的 Bot 收到的）也放进本机工作目录，模型看到的位置才对得上；已放过的跳过
+      const older = fitted.messages.filter((m) => m.role === 'user').flatMap((m) => attachmentsOf(m.content));
+      if (older.length) await copyToDir(workspace.root, older, { skipExisting: true });
+    }
+    const { supportsPdfInput } = await import('../models/registry.js');
+    const modelMessages = await resolveForModel(fitted.messages, workspace.kind === 'local' ? { localRoot: workspace.root, nativePdf: supportsPdfInput(model) } : {});
 
     // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
     const imageOn = !!(await (await import('../lib/image-gen.js')).resolveImageTarget(bot).catch(() => null));
@@ -530,6 +548,8 @@ export async function executeRun(runId: string) {
             extra: [
               group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : boardText,
               team,
+              attachmentsOffline ? `## 注意\n${CLOUD_OFFLINE}（这次发来的附件没能放进云电脑：图片你能直接看到，其他附件现在读不到。）` : '',
+              workspace.kind === 'local' ? localWorkspaceNote(workspace.root, { browser: !!cloud.local?.browser, commands: !!cloud.local?.commands }) : '',
               cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
               browserProfileHint ? `## 浏览器身份\n${browserProfileHint}` : '',
               fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',

@@ -8,7 +8,7 @@ import { and, desc, inArray, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../../db/index.js';
 import { newId } from '../../lib/id.js';
-import { getSandbox, sandboxCall } from '../../sandbox/index.js';
+import { sandboxCall } from '../../sandbox/index.js';
 import { domainMatches, getSecret, secretEnv } from '../../lib/vault.js';
 import { audit } from '../../lib/audit.js';
 import { createBot, UnmatchedModelError } from '../../lib/create-bot.js';
@@ -36,17 +36,39 @@ export const visualOutput = (ctx: Pick<RunContext, 'imagesInToolResults'>) => ({
   };
 };
 
+/** 每次运行只做一次快照（本机执行命令前） */
+const snapshotted = new Set<string>();
+async function snapshotOnce(bot: RunContext['bot'], runId: string) {
+  if (snapshotted.has(runId)) return;
+  snapshotted.add(runId);
+  if (snapshotted.size > 500) snapshotted.delete(snapshotted.values().next().value!);
+  const { takeSnapshot } = await import('../../lib/workdir-snapshots.js');
+  await takeSnapshot(bot, runId).then((r) => { if (!r.ok) console.warn('[snapshot]', bot.id, r.reason); }).catch((e) => console.error('[snapshot] 出错', e?.message ?? e));
+}
+
 export function sandboxTools(ctx: RunContext): ToolSet {
   // as：以这个 Bot 的身份在云电脑里执行（每个 Bot 是独立的 Linux 用户，看不到其他 Bot 的私有目录）；浏览器用 owner 区分标签页
   const call = async (route: Parameters<typeof sandboxCall>[1], body: unknown, timeoutMs?: number) => {
     // 第一次用云电脑：把记忆导出成文件放进私有目录（失败不影响任务）
     // 动态导入：这条依赖链会连 Redis，不要让只想用 builtin 里纯函数的代码（单元测试）也连上
     if (route === '/exec' || route.startsWith('/fs/')) await (await import('../../lib/memory-files.js')).ensureMemoryFiles(ctx.bot, ctx.userId, ctx.runId);
-    return sandboxCall(ctx.userId, route, route === '/browser' ? body : { ...(body as object), as: ctx.bot.id }, timeoutMs);
+    try {
+      return await sandboxCall(ctx.userId, route, route === '/browser' ? body : { ...(body as object), as: ctx.bot.id }, timeoutMs);
+    } catch (e: any) {
+      // 团队固定用云电脑、云电脑暂时连不上：给模型能照着跟用户说的话，不把 Docker 的报错原样丢给它
+      if (e?.code === 'sandbox_unavailable') throw new Error((await import('../../lib/workspace.js')).CLOUD_OFFLINE);
+      throw e;
+    }
   };
   // owner：每个 Bot 用自己的标签页；profile：使用分配给这个 Bot 的云电脑浏览器身份（同网址多账号隔离）
   const browserProfile = ctx.bot.agentConfig?.browserProfileId || 'default';
   const browser = (body: Record<string, unknown>) => browserCall(ctx.userId, { ...body, owner: ctx.bot.id, profile: browserProfile });
+  // 文件工具走 Bot 工作区：有云电脑在云电脑上，没有时模型 Bot 落在本机工作目录（lib/workspace.ts）
+  const local = async () => {
+    const { botWorkspace } = await import('../../lib/workspace.js');
+    const ws = await botWorkspace(ctx.bot, ctx.userId);
+    return ws.kind === 'local' ? ws : null;
+  };
 
   return {
     bash: tool({
@@ -64,6 +86,10 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           .describe('要注入为环境变量的保险箱凭据名。令牌类注入为 $名称；登录类注入为 $名称_USERNAME 和 $名称_PASSWORD。命令里用变量引用，不要把值打印出来'),
       }),
       execute: async ({ command, cwd, timeoutSec = 120, secrets }) => {
+        const { botWorkspace, NO_CLOUD_FOR_COMMANDS } = await import('../../lib/workspace.js');
+        const ws = await botWorkspace(ctx.bot, ctx.userId);
+        const { localExec, localExecSupported } = await import('../../lib/local-exec.js');
+        if (ws.kind === 'local' && !localExecSupported()) return { error: NO_CLOUD_FOR_COMMANDS };
         let env: Record<string, string> = {};
         const secretDomainList: (string | null)[] = [];
         for (const name of secrets ?? []) {
@@ -79,7 +105,18 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         const bound = secretDomainList.map(secretDomains);
         const secretBound = bound.some((b) => b !== null);
         const egress = restrictForSecrets(await egressAllowList(ctx.bot, ctx.conversationId), bound, ctx.bot.approvalRules);
-        const r = await call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId, egress }, timeoutSec * 1000 + 10_000);
+        let r: any;
+        if (ws.kind === 'local') {
+          // 没有云电脑：在本机工作目录里执行，套系统沙箱（lib/local-exec.ts）。这次运行第一次执行前给工作目录做快照，删改的文件能恢复
+          await snapshotOnce(ctx.bot, ctx.runId);
+          try {
+            r = await localExec({ root: ws.root, command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId, egress });
+          } catch (e: any) {
+            return { error: e?.message ?? String(e) };
+          }
+        } else {
+          r = await call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId, egress }, timeoutSec * 1000 + 10_000);
+        }
         if (Array.isArray(r?.egressBlocked) && r.egressBlocked.length) {
           const { egressBlocked, ...rest } = r;
           const note = secretBound
@@ -133,19 +170,19 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       },
     }),
     read_file: tool({
-      description: '读取云电脑上的文本文件（按行分页）',
+      description: '读取工作区里的文本文件（按行分页）',
       inputSchema: z.object({ path: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() }),
-      execute: (input) => call('/fs/read', input),
+      execute: async (input) => (await local())?.read(input) ?? call('/fs/read', input),
     }),
     write_file: tool({
-      description: '在云电脑上创建或覆盖文本文件，父目录会自动创建',
+      description: '在工作区里创建或覆盖文本文件，父目录会自动创建',
       inputSchema: z.object({ path: z.string(), content: z.string() }),
-      execute: (input) => call('/fs/write', input),
+      execute: async (input) => (await local())?.write(input) ?? call('/fs/write', input),
     }),
     list_files: tool({
-      description: '列出云电脑上某个目录的内容',
+      description: '列出工作区里某个目录的内容',
       inputSchema: z.object({ path: z.string().optional().describe('默认 /workspace') }),
-      execute: (input) => call('/fs/list', input),
+      execute: async (input) => (await local())?.list(input) ?? call('/fs/list', input),
     }),
     browser_navigate: tool({
       description:
@@ -351,7 +388,10 @@ export function pageTools(ctx: RunContext): ToolSet {
       }),
       execute: async ({ title, html, path, description, pageId }) => {
         let content = html;
-        if (!content && path) content = (await sandboxCall(ctx.userId, '/fs/read', { path, limit: 1_000_000, as: ctx.bot.id })).content;
+        if (!content && path) {
+          const { botWorkspace } = await import('../../lib/workspace.js');
+          content = (await (await botWorkspace(ctx.bot, ctx.userId)).read({ path, limit: 1_000_000 })).content;
+        }
         if (!content) return { error: '请提供 html 或 path' };
         const { publishPage } = await import('../../lib/artifacts.js');
         const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, title, html: content, description, pageId });
@@ -681,18 +721,22 @@ export function skillTools(ctx: RunContext, skillNames: string[]): ToolSet {
         if (!s) return { error: '技能不存在' };
         const files = await listFiles(skillDir(s.id));
         if (!files.length) return { name: s.name, instructions: s.content };
-        // 附带文件放进云电脑（每次运行只放一次）
-        const dir = `/workspace/skills/${s.name}`;
-        let note = `这个技能附带 ${files.length} 个文件，放在云电脑 ${dir}/ 下，可以用工具读取或运行。`;
+        // 附带文件放进工作区（每次运行只放一次）：有云电脑放云电脑，没有时放本机工作目录
+        const { botWorkspace } = await import('../../lib/workspace.js');
+        const ws = await botWorkspace(ctx.bot, ctx.userId);
+        const dir = ws.at(`skills/${s.name}`);
+        let note = ws.kind === 'cloud'
+          ? `这个技能附带 ${files.length} 个文件，放在云电脑 ${dir}/ 下，可以用工具读取或运行。`
+          : `这个技能附带 ${files.length} 个文件，放在 ${dir}/ 下，可以用 read_file 读取（现在没有云电脑，脚本不能运行）。`;
         if (!copied.has(s.id)) {
           try {
             for (const f of files) {
               const data = await readSkillFile(skillDir(s.id), f.path);
-              if (data) await sandboxCall(ctx.userId, '/fs/write', { path: `${dir}/${f.path}`, content: data.toString('base64'), encoding: 'base64', as: ctx.bot.id }, 120_000);
+              if (data) await ws.write({ path: `${dir}/${f.path}`, content: data.toString('base64'), encoding: 'base64' });
             }
             copied.add(s.id);
           } catch (e: any) {
-            note = `这个技能附带 ${files.length} 个文件，但复制到云电脑失败了（${e?.message ?? e}）。`;
+            note = `这个技能附带 ${files.length} 个文件，但复制到工作区失败了（${e?.message ?? e}）。`;
           }
         }
         return { name: s.name, instructions: s.content, files, note };
@@ -1376,18 +1420,21 @@ export function imageTools(ctx: RunContext): ToolSet {
           const target = await resolveImageTarget(ctx.bot);
           if (!target) return { error: '这个 Bot 还没有选图片模型（或选的服务商已被删除）。告诉用户到 Bot 设置里选「图片模型」。' };
           await assertImageQuota(ctx.bot.teamId);
+          // 先确定存到哪里、参考图读不读得到，再花钱生成（没有云电脑时存本机工作目录）
+          const { botWorkspace } = await import('../../lib/workspace.js');
+          const ws = await botWorkspace(ctx.bot, ctx.userId);
           const reference: { data: Buffer; mime: string; name: string }[] = [];
           for (const path of referenceImages ?? []) {
-            const res = await (await getSandbox(ctx.userId)).raw(path, undefined, ctx.bot.id).catch(() => null);
-            if (!res?.ok) return { error: `读不到参考图 ${path}（要写云电脑工作区里的路径）` };
-            const data = Buffer.from(await res.arrayBuffer());
+            const data = await ws.readBytes(path);
+            if (!data) return { error: `读不到参考图 ${path}（要写工作区里的路径）` };
             if (data.length > 12_000_000) return { error: `参考图 ${path} 太大（上限 12MB）` };
             reference.push({ data, mime: /\.jpe?g$/i.test(path) ? 'image/jpeg' : /\.webp$/i.test(path) ? 'image/webp' : 'image/png', name: path.split('/').pop() || 'ref.png' });
           }
           const img = await generateImage(target, { prompt: description, aspectRatio, reference });
           const slug = (name || description).replace(/[\s/\\:*?"<>|]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';
-          const path = `/workspace/images/${slug}-${Date.now().toString(36)}.${img.ext}`;
-          await sandboxCall(ctx.userId, '/fs/write', { path, content: img.bytes.toString('base64'), encoding: 'base64', as: ctx.bot.id }, 120_000);
+          const dest = ws.at(`images/${slug}-${Date.now().toString(36)}.${img.ext}`);
+          const written = await ws.write({ path: dest, content: img.bytes.toString('base64'), encoding: 'base64' });
+          const path = ws.kind === 'cloud' ? dest : written.path;
           await registerFile(ctx.bot, ctx.conversationId, path, img.bytes.length);
           await recordImage(ctx.bot.teamId, { botId: ctx.bot.id, runId: ctx.runId, model: img.model, costUsd: img.costUsd });
           await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'image.generate', target: { type: 'bot', id: ctx.bot.id }, summary: `生成图片「${description.slice(0, 40)}」（${img.model}）`, detail: { runId: ctx.runId } }).catch(() => {});

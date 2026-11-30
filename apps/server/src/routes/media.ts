@@ -87,6 +87,21 @@ export async function mediaRoutes(app: FastifyInstance) {
       return sendHostFile(req, reply, abs, name);
     }
 
+    // 没有云电脑时，模型 Bot 的 /workspace/… 和相对路径落在它的本机工作目录（lib/workspace.ts）
+    if (bot.engine === 'model') {
+      const ws = await import('../lib/workspace.js');
+      if (await ws.teamIsLocal(bot.teamId)) {
+        let abs: string | null = null;
+        try {
+          abs = await resolveInside(agentRoot(bot), ws.mapLocalPath(agentRoot(bot), p));
+        } catch {
+          abs = null;
+        }
+        if (!abs) return reply.code(404).send({ error: '文件不存在' });
+        return sendHostFile(req, reply, abs, name);
+      }
+    }
+
     // 云电脑：只允许访问 /workspace 下的文件（HEAD 探测加 2.5s 硬超时，避免 Docker 卡死占满浏览器连接池导致切换团队/其他接口卡住）
     const sbPath = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
     if (!sbPath.startsWith('/workspace/')) return reply.code(403).send({ error: '只能访问云电脑 /workspace 里的文件' });

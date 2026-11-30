@@ -92,9 +92,17 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         let caps: SandboxOpts = { egressEnforced: false, isolated: false, undoable: false };
         if (name.startsWith('browser_') && (await (await import('./tools/browser-backend.js')).browserBackend(ctx.userId)) === 'local') caps = { ...caps, localBrowser: true };
         if (name === 'bash') {
-          if (!sandboxEgressEnforced(ctx.userId)) await getSandbox(ctx.userId).catch(() => {});
-          const c = sandboxCaps(ctx.userId);
-          caps = { egressEnforced: c.egress === 'enforced', isolated: c.isolation, undoable: c.trash };
+          const ws = await import('../lib/workspace.js');
+          if (ctx.bot.engine === 'model' && (await ws.teamIsLocal(ctx.bot.teamId))) {
+            // 没有云电脑、命令在本机工作目录里跑（lib/local-exec.ts）：按效果落在哪里判断；网络只能走出口代理
+            const { agentRoot } = await import('../lib/bot-files.js');
+            const { usesScratchWorkdir } = await import('../lib/workdir-snapshots.js');
+            caps = { egressEnforced: true, localRoot: agentRoot(ctx.bot), localScratch: usesScratchWorkdir(ctx.bot), localCommand: true };
+          } else {
+            if (!sandboxEgressEnforced(ctx.userId)) await getSandbox(ctx.userId).catch(() => {});
+            const c = sandboxCaps(ctx.userId);
+            caps = { egressEnforced: c.egress === 'enforced', isolated: c.isolation, undoable: c.trash };
+          }
         }
         const egressEnforced = caps.egressEnforced;
         let decision = decide(bot, name, input, labels, toolAccess?.get(name), caps);

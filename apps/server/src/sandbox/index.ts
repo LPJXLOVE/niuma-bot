@@ -219,7 +219,11 @@ const cache = new Map<string, Promise<Sandbox>>();
 export function getSandbox(userId = 'default'): Promise<Sandbox> {
   let p = cache.get(userId);
   if (!p) {
-    p = (config.sandboxDriver === 'local' ? ensureLocalSandbox(userId) : ensureDockerSandbox(userId)).catch((e) => {
+    p = (config.sandboxDriver === 'local' ? ensureLocalSandbox(userId) : ensureDockerSandbox(userId)).then((sb) => {
+      // 这个团队从此固定用云电脑（见 lib/workspace.ts：之后云电脑连不上就报离线，不再悄悄换到本机）
+      import('../lib/workspace.js').then((w) => w.markTeamCloud(userId)).catch(() => {});
+      return sb;
+    }).catch((e) => {
       cache.delete(userId);
       throw e;
     });

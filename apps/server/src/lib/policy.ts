@@ -32,6 +32,8 @@ export interface SandboxOpts {
   localRoot?: string;
   /** 工作目录是 Niuma Bot 默认的暂存目录（data/agents/<botId>）：本机命令只要效果不出这个目录就全部放行（见 assessLocalBounded） */
   localScratch?: boolean;
+  /** 模型 Bot 的 bash 在本机工作目录里执行（没有云电脑时，lib/local-exec.ts），不是在云电脑上 */
+  localCommand?: boolean;
 }
 
 export const MAX_RULES_PER_EFFECT = 20;
@@ -278,6 +280,7 @@ export const RISKY_LABEL = /(支付|付款|购买|下单|结算|提交订单|删
 function assessSmart(tool: string, input: any, arg: string, opts: SandboxOpts = {}): Decision {
   switch (tool) {
     case 'bash':
+      if (opts.localCommand && opts.localRoot) return opts.localScratch ? assessLocalBounded(String(input?.command ?? ''), opts.localRoot) : assessCommand(String(input?.command ?? ''), false);
       return assessCommand(String(input?.command ?? ''), true, { ...opts, cwd: posix.resolve(SANDBOX_ROOT, String(input?.cwd ?? '.')) });
     case 'Bash':
       if (opts.localScratch && opts.localRoot) return assessLocalBounded(String(input?.command ?? ''), opts.localRoot);

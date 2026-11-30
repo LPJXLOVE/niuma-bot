@@ -3,14 +3,23 @@ import path from 'node:path';
 import type { schema } from '../db/index.js';
 import { defaultAgentCwd } from './paths.js';
 
-/** 这个路径在云电脑上：模型 Bot 的所有文件；本机 Agent 通过云电脑工具产出的 /workspace/… 文件 */
+const isCloudPath = (p: string) => p === '/workspace' || p.startsWith('/workspace/');
+const isHostAbsolute = (p: string) => path.isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p);
+
+/**
+ * 这个路径在云电脑上：模型 Bot 的 /workspace/… 和相对路径（相对 /workspace）；本机 Agent 通过云电脑工具产出的 /workspace/… 文件。
+ * 模型 Bot 的本机绝对路径是没有云电脑时存在本机工作区里的（见 lib/workspace.ts），按本机文件处理。
+ */
 export const onCloud = (bot: typeof schema.bots.$inferSelect, p: string) =>
-  bot.engine === 'model' || (bot.agentConfig?.cloudComputer !== false && p.startsWith('/workspace/'));
+  bot.engine === 'model' ? isCloudPath(p) || !isHostAbsolute(p) : bot.agentConfig?.cloudComputer !== false && isCloudPath(p);
 
 /** 读取 Bot 产出的文件（云电脑或本机 Agent 工作目录），用于发图片 */
 export async function readBotFile(bot: typeof schema.bots.$inferSelect, p: string): Promise<Buffer | null> {
   try {
     if (onCloud(bot, p)) {
+      // 没有云电脑时，模型 Bot 的 /workspace/… 和相对路径都落在本机工作区
+      const ws = await import('./workspace.js');
+      if (bot.engine === 'model' && (await ws.teamIsLocal(bot.teamId))) return ws.localReadBytes(agentRoot(bot), p);
       const norm = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
       if (!norm.startsWith('/workspace/')) return null;
       const { getSandbox } = await import('../sandbox/index.js');

@@ -17,6 +17,28 @@ export async function sandboxRoutes(app: FastifyInstance) {
   /** 云电脑是否可用（Docker 是否连得上、镜像是否已构建），网页据此提示用户 */
   app.get('/api/sandbox/status', async () => sandboxStatus());
 
+  /**
+   * 这个团队的模型 Bot 把文件放在哪、命令在哪跑：cloud = 云电脑；local = 这台电脑上各自的工作目录。
+   * 团队用过云电脑就固定是 cloud（云电脑离线时报离线，不悄悄换到本机），见 lib/workspace.ts。
+   */
+  app.get('/api/workspace/mode', async (req) => {
+    const { teamId } = tenant(req);
+    const ws = await import('../lib/workspace.js');
+    const { localExecSupported } = await import('../lib/local-exec.js');
+    const [pinned, local] = await Promise.all([ws.teamUsesCloud(teamId), ws.teamIsLocal(teamId)]);
+    return { mode: local ? 'local' : 'cloud', pinnedToCloud: pinned, cloudReady: await ws.cloudReady(), localCommands: localExecSupported() };
+  });
+
+  /** 管理员明确改回本机（比如不再用云电脑了）：之后云电脑不可用时，模型 Bot 改用本机工作目录。云电脑上的文件不会搬过来 */
+  app.delete('/api/workspace/cloud-pin', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const ws = await import('../lib/workspace.js');
+    await ws.unmarkTeamCloud(teamId);
+    const { auditReq } = await import('../lib/audit.js');
+    await auditReq(req, { action: 'workspace.unpin-cloud', target: { type: 'team', id: teamId }, summary: '把模型 Bot 的工作区改回「云电脑不可用时用本机」' });
+    return { ok: true };
+  });
+
   app.get('/api/sandbox/vnc', async (req, reply) => {
     const t = await getVncTarget(tenant(req).teamId);
     if (!t) return reply.code(404).send({ error: '远程画面只在 Docker 云电脑模式下可用' });

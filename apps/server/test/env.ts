@@ -45,7 +45,8 @@ export const serverEnv = (): Record<string, string> => ({
   WEB_ORIGIN: 'http://localhost:3100',
   WEB_URL: 'http://localhost:3100',
   SANDBOX_DRIVER: 'docker',
-  SANDBOX_IMAGE: 'niumabot-sandbox:latest',
+  // 设成一个不存在的镜像 = 没有云电脑（test/89-no-cloud.test.ts 用）
+  SANDBOX_IMAGE: process.env.TEST_SANDBOX_IMAGE ?? 'niumabot-sandbox:latest',
   SANDBOX_PREFIX: T.sandboxPrefix,
   RUN_MIGRATIONS: '1',
   WORKER_CONCURRENCY: '4',

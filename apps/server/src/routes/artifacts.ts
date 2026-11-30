@@ -281,9 +281,14 @@ export async function artifactRoutes(app: FastifyInstance) {
     if (f.kind !== 'file' || !f.path || !/\.html?$/i.test(f.path) || !f.botId) throw Object.assign(new Error('只能发布 .html 文件'), { statusCode: 400 });
     const bot = await botOf(req, f.botId);
     let html: string;
-    const { onCloud } = await import('../lib/bot-files.js');
-    if (onCloud(bot, f.path)) {
+    const { agentRoot, onCloud } = await import('../lib/bot-files.js');
+    const ws = await import('../lib/workspace.js');
+    const localModel = bot.engine === 'model' && (await ws.teamIsLocal(bot.teamId));
+    if (onCloud(bot, f.path) && !localModel) {
       html = (await sandboxCall(bot.teamId, '/fs/read', { path: f.path, limit: 1_000_000 })).content;
+    } else if (bot.engine === 'model') {
+      // 没有云电脑时存在本机工作目录里的
+      html = (await ws.localRead(agentRoot(bot), { path: f.path, limit: 1_000_000 })).content;
     } else {
       const { readFile, realpath } = await import('node:fs/promises');
       const path = await import('node:path');

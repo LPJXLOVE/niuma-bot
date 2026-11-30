@@ -723,7 +723,7 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/runs/:id/workdir-changes', async (req, reply) => {
     const run = await runOf(req, req.params.id);
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
-    if (!bot || bot.engine === 'model') return reply.code(404).send({ error: '只有本机 Bot 有工作目录快照' });
+    if (!bot) return reply.code(404).send({ error: '只有本机 Bot 有工作目录快照' });
     return workdirChanges(bot, run.id);
   });
 
@@ -732,7 +732,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const { paths } = z.object({ paths: z.array(z.string().max(1000)).max(2000).optional() }).parse(req.body ?? {});
     const run = await runOf(req, req.params.id);
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
-    if (!bot || bot.engine === 'model') return reply.code(404).send({ error: '只有本机 Bot 有工作目录快照' });
+    if (!bot) return reply.code(404).send({ error: '只有本机 Bot 有工作目录快照' });
     const r = await restoreFromSnapshot(bot, run.id, paths);
     await auditReq(req, { action: 'workdir.restore', target: { type: 'bot', id: bot.id }, summary: `把「${bot.name}」工作目录里的 ${r.restored.length} 个文件恢复到运行前`, detail: { runId: run.id, restored: r.restored.slice(0, 200), skipped: r.skipped.slice(0, 200) } });
     return r;
@@ -840,8 +840,11 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { path?: string } }>('/api/workspace/files', async (req) => {
     const { teamId } = tenant(req);
     const dir = req.query.path || '/workspace';
-    const res = await sandboxCall<{ path: string; items: { name: string; type: 'dir' | 'file'; size: number; modified?: string }[] }>(teamId, '/fs/list', { path: dir });
-    const base = res.path.replace(/\/$/, '');
+    // 没有云电脑时列各个模型 Bot 的本机工作目录（lib/workspace.ts）
+    const { teamLocalListing } = await import('../lib/workspace.js');
+    const res: { path: string; realBase?: string; local?: true; items: { name: string; type: 'dir' | 'file'; size: number; modified?: string; label?: string }[] } =
+      (await teamLocalListing(teamId, dir)) ?? (await sandboxCall(teamId, '/fs/list', { path: dir }));
+    const base = (res.realBase ?? res.path).replace(/\/$/, '');
     const filePaths = res.items.filter((it) => it.type === 'file').map((it) => `${base}/${it.name}`);
     const dirPaths = res.items.filter((it) => it.type === 'dir').map((it) => `${base}/${it.name}`);
 
@@ -908,6 +911,7 @@ export async function chatRoutes(app: FastifyInstance) {
 
     return {
       path: res.path,
+      ...(res.local ? { local: true } : {}),
       items: res.items.map((it) => {
         const full = `${base}/${it.name}`;
         if (it.type === 'dir') {
@@ -939,5 +943,8 @@ export async function chatRoutes(app: FastifyInstance) {
       }),
     };
   });
-  app.get<{ Querystring: { path: string } }>('/api/workspace/file', async (req) => sandboxCall(tenant(req).teamId, '/fs/read', { path: req.query.path, limit: 5000 }));
+  app.get<{ Querystring: { path: string } }>('/api/workspace/file', async (req) => {
+    const { teamLocalRead } = await import('../lib/workspace.js');
+    return (await teamLocalRead(tenant(req).teamId, req.query.path)) ?? sandboxCall(tenant(req).teamId, '/fs/read', { path: req.query.path, limit: 5000 });
+  });
 }

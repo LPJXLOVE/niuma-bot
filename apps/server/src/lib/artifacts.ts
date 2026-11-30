@@ -110,7 +110,10 @@ export async function verifyDeliverable(bot: Bot, input: string): Promise<{ path
   if (!input || input.includes('\0') || input.includes('://') || input.split('/').some((part) => part.startsWith('.') && !['.', '..'].includes(part))) return null;
   const path = nodePath.posix.normalize(input.startsWith('/') || !onCloud(bot, input) ? input : `/workspace/${input}`);
   try {
-    if (onCloud(bot, input)) {
+    // 没有云电脑时，模型 Bot 的 /workspace/… 和相对路径都在本机工作区（lib/workspace.ts）
+    const ws = await import('./workspace.js');
+    const localModel = bot.engine === 'model' && (await ws.teamIsLocal(bot.teamId));
+    if (onCloud(bot, input) && !localModel) {
       if (!path.startsWith('/workspace/')) return null;
       const { getSandbox } = await import('../sandbox/index.js');
       const response = await (await getSandbox(bot.teamId)).raw(path);
@@ -120,7 +123,7 @@ export async function verifyDeliverable(bot: Bot, input: string): Promise<{ path
       return { path, size: length === null ? undefined : Number(length) };
     }
     const root = await realpath(agentRoot(bot));
-    const absolute = await realpath(nodePath.resolve(root, path));
+    const absolute = await realpath(localModel ? ws.mapLocalPath(root, input) : nodePath.resolve(root, path));
     if (!absolute.startsWith(root + nodePath.sep) || nodePath.relative(root, absolute).split(nodePath.sep).some((part) => part.startsWith('.'))) return null;
     const file = await stat(absolute);
     return file.isFile() ? { path: absolute, size: file.size } : null;

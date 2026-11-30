@@ -23,7 +23,9 @@ export async function browserBackend(teamId: string): Promise<BrowserBackend> {
 }
 
 /** 云电脑不可用、也没有扩展在线时，给模型一个能照着做的说明 */
-const NO_BROWSER = '现在没有可用的浏览器：团队的云电脑用不了，也没有在线的 Chrome 扩展。请告诉用户：要么启动云电脑，要么在网页「团队 → 浏览器扩展」里安装并配对 Niuma Bot 扩展。';
+const NO_BROWSER =
+  '现在没有能用的浏览器：没有云电脑，也没有连上 Chrome 扩展。能用网页搜索就先用网页搜索把能做的做完；需要打开网页操作时，用一句话告诉用户：' +
+  '在「团队 → 浏览器扩展」装上 Niuma Bot 扩展，我就能用你自己的 Chrome 上网；或者开通云电脑。不要提 Docker、容器、镜像这些词，也不要反复重试。';
 
 export async function browserCall<T = any>(teamId: string, body: Record<string, unknown>, timeoutMs = 90_000): Promise<T> {
   if ((await browserBackend(teamId)) === 'local') {
