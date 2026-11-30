@@ -51,7 +51,7 @@ xcrun stapler validate "Niuma Bot.app"                            # 公证票据
 - **没有验证**：真实的 Developer ID 签名、公证、Windows 签名，以及 `desktop-release` 工作流本身（这些需要你的证书和 GitHub 环境，开发机上无法执行）。首次发布前建议先用 `workflow_dispatch` 跑一遍，确认三个平台都能产出、macOS 的验证步骤通过。
 - 单机版（现在是默认）里的 Postgres / Redis 二进制也必须被签名并带 hardened runtime 才能通过公证；electron-builder 会签名 `.app` 里发现的所有 Mach-O 文件，工作流里也加了逐个检查，但用真实证书签名后这些程序还能不能正常启动**没有验证**（hardened runtime 默认开启库验证，Postgres 加载自己的 dylib 时要求同一个团队签名）。首次发布前先用 `workflow_dispatch` 跑一遍，冒烟测试会直接暴露这类问题。
 - 单机版包含按 CPU 架构编译的二进制，必须在对应架构的机器上分别构建；`scripts/check-bundle-arch.cjs` 会拦下架构不对的打包。纯客户端（`NIUMA_BUNDLE_THIN=1`）没有这个限制。
-- **Windows 单机版整体没有在 Windows 上运行过**（开发机是 macOS）。在 macOS 上验证过的：Postgres 看护进程（`pg_ctl` 启停、应用被强制结束后正常关库，和 Windows 走同一套代码）、Windows 版 Postgres 的 DLL 依赖检查、npm `.cmd` 包装脚本的解析、`netstat` 输出解析、MSYS2 编译脚本的 shell 语法。只能在 Windows 上验证的：MSYS2 编译 Redis（版本见 scripts/bundle.mjs 的 REDIS_VERSION）能否成功、编出来的 redis-server.exe 在 Windows 路径下能否正常读写数据目录、`pg_ctl` 在管理员账户下降权启动、NSIS 安装后从开始菜单打开的完整流程、本机 Agent（npm 装的 codex / claude）的实际运行。首次发布前先 `workflow_dispatch` 跑一遍 Windows 任务，再在一台干净的 Windows（没装 VS、没装 MSYS2）上装一次。
+- **Windows 单机版已在真机上跑通（2026-11-30）**：用 CI 打出的未签名 NSIS 安装包装在非系统盘、带空格的路径下（`E:\New Folder\Niuma Bot`），内置的 Postgres、Redis、API、Worker、网页都能正常启动。这台机器上有 Hyper-V / WSL2 一类的端口预留，内置服务的端口因此都要低于 49152（见 `src/local-services.ts` 的 `EMBEDDED_PG_PORT`）。CI 的 Windows 任务另外覆盖了：MSYS2 编译 Redis（版本见 scripts/bundle.mjs 的 REDIS_VERSION）、redis-server.exe 读写数据目录、`pg_ctl` 在管理员账户下降权启动（GitHub 的 Windows 机器以管理员身份运行）。冒烟测试会先把应用复制到仓库外再跑，免得漏打进安装包的依赖从仓库根目录的 node_modules 里被找到。**还没验证的**：那台机器是否装过 Visual Studio / MSYS2（没装过的干净 Windows 上装一次，才能确认 VC++ / MSYS2 运行库都带全了）、签名后的安装包、本机 Agent（npm 装的 codex / claude）的实际运行。
 
 ## 没有证书时
 

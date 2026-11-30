@@ -90,4 +90,4 @@ Windows 还会跑 `check-win-deps.mjs`，检查每个 exe / dll 依赖的库都�
 
 平时手动触发或推送代码时，签名证书（macOS 公证、Windows 代码签名）是可选的：没配置也照样打包，只是安装包没有签名，只适合内部测试。**打 tag 正式发布时 macOS 必须有证书**，缺了构建直接失败，不会发出未签名的 Mac 版。需要哪些密钥、怎么打 tag 发布，见 [RELEASING.md](RELEASING.md)。
 
-**CI 覆盖不到的**：在干净的 Windows 电脑上（没装 Visual Studio、MSYS2）从安装包安装、从开始菜单打开、用 npm 装的 Codex / Claude Code 实际跑任务，这一步目前要手动验证。
+**CI 覆盖不到的**：在干净的 Windows 电脑上（没装 Visual Studio、MSYS2）从安装包安装、从开始菜单打开、用 npm 装的 Codex / Claude Code 实际跑任务，这一步目前要手动验证。安装包在真机 Windows 上装好、内置服务全部启动这一步已经验证过（见 [RELEASING.md](RELEASING.md)）。
