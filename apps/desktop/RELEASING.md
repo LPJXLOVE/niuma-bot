@@ -6,7 +6,7 @@
 
 1. 改 `apps/desktop/package.json` 的 `version`，提交。
 2. 打 tag 并推送：`git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`
-3. GitHub Actions 的 `desktop-release` 会在五台机器上构建：mac arm64（`macos-14`）、mac x64（`macos-15-intel`）、Linux x64、Linux arm64（`ubuntu-24.04-arm`）、Windows x64。全部是单机版，每个都会用打好的安装包跑一遍内置服务冒烟测试（`scripts/smoke-bundle.mjs`）；Windows 还会静态检查内置程序依赖的 DLL 都带上了（`scripts/check-win-deps.mjs`，构建机装了 Visual Studio 和 MSYS2，缺 DLL 冒烟测试发现不了）；macOS 逐项验证签名和公证（包括内置的 Postgres / Redis 每个程序的签名和 hardened runtime），最后创建一个**草稿 Release**。检查产物后手动发布。
+3. GitHub Actions 的 `desktop-release` 会在五台机器上构建：mac arm64（`macos-15`）、mac x64（`macos-15-intel`）、Linux x64、Linux arm64（`ubuntu-24.04-arm`）、Windows x64。全部是单机版，每个都会用打好的安装包跑一遍内置服务冒烟测试（`scripts/smoke-bundle.mjs`）；Windows 还会静态检查内置程序依赖的 DLL 都带上了（`scripts/check-win-deps.mjs`，构建机装了 Visual Studio 和 MSYS2，缺 DLL 冒烟测试发现不了）；macOS 逐项验证签名和公证（包括内置的 Postgres / Redis 每个程序的签名和 hardened runtime），最后创建一个**草稿 Release**。检查产物后手动发布。
 
 也可以在 Actions 页面手动触发 `desktop-release`（不会创建 Release，只产出构建产物）。
 
