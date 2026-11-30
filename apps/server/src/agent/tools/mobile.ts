@@ -17,6 +17,8 @@ import {
 import { getMobileLockOwner, withMobileLock } from '../../mobile/lock.js';
 import type { MobileKey } from '../../mobile/types.js';
 import { annotateAndCompressScreenshot, compressMobileScreenshot } from '../../mobile/visual.js';
+import { selectionNote } from '../../mobile/state.js';
+import { screenKey } from '../progress.js';
 import type { RunContext } from '../approval.js';
 
 /**
@@ -26,6 +28,8 @@ import type { RunContext } from '../approval.js';
  * - 返回 mobileLabels 给 guard/policy：按 ref 点击“付款/删除”等高风险按钮时精准触发审批
  */
 export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
+  // 这次运行里看过的界面（按设备 + 界面指纹）
+  const seenScreens = new Set<string>();
   const devices = await listTeamMobileDevices(ctx.bot.teamId);
   if (!devices.length) return {};
 
@@ -102,6 +106,14 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
             source: snap.source,
             elementCount: snap.elements.length,
             textTree: snap.textTree,
+            stateReported: snap.stateReported,
+            // 回到见过的界面：这正是反复核对的症状，读数说明只在这时出现（第一次看到不加，省 token）
+            revisit: (() => {
+              const key = `${dev.id}:${screenKey(snap.textTree)}`;
+              const again = seenScreens.has(key);
+              seenScreens.add(key);
+              return again;
+            })(),
             mobileLabels,
             screenshotBase64,
             mediaType,
@@ -110,16 +122,19 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
       },
       toModelOutput: ({ output }: { output: any }) => {
         const header = `手机「${output?.deviceName ?? ''}」(id=${output?.deviceId ?? ''}, ${String(output?.os ?? '').toUpperCase()}, ${output?.source ?? ''})：\n${output?.textTree ?? ''}`;
-        if (ctx.imagesInToolResults && output?.screenshotBase64) {
+        const withImage = !!(ctx.imagesInToolResults && output?.screenshotBase64);
+        // 只在回到见过、又没有任何元素报告选中状态的界面时说明（旧记录没有这两个字段：不加）
+        const note = output?.revisit ? selectionNote(output?.stateReported !== false, withImage) : '';
+        if (withImage) {
           return {
             type: 'content',
             value: [
-              { type: 'text', text: `${header}\n（附图已叠加 [ref] 编号框，点击时直接传对应 ref 即可）` },
+              { type: 'text', text: `${header}\n（附图已叠加 [ref] 编号框，点击时直接传对应 ref 即可）${note ? `\n${note}` : ''}` },
               { type: 'file', mediaType: output.mediaType ?? 'image/jpeg', data: { type: 'data', data: output.screenshotBase64 } },
             ],
           };
         }
-        return { type: 'text', value: header };
+        return { type: 'text', value: note ? `${header}\n${note}` : header };
       },
     } as any),
 

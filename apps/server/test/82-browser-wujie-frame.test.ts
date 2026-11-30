@@ -123,3 +123,28 @@ describe('主页面自己用了开放的 Shadow DOM（Web Components）', () => 
     await p.close();
   });
 });
+
+describe('自定义控件的状态（ARIA）', () => {
+  it('开关、自定义复选框、标签页、切换按钮的选中和不可用都写进读数；原生复选框照旧', async () => {
+    const p = await browser.newPage();
+    await p.setContent(`
+      <button role="switch" aria-checked="true">夜间模式</button>
+      <div role="checkbox" aria-checked="false" tabindex="0">同意协议</div>
+      <div role="checkbox" aria-checked="mixed" tabindex="0">全选</div>
+      <div role="tab" aria-selected="true">推荐</div><div role="tab" aria-selected="false">关注</div>
+      <button aria-pressed="true">加粗</button>
+      <button aria-disabled="true">发布</button>
+      <input type="checkbox" checked>`);
+    const d = await p.evaluate(collect, { prefix: '', max: 50 });
+    const line = (label: string) => d.elements.find((l: string) => l.includes(`"${label}"`)) ?? '';
+    assert.match(line('夜间模式'), /\[已选中\]/);
+    assert.match(line('同意协议'), /\[未选中\]/);
+    assert.match(line('全选'), /\[部分选中\]/);
+    assert.match(line('推荐'), /\[已选中\]/);
+    assert.doesNotMatch(line('关注'), /已选中/);
+    assert.match(line('加粗'), /\[已按下\]/);
+    assert.match(line('发布'), /\[不可用\]/);
+    assert.ok(d.elements.some((l: string) => /input\[checkbox\].*\[已选中\]/.test(l)));
+    await p.close();
+  });
+});

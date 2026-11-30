@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { MobileDeviceStatus, MobileDriver, MobileElement, MobileKey, MobileSnapshot } from './types.js';
+import { compactState, reportsSelection, selectedFromDesc, stateFlags } from './state.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -175,7 +176,7 @@ const IOS_EDITABLE_TYPES = new Set([
 ]);
 
 /** 解析 WebDriverAgent 返回的 XCUIElement XML 界面树 */
-function parseWdaSourceXml(xml: string): MobileElement[] {
+export function parseWdaSourceXml(xml: string): MobileElement[] {
   const elements: MobileElement[] = [];
   const tagRe = /<(XCUIElementType\w+)\b([^>]*?)\/?>/g;
   const attrRe = /([\w:-]+)="([^"]*)"/g;
@@ -188,7 +189,8 @@ function parseWdaSourceXml(xml: string): MobileElement[] {
     while ((am = attrRe.exec(m[2])) !== null) {
       attrs[am[1]] = unescapeXml(am[2]);
     }
-    if (attrs.visible === 'false' || attrs.enabled === 'false') continue;
+    // 不可用（置灰）的元素也要列出来并标明：技能里「入口置灰就停下来问用户」要靠它判断，丢掉的话只会以为入口不存在
+    if (attrs.visible === 'false') continue;
     const x = Number(attrs.x ?? 0);
     const y = Number(attrs.y ?? 0);
     const width = Number(attrs.width ?? 0);
@@ -196,14 +198,23 @@ function parseWdaSourceXml(xml: string): MobileElement[] {
     if (width <= 0 || height <= 0) continue;
 
     const text = (attrs.label ?? '').trim();
-    const value = (attrs.value ?? '').trim();
+    const rawValue = (attrs.value ?? '').trim();
     const name = (attrs.name ?? '').trim();
     const className = fullType.replace(/^XCUIElementType/, '');
+    // 开关、复选框的 value 是 1 / 0（勾选状态），不是文字
+    const toggle = fullType === 'XCUIElementTypeSwitch' || fullType === 'XCUIElementTypeToggle' || fullType === 'XCUIElementTypeCheckBox';
+    const value = toggle ? '' : rawValue;
+    const state = compactState({
+      checkable: toggle && (rawValue === '1' || rawValue === '0'),
+      checked: rawValue === '1',
+      selected: attrs.selected === 'true' || selectedFromDesc(text) || selectedFromDesc(name),
+      disabled: attrs.enabled === 'false',
+    });
     const editable = IOS_EDITABLE_TYPES.has(fullType);
     const clickable = IOS_CLICKABLE_TYPES.has(fullType) || attrs.accessible === 'true';
     const scrollable = fullType === 'XCUIElementTypeScrollView' || fullType === 'XCUIElementTypeTable' || fullType === 'XCUIElementTypeCollectionView';
 
-    if (!text && !value && !name && !editable) continue;
+    if (!text && !value && !name && !editable && !state?.checkable) continue;
     if (fullType === 'XCUIElementTypeApplication' || fullType === 'XCUIElementTypeWindow') continue;
 
     const label = text || name || value || (editable ? `[输入框 ${className}]` : className);
@@ -219,16 +230,17 @@ function parseWdaSourceXml(xml: string): MobileElement[] {
       editable,
       scrollable,
       label,
+      ...(state ? { state } : {}),
     });
     if (elements.length >= 160) break;
   }
   return elements;
 }
 
-function formatIosTextTree(elements: MobileElement[], meta: { width: number; height: number; pkg?: string }): string {
+export function formatIosTextTree(elements: MobileElement[], meta: { width: number; height: number; pkg?: string }): string {
   const header = `iOS 屏幕尺寸(pt): ${meta.width}x${meta.height}${meta.pkg ? ` | 当前应用: ${meta.pkg}` : ''}`;
   const lines = elements.map((el) => {
-    const flags = [el.editable && '可输入', el.clickable && '可点击', el.scrollable && '可滚动'].filter(Boolean).join(',');
+    const flags = [...stateFlags(el.state), el.editable && '可输入', el.clickable && '可点击', el.scrollable && '可滚动'].filter(Boolean).join(',');
     const extra = el.contentDesc && el.contentDesc !== el.text ? ` (${el.contentDesc})` : '';
     return `[${el.ref}] ${el.label}${extra}${flags ? ` <${flags}>` : ''} @(${el.center.x},${el.center.y})`;
   });
@@ -363,6 +375,7 @@ export class WdaIosDriver implements MobileDriver {
       currentPackage: pkg,
       elements,
       textTree: formatIosTextTree(elements, { width: size.width, height: size.height, pkg }),
+      stateReported: reportsSelection(elements),
       screenshotBase64,
       source: 'portal',
     };

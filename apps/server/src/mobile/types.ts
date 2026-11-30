@@ -1,3 +1,5 @@
+import type { ElementState } from './state.js';
+
 export interface MobileBounds {
   x1: number;
   y1: number;
@@ -17,6 +19,8 @@ export interface MobileElement {
   editable: boolean;
   scrollable: boolean;
   label: string;
+  /** 勾选 / 选中 / 不可用；系统没报告就没有（不代表没选上，见 state.ts） */
+  state?: ElementState;
 }
 
 export interface MobileSnapshot {
@@ -26,6 +30,8 @@ export interface MobileSnapshot {
   currentActivity?: string;
   elements: MobileElement[];
   textTree: string;
+  /** 这一屏有没有任何元素报告了勾选 / 选中状态；没有时读数要说明「以截图为准」 */
+  stateReported: boolean;
   screenshotBase64?: string;
   source: 'portal' | 'uiautomator';
 }

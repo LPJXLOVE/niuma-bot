@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { dataDir } from '../lib/paths.js';
+import { compactState, reportsSelection, selectedFromDesc, stateFlags } from './state.js';
 import type {
   DiscoveredAdbDevice,
   MobileDeviceStatus,
@@ -228,7 +229,7 @@ function parseBounds(raw: string): { x1: number; y1: number; x2: number; y2: num
 }
 
 /** 轻量解析 uiautomator XML，提取可交互/有文本的界面元素 */
-function parseUiAutomatorXml(xml: string): MobileElement[] {
+export function parseUiAutomatorXml(xml: string): MobileElement[] {
   const elements: MobileElement[] = [];
   const nodeRe = /<node\b([^>]*?)\/?>/g;
   const attrRe = /([\w:-]+)="([^"]*)"/g;
@@ -247,10 +248,16 @@ function parseUiAutomatorXml(xml: string): MobileElement[] {
     const clickable = attrs.clickable === 'true';
     const scrollable = attrs.scrollable === 'true';
     const editable = /EditText|AutoCompleteTextView/i.test(attrs.class ?? '');
+    const state = compactState({
+      checkable: attrs.checkable === 'true',
+      checked: attrs.checked === 'true',
+      selected: attrs.selected === 'true' || selectedFromDesc(contentDesc),
+      disabled: attrs.enabled === 'false',
+    });
     const bounds = parseBounds(attrs.bounds ?? '');
     if (!bounds) continue;
-    // 只保留有语义信息或可交互的节点，减少 token 噪音
-    if (!text && !contentDesc && !clickable && !editable) continue;
+    // 只保留有语义信息或可交互的节点，减少 token 噪音（没有文字的开关、复选框也要留：它们带着状态）
+    if (!text && !contentDesc && !clickable && !editable && !state?.checkable && !state?.selected) continue;
     const label = text || contentDesc || (editable ? `[输入框 ${resourceId || className}]` : resourceId || className);
     elements.push({
       ref: ref++,
@@ -264,6 +271,7 @@ function parseUiAutomatorXml(xml: string): MobileElement[] {
       editable,
       scrollable,
       label,
+      ...(state ? { state } : {}),
     });
     if (elements.length >= 160) break;
   }
@@ -271,7 +279,7 @@ function parseUiAutomatorXml(xml: string): MobileElement[] {
 }
 
 /** 解析 DroidRun Portal 返回的 JSON a11y 树 */
-function parsePortalJson(raw: string): MobileElement[] | null {
+export function parsePortalJson(raw: string): MobileElement[] | null {
   const jsonStart = raw.indexOf('{');
   const arrStart = raw.indexOf('[');
   const start = jsonStart === -1 ? arrStart : arrStart === -1 ? jsonStart : Math.min(jsonStart, arrStart);
@@ -304,6 +312,13 @@ function parsePortalJson(raw: string): MobileElement[] | null {
     const clickable = Boolean(node.clickable ?? node.isClickable);
     const scrollable = Boolean(node.scrollable ?? node.isScrollable);
     const editable = Boolean(node.editable ?? node.isEditable) || /EditText/i.test(className);
+    const enabled = node.enabled ?? node.isEnabled;
+    const state = compactState({
+      checkable: Boolean(node.checkable ?? node.isCheckable),
+      checked: Boolean(node.checked ?? node.isChecked),
+      selected: Boolean(node.selected ?? node.isSelected) || selectedFromDesc(contentDesc),
+      disabled: enabled === false,
+    });
     let bounds: { x1: number; y1: number; x2: number; y2: number } | null = null;
     if (typeof node.bounds === 'string') {
       bounds = parseBounds(node.bounds);
@@ -315,7 +330,7 @@ function parsePortalJson(raw: string): MobileElement[] | null {
       const y2 = Number(b.bottom ?? b.y2 ?? 0);
       if (x2 > x1 && y2 > y1) bounds = { x1, y1, x2, y2 };
     }
-    if (bounds && (text || contentDesc || clickable || editable)) {
+    if (bounds && (text || contentDesc || clickable || editable || state?.checkable || state?.selected)) {
       const label = text || contentDesc || (editable ? `[输入框 ${resourceId || className}]` : resourceId || className);
       elements.push({
         ref: ref++,
@@ -329,6 +344,7 @@ function parsePortalJson(raw: string): MobileElement[] | null {
         editable,
         scrollable,
         label,
+        ...(state ? { state } : {}),
       });
     }
     if (Array.isArray(node.children)) {
@@ -339,10 +355,10 @@ function parsePortalJson(raw: string): MobileElement[] | null {
   return elements.length ? elements : null;
 }
 
-function formatTextTree(elements: MobileElement[], meta: { width: number; height: number; pkg?: string; act?: string }): string {
+export function formatTextTree(elements: MobileElement[], meta: { width: number; height: number; pkg?: string; act?: string }): string {
   const header = `屏幕尺寸: ${meta.width}x${meta.height}${meta.pkg ? ` | 当前应用: ${meta.pkg}${meta.act ? ` (${meta.act})` : ''}` : ''}`;
   const lines = elements.map((el) => {
-    const flags = [el.editable && '可输入', el.clickable && '可点击', el.scrollable && '可滚动'].filter(Boolean).join(',');
+    const flags = [...stateFlags(el.state), el.editable && '可输入', el.clickable && '可点击', el.scrollable && '可滚动'].filter(Boolean).join(',');
     const extra = el.contentDesc && el.contentDesc !== el.text ? ` (${el.contentDesc})` : '';
     return `[${el.ref}] ${el.label}${extra}${flags ? ` <${flags}>` : ''} @(${el.center.x},${el.center.y})`;
   });
@@ -511,6 +527,7 @@ export class AdbPortalDriver implements MobileDriver {
       currentActivity: app.act,
       elements,
       textTree: formatTextTree(elements, { width: size.width, height: size.height, pkg: app.pkg, act: app.act }),
+      stateReported: reportsSelection(elements),
       screenshotBase64,
       source,
     };

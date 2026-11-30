@@ -114,7 +114,18 @@ export function collect({ prefix, max, stable, base }) {
     if (tag === 'select') extra = ` 选项: ${[...el.options].slice(0, 15).map((o) => (o.selected ? `*${o.label}` : o.label)).join(' | ')}`;
     if (type === 'checkbox' || type === 'radio') extra = el.checked ? ' [已选中]' : ' [未选中]';
     if (fileInput) extra = ` [文件上传]${hidden ? ' [隐藏上传框]' : ''}${el.accept ? ` 接受: ${el.accept}` : ''}${el.multiple ? ' [多选]' : ''}`;
-    if (el.disabled) extra += ' [不可用]';
+    // 自定义控件（开关、标签页、切换按钮）的状态在 ARIA 属性里：读出来，否则读数里看不出选没选
+    if (type !== 'checkbox' && type !== 'radio') {
+      const checked = el.getAttribute('aria-checked');
+      if (checked === 'true') extra += ' [已选中]';
+      else if (checked === 'false') extra += ' [未选中]';
+      else if (checked === 'mixed') extra += ' [部分选中]';
+      if (el.getAttribute('aria-selected') === 'true') extra += ' [已选中]';
+      const pressed = el.getAttribute('aria-pressed');
+      if (pressed === 'true') extra += ' [已按下]';
+      else if (pressed === 'false') extra += ' [未按下]';
+    }
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') extra += ' [不可用]';
     out.push(`[${ref}] ${tag}${type ? `[${type}]` : ''} ${JSON.stringify(label)}${extra}`);
     if (n >= max) break;
   }
