@@ -4,10 +4,10 @@
 
 ## 功能
 
-- **服务器连接与切换**：支持连接本机开发服务（`http://localhost:3000`）或远程自建 Niuma Bot 服务器，提供连通性与延迟检测、历史服务器列表管理。
+- **单机使用或连接服务器**：安装包自带数据库和 Niuma Bot 服务，装上就能在本机用；也可以连接团队自建的 Niuma Bot 服务器，提供连通性与延迟检测、历史服务器列表管理。
 - **系统托盘常驻**：关闭窗口时默认最小化到托盘，托盘菜单支持快速打开/隐藏、切换服务器、开机自启动与退出。
 - **全局快捷对话**：默认 `Cmd/Ctrl + Shift + K` 在任意应用中唤出 Niuma Bot 并直接打开 `⌘K` 快捷对话弹窗（可在设置页修改或禁用）。
-- **本机服务托管**：内置 `API` / `Worker` / `Web` 进程管理器，支持自动识别或选择 Niuma Bot 仓库目录、一键启停/重启、单服务控制、实时日志过滤查看、启动桌面端时自动拉起，以及退出时自动清理整个进程树。
+- **本机服务托管**：管理 `Postgres` / `Redis` / `API` / `Worker` / `Web` 进程，一键启停/重启、单服务控制、实时日志过滤查看、启动时自动拉起；退出或崩溃时数据库正常关闭，不留下占着端口的进程。开发时（不带内置服务的包）可以选择 Niuma Bot 仓库目录，用仓库里的服务。
 - **原生通知与未读角标**：后台收到任务完成、审批或人工接管通知时发送系统原生通知，点击直达对应对话，并同步未读角标到 Dock / 托盘。
 
 ## 定位与首次使用
@@ -42,7 +42,7 @@ npm run dev:desktop
 ## 测试
 
 ```bash
-npm test -w @openbot/desktop   # 邀请链接解析、连接错误翻译、节点桥接依赖的证书链行为
+npm test -w @openbot/desktop   # 启动模式选择、登录 shell PATH、Windows 端口占用解析、Redis 关闭、邀请链接、连接错误翻译、证书链
 ```
 
 ## 打包发布
@@ -78,3 +78,16 @@ ELECTRON_RUN_AS_NODE=1 "release/mac-arm64/Niuma Bot.app/Contents/MacOS/Niuma Bot
 ```
 
 打包产物位于 `apps/desktop/release/`。
+
+## CI 与发布
+
+`.github/workflows/desktop-release.yml` 在五个平台上打包：macOS arm64 / x64、Linux x64 / arm64、Windows x64。每个平台打完都会用安装包自己的 Electron 跑 `scripts/smoke-bundle.mjs`：
+
+- 拉起全部内置服务，创建管理员，调一遍主要接口；
+- 停止后检查端口都已释放、停止耗时不超过 30 秒、Redis 是收到 `SHUTDOWN` 正常退出的（退出码 0）。
+
+Windows 还会跑 `check-win-deps.mjs`，检查每个 exe / dll 依赖的库都在包里或是系统自带的。
+
+平时手动触发或推送代码时，签名证书（macOS 公证、Windows 代码签名）是可选的：没配置也照样打包，只是安装包没有签名，只适合内部测试。**打 tag 正式发布时 macOS 必须有证书**，缺了构建直接失败，不会发出未签名的 Mac 版。需要哪些密钥、怎么打 tag 发布，见 [RELEASING.md](RELEASING.md)。
+
+**CI 覆盖不到的**：在干净的 Windows 电脑上（没装 Visual Studio、MSYS2）从安装包安装、从开始菜单打开、用 npm 装的 Codex / Claude Code 实际跑任务，这一步目前要手动验证。
