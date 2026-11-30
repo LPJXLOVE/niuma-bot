@@ -11,9 +11,13 @@ export type ServiceName = 'postgres' | 'redis' | 'api' | 'worker' | 'web';
 /** 内置依赖（只在使用安装包自带服务时由桌面端托管） */
 const DEP_SERVICES: ServiceName[] = ['postgres', 'redis'];
 const APP_SERVICES: ServiceName[] = ['api', 'worker', 'web'];
-/** 内置 Postgres / Redis 用专用端口，避免和开发用的 docker compose（5433 / 6380）冲突 */
-export const EMBEDDED_PG_PORT = 54329;
-export const EMBEDDED_REDIS_PORT = 63799;
+/**
+ * 内置 Postgres / Redis 用专用端口，避免和开发用的 docker compose（5433 / 6380）冲突。
+ * 必须低于 49152：Windows 的动态端口段 49152–65535 里，Hyper-V / WSL2 / Docker 会预留一段段端口
+ * （`netsh interface ipv4 show excludedportrange protocol=tcp`），落在里面绑定时报 Permission denied。
+ */
+export const EMBEDDED_PG_PORT = 38950;
+export const EMBEDDED_REDIS_PORT = 38960;
 export type ServiceStatus = 'stopped' | 'starting' | 'running' | 'error';
 
 export interface ServiceState {
