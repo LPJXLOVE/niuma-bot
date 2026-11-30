@@ -111,14 +111,18 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run ${{ matrix.script }} -w @openbot/desktop
 
-      # 用安装包自己的 Electron 和 Resources/bundle 把内置服务全部拉起来，确认装好就能用（数据库能初始化、迁移能跑完、网页能打开）
+      # 用安装包自己的 Electron 和 Resources/bundle 把内置服务全部拉起来，确认装好就能用（数据库能初始化、迁移能跑完、网页能打开）。
+      # 先把应用复制到仓库外面再测：在仓库里跑时，Node 找不到的包会一路往上找到仓库根目录的 node_modules，
+      # 漏打进安装包的依赖（比如只有 Next.js 间接带进来的 sharp）在 CI 上照样能加载，到用户电脑上才报错。
+      # SMOKE_BUNDLE_UNDER 让冒烟脚本确认测的是复制出去的那份，而不是仓库里的 bundle/。
       - name: Smoke test the bundled services (macOS)
         if: runner.os == 'macOS'
         working-directory: apps/desktop
         run: |
           set -e
           app=$(ls -d release/mac*/*.app | head -1)
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Niuma Bot" scripts/smoke-bundle.mjs
+          ditto "$app" "$RUNNER_TEMP/smoke/Niuma Bot.app"
+          SMOKE_BUNDLE_UNDER="$RUNNER_TEMP/smoke" ELECTRON_RUN_AS_NODE=1 "$RUNNER_TEMP/smoke/Niuma Bot.app/Contents/MacOS/Niuma Bot" scripts/smoke-bundle.mjs
 
       # 构建机装了 Visual Studio / MSYS2，缺 DLL 也能跑，冒烟测试发现不了：静态检查每个 exe / dll 的依赖都随安装包带上了
       - name: Check bundled DLL dependencies (Windows)
@@ -133,7 +137,9 @@ jobs:
         shell: bash
         run: |
           set -e
-          ELECTRON_RUN_AS_NODE=1 "release/win-unpacked/Niuma Bot.exe" scripts/smoke-bundle.mjs
+          smoke="$(cygpath -u "$RUNNER_TEMP")/smoke"
+          mkdir -p "$smoke" && cp -R release/win-unpacked "$smoke/app"
+          SMOKE_BUNDLE_UNDER="$RUNNER_TEMP" ELECTRON_RUN_AS_NODE=1 "$smoke/app/Niuma Bot.exe" scripts/smoke-bundle.mjs
 
       - name: Smoke test the bundled services (Linux)
         if: runner.os == 'Linux'
@@ -141,7 +147,8 @@ jobs:
         run: |
           set -e
           dir=$(ls -d release/linux*-unpacked | head -1)
-          ELECTRON_RUN_AS_NODE=1 "$dir/niuma-bot" scripts/smoke-bundle.mjs
+          mkdir -p "$RUNNER_TEMP/smoke" && cp -R "$dir" "$RUNNER_TEMP/smoke/app"
+          SMOKE_BUNDLE_UNDER="$RUNNER_TEMP/smoke" ELECTRON_RUN_AS_NODE=1 "$RUNNER_TEMP/smoke/app/niuma-bot" scripts/smoke-bundle.mjs
 
       # 构建成功不等于签名和公证真的生效：逐项验证
       - name: Verify signature and notarization (macOS)

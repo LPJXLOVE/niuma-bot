@@ -25,6 +25,12 @@ if (!bundle || !bundle.postgres || !bundle.redis) {
   process.exit(2);
 }
 console.log('bundle:', bundle.server);
+// CI 会把应用复制到仓库外再测（见 desktop-release.yml）：确认用的确实是那一份，没有退回到仓库里的 bundle/
+const expectUnder = process.env.SMOKE_BUNDLE_UNDER;
+if (expectUnder && !path.resolve(bundle.server).toLowerCase().startsWith(path.resolve(expectUnder).toLowerCase())) {
+  console.error(`测的不是 ${expectUnder} 下的安装包，而是 ${bundle.server}`);
+  process.exit(2);
+}
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'niuma-smoke-'));
 ls.setUserDataDir(userData);
