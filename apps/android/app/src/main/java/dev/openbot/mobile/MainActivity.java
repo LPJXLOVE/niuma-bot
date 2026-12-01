@@ -99,6 +99,7 @@ public final class MainActivity extends Activity {
         server = getPreferences(MODE_PRIVATE).getString("server", DEFAULT_SERVER);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
+            getWindow().getDecorView();
             WindowInsetsController bars = getWindow().getInsetsController();
             if (bars != null) {
                 int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
