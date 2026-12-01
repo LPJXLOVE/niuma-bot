@@ -158,6 +158,12 @@ final class ChatPage {
         });
         footer.addView(composer, new LinearLayout.LayoutParams(0, -2, 1));
 
+        Button voice = host.button("语", false, host::startVoiceInput);
+        voice.setContentDescription("语音输入");
+        LinearLayout.LayoutParams voiceParams = new LinearLayout.LayoutParams(host.dp(44), host.dp(44));
+        voiceParams.leftMargin = host.dp(4);
+        footer.addView(voice, voiceParams);
+
         stop = host.button("停止", false, this::stopRun);
         stop.setVisibility(View.GONE);
         footer.addView(stop);
@@ -268,11 +274,23 @@ final class ChatPage {
             host.showProblem("单条消息最多附加 " + MAX_ATTACHMENTS + " 个文件。");
             return;
         }
-        String[] options = {"照片与视频", "选取文件"};
+        String[] options = {"拍照", "照片与视频", "选取文件"};
         new AlertDialog.Builder(host)
                 .setTitle("添加附件")
-                .setItems(options, (dialog, which) -> host.pickAttachments(which == 0))
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) host.capturePhoto();
+                    else host.pickAttachments(which == 1);
+                })
                 .show();
+    }
+
+    void appendDraft(String spoken) {
+        if (spoken == null || spoken.trim().isEmpty()) return;
+        String cur = composer.getText().toString();
+        String sep = cur.isEmpty() || cur.endsWith(" ") || cur.endsWith("\n") ? "" : " ";
+        String next = cur + sep + spoken.trim();
+        composer.setText(next);
+        composer.setSelection(next.length());
     }
 
     void onFilesPicked(List<Uri> uris) {
@@ -515,7 +533,10 @@ final class ChatPage {
                 JSONObject member = names.optJSONObject(i);
                 if (member != null) members.put(text(member, "id"), text(member, "name"));
             }
-            messages = MediaItem.extractDisplayMessages(detail.optJSONArray("messages"), conversationBotId, members);
+            JSONArray serverTurns = detail.optJSONArray("displayTurns");
+            messages = serverTurns != null
+                    ? MediaItem.fromServerTurns(serverTurns)
+                    : MediaItem.extractDisplayMessages(detail.optJSONArray("messages"), conversationBotId, members);
             userForms = defaultList(detail.optJSONArray("userForms"));
             secretRequests = defaultList(detail.optJSONArray("secretRequests"));
             if (!receivedSnapshot) {
@@ -794,7 +815,14 @@ final class ChatPage {
     }
 
     private TextView bubble(String value, boolean mine) {
-        TextView bubble = host.label(value, 16, INK, false);
+        TextView bubble = host.label("", 16, INK, false);
+        if (mine) {
+            bubble.setText(value);
+        } else {
+            bubble.setText(MarkdownRenderer.render(value));
+            bubble.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+            bubble.setLinkTextColor(BLUE);
+        }
         bubble.setTextIsSelectable(true);
         bubble.setPadding(host.dp(13), host.dp(10), host.dp(13), host.dp(10));
         bubble.setBackground(host.round(mine ? PALE_BLUE : WHITE, 15));

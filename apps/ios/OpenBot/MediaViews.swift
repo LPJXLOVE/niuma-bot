@@ -266,11 +266,11 @@ struct DeliverableCardRow: View {
     private var iconColor: Color {
         switch item.kind {
         case .video: .purple
-        case .audio: .orange
-        case .pdf: .red
-        case .markdown: .blue
-        case .htmlPage: .teal
-        default: .accentColor
+        case .audio: AppTheme.warn
+        case .pdf: AppTheme.err
+        case .markdown: AppTheme.accent
+        case .htmlPage: AppTheme.accent
+        default: AppTheme.accent
         }
     }
 

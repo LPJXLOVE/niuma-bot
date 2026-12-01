@@ -3,6 +3,7 @@ import WebKit
 
 @main
 struct OpenBotApp: App {
+    @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var pushDelegate
     @State private var account = Account()
 
     var body: some Scene {
@@ -15,7 +16,7 @@ struct OpenBotApp: App {
                     SignInView(account: account)
                 }
             }
-            .tint(Color(red: 0.21, green: 0.43, blue: 0.83))
+            .tint(AppTheme.accent)
             .sheet(item: $account.accessAddress) { address in
                 AccessView(address: address) { cookie in
                     await account.finishAccess(at: address, cookie: cookie)

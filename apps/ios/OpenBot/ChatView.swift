@@ -15,8 +15,10 @@ struct ChatView: View {
     @State private var pendingSentDeliverables: [DeliverableItem] = []
     @State private var pendingAttachments: [PendingAttachment] = []
     @State private var showPhotoPicker = false
+    @State private var showCameraPicker = false
     @State private var showFileImporter = false
     @State private var photoSelections: [PhotosPickerItem] = []
+    @State private var dictation = SpeechDictation()
     @State private var previewItem: DeliverableItem?
     @State private var showArtifacts = false
     @State private var showGroupBoard = false
@@ -153,7 +155,7 @@ struct ChatView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    if let issue = error ?? chat.runError {
+                    if let issue = error ?? dictation.error ?? chat.runError {
                         Label(issue, systemImage: "exclamationmark.circle")
                             .font(.footnote)
                             .foregroundStyle(.red)
@@ -277,6 +279,16 @@ struct ChatView: View {
                 handle(failure)
             }
         }
+        .sheet(isPresented: $showCameraPicker) {
+            CameraPicker { data, name in
+                let thumb = UIImage(data: data)
+                let pending = PendingAttachment(name: name, mediaType: "image/jpeg", size: data.count, data: data, thumbnail: thumb)
+                pendingAttachments.append(pending)
+                Task { await uploadPending(id: pending.id) }
+            }
+            .ignoresSafeArea()
+        }
+        .onDisappear { dictation.stop() }
         .sheet(item: $previewItem) { item in
             MediaPreviewSheet(item: item, api: api, account: account)
         }
@@ -358,6 +370,13 @@ struct ChatView: View {
             }
             HStack(alignment: .bottom, spacing: 10) {
                 Menu {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button {
+                            showCameraPicker = true
+                        } label: {
+                            Label("拍照", systemImage: "camera")
+                        }
+                    }
                     Button {
                         showPhotoPicker = true
                     } label: {
@@ -376,11 +395,23 @@ struct ChatView: View {
                 .disabled(mutationInProgress || pendingAttachments.count >= Self.maxAttachments)
                 .accessibilityLabel("添加附件")
 
-                TextField("发消息", text: $draft, axis: .vertical)
+                TextField(dictation.recording ? "正在聆听…" : "发消息", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .padding(10)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityIdentifier("messageComposer")
+
+                Button {
+                    dictation.toggle(currentDraft: draft) { text in
+                        draft = text
+                    }
+                } label: {
+                    Image(systemName: dictation.recording ? "waveform.circle.fill" : "mic.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(dictation.recording ? AppTheme.err : .secondary)
+                }
+                .disabled(mutationInProgress)
+                .accessibilityLabel(dictation.recording ? "停止语音输入" : "语音输入")
 
                 if let run = chat.run {
                     Button {
@@ -666,11 +697,15 @@ private final class ChatState {
         title = detail.title
         groupMembers = detail.groupMembers ?? []
         memberNames = groupMembers.reduce(into: [:]) { $0[$1.id] = $1.name }
-        messages = DeliverableExtractor.buildDisplayMessages(
-            from: detail.messages,
-            defaultBotId: detail.botId ?? fallbackBotId,
-            memberNames: memberNames
-        )
+        if let serverTurns = detail.displayTurns {
+            messages = serverTurns.map(\.asDisplayMessage)
+        } else {
+            messages = DeliverableExtractor.buildDisplayMessages(
+                from: detail.messages,
+                defaultBotId: detail.botId ?? fallbackBotId,
+                memberNames: memberNames
+            )
+        }
         userForms = detail.userForms ?? []
         secretRequests = detail.secretRequests ?? []
         if !hasSnapshot {
@@ -724,6 +759,8 @@ private final class ChatState {
             approvals.append(Approval(
                 id: id,
                 toolName: tool,
+                toolLabel: nil,
+                summary: nil,
                 input: event.input,
                 reason: event.reason,
                 proposedRule: event.proposedRule,
@@ -858,7 +895,7 @@ private struct MessageRow: View {
                     Text(verbatim: message.text)
                         .textSelection(.enabled)
                         .padding(11)
-                        .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 17))
+                        .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 17))
                 } else {
                     Text(markdown).textSelection(.enabled)
                 }

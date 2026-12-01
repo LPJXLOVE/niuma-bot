@@ -50,12 +50,89 @@ struct Conversation: Decodable {
     let botId: String?
     let title: String
     let messages: [Message]
+    let displayTurns: [ServerDisplayTurn]?
     let pendingApprovals: [Approval]
     let userForms: [UserForm]?
     let secretRequests: [SecretRequest]?
     let followups: [Followup]?
     let activeRun: ActiveRun?
     let groupMembers: [Bot]?
+}
+
+struct ServerDisplayTurn: Decodable {
+    struct DeliverableDTO: Decodable {
+        let id: String
+        let name: String
+        let kind: String
+        let mediaType: String?
+        let size: Int?
+        let summary: String?
+        let sourceType: String
+        let uploadId: String?
+        let botId: String?
+        let path: String?
+        let pageId: String?
+        let version: Int?
+
+        var asDeliverable: DeliverableItem? {
+            let mediaKind = MediaKind(rawValue: kind) ?? MediaKind.classify(name: name, mediaType: mediaType)
+            let source: DeliverableItem.Source
+            switch sourceType {
+            case "upload":
+                guard let uploadId else { return nil }
+                source = .upload(id: uploadId, name: name)
+            case "botMedia":
+                guard let botId, let path else { return nil }
+                source = .botMedia(botId: botId, path: path)
+            case "artifactPage":
+                guard let pageId else { return nil }
+                source = .artifactPage(id: pageId, title: name, version: version)
+            default:
+                return nil
+            }
+            return DeliverableItem(
+                id: id,
+                name: name,
+                kind: mediaKind,
+                mediaType: mediaType,
+                size: size,
+                summary: summary,
+                source: source
+            )
+        }
+    }
+
+    struct ToolStepDTO: Decodable {
+        let id: String
+        let name: String
+        let label: String
+        let summary: String?
+        let failed: Bool
+
+        var asToolStep: ToolStep {
+            ToolStep(id: id, name: name, label: label, summary: summary, failed: failed)
+        }
+    }
+
+    let id: String
+    let role: String
+    let author: String?
+    let mine: Bool
+    let text: String
+    let deliverables: [DeliverableDTO]?
+    let toolSteps: [ToolStepDTO]?
+
+    var asDisplayMessage: DisplayMessage {
+        DisplayMessage(
+            id: id,
+            role: role,
+            author: author,
+            mine: mine,
+            text: text,
+            deliverables: (deliverables ?? []).compactMap(\.asDeliverable),
+            toolSteps: (toolSteps ?? []).map(\.asToolStep)
+        )
+    }
 }
 
 struct Message: Decodable, Identifiable {
@@ -216,6 +293,8 @@ struct JSONValue: Decodable {
 struct Approval: Decodable, Identifiable {
     let id: String
     let toolName: String
+    let toolLabel: String?
+    let summary: String?
     let input: JSONValue?
     let reason: String?
     let proposedRule: String?
@@ -298,6 +377,8 @@ struct SecretRequest: Decodable, Identifiable {
 struct InboxApproval: Decodable, Identifiable {
     let id: String
     let toolName: String
+    let toolLabel: String?
+    let summary: String?
     let input: JSONValue?
     let reason: String?
     let proposedRule: String?
@@ -307,7 +388,16 @@ struct InboxApproval: Decodable, Identifiable {
     let conversationTitle: String?
 
     var asApproval: Approval {
-        Approval(id: id, toolName: toolName, input: input, reason: reason, proposedRule: proposedRule, proposedReplaces: proposedReplaces)
+        Approval(
+            id: id,
+            toolName: toolName,
+            toolLabel: toolLabel,
+            summary: summary,
+            input: input,
+            reason: reason,
+            proposedRule: proposedRule,
+            proposedReplaces: proposedReplaces
+        )
     }
 }
 

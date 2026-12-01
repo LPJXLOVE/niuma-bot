@@ -95,8 +95,18 @@ public final class LocalFileProvider extends ContentProvider {
     }
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"r".equals(mode)) throw new SecurityException("Read-only provider.");
-        return ParcelFileDescriptor.open(resolve(uri), ParcelFileDescriptor.MODE_READ_ONLY);
+        boolean write = mode != null && (mode.contains("w") || mode.contains("t"));
+        if (!write) return ParcelFileDescriptor.open(resolve(uri), ParcelFileDescriptor.MODE_READ_ONLY);
+        File target = resolve(uri);
+        File cameraDir = new File(cacheRoot(getContext()), "camera");
+        try {
+            if (!target.getCanonicalPath().startsWith(cameraDir.getCanonicalPath() + File.separator)) {
+                throw new SecurityException("Write access is only allowed for camera captures.");
+            }
+        } catch (IOException error) {
+            throw new FileNotFoundException(error.getMessage());
+        }
+        return ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_WRITE);
     }
 
     @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }

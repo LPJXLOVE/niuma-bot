@@ -582,9 +582,9 @@ struct GroupBoardSheet: View {
 
     private func statusColor(_ status: String) -> Color {
         switch status {
-        case "doing": .blue
-        case "done": .green
-        case "blocked": .red
+        case "doing": AppTheme.accent
+        case "done": AppTheme.ok
+        case "blocked": AppTheme.err
         default: .secondary
         }
     }

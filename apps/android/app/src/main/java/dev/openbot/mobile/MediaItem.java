@@ -312,6 +312,49 @@ final class MediaItem {
             Pattern.CASE_INSENSITIVE
     );
 
+    static ArrayList<DisplayMessage> fromServerTurns(JSONArray turns) {
+        ArrayList<DisplayMessage> out = new ArrayList<>();
+        if (turns == null) return out;
+        for (int i = 0; i < turns.length(); i++) {
+            JSONObject t = turns.optJSONObject(i);
+            if (t == null) continue;
+            List<MediaItem> items = new ArrayList<>();
+            JSONArray deliverables = t.optJSONArray("deliverables");
+            if (deliverables != null) {
+                for (int j = 0; j < deliverables.length(); j++) {
+                    JSONObject d = deliverables.optJSONObject(j);
+                    if (d == null) continue;
+                    String srcType = text(d, "sourceType");
+                    String name = text(d, "name");
+                    if ("upload".equals(srcType)) {
+                        String uid = text(d, "uploadId");
+                        if (!uid.isEmpty()) items.add(fromUpload(uid, name, text(d, "mediaType"), d.optLong("size", 0)));
+                    } else if ("botMedia".equals(srcType)) {
+                        String bid = text(d, "botId");
+                        String path = text(d, "path");
+                        if (!bid.isEmpty() && !path.isEmpty()) {
+                            items.add(fromBotMedia(bid, path, name, text(d, "mediaType"), d.optLong("size", 0), text(d, "summary")));
+                        }
+                    } else if ("artifactPage".equals(srcType)) {
+                        String pid = text(d, "pageId");
+                        if (!pid.isEmpty()) items.add(fromPage(pid, name, d.optInt("version", 0)));
+                    }
+                }
+            }
+            List<ToolStep> steps = new ArrayList<>();
+            JSONArray rawSteps = t.optJSONArray("toolSteps");
+            if (rawSteps != null) {
+                for (int j = 0; j < rawSteps.length(); j++) {
+                    JSONObject s = rawSteps.optJSONObject(j);
+                    if (s == null) continue;
+                    steps.add(new ToolStep(text(s, "label"), text(s, "summary"), s.optBoolean("failed")));
+                }
+            }
+            out.add(new DisplayMessage(text(t, "id"), t.optBoolean("mine"), text(t, "author"), text(t, "text"), items, steps));
+        }
+        return out;
+    }
+
     static ArrayList<DisplayMessage> extractDisplayMessages(JSONArray rawList, String defaultBotId, Map<String, String> members) {
         ArrayList<DisplayMessage> result = new ArrayList<>();
         if (rawList == null) return result;

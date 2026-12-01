@@ -61,6 +61,12 @@ struct WorkspaceView: View {
                         Text(api.address.origin).font(.footnote.monospaced()).textSelection(.enabled)
                         Button("切换服务器") { account.changeServer() }
                     }
+                    Section("推送通知") {
+                        LabeledContent("状态", value: MobilePushManager.shared.statusText)
+                        Button("开启 / 重新注册本机推送") {
+                            Task { await MobilePushManager.shared.enablePush(api: api) }
+                        }
+                    }
                     Section {
                         Button("退出登录", role: .destructive) {
                             Task { await account.logout() }
@@ -343,7 +349,7 @@ private struct BotHistory: View {
                             } label: {
                                 Label("重命名", systemImage: "pencil")
                             }
-                            .tint(.blue)
+                            .tint(AppTheme.accent)
                         }
                         .contextMenu {
                             Button {

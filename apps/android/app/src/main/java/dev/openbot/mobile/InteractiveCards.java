@@ -31,10 +31,6 @@ import static dev.openbot.mobile.OpenBotApi.segment;
 import static dev.openbot.mobile.OpenBotApi.text;
 
 final class InteractiveCards {
-    private static final int WARN_BG = 0xfffff4e5;
-    private static final int WARN_INK = 0xff9a5200;
-    private static final int OK_INK = 0xff16794b;
-
     private static final Map<String, String> TOOL_LABELS = new HashMap<>();
     static {
         TOOL_LABELS.put("bash", "执行命令");
@@ -144,16 +140,19 @@ final class InteractiveCards {
             MainActivity host, JSONObject approval, String subtitle, Consumer<String> onDecide
     ) {
         String toolName = text(approval, "toolName");
+        String displayLabel = text(approval, "toolLabel");
+        if (displayLabel.isEmpty()) displayLabel = toolLabel(toolName);
         String reason = text(approval, "reason");
         String proposedRule = text(approval, "proposedRule");
-        String summary = approvalSummary(toolName, approval.opt("input"));
+        String summary = text(approval, "summary");
+        if (summary.isEmpty()) summary = approvalSummary(toolName, approval.opt("input"));
         boolean allowsAlways = !"request_task_permissions".equals(toolName);
         String alwaysLabel = proposedRule.isEmpty() ? "始终允许" : "以后都允许";
 
         LinearLayout card = host.column();
         card.setPadding(host.dp(13), host.dp(11), host.dp(13), host.dp(11));
         card.setBackground(host.round(WARN_BG, 15));
-        card.addView(host.label("待确认 · " + toolLabel(toolName), 16, INK, true));
+        card.addView(host.label("待确认 · " + displayLabel, 16, INK, true));
         if (subtitle != null && !subtitle.isEmpty()) {
             card.addView(host.label(subtitle, 12, MUTED, false));
         }

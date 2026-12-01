@@ -54,13 +54,20 @@ public final class MainActivity extends Activity {
     private static final String DEFAULT_SERVER = "https://openbot.mylover.space";
     private static final int REQUEST_PICK_FILES = 1001;
     private static final int REQUEST_SAVE_FILE = 1002;
-    static final int PAPER = 0xfff6f7fb;
-    static final int WHITE = 0xffffffff;
-    static final int INK = 0xff16223d;
-    static final int MUTED = 0xff566782;
-    static final int BLUE = 0xff315bcb;
-    static final int PALE_BLUE = 0xffe8efff;
-    static final int RED = 0xffa32838;
+    private static final int REQUEST_SPEECH = 1003;
+    private static final int REQUEST_CAMERA = 1004;
+    static int PAPER = 0xfff6f6f7;
+    static int WHITE = 0xffffffff;
+    static int INK = 0xff17171a;
+    static int MUTED = 0xff8a8a90;
+    static int BLUE = 0xff12a594;
+    static int PALE_BLUE = 0xffe3f6f3;
+    static int RED = 0xffdc2626;
+    static int WARN_BG = 0xfffff6e8;
+    static int WARN_INK = 0xffb45309;
+    static int OK_INK = 0xff12a594;
+    static int CODE_BG = 0xfff4f4f5;
+    private Uri pendingCameraUri;
 
     private final Deque<Runnable> back = new ArrayDeque<>();
     private final ExecutorService requests = Executors.newFixedThreadPool(3);
@@ -88,23 +95,61 @@ public final class MainActivity extends Activity {
     private boolean connecting;
     boolean foreground;
     private String currentHomeTab;
+    private Runnable homeRefreshAction;
     private java.util.concurrent.Future<?> teamStreamFuture;
     private final java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> teamStreamConn = new java.util.concurrent.atomic.AtomicReference<>();
     private final Runnable reconnectTeamStream = this::startTeamStream;
+    private final Runnable debouncedHomeRefresh = () -> {
+        if (foreground && hasWindowFocus() && chat == null && homeRefreshAction != null) {
+            homeRefreshAction.run();
+        }
+    };
     private int teamStreamFailures;
+
+    private void applyThemeColors() {
+        boolean dark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if (dark) {
+            PAPER = 0xff161618;
+            WHITE = 0xff1f1f22;
+            INK = 0xffededef;
+            MUTED = 0xff8d8d94;
+            BLUE = 0xff2ec4b0;
+            PALE_BLUE = 0xff143a35;
+            RED = 0xfff87171;
+            WARN_BG = 0xff2f2414;
+            WARN_INK = 0xfff0a443;
+            OK_INK = 0xff2ec4b0;
+            CODE_BG = 0xff232327;
+        } else {
+            PAPER = 0xfff6f6f7;
+            WHITE = 0xffffffff;
+            INK = 0xff17171a;
+            MUTED = 0xff8a8a90;
+            BLUE = 0xff12a594;
+            PALE_BLUE = 0xffe3f6f3;
+            RED = 0xffdc2626;
+            WARN_BG = 0xfffff6e8;
+            WARN_INK = 0xffb45309;
+            OK_INK = 0xff12a594;
+            CODE_BG = 0xfff4f4f5;
+        }
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        applyThemeColors();
         vault = new SessionVault(this);
         server = getPreferences(MODE_PRIVATE).getString("server", DEFAULT_SERVER);
+        boolean dark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            getWindow().getDecorView();
             WindowInsetsController bars = getWindow().getInsetsController();
             if (bars != null) {
-                int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                bars.setSystemBarsAppearance(light, light);
+                bars.setSystemBarsAppearance(dark ? 0 : mask, mask);
             }
         } else {
             getWindow().setStatusBarColor(PAPER);
@@ -150,8 +195,9 @@ public final class MainActivity extends Activity {
             try {
                 client.teamEvents(teamStreamConn::set, event -> main.post(() -> {
                     teamStreamFailures = 0;
-                    if (chat == null && ("对话".equals(currentHomeTab) || "待办".equals(currentHomeTab))) {
-                        home(currentHomeTab);
+                    if (chat == null && homeRefreshAction != null) {
+                        main.removeCallbacks(debouncedHomeRefresh);
+                        main.postDelayed(debouncedHomeRefresh, 1200);
                     }
                 }));
             } catch (Exception error) {
@@ -174,6 +220,7 @@ public final class MainActivity extends Activity {
 
     private void stopTeamStream() {
         main.removeCallbacks(reconnectTeamStream);
+        main.removeCallbacks(debouncedHomeRefresh);
         java.util.concurrent.Future<?> f = teamStreamFuture;
         teamStreamFuture = null;
         if (f != null) f.cancel(true);
@@ -195,6 +242,8 @@ public final class MainActivity extends Activity {
     private void page(String title) {
         if (chat != null) chat.pause();
         chat = null;
+        homeRefreshAction = null;
+        main.removeCallbacks(debouncedHomeRefresh);
         screen++;
         root = column();
         root.setBackgroundColor(PAPER);
@@ -433,7 +482,7 @@ public final class MainActivity extends Activity {
         OpenBotApi client = api;
         final LinearLayout content = scrollContent(workspace);
         content.addView(label("正在载入对话…", 15, MUTED, false));
-        call(() -> new JSONArray[] {client.array("bots/overview"), client.array("groups")}, result -> {
+        Runnable reload = () -> call(() -> new JSONArray[] {client.array("bots/overview"), client.array("groups")}, result -> {
             content.removeAllViews();
             setTopAction("更多", () -> showWorkspaceMenu(result[0]));
             section(content, "Bot");
@@ -460,6 +509,8 @@ public final class MainActivity extends Activity {
                         });
             }
         }, error -> retry(content, error, () -> home("对话")));
+        homeRefreshAction = reload;
+        reload.run();
     }
 
     private void showWorkspaceMenu(JSONArray botsList) {
@@ -935,14 +986,64 @@ public final class MainActivity extends Activity {
         }
     }
 
+    void capturePhoto() {
+        try {
+            File dir = new File(LocalFileProvider.cacheRoot(this), "camera");
+            if (!dir.exists()) dir.mkdirs();
+            File photo = new File(dir, "camera-" + System.currentTimeMillis() + ".jpg");
+            if (!photo.exists()) photo.createNewFile();
+            Uri uri = LocalFileProvider.uriFor(this, photo);
+            pendingCameraUri = uri;
+            Intent intent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri);
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQUEST_CAMERA);
+        } catch (Exception error) {
+            pendingCameraUri = null;
+            showProblem("无法打开相机：" + error.getMessage());
+        }
+    }
+
+    void startVoiceInput() {
+        Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "请说出要发给 Bot 的内容");
+        try {
+            startActivityForResult(intent, REQUEST_SPEECH);
+        } catch (Exception error) {
+            showProblem("当前设备不支持系统语音输入。");
+        }
+    }
+
     @SuppressWarnings("deprecation")
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) {
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQUEST_SAVE_FILE) pendingSaveSource = null;
+            if (requestCode == REQUEST_CAMERA) pendingCameraUri = null;
+            return;
+        }
+        if (requestCode == REQUEST_CAMERA) {
+            Uri captured = pendingCameraUri;
+            pendingCameraUri = null;
+            if (chat != null && captured != null) {
+                List<Uri> uris = new ArrayList<>();
+                uris.add(captured);
+                chat.onFilesPicked(uris);
+            }
+            return;
+        }
+        if (data == null) {
             if (requestCode == REQUEST_SAVE_FILE) pendingSaveSource = null;
             return;
         }
-        if (requestCode == REQUEST_PICK_FILES) {
+        if (requestCode == REQUEST_SPEECH) {
+            ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+            if (chat != null && matches != null && !matches.isEmpty()) {
+                chat.appendDraft(matches.get(0));
+            }
+        } else if (requestCode == REQUEST_PICK_FILES) {
             List<Uri> uris = new ArrayList<>();
             ClipData clip = data.getClipData();
             if (clip != null) {

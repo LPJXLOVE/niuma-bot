@@ -173,15 +173,27 @@ final class OpenBotAPI: Sendable {
             .replacingOccurrences(of: "\n", with: "_")
         let contentType = mediaType.isEmpty ? "application/octet-stream" : mediaType
 
-        var body = Data()
-        body.append(Data("--\(boundary)\r\n".utf8))
-        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".utf8))
-        body.append(Data("Content-Type: \(contentType)\r\n\r\n".utf8))
-        body.append(data)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        request.httpBody = body
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-upload-\(UUID().uuidString).multipart")
+        FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
 
-        let uploaded: [Attachment] = try await perform(request)
+        let handle = try FileHandle(forWritingTo: tempURL)
+        do {
+            try handle.write(contentsOf: Data("--\(boundary)\r\n".utf8))
+            try handle.write(contentsOf: Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".utf8))
+            try handle.write(contentsOf: Data("Content-Type: \(contentType)\r\n\r\n".utf8))
+            try handle.write(contentsOf: data)
+            try handle.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+            try handle.close()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+
+        let (responseData, response) = try await session.upload(for: request, fromFile: tempURL)
+        try validate(response, expected: "application/json", data: responseData)
+        let uploaded = try JSONDecoder().decode([Attachment].self, from: responseData)
         guard let first = uploaded.first else { throw APIError.invalidResponse }
         return first
     }
@@ -404,4 +416,9 @@ struct RoutineToggleRequest: Encodable {
 }
 struct CreateMemoryRequest: Encodable {
     let content: String
+}
+struct MobilePushRegisterRequest: Encodable {
+    let platform: String
+    let token: String
+    let environment: String
 }

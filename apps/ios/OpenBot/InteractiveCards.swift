@@ -101,9 +101,9 @@ struct ApprovalCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.shield.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AppTheme.warn)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("待确认 · \(ToolDisplayNames.label(for: approval.toolName))")
+                    Text("待确认 · \(approval.toolLabel ?? ToolDisplayNames.label(for: approval.toolName))")
                         .font(.headline)
                     if let headerSubtitle, !headerSubtitle.isEmpty {
                         Text(headerSubtitle)
@@ -116,16 +116,16 @@ struct ApprovalCardView: View {
             if let reason = approval.reason, !reason.isEmpty {
                 Text(reason)
                     .font(.subheadline)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AppTheme.warn)
             }
 
-            if let summary = ToolDisplayNames.summary(toolName: approval.toolName, input: approval.input), !summary.isEmpty {
+            if let summary = approval.summary ?? ToolDisplayNames.summary(toolName: approval.toolName, input: approval.input), !summary.isEmpty {
                 Text(verbatim: summary)
                     .font(.footnote.monospaced())
                     .textSelection(.enabled)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.background.opacity(0.8), in: RoundedRectangle(cornerRadius: 10))
+                    .background(AppTheme.panel.opacity(0.9), in: RoundedRectangle(cornerRadius: 10))
             }
 
             if let rule = approval.proposedRule, !rule.isEmpty {
@@ -138,7 +138,7 @@ struct ApprovalCardView: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                .background(AppTheme.panel.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
             }
 
             if let input = approval.input, !input.display.isEmpty {
@@ -167,8 +167,8 @@ struct ApprovalCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.orange.opacity(0.28), lineWidth: 1))
+        .background(AppTheme.warnSoft, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppTheme.warn.opacity(0.3), lineWidth: 1))
         .confirmationDialog(
             confirmDecision == "always" ? "确定「\(alwaysLabel)」这项操作？" : "允许 Bot 执行这项操作？",
             isPresented: Binding(
@@ -316,7 +316,7 @@ struct UserFormCardView: View {
         case "approved":
             Text("已提交")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.green)
+                .foregroundStyle(AppTheme.ok)
         case "denied":
             Text("已跳过")
                 .font(.caption2.weight(.semibold))
@@ -324,7 +324,7 @@ struct UserFormCardView: View {
         default:
             Text("已过期")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(AppTheme.warn)
         }
     }
 
@@ -646,7 +646,7 @@ struct SecretRequestCardView: View {
             if effectiveStatus == "approved" {
                 Label("已安全保存到团队保险箱（\(savedAs ?? request.savedAs ?? request.name)），明文未进入对话历史。", systemImage: "checkmark.shield.fill")
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(AppTheme.ok)
             } else if effectiveStatus == "denied" {
                 Text("已拒绝提供该凭据。")
                     .font(.caption)

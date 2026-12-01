@@ -116,6 +116,9 @@
                 "INFOPLIST_FILE[sdk=iphonesimulator*]" = "Simulator-Info.plist";
                 INFOPLIST_KEY_CFBundleDisplayName = "Niuma Bot";
                 INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+                INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄照片并作为附件发送给 Bot";
+                INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于语音输入并转写为聊天消息";
+                INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于将语音实时转写为文字消息";
                 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
                 INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
                 INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -139,6 +142,9 @@
                 "INFOPLIST_FILE[sdk=iphonesimulator*]" = "Simulator-Info.plist";
                 INFOPLIST_KEY_CFBundleDisplayName = "Niuma Bot";
                 INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+                INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄照片并作为附件发送给 Bot";
+                INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于语音输入并转写为聊天消息";
+                INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于将语音实时转写为文字消息";
                 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
                 INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
                 INFOPLIST_KEY_UILaunchScreen_Generation = YES;

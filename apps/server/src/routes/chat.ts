@@ -17,6 +17,7 @@ import { undoKey } from '../lib/undo.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { approvalOf, botOf, conversationOf, runOf, tenant } from '../lib/tenant.js';
 import { forDisplay } from '../lib/display.js';
+import { buildDisplayTurns, enrichApproval } from '../lib/mobile-view.js';
 import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
 import { dismissUserForm, listUserForms, submitUserForm } from '../lib/user-forms.js';
 import { restoreFromSnapshot, snapshotRuns, workdirChanges } from '../lib/workdir-snapshots.js';
@@ -164,7 +165,11 @@ export async function chatRoutes(app: FastifyInstance) {
     const snapRuns = new Set(await snapshotRuns(conv.botId).catch(() => [] as string[]));
     const workdirSnapshots = [...new Set(messages.map((m) => m.runId).filter((id): id is string => !!id && snapRuns.has(id)))];
     const delegationReturn = conv.kind === 'direct' && source ? await pendingDelegationReturn(conv.id).catch(() => null) : null;
-    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: messages.map((m) => forDisplay(m)), activeRun, pendingApprovals: pending, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, delegationReturn, followups, activeDelegations: delegations };
+    const displayMessages = messages.map((m) => forDisplay(m));
+    const memberNames = Object.fromEntries((groupMembers ?? []).map((b) => [b.id, b.name]));
+    const displayTurns = buildDisplayTurns(displayMessages, conv.botId, memberNames);
+    const enrichedApprovals = pending.map(enrichApproval);
+    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: displayMessages, displayTurns, activeRun, pendingApprovals: enrichedApprovals, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, delegationReturn, followups, activeDelegations: delegations };
   });
 
   /**
