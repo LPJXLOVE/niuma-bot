@@ -105,25 +105,54 @@ export interface ConsolidationResult {
 /** 整理一个 Bot 的记忆。manual：用户点了按钮（不看 24 小时间隔和数量门槛，只要有 4 条以上） */
 export async function consolidateMemories(bot: Bot, opts: { manual?: boolean } = {}): Promise<ConsolidationResult> {
   const empty = (skipped: string, n = 0): ConsolidationResult => ({ skipped, merged: 0, updated: 0, deleted: 0, before: n, after: n });
-  const rows = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted')));
+  const allRows = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted')));
+
+  // 先自动归档已过期的非手动记忆（TTL 到期的 project 等易腐烂状态），无需浪费 LLM Token
+  const nowMs = Date.now();
+  const expired = allRows.filter((r) => r.source !== 'user' && r.expiresAt && +r.expiresAt <= nowMs);
+  let expiredDeleted = 0;
+  for (const r of expired) {
+    await trashMemory(bot.id, { id: r.id, content: r.content, title: r.title, kind: r.kind, reason: 'consolidate', how: 'delete' }).catch(() => {});
+    await db.delete(schema.memories).where(and(eq(schema.memories.id, r.id), eq(schema.memories.botId, bot.id)));
+    expiredDeleted++;
+  }
+  const rows = expired.length ? allRows.filter((r) => !expired.some((e) => e.id === r.id)) : allRows;
+
   const editable = rows.filter((r) => r.source !== 'user');
-  if (rows.length < (opts.manual ? MIN_MEMORIES_MANUAL : MIN_MEMORIES) || editable.length < 2) return empty('记忆太少，不需要整理', rows.length);
+  if (rows.length < (opts.manual ? MIN_MEMORIES_MANUAL : MIN_MEMORIES) || editable.length < 2) {
+    if (expiredDeleted > 0) return { merged: 0, updated: 0, deleted: expiredDeleted, before: allRows.length, after: rows.length };
+    return empty('记忆太少，不需要整理', allRows.length);
+  }
   if (!opts.manual) {
     const last = Number((await redis.get(LAST(bot.id)).catch(() => null)) ?? 0);
-    if (!rows.some((r) => +r.updatedAt > last || +r.createdAt > last)) return empty('上次整理之后没有新的记忆', rows.length);
-    if ((await redis.set(GATE(bot.id), '1', 'EX', 86_400, 'NX')) !== 'OK') return empty('24 小时内整理过', rows.length);
+    if (!rows.some((r) => +r.updatedAt > last || +r.createdAt > last)) {
+      if (expiredDeleted > 0) return { merged: 0, updated: 0, deleted: expiredDeleted, before: allRows.length, after: rows.length };
+      return empty('上次整理之后没有新的记忆', allRows.length);
+    }
+    if ((await redis.set(GATE(bot.id), '1', 'EX', 86_400, 'NX')) !== 'OK') return empty('24 小时内整理过', allRows.length);
   }
   const { reflectionModel } = await import('./reflect.js');
   const picked = await reflectionModel(bot).catch(() => null);
-  if (!picked) return empty('没有可用的模型', rows.length);
+  if (!picked) return empty('没有可用的模型', allRows.length);
 
   const today = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' });
-  const list = [...rows].sort((a, b) => +b.updatedAt - +a.updatedAt).slice(0, 150);
+  // 消除 150 条天花板盲区：取最近更新的 100 条 + 最冷/最久未命中的 50 条（优先清理僵尸记忆）
+  const byRecent = [...rows].sort((a, b) => +b.updatedAt - +a.updatedAt);
+  const recentTop = byRecent.slice(0, 100);
+  const recentIds = new Set(recentTop.map((r) => r.id));
+  const coldTail = byRecent
+    .filter((r) => !recentIds.has(r.id))
+    .sort((a, b) => (a.hitCount ?? 0) - (b.hitCount ?? 0) || +a.updatedAt - +b.updatedAt)
+    .slice(0, 50);
+  const list = [...recentTop, ...coldTail];
   const prompt = [
     `# 今天\n${today}`,
     `# 助理\n${bot.name}${bot.role ? `：${bot.role.slice(0, 300)}` : ''}`,
-    `# 全部记忆（共 ${list.length} 条）\n${list
-      .map((m) => `- (${m.id}) [${m.kind ?? '未分类'}${m.source === 'user' ? '·手动' : ''}] 更新于 ${m.updatedAt.toISOString().slice(0, 10)}｜${titleOf(m)}｜${m.content}`)
+    `# 待整理记忆（共 ${list.length} / 总计 ${rows.length} 条）\n${list
+      .map((m) => {
+        const exp = m.expiresAt ? ` 过期:${m.expiresAt.toISOString().slice(0, 10)}` : '';
+        return `- (${m.id}) [${m.kind ?? '未分类'}${m.source === 'user' ? '·手动' : ''}] 更新于 ${m.updatedAt.toISOString().slice(0, 10)} 命中:${m.hitCount ?? 0}${exp}｜${titleOf(m)}｜${m.content}`;
+      })
       .join('\n')}`,
   ].join('\n\n');
 
@@ -173,7 +202,7 @@ export async function consolidateMemories(bot: Bot, opts: { manual?: boolean } =
       log.push({ op: 'merge', reason: o.reason, removed: o.ids, chars: [...o.ids.map((id) => byId.get(id)!.content.length), o.content.length] });
     }
   }
-  const result = { merged, updated, deleted, before: rows.length, after: rows.length - deleted };
+  const result = { merged, updated, deleted: deleted + expiredDeleted, before: allRows.length, after: allRows.length - deleted - expiredDeleted };
   await audit({
     teamId: bot.teamId,
     actor: { type: 'bot', id: bot.id, name: bot.name },

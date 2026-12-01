@@ -42,7 +42,7 @@ export const MAX_RULES_PER_EFFECT = 20;
 export const SAFE_TOOLS = new Set([
   'web_search', 'web_fetch', 'list_files', 'read_file', 'Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch',
   'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back',
-  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'update_plan', 'remember', 'recall', 'forget', 'use_skill',
+  'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'publish_page', 'canvas_write', 'canvas_edit', 'canvas_read', 'deliver_files', 'update_plan', 'remember', 'update_memory', 'recall', 'recall_history', 'forget', 'use_skill',
   'list_bots', 'generate_image', 'list_pollable_tools', 'preview_event_source', 'get_current_time', 'delegate_task', 'transfer_task', 'stop_delegation', 'ask_bot', 'list_secrets', 'handoff', 'ask_members', 'board_update', 'request_review', 'enable_tools', 'save_skill', 'list_factories', 'list_routines', 'run_routine',
   'local_list_nodes', 'local_list_files', 'local_read_file',
   'mobile_list_devices', 'mobile_snapshot', 'mobile_screenshot', 'mobile_list_apps', 'mobile_swipe', 'mobile_open_app',

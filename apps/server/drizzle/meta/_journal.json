@@ -232,6 +232,13 @@
       "when": 1796007484655,
       "tag": "0032_mobile_devices_catchup",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796112000000,
+      "tag": "0033_memory_v2",
+      "breakpoints": true
     }
   ]
 }

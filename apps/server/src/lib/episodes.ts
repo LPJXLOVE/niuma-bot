@@ -1,0 +1,185 @@
+/**
+ * 情景记忆层（Episodic Memory）：按对话沉淀滚动摘要与交付物索引，支持跨会话 recall_history。
+ *
+ * 解决工作记忆（单对话 context）与语义记忆（≤500字抽象卡片）之间的断层：
+ * 当用户在新对话问「上周我们做的那份方案第三点改一下」时，Bot 可以检索历史对话摘要与产出文件路径。
+ */
+import { and, asc, desc, eq, gte } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
+import { newId } from './id.js';
+import { redactSecrets, searchMemories, type MemoryRow } from './memory.js';
+import { computeEmbedding } from './memory-embed.js';
+
+const MAX_EPISODE_SUMMARY = 1200;
+
+function extractText(c: any): string {
+  if (typeof c === 'string') return c;
+  if (!Array.isArray(c)) return '';
+  return c
+    .map((p: any) => (p?.type === 'text' ? String(p.text ?? '') : p?.type === 'file' ? `[文件 ${p.filename ?? ''}]` : ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** 零 LLM 成本的确定性情景摘要构造（在尚未触发 contextSummary 压缩时也能自动沉淀情景索引） */
+export function buildQuickEpisodeSummary(
+  messages: { role: string; content: any }[],
+  deliverables: string[] = [],
+): { summary: string; keywords: string } {
+  const userMsgs = messages
+    .filter((m) => m.role === 'user')
+    .map((m) => extractText(m.content?.content ?? m.content).replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const assistantMsgs = messages
+    .filter((m) => m.role === 'assistant')
+    .map((m) => extractText(m.content?.content ?? m.content).replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const parts: string[] = [];
+  if (userMsgs.length) {
+    parts.push(`用户需求：${userMsgs[0].slice(0, 260)}`);
+    if (userMsgs.length > 1) parts.push(`后续补充：${userMsgs[userMsgs.length - 1].slice(0, 200)}`);
+  }
+  if (assistantMsgs.length) {
+    parts.push(`结论/进展：${assistantMsgs[assistantMsgs.length - 1].slice(0, 420)}`);
+  }
+  if (deliverables.length) {
+    parts.push(`产出物：${deliverables.slice(0, 8).join('、')}`);
+  }
+  const summary = redactSecrets(parts.join('\n')).slice(0, MAX_EPISODE_SUMMARY);
+  const keywords = redactSecrets([...userMsgs.slice(0, 3), ...deliverables].join(' ')).slice(0, 400);
+  return { summary, keywords };
+}
+
+/** 写入或更新某次对话的情景记忆（每次上下文压缩或复盘时调用） */
+export async function recordEpisodeForConversation(
+  conversationId: string,
+  botId: string,
+  summaryOverride?: string | null,
+): Promise<string | null> {
+  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1);
+  if (!conv || conv.kind === 'thread') return null;
+
+  const [[botRow], msgs, arts] = await Promise.all([
+    db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, botId)).limit(1),
+    db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
+    db.select({ title: schema.artifacts.title, path: schema.artifacts.path, kind: schema.artifacts.kind }).from(schema.artifacts).where(eq(schema.artifacts.conversationId, conversationId)),
+  ]);
+  if (!botRow || !msgs.length) return null;
+
+  const deliverables = arts.map((a) => (a.path ? `${a.title} (${a.path})` : `${a.title} [${a.kind}]`)).slice(0, 12);
+  const quick = buildQuickEpisodeSummary(msgs, deliverables);
+  const summary = redactSecrets((summaryOverride?.trim() || quick.summary).slice(0, MAX_EPISODE_SUMMARY));
+  if (!summary) return null;
+
+  const title = (conv.title?.trim() || quick.keywords.slice(0, 40) || '历史对话').slice(0, 80);
+  const lastMessageAt = msgs[msgs.length - 1]?.createdAt ?? new Date();
+  const keywords = quick.keywords;
+
+  const [existing] = await db
+    .select({ id: schema.conversationEpisodes.id })
+    .from(schema.conversationEpisodes)
+    .where(and(eq(schema.conversationEpisodes.conversationId, conversationId), eq(schema.conversationEpisodes.botId, botId)))
+    .limit(1);
+
+  let episodeId: string;
+  if (existing) {
+    episodeId = existing.id;
+    await db
+      .update(schema.conversationEpisodes)
+      .set({
+        title,
+        summary,
+        deliverables,
+        keywords,
+        messageCount: msgs.length,
+        lastMessageAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.conversationEpisodes.id, existing.id));
+  } else {
+    episodeId = newId('ep');
+    await db.insert(schema.conversationEpisodes).values({
+      id: episodeId,
+      teamId: botRow.teamId,
+      botId,
+      conversationId,
+      title,
+      summary,
+      deliverables,
+      keywords,
+      messageCount: msgs.length,
+      lastMessageAt,
+    });
+  }
+
+  void computeEmbedding(botRow.teamId, `${title}\n${summary}\n${deliverables.join(' ')}`)
+    .then(async (vec) => {
+      if (vec) await db.update(schema.conversationEpisodes).set({ embedding: vec }).where(eq(schema.conversationEpisodes.id, episodeId));
+    })
+    .catch(() => {});
+
+  return episodeId;
+}
+
+export interface EpisodeSearchResult {
+  conversationId: string;
+  botId: string;
+  title: string;
+  summary: string;
+  deliverables: string[];
+  date: string;
+  messageCount: number;
+}
+
+/** 跨会话情景检索：供 recall_history 工具使用，支持关键词/语义混合匹配与时间范围过滤 */
+export async function searchEpisodes(
+  botId: string,
+  teamId: string,
+  opts: { query?: string; days?: number; limit?: number; allBots?: boolean; excludeConversationId?: string },
+): Promise<EpisodeSearchResult[]> {
+  const days = Math.max(1, Math.min(365, opts.days ?? 90));
+  const since = new Date(Date.now() - days * 86_400_000);
+  const limit = Math.max(1, Math.min(10, opts.limit ?? 5));
+
+  const conds = [eq(schema.conversationEpisodes.teamId, teamId), gte(schema.conversationEpisodes.lastMessageAt, since)];
+  if (!opts.allBots) conds.push(eq(schema.conversationEpisodes.botId, botId));
+
+  const [rows, queryEmbedding] = await Promise.all([
+    db
+      .select()
+      .from(schema.conversationEpisodes)
+      .where(and(...conds))
+      .orderBy(desc(schema.conversationEpisodes.lastMessageAt))
+      .limit(200),
+    opts.query?.trim() ? computeEmbedding(teamId, opts.query) : Promise.resolve(null),
+  ]);
+
+  const filtered = opts.excludeConversationId ? rows.filter((r) => r.conversationId !== opts.excludeConversationId) : rows;
+  if (!filtered.length) return [];
+
+  let picked = filtered;
+  if (opts.query?.trim()) {
+    const asRows: (MemoryRow & { ep: (typeof filtered)[number] })[] = filtered.map((ep) => ({
+      id: ep.id,
+      title: ep.title,
+      content: `${ep.summary}\n${ep.deliverables.join(' ')}\n${ep.keywords}`,
+      updatedAt: ep.lastMessageAt,
+      embedding: ep.embedding,
+      ep,
+    }));
+    picked = searchMemories(asRows, opts.query, limit, queryEmbedding).map((x) => x.ep);
+  } else {
+    picked = filtered.slice(0, limit);
+  }
+
+  return picked.map((ep) => ({
+    conversationId: ep.conversationId,
+    botId: ep.botId,
+    title: ep.title,
+    summary: ep.summary,
+    deliverables: ep.deliverables,
+    date: ep.lastMessageAt.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }),
+    messageCount: ep.messageCount,
+  }));
+}

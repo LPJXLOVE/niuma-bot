@@ -291,6 +291,13 @@ export const memories = pgTable('memories', {
   trustNote: text('trust_note'),
   /** 每次内容变化加 1：云电脑里的记忆文件带着导出时的版本，回写时版本对不上说明数据库里已经被别处改过（冲突） */
   version: integer('version').notNull().default(1),
+  /** 闭环遥测：被召回/命中的次数与最近一次命中时间，用于注入排序和冷记忆清理 */
+  hitCount: integer('hit_count').notNull().default(0),
+  lastRecalledAt: timestamp('last_recalled_at', { withTimezone: true }),
+  /** 有效期（主要用于 project 类易腐烂状态；过期后不进提示词，整理时自动归档） */
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  /** 可选语义向量（配置了 embedding 模型时异步计算，用于混合检索） */
+  embedding: jsonb('embedding').$type<number[] | null>(),
   createdAt: createdAt(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -302,9 +309,49 @@ export const teamMemories = pgTable('team_memories', {
   content: text('content').notNull(),
   kind: text('kind', { enum: ['user', 'feedback', 'project', 'reference'] }),
   title: text('title'),
+  hitCount: integer('hit_count').notNull().default(0),
+  lastRecalledAt: timestamp('last_recalled_at', { withTimezone: true }),
+  embedding: jsonb('embedding').$type<number[] | null>(),
   createdAt: createdAt(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** 用户画像与跨 Bot 通用偏好：归属于用户实体而非单个 Bot，团队内所有 Bot 自动共享，避免换 Bot 重新自我介绍 */
+export const userProfiles = pgTable('user_profiles', {
+  id: id(),
+  teamId: teamId(),
+  content: text('content').notNull(),
+  title: text('title'),
+  kind: text('kind', { enum: ['identity', 'preference', 'style', 'workflow'] }).notNull().default('preference'),
+  source: text('source', { enum: ['user', 'bot', 'reflection'] }).notNull().default('bot'),
+  trust: text('trust', { enum: ['trusted', 'pending'] }).notNull().default('trusted'),
+  trustNote: text('trust_note'),
+  hitCount: integer('hit_count').notNull().default(0),
+  lastRecalledAt: timestamp('last_recalled_at', { withTimezone: true }),
+  embedding: jsonb('embedding').$type<number[] | null>(),
+  createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('user_profiles_team_idx').on(t.teamId)]);
+
+/** 情景记忆（Episodic Memory）：按对话沉淀的滚动摘要与交付物索引，支持跨会话 recall_history 检索 */
+export const conversationEpisodes = pgTable('conversation_episodes', {
+  id: id(),
+  teamId: teamId(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  summary: text('summary').notNull(),
+  deliverables: jsonb('deliverables').$type<string[]>().notNull().default([]),
+  keywords: text('keywords').notNull().default(''),
+  embedding: jsonb('embedding').$type<number[] | null>(),
+  messageCount: integer('message_count').notNull().default(0),
+  lastMessageAt: timestamp('last_message_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: createdAt(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('conv_episodes_conv_bot_uidx').on(t.conversationId, t.botId),
+  index('conv_episodes_bot_time_idx').on(t.botId, t.lastMessageAt),
+]);
 
 /** 用户对 Bot 回复的评价：复盘时作为最重要的信号 */
 export const feedback = pgTable(

@@ -175,6 +175,10 @@ export async function fitContext(model: LanguageModel, conv: typeof schema.conve
         .update(schema.conversations)
         .set({ contextSummary: summary, contextSummarySeq: old[old.length - 1].seq })
         .where(eq(schema.conversations.id, conv.id));
+      // 同步沉淀到情景记忆层，让跨会话 recall_history 能检索到压缩后的对话摘要与交付物
+      void import('../lib/episodes.js')
+        .then(({ recordEpisodeForConversation }) => recordEpisodeForConversation(conv.id, conv.botId, summary))
+        .catch(() => {});
     }
   }
 

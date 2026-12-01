@@ -93,7 +93,18 @@ class Transcript {
 }
 
 /** 提供给 Agent 的团队上下文：角色、长期记忆、技能清单 */
-export function buildContext(bot: RunContext['bot'], cwd: string, memories: MemoryRow[], skills: { name: string; description: string }[], cloud: 'off' | 'self' | 'delegate', query?: string, teamMemories: MemoryRow[] = [], isDefaultScratch = false) {
+export function buildContext(
+  bot: RunContext['bot'],
+  cwd: string,
+  memories: MemoryRow[],
+  skills: { name: string; description: string }[],
+  cloud: 'off' | 'self' | 'delegate',
+  query?: string,
+  teamMemories: MemoryRow[] = [],
+  isDefaultScratch = false,
+  userProfile: MemoryRow[] = [],
+  queryEmbedding?: number[] | null,
+) {
   return [
     `你是 Niuma Bot 团队里的「${bot.name}」，用户通过 Niuma Bot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。${isDefaultScratch ? '该目录是你专属的隔离工作区，严禁向上级目录或平台宿主源码目录扫描、读取文件或探测宿主环境变量。' : ''}像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 Niuma Bot 的 deliver_files，提交已生成且可读取的文件路径。',
@@ -104,7 +115,7 @@ export function buildContext(bot: RunContext['bot'], cwd: string, memories: Memo
     cloud !== 'off' && bot.agentConfig.deliveryLocation === 'cloud' ? '当前 Bot 的交付位置是云电脑。渲染可以在本机做；最终成品必须通过 deliver_files 交付，工具会复制并验证云端文件。汇报时使用工具返回的云端路径；如果工具报告交付失败，说明本机已生成、云端尚未交付。' : '',
     '不要用 sleep 之类的办法长时间等待。额度用完、限流、要等一段时间才恢复时，立刻停下，告诉用户卡在哪里、大概要等多久，让用户决定；已经做好的部分先说明。',
     `## 你的角色\n${bot.role?.trim() ? bot.role.trim() : `你是「${bot.name}」（通用 AI 助理，当前未设置固定岗位职责；请不要把其他团队成员的职责当成你自己的身份）。`}`,
-    renderMemories(memories, query, 6000, teamMemories),
+    renderMemories(memories, query, 6000, teamMemories, { userProfile, queryEmbedding }),
     skills.length
       ? `## 用户为你准备的技能（已安装为原生技能，任务匹配时可以直接使用；用户输入 /技能名 时会附上完整说明）\n${skills
           .map((s) => {
@@ -279,7 +290,20 @@ function patchJsonFile(filePath: string, transform: (cur: Record<string, any>) =
   };
 }
 
-export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; attachments: UploadRefPart[]; sessionId: string | null; sessionKey: string; memories: MemoryRow[]; teamMemories?: MemoryRow[]; skills: { id: string; name: string; description: string; content: string }[] }) {
+export async function runExternalAgent(
+  ctx: RunContext,
+  opts: {
+    prompt: string;
+    attachments: UploadRefPart[];
+    sessionId: string | null;
+    sessionKey: string;
+    memories: MemoryRow[];
+    teamMemories?: MemoryRow[];
+    userProfile?: MemoryRow[];
+    queryEmbedding?: number[] | null;
+    skills: { id: string; name: string; description: string; content: string }[];
+  },
+) {
   const { bot, runId, conversationId } = ctx;
   const cfg = bot.agentConfig ?? {};
   const defaultCwd = defaultAgentCwd(bot.id);
@@ -315,7 +339,7 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   const cloud = cfg.cloudComputer !== false;
   const [convMeta] = await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1);
   const canEditTeamMemory = !!bot.isPrimary && ctx.trigger === 'user' && convMeta?.kind !== 'group';
-  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt, opts.teamMemories ?? [], isDefaultScratch);
+  const context = buildContext(bot, cwd, opts.memories, opts.skills, !cloud ? 'off' : cfg.cloudDelegate?.providerId ? 'delegate' : 'self', opts.prompt, opts.teamMemories ?? [], isDefaultScratch, opts.userProfile ?? [], opts.queryEmbedding);
 
   // 附件复制到工作目录，并在任务里写明路径
   const attPaths = opts.attachments.length ? await copyToDir(cwd, opts.attachments) : [];
@@ -529,6 +553,8 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
       [
         'deliver_files',
         'update_plan',
+        'update_memory',
+        'recall_history',
         'browser_navigate',
         'browser_snapshot',
         'browser_click',
@@ -831,20 +857,10 @@ export async function runExternalAgent(ctx: RunContext, opts: { prompt: string; 
   }
   const remembered = [...t.finalText().matchAll(/<remember>([\s\S]*?)<\/remember>/g)].map((m) => m[1].trim()).filter(Boolean);
   if (remembered.length) {
-    // 与 remember 工具对齐：清理截断、拦截密钥、按规范化去重、并检查本轮污点
-    const norm = (s: string) => s.replace(/[\s，。,.!！？?：:；;“”"'、]/g, '').toLowerCase();
-    const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, bot.id))).map((m) => norm(m.content)));
-    const trust = trustFor(await taintedBy(runId).catch(() => null));
-    const toInsert = [];
+    const { rememberMemory } = await import('../lib/memory-service.js');
     for (const raw of remembered) {
-      const m = cleanMemory({ content: raw });
-      if (!m || looksSensitive(m.content)) continue;
-      const key = norm(m.content);
-      if (have.has(key)) continue;
-      have.add(key);
-      toInsert.push({ id: newId('mem'), botId: bot.id, content: m.content, title: m.title, kind: m.kind, source: 'bot' as const, conversationId, ...trust });
+      await rememberMemory({ botId: bot.id, teamId: bot.teamId, conversationId, runId, source: 'bot' }, { content: raw }).catch(() => {});
     }
-    if (toInsert.length) await db.insert(schema.memories).values(toInsert);
   }
 
   if (ctx.abortSignal?.aborted) throw new Error('任务已被用户停止');

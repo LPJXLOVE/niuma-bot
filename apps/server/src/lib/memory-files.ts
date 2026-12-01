@@ -21,7 +21,7 @@ import { db, schema } from '../db/index.js';
 import { botTaintKey, taintedBy } from './auto-review.js';
 import { audit } from './audit.js';
 import { newId } from './id.js';
-import { cleanMemory, isKind, KIND_LABEL, looksSensitive, MAX_CONTENT, titleOf, type MemoryKind } from './memory.js';
+import { cleanMemory, defaultExpiresAt, isKind, KIND_LABEL, looksSensitive, MAX_CONTENT, normMemory, titleOf, type MemoryKind } from './memory.js';
 import { fingerprint, trashMemory } from './memory-trash.js';
 import { botDirName, privateDirOf } from './bot-dir.js';
 import { redis } from './redis.js';
@@ -103,7 +103,7 @@ export function parseFile(path: string, text: string): ParsedFile {
   return { path, id: meta.id || undefined, type: meta.type || undefined, title: meta.title || undefined, body, ...(body ? {} : { error: '内容为空' }) };
 }
 
-const norm = (s: string) => s.replace(/[\s，。,.!！？?：:；;“”"'、]/g, '').toLowerCase();
+const norm = normMemory;
 export const hashOf = (type: string | null | undefined, title: string | null | undefined, body: string) =>
   createHash('sha1').update(`${type ?? ''}\n${(title ?? '').trim()}\n${body.trim()}`).digest('hex').slice(0, 16);
 
@@ -254,6 +254,7 @@ async function syncBack(bot: Bot, teamId: string, taint: string | null, runId?: 
     await db.insert(schema.memories).values({
       id: newId('mem'), botId: bot.id, content: c.content, title: c.title, kind: c.kind, source: 'bot',
       trust: c.pending ? 'pending' : 'trusted', trustNote: c.note,
+      expiresAt: defaultExpiresAt(c.kind),
     });
   }
   for (const u of plan.update) {

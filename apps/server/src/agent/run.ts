@@ -280,14 +280,28 @@ export async function executeRun(runId: string) {
 
     // 上次在别的对话里学到的东西，这次就要用上：先把还没复盘的对话复盘完
     if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
-    const [history, rawMemories, teamMemories, skills, roster] = await Promise.all([
+    const [history, rawMemories, teamMemories, userProfile, skills, roster] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
       // 最多取 300 条；提示词里按预算放全文或只放标题，其余用 recall 读
       db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'))).orderBy(desc(schema.memories.updatedAt)).limit(300),
       db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, bot.teamId)).orderBy(desc(schema.teamMemories.updatedAt)).limit(100),
+      (await import('../lib/user-profile.js')).listUserProfile(bot.teamId).catch(() => []),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
       teamRoster(bot),
     ]);
+    // 仅当存在带向量的记忆时才计算当前问题的语义向量，零额外开销
+    const hasEmbeddedMemory =
+      rawMemories.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0) ||
+      teamMemories.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0) ||
+      userProfile.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0);
+    const lastUserForQuery = [...history].reverse().find((m) => m.role === 'user');
+    const queryForEmbed = (() => {
+      const c = (lastUserForQuery?.content as any)?.content;
+      return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
+    })();
+    const queryEmbedding = hasEmbeddedMemory && queryForEmbed.trim()
+      ? await (await import('../lib/memory-embed.js')).computeEmbedding(bot.teamId, queryForEmbed).catch(() => null)
+      : null;
     // 自动标注记忆中指向已删除成员的 bot_xxx ID，防止盲调 delegate_task 报「Bot 不存在」
     const activeBotIds = new Set([bot.id, ...roster.map((r) => r.id)]);
     const memories = annotateStaleBotReferences(rawMemories, activeBotIds);
@@ -379,6 +393,8 @@ export async function executeRun(runId: string) {
           sessionKey: engineKey,
           memories,
           teamMemories,
+          userProfile,
+          queryEmbedding,
           skills,
         });
       let r = await callAgent(sessionId, priorRecap);
@@ -577,6 +593,8 @@ export async function executeRun(runId: string) {
             bot,
             memories,
             teamMemories,
+            userProfile,
+            queryEmbedding,
             skills,
             mcpErrors: mcp.errors,
             trigger: run.trigger,

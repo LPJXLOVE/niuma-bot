@@ -1,0 +1,155 @@
+import './unit-env.js';
+import assert from 'node:assert/strict';
+import { after, it } from 'node:test';
+import {
+  cosineSimilarity,
+  defaultExpiresAt,
+  isActive,
+  MEMORY_DATA_NOTICE,
+  normMemory,
+  renderMemories,
+  searchMemories,
+  splitMemories,
+  utilityScore,
+  type MemoryRow,
+} from '../src/lib/memory.js';
+import { buildQuickEpisodeSummary } from '../src/lib/episodes.js';
+import { decide } from '../src/lib/policy.js';
+import { PREFERENCE_CUES } from '../src/lib/reflect-prompt.js';
+import { redis } from '../src/lib/redis.js';
+
+after(() => {
+  redis.disconnect();
+});
+
+it('阶段 1：已确认的工作习惯（feedback）与背景资料分区呈现，同时保留防注入声明', () => {
+  const rows: MemoryRow[] = [
+    { id: 'mem_fb', kind: 'feedback', content: '对内报表金额统一用万元：老板不看零头', updatedAt: '2026-11-20T00:00:00Z', trust: 'trusted' },
+    { id: 'mem_prj', kind: 'project', content: 'Q4 发布会定在 2026-12-15', updatedAt: '2026-11-21T00:00:00Z', trust: 'trusted' },
+  ];
+  const out = renderMemories(rows);
+  assert.ok(out.includes(MEMORY_DATA_NOTICE));
+  assert.ok(out.includes('已确认的工作习惯'));
+  assert.ok(out.includes('背景资料与项目状态'));
+  assert.ok(out.includes('update_memory'));
+});
+
+it('阶段 1：归一化去重与复盘门控覆盖英文及隐式中文纠正', () => {
+  assert.equal(normMemory('周报用表格，结论先行！'), normMemory('周报用表格 结论先行'));
+  assert.ok(PREFERENCE_CUES.test('这版太学术了，重写成给老板看的'));
+  assert.ok(PREFERENCE_CUES.test('Please always use bullet points instead of long paragraphs'));
+  assert.ok(PREFERENCE_CUES.test('I prefer concise summaries'));
+  const bot: any = { approvalMode: 'smart', alwaysAllow: [], approvalRules: [] };
+  assert.equal(decide(bot, 'update_memory', { id: 'mem_1', content: 'x' }).action, 'allow');
+  assert.equal(decide(bot, 'recall_history', { query: '上周方案' }).action, 'allow');
+});
+
+it('阶段 2：过期项目记忆自动失效，project 默认带 30 天 TTL', () => {
+  const now = Date.UTC(2026, 11, 1);
+  const exp = defaultExpiresAt('project', undefined, now);
+  assert.ok(exp);
+  assert.equal(Math.round((+exp! - now) / 86_400_000), 30);
+  assert.equal(defaultExpiresAt('feedback', undefined, now), null);
+  assert.equal(defaultExpiresAt('project', 0, now), null);
+
+  const expired: MemoryRow = {
+    id: 'mem_old',
+    kind: 'project',
+    content: '已结束的双十一大促筹备',
+    updatedAt: '2026-10-01T00:00:00Z',
+    expiresAt: '2026-11-15T00:00:00Z',
+    trust: 'trusted',
+  };
+  const live: MemoryRow = {
+    id: 'mem_live',
+    kind: 'project',
+    content: '进行中的年终复盘',
+    updatedAt: '2026-11-28T00:00:00Z',
+    expiresAt: '2026-12-28T00:00:00Z',
+    trust: 'trusted',
+  };
+  assert.equal(isActive(expired, now), false);
+  assert.equal(isActive(live, now), true);
+  const rendered = renderMemories([expired, live], undefined, 3000, [], { now });
+  assert.doesNotMatch(rendered, /双十一/);
+  assert.match(rendered, /年终复盘/);
+});
+
+it('阶段 2：闭环效用分让高频核心记忆胜出零命中新记忆，且 inline 保持时间稳定序保护 Prompt Cache', () => {
+  const now = Date.UTC(2026, 11, 1);
+  const pad = '这是用于占满字数预算的测试背景描述文本。'.repeat(5);
+  const coreOld: MemoryRow = {
+    id: 'mem_core',
+    kind: 'feedback',
+    content: `核心规范：${pad}`,
+    updatedAt: '2026-09-01T00:00:00Z',
+    hitCount: 30,
+    lastRecalledAt: '2026-11-30T00:00:00Z',
+    trust: 'trusted',
+  };
+  const noiseNew: MemoryRow = {
+    id: 'mem_noise',
+    kind: 'feedback',
+    content: `边缘琐事：${pad}`,
+    updatedAt: '2026-11-25T00:00:00Z',
+    hitCount: 0,
+    trust: 'trusted',
+  };
+  assert.ok(utilityScore(coreOld, now) > utilityScore(noiseNew, now));
+  const { inline, indexed } = splitMemories([noiseNew, coreOld], 150, undefined, { now });
+  assert.equal(inline.length, 1);
+  assert.equal(inline[0].id, 'mem_core');
+  assert.equal(indexed[0].id, 'mem_noise');
+});
+
+it('阶段 2：混合检索（BM25 + 向量余弦）在字面零重叠时依然精准召回语义相关记忆', () => {
+  assert.ok(Math.abs(cosineSimilarity([1, 0, 0], [1, 0, 0]) - 1) < 1e-9);
+  assert.equal(cosineSimilarity([1, 0], [0, 1]), 0);
+
+  const rows: MemoryRow[] = [
+    {
+      id: 'mem_finance',
+      kind: 'feedback',
+      title: '财报单位',
+      content: '对内财务汇报统一使用万元单位',
+      updatedAt: '2026-11-01T00:00:00Z',
+      embedding: [0.95, 0.3, 0.05],
+      trust: 'trusted',
+    },
+    {
+      id: 'mem_design',
+      kind: 'feedback',
+      title: '海报风格',
+      content: '小红书封面优先使用极简瑞士网格',
+      updatedAt: '2026-11-10T00:00:00Z',
+      embedding: [0.05, 0.1, 0.99],
+      trust: 'trusted',
+    },
+  ];
+  // 查询词与 mem_finance 字面零重叠，依靠语义向量召回
+  const hits = searchMemories(rows, '帮我整理 Q3 营收表发给老板', 3, [0.94, 0.34, 0.02]);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].id, 'mem_finance');
+});
+
+it('阶段 3：用户画像跨 Bot 共享渲染 & 情景记忆摘要自动脱敏并索引交付物', () => {
+  const userProfile: MemoryRow[] = [
+    { id: 'uprof_1', content: '用户是产品负责人，喜欢结论先行、少废话', updatedAt: '2026-11-29T00:00:00Z', trust: 'trusted' },
+  ];
+  const out = renderMemories([], undefined, 3000, [], { userProfile });
+  assert.ok(out.includes('用户画像与通用偏好（跨 Bot 共享）'));
+  assert.ok(out.includes('uprof_1'));
+  assert.ok(out.includes(MEMORY_DATA_NOTICE));
+
+  const ep = buildQuickEpisodeSummary(
+    [
+      { role: 'user', content: { content: '帮我分析竞品定价，测试密码是 hunter2222' } },
+      { role: 'assistant', content: { content: '已完成竞品定价对比分析并输出报告。' } },
+    ],
+    ['竞品定价报告 (/workspace/reports/pricing.md)'],
+  );
+  assert.match(ep.summary, /竞品定价/);
+  assert.match(ep.summary, /pricing\.md/);
+  assert.doesNotMatch(ep.summary, /hunter2222/);
+  assert.match(ep.summary, /\[已隐藏\]/);
+});

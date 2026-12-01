@@ -1,4 +1,7 @@
 /** 复盘用的系统提示词。单独一个没有副作用的模块：测试可以直接导入它，不会连带建立 Redis / 队列连接。 */
+/** 用户的话里像是在说偏好、习惯或纠正（覆盖中文显式/隐式纠正与英文表达） */
+export const PREFERENCE_CUES = /以后|今后|下次|每次|总是|一律|统一|别用|不要用|不用|别再|不要再|改成|改为|换成|应该|记得|记住|偏好|习惯|规矩|约定|不对|错了|不是这样|太长|太短|简洁|详细|格式|单位|语气|用中文|用英文|叫我|我是|我们公司|我们团队|重写|重做|太学术|太正式|太啰嗦|给老板看|给客户看|\b(?:prefer|always|never|don't use|do not use|instead of|next time|remember|call me|i am|my role|format|tone)\b/i;
+
 export const REFLECT_PROMPT = `【复盘】你在帮一个 AI 助理复盘刚结束的对话，决定它以后应该长期记住什么。只输出一个 JSON 对象，不要输出别的。
 
 格式：

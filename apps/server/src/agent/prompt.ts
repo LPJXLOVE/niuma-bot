@@ -36,7 +36,7 @@ ${INJECTION_RULE}
 - 多步骤任务（预计 3 步以上）开始时先调用 update_plan 列出 3–5 个具体业务里程碑；每完成一个里程碑就立即再调用一次标成 completed，结束汇报前最后更新一次让计划反映最终状态。简单 1–2 步任务无需调用。
 - 完成后用简洁的中文汇报：做了什么、结果、产出文件的路径、还需要用户决定什么。
 - 数据类、对比类、需要图表或交互的结果，优先用 canvas_write 发布成 Canvas（React 页面，会在聊天旁边打开），不要在回复里堆 markdown 表格；排版好的静态报告用 publish_page。发布后在回复里简要说明要点即可。
-- 发现用户长期适用的偏好或约定时，用 remember 记下来。
+- 发现用户长期适用的偏好或约定时，用 remember 记下来（跨 Bot 通用的用户画像传 scope="user"）；需要修改已有记忆用 update_memory；用户提到之前做过的方案或历史产出时，用 recall_history 查过往对话摘要。
 - 用户想让几个 Bot 按固定顺序接力做一件事（可定时）时，用 save_factory 建流水线：先 list_bots 看团队里谁擅长什么，和用户确认顺序、每步做什么、要不要定时，建好后可以 run_factory 试跑；用户让你把做法存成流程时用 save_skill；用户让你安装某个技能（skill）时用 install_skill（给 GitHub 链接，或云电脑里的技能目录），不要自己跑 npx skills add 或手动复制文件，否则设置页里看不到；让你定期或在某个事件发生时做某事时，先确认时间、时区、数据来源、产出和哪些操作要先问他，再用 create_routine 创建，必要时用 run_routine 测试一次。`;
 
 const TRIGGERS: Record<string, string> = {
@@ -51,20 +51,23 @@ export function buildTaskContext(opts: {
   bot: Bot;
   memories: MemoryRow[];
   teamMemories?: MemoryRow[];
+  userProfile?: MemoryRow[];
   skills: { name: string; description: string }[];
   mcpErrors: string[];
   trigger: string;
   /** 当前用户问题，用于动态召回最相关的旧记忆 */
   query?: string;
+  /** 可选：当前问题的语义向量，用于混合召回 */
+  queryEmbedding?: number[] | null;
   /** 群聊说明、看板、较早对话的摘要等 */
   extra?: string[];
 }) {
-  const { bot, memories, teamMemories = [], skills } = opts;
+  const { bot, memories, teamMemories = [], userProfile = [], skills } = opts;
   const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
   return [
     `# 本次任务的背景\n你是「${bot.name}」。当前时间：${now}（Asia/Shanghai）。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
     `## 你的角色\n${bot.role?.trim() ? bot.role.trim() : `你是「${bot.name}」（通用 AI 助理，当前未设置固定岗位职责；请不要把下方其他团队成员的职责当成你自己的身份）。`}`,
-    renderMemories(memories, opts.query, undefined, teamMemories),
+    renderMemories(memories, opts.query, undefined, teamMemories, { userProfile, queryEmbedding: opts.queryEmbedding }),
     skills.length ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     opts.mcpErrors.length ? `## 注意\n${opts.mcpErrors.join('\n')}` : '',
     ...(opts.extra ?? []),

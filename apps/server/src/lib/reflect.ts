@@ -18,12 +18,13 @@ import { audit } from './audit.js';
 import { newId } from './id.js';
 import { createRedis, redis } from './redis.js';
 import { usageRecorder } from './usage.js';
-import { cleanMemory, isKind, looksSensitive, redactSecrets, trustFor } from './memory.js';
+import { cleanMemory, defaultExpiresAt, isKind, looksSensitive, normMemory, redactSecrets, trustFor } from './memory.js';
+import { recordEpisodeForConversation } from './episodes.js';
 import { taintedBy } from './auto-review.js';
 import { intentOf } from './auto-review-rules.js';
 import { groundedInUser } from './reflect-ground.js';
 import { fingerprint, trashMemory } from './memory-trash.js';
-import { REFLECT_PROMPT } from './reflect-prompt.js';
+import { PREFERENCE_CUES, REFLECT_PROMPT } from './reflect-prompt.js';
 import { scrub, sensitiveStrings } from './vault.js';
 
 type Bot = typeof schema.bots.$inferSelect;
@@ -36,8 +37,7 @@ const PENDING = (botId: string) => `reflect:pending:${botId}`;
 const LOCK = (conversationId: string, botId?: string) => `reflect:lock:${conversationId}${botId ? `:${botId}` : ''}`;
 const MAX_MEMORIES_SHOWN = 80;
 const SUGGEST_CHECKED = (botId: string) => `reflect:suggest:${botId}`;
-/** 用户的话里像是在说偏好或纠正 */
-export const PREFERENCE_CUES = /以后|今后|下次|每次|总是|一律|统一|别用|不要用|不用|别再|不要再|改成|改为|换成|应该|记得|记住|偏好|习惯|规矩|约定|不对|错了|不是这样|太长|太短|简洁|详细|格式|单位|语气|用中文|用英文|叫我|我是|我们公司|我们团队/;
+export { PREFERENCE_CUES };
 
 /** 安排一次复盘（同一个对话 + Bot 只保留最新的一次） */
 export async function scheduleReflection(botId: string, conversationId: string, delayMs = REFLECT_DELAY_MS) {
@@ -142,10 +142,12 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
       await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
       return null;
     }
-    // 只在有信号时才调用模型（评测实测：DeepSeek 自己会用 remember 记偏好，每次都复盘只是白花 token）
-    const toolCalls = fresh.filter((m) => m.role === 'assistant').flatMap((m) => (Array.isArray((m.content as any).content) ? (m.content as any).content : [])).filter((p: any) => p.type === 'tool-call').map((p: any) => p.toolName);
-    const rememberedHere = toolCalls.some((t: string) => t === 'remember' || t === 'forget');
-    const needMemory = freshFeedback.length > 0 || (!isGroup && PREFERENCE_CUES.test(userText) && !rememberedHere);
+    // 每次实质性对话告一段落都沉淀情景记忆摘要（零 LLM 成本），供跨会话 recall_history 检索
+    if (all.length >= 2) {
+      await recordEpisodeForConversation(conversationId, bot.id, conv.contextSummary).catch((e) => console.error('[episodes]', e?.message ?? e));
+    }
+    // 门控：有用户评价，或非群聊命中偏好/纠正线索（去掉 !rememberedHere 短路，避免长对话记 1 条漏 2 条）
+    const needMemory = freshFeedback.length > 0 || (!isGroup && PREFERENCE_CUES.test(userText));
     const [{ n: convCount }] = isGroup
       ? [{ n: 0 }]
       : ((await db.execute(sql`select count(*)::int as n from conversations where bot_id = ${bot.id} and kind = 'direct' and created_at >= ${new Date(Date.now() - 30 * 86_400_000)}`)).rows as any[]);
@@ -242,7 +244,7 @@ async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan,
   const applied = { added: [] as string[], updated: [] as string[], deleted: [] as string[], suggestion: null as string | null };
   const actor = { type: 'bot' as const, id: bot.id, name: bot.name };
   const existing = await db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id));
-  const norm = (s: string) => s.replace(/[\s，。,.!！？?：:；;“”"'、]/g, '').toLowerCase();
+  const norm = normMemory;
   // 读过外部内容的运行：能在用户原话里找到出处的记忆照常生效，找不到的才等用户确认
   const taintedFor = (content: string, evidence: unknown) => (taintedSource && !groundedInUser(content, evidence, userTexts) ? taintedSource : null);
   for (const op of plan.memories.slice(0, 10)) {
@@ -251,7 +253,17 @@ async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan,
       if (!c || looksSensitive(c.content) || existing.some((m) => norm(m.content) === norm(c.content))) continue;
       const content = c.content;
       const id = newId('mem');
-      await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title, kind: c.kind, source: 'reflection', conversationId, ...trustFor(taintedFor(content, op.evidence)) });
+      await db.insert(schema.memories).values({
+        id,
+        botId: bot.id,
+        content,
+        title: c.title,
+        kind: c.kind,
+        source: 'reflection',
+        conversationId,
+        expiresAt: defaultExpiresAt(c.kind),
+        ...trustFor(taintedFor(content, op.evidence)),
+      });
       existing.push({ id, botId: bot.id, content } as any);
       applied.added.push(content);
     } else if (op.op === 'update' && knownIds.includes(op.id)) {

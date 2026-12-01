@@ -64,52 +64,88 @@ export async function internalRoutes(app: FastifyInstance) {
     });
   }
 
-  /** 本机 Agent 通过 MCP 工具 remember 写入记忆 */
+  /** 本机 Agent 通过 MCP 工具 remember 写入记忆（统一走 memory-service） */
   app.post('/api/internal/memories', async (req, reply) => {
-    const b = z.object({ runId: z.string(), token: z.string(), content: z.string().trim().min(1).max(2000), type: z.enum(['user', 'feedback', 'project', 'reference']).optional(), title: z.string().max(100).optional() }).parse(req.body);
-    const expected = Buffer.from(approvalToken(b.runId));
-    const got = Buffer.from(b.token);
-    if (expected.length !== got.length || !timingSafeEqual(expected, got)) return reply.code(401).send({ error: 'bad token' });
+    const b = z.object({
+      runId: z.string(),
+      token: z.string(),
+      content: z.string().trim().min(1).max(2000),
+      type: z.enum(['user', 'feedback', 'project', 'reference']).optional(),
+      title: z.string().max(100).optional(),
+      scope: z.enum(['bot', 'user']).optional(),
+      ttlDays: z.number().int().min(1).max(365).optional(),
+    }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
     const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
-    const m = cleanMemory({ content: b.content, title: b.title, kind: b.type });
-    if (!m) return { ok: false };
-    if (looksSensitive(m.content)) return { ok: false, error: '看起来包含密码或密钥，不能写进长期记忆' };
-    if (m.kind === 'project') {
-      const [conv] = await db.select({ kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, run.conversationId));
-      if (conv?.kind === 'group') {
-        return {
-          ok: false,
-          error: '当前在群聊中：共享目录、SOP 与期次项目进展请用 board_update（project / notes）维护，不要写进个人长期记忆（以免污染单聊和其他群）。仅跨群通用的用户偏好（type=user / feedback）才用 remember。',
-        };
-      }
-    }
-    const existing = await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, run.botId));
-    if (!existing.some((x) => x.content === m.content)) {
-      await db.insert(schema.memories).values({ id: newId('mem'), botId: run.botId, content: m.content, title: m.title, kind: m.kind, conversationId: run.conversationId, ...trustFor(await taintedBy(run.id)) });
-    }
-    return { ok: true };
+    const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const { rememberMemory } = await import('../lib/memory-service.js');
+    return rememberMemory(
+      { botId: run.botId, teamId: bot.teamId, conversationId: run.conversationId, runId: run.id, source: 'bot' },
+      { content: b.content, type: b.type, title: b.title, scope: b.scope, ttlDays: b.ttlDays },
+    );
   });
 
-  /** 本机 Agent 通过 MCP 工具 recall 读取或搜索长期记忆 */
+  /** 本机 Agent 通过 MCP 工具 update_memory 原地更新记忆 */
+  app.post('/api/internal/memories/update', async (req, reply) => {
+    const b = z.object({
+      runId: z.string(),
+      token: z.string(),
+      id: z.string().min(1),
+      content: z.string().trim().min(1).max(2000),
+      type: z.enum(['user', 'feedback', 'project', 'reference']).optional(),
+      title: z.string().max(100).optional(),
+      ttlDays: z.number().int().min(0).max(365).optional(),
+    }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const { updateMemory } = await import('../lib/memory-service.js');
+    return updateMemory(
+      { botId: run.botId, teamId: bot.teamId, conversationId: run.conversationId, runId: run.id, source: 'bot' },
+      { id: b.id, content: b.content, type: b.type, title: b.title, ttlDays: b.ttlDays },
+    );
+  });
+
+  /** 本机 Agent 通过 MCP 工具 recall 读取或搜索长期记忆（含用户画像与团队共识） */
   app.post('/api/internal/memories/recall', async (req, reply) => {
     const b = z.object({ runId: z.string(), token: z.string(), ids: z.array(z.string()).max(20).optional(), query: z.string().max(200).optional() }).parse(req.body);
     if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
     const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
     const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
-    const [botRows, teamRows] = await Promise.all([
-      db.select().from(schema.memories).where(and(eq(schema.memories.botId, run.botId), eq(schema.memories.trust, 'trusted'))),
-      bot ? db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, bot.teamId)) : Promise.resolve([]),
-    ]);
-    const all = [
-      ...teamRows.map((m) => ({ ...m, scope: 'team' as const })),
-      ...botRows.map((m) => ({ ...m, scope: 'bot' as const })),
-    ];
-    const picked = [...(b.ids?.length ? all.filter((m) => b.ids!.includes(m.id)) : []), ...(b.query ? searchMemories(all, b.query) : [])];
-    const seen = new Set<string>();
-    const list = picked.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true))).slice(0, 12);
-    return { memories: list.map((m) => ({ id: m.id, scope: m.scope, type: m.kind, title: titleOf(m), content: m.content, updatedAt: m.updatedAt })) };
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const { recallMemories } = await import('../lib/memory-service.js');
+    return recallMemories(run.botId, bot.teamId, { ids: b.ids, query: b.query });
+  });
+
+  /** 本机 Agent 通过 MCP 工具 recall_history 检索跨会话情景摘要与交付物 */
+  app.post('/api/internal/memories/history', async (req, reply) => {
+    const b = z.object({
+      runId: z.string(),
+      token: z.string(),
+      query: z.string().max(200).optional(),
+      days: z.number().int().min(1).max(365).optional(),
+      limit: z.number().int().min(1).max(10).optional(),
+      allBots: z.boolean().optional(),
+    }).parse(req.body);
+    if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
+    if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
+    const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const { searchEpisodes } = await import('../lib/episodes.js');
+    const episodes = await searchEpisodes(run.botId, bot.teamId, {
+      query: b.query,
+      days: b.days,
+      limit: b.limit,
+      allBots: b.allBots,
+      excludeConversationId: run.conversationId,
+    });
+    return { episodes, ...(episodes.length ? {} : { note: '没有找到匹配的历史对话记录' }) };
   });
 
   /** 本机 Agent 通过 MCP 工具 forget 删除过时记忆（保护用户手动记忆并入回收站） */
@@ -118,12 +154,10 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!tokenOk(b.runId, b.token)) return reply.code(401).send({ error: 'bad token' });
     const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, b.runId));
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return reply.code(409).send({ error: '任务已结束' });
-    const [row] = await db.select().from(schema.memories).where(and(eq(schema.memories.id, b.id), eq(schema.memories.botId, run.botId))).limit(1);
-    if (!row) return { ok: true, note: '记忆不存在或已删除' };
-    if (row.source === 'user') return { ok: false, error: '这是用户手动添加的记忆，不能自动删除；如需移除请让用户在设置页操作。' };
-    await trashMemory(run.botId, { id: row.id, content: row.content, title: row.title, kind: row.kind, reason: 'forget', how: 'delete' }).catch(() => {});
-    await db.delete(schema.memories).where(and(eq(schema.memories.id, b.id), eq(schema.memories.botId, run.botId)));
-    return { ok: true };
+    const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
+    if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
+    const { forgetMemory } = await import('../lib/memory-service.js');
+    return forgetMemory({ botId: run.botId, teamId: bot.teamId, conversationId: run.conversationId, runId: run.id, source: 'bot' }, b.id);
   });
 
   /** 本机 Agent 主 Bot 通过 MCP 工具保存/更新全团队共享记忆 */
