@@ -465,10 +465,21 @@ export async function botRoutes(app: FastifyInstance) {
     const { consolidateMemories } = await import('../lib/memory-consolidate.js');
     return consolidateMemories(bot, { manual: true });
   });
-  /** 用户确认一条「读过外部内容之后写的」记忆，从此生效 */
-  app.post<{ Params: { mid: string } }>('/api/memories/:mid/approve', async (req) => {
-    await childOf(req, schema.memories, req.params.mid, '记忆');
-    await db.update(schema.memories).set({ trust: 'trusted', trustNote: null, updatedAt: new Date() }).where(eq(schema.memories.id, req.params.mid));
+  /** 用户确认一条「读过外部内容之后写的」记忆，从此生效（支持顺手编辑正文或标题后生效） */
+  app.post<{ Params: { mid: string } }>('/api/memories/:mid/approve', async (req, reply) => {
+    const existing = await childOf(req, schema.memories, req.params.mid, '记忆');
+    const body = z.object({ content: z.string().optional(), title: z.string().optional() }).parse(req.body ?? {});
+    if (body.content !== undefined || body.title !== undefined) {
+      const clean = cleanMemory({ content: body.content ?? existing.content, title: body.title ?? existing.title, kind: existing.kind });
+      if (!clean) return reply.code(400).send({ error: '内容不能为空' });
+      if (looksSensitive(clean.content)) return reply.code(400).send({ error: '看起来包含密码或密钥，不能写进长期记忆' });
+      await db
+        .update(schema.memories)
+        .set({ content: clean.content, title: clean.title, trust: 'trusted', trustNote: null, updatedAt: new Date(), version: sql`${schema.memories.version} + 1` })
+        .where(eq(schema.memories.id, req.params.mid));
+    } else {
+      await db.update(schema.memories).set({ trust: 'trusted', trustNote: null, updatedAt: new Date() }).where(eq(schema.memories.id, req.params.mid));
+    }
     return { ok: true };
   });
   app.delete<{ Params: { mid: string } }>('/api/memories/:mid', async (req) => {

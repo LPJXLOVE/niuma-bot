@@ -465,14 +465,47 @@ export default function InboxPage() {
     }
   }
 
-  async function decideMemory(id: string, action: 'approve' | 'delete') {
+  const [editingMemId, setEditingMemId] = useState<string | null>(null);
+  const [editingMemContent, setEditingMemContent] = useState('');
+
+  async function decideMemory(id: string, action: 'approve' | 'delete', editedContent?: string) {
     try {
-      if (action === 'approve') await api(`/api/memories/${id}/approve`, { method: 'POST' });
-      else await api(`/api/memories/${id}`, { method: 'DELETE' });
+      if (action === 'approve') {
+        await api(`/api/memories/${id}/approve`, {
+          method: 'POST',
+          ...(editedContent !== undefined ? { body: { content: editedContent } } : {}),
+        });
+      } else {
+        await api(`/api/memories/${id}`, { method: 'DELETE' });
+      }
+      if (editingMemId === id) setEditingMemId(null);
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
       setError(e?.message ?? t('inbox.actionFailed'));
+    }
+  }
+
+  async function dismissFailure(kind: 'routine' | 'factory', runId: string) {
+    try {
+      await api('/api/inbox/dismiss', { method: 'POST', body: { kind, runId } });
+      await load();
+      window.dispatchEvent(new Event('openbot:refresh'));
+    } catch (e: any) {
+      setError(e?.message ?? t('inbox.actionFailed'));
+    }
+  }
+
+  async function pauseRoutineById(routineId: string) {
+    setRoutineBusyId(routineId);
+    try {
+      await api(`/api/routines/${routineId}`, { method: 'PATCH', body: { enabled: false } });
+      await load();
+      window.dispatchEvent(new Event('openbot:refresh'));
+    } catch (e: any) {
+      setError(e?.message ?? t('inbox.toggleRoutineFailed'));
+    } finally {
+      setRoutineBusyId(null);
     }
   }
 
@@ -752,15 +785,48 @@ export default function InboxPage() {
                         )}
                       </div>
                       {m.title && <div className="text-sm font-medium">{m.title}</div>}
-                      <p className="text-sm leading-relaxed text-fg/90 whitespace-pre-wrap">{m.content}</p>
-                      <div className="flex items-center gap-2 pt-0.5">
-                        <button type="button" onClick={() => void decideMemory(m.id, 'approve')} className="btn-primary h-8 px-3 text-xs">
-                          {t('inbox.approveMemory')}
-                        </button>
-                        <button type="button" onClick={() => void decideMemory(m.id, 'delete')} className="btn h-8 px-3 text-xs text-muted hover:text-err">
-                          {t('inbox.discardMemory')}
-                        </button>
-                      </div>
+                      {editingMemId === m.id ? (
+                        <div className="space-y-2">
+                          <textarea
+                            className="input min-h-20 resize-y text-sm"
+                            value={editingMemContent}
+                            onChange={(e) => setEditingMemContent(e.target.value)}
+                            autoFocus
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={!editingMemContent.trim()}
+                              onClick={() => void decideMemory(m.id, 'approve', editingMemContent)}
+                              className="btn-primary h-8 px-3 text-xs"
+                            >
+                              {t('inbox.saveAndApproveMemory')}
+                            </button>
+                            <button type="button" onClick={() => setEditingMemId(null)} className="btn h-8 px-3 text-xs">
+                              {tc('cancel')}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-sm leading-relaxed text-fg/90 whitespace-pre-wrap">{m.content}</p>
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <button type="button" onClick={() => void decideMemory(m.id, 'approve')} className="btn-primary h-8 px-3 text-xs">
+                              {t('inbox.approveMemory')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingMemId(m.id); setEditingMemContent(m.content); }}
+                              className="btn h-8 px-3 text-xs"
+                            >
+                              {t('inbox.editMemory')}
+                            </button>
+                            <button type="button" onClick={() => void decideMemory(m.id, 'delete')} className="btn h-8 px-3 text-xs text-muted hover:text-err">
+                              {t('inbox.discardMemory')}
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -785,9 +851,15 @@ export default function InboxPage() {
                         </Link>
                       </div>
                       <p className="line-clamp-2 text-xs text-muted">{r.error}</p>
-                      <div className="flex items-center gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
                         <button type="button" onClick={() => void rerunRoutine(r.routineId)} className="btn-primary h-8 px-3 text-xs">
                           {t('inbox.rerunNow')}
+                        </button>
+                        <button type="button" onClick={() => void dismissFailure('routine', r.runId)} className="btn h-8 px-3 text-xs">
+                          {t('inbox.dismissFailure')}
+                        </button>
+                        <button type="button" onClick={() => void pauseRoutineById(r.routineId)} className="btn h-8 px-3 text-xs text-muted hover:text-fg">
+                          {t('inbox.pauseRoutine')}
                         </button>
                       </div>
                     </div>
@@ -823,9 +895,12 @@ export default function InboxPage() {
                         )}
                       </div>
                       <p className="line-clamp-2 text-xs text-muted">{f.error}</p>
-                      <div className="flex items-center gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
                         <button type="button" onClick={() => void resumeFactory(f.runId)} className="btn-primary h-8 px-3 text-xs">
                           {t('inbox.resumeFromFailedStep')}
+                        </button>
+                        <button type="button" onClick={() => void dismissFailure('factory', f.runId)} className="btn h-8 px-3 text-xs">
+                          {t('inbox.dismissFailure')}
                         </button>
                       </div>
                     </div>

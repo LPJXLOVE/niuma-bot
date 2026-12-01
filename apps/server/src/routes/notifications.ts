@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { publishTeam, teamChannel } from '../lib/notify.js';
 import { tenant } from '../lib/tenant.js';
-import { createRedis } from '../lib/redis.js';
+import { createRedis, redis } from '../lib/redis.js';
 import { USER_FORM_TOOL } from '../lib/user-form-fields.js';
 import { SECRET_REQUEST_TOOL } from '../lib/secret-requests.js';
 import { viewUserForm } from '../lib/user-forms.js';
@@ -136,14 +136,17 @@ export async function notificationRoutes(app: FastifyInstance) {
       listConnectors(teamId).catch(() => []),
     ]);
 
-    // 只保留「启用中且最近一次运行仍失败」的定时任务，一旦重跑成功或正在运行就自动消失
+    // 已手动忽略的失败运行（避免不想重跑/续跑的红点永远消不掉）
+    const dismissed = new Set(await redis.smembers(`inbox:dismissed:${teamId}`).catch(() => [] as string[]));
+
+    // 只保留「启用中且最近一次运行仍失败、且未被忽略」的定时任务，一旦重跑成功或正在运行就自动消失
     const latestByRoutine = new Map<string, (typeof recentRoutineRuns)[number]>();
     for (const row of recentRoutineRuns) {
       const rid = row.run.routineId;
       if (rid && !latestByRoutine.has(rid)) latestByRoutine.set(rid, row);
     }
     const failedRoutines = [...latestByRoutine.values()]
-      .filter((x) => x.routineEnabled && x.run.status === 'failed')
+      .filter((x) => x.routineEnabled && x.run.status === 'failed' && !dismissed.has(`routine:${x.run.id}`))
       .slice(0, 20)
       .map((x) => ({
         routineId: x.run.routineId!,
@@ -157,14 +160,14 @@ export async function notificationRoutes(app: FastifyInstance) {
         failedAt: x.run.finishedAt ?? x.run.createdAt,
       }));
 
-    // 只保留最近一次运行仍失败的流水线，支持从失败步断点续跑
+    // 只保留最近一次运行仍失败、且未被忽略的流水线，支持从失败步断点续跑
     const latestByFactory = new Map<string, (typeof factoryRuns)[number]>();
     for (const r of factoryRuns) {
       if (!latestByFactory.has(r.factoryId)) latestByFactory.set(r.factoryId, r);
     }
     const enabledFactoryIds = new Set(factories.filter((f) => f.enabled).map((f) => f.id));
     const failedFactories = [...latestByFactory.values()]
-      .filter((r) => enabledFactoryIds.has(r.factoryId) && r.status === 'failed')
+      .filter((r) => enabledFactoryIds.has(r.factoryId) && r.status === 'failed' && !dismissed.has(`factory:${r.id}`))
       .slice(0, 10)
       .map((r) => {
         const idx = r.steps.findIndex((s) => s.status === 'failed');
@@ -306,6 +309,16 @@ export async function notificationRoutes(app: FastifyInstance) {
         total: actionApprovals.length + pendingForms.length + pendingReviews.length + pendingMemories.length + failedRoutines.length + failedFactories.length,
       },
     };
+  });
+
+  /** 忽略某条失败的定时任务或流水线运行（使其从「待我处理」消掉，不影响下次正常触发） */
+  app.post('/api/inbox/dismiss', async (req) => {
+    const { teamId } = tenant(req);
+    const b = z.object({ kind: z.enum(['routine', 'factory']), runId: z.string().min(1).max(120) }).parse(req.body);
+    const key = `inbox:dismissed:${teamId}`;
+    await redis.sadd(key, `${b.kind}:${b.runId}`);
+    await redis.expire(key, 30 * 86_400);
+    return { ok: true };
   });
 
   app.get<{ Querystring: { unread?: string } }>('/api/notifications', async (req) => {
