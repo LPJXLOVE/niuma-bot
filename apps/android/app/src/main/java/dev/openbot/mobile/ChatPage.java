@@ -828,7 +828,8 @@ final class ChatPage {
     }
 
     private TextView bubble(String value, boolean mine) {
-        TextView bubble = host.label("", 16, INK, false);
+        TextView bubble = host.label("", 15, INK, false);
+        bubble.setLineSpacing(host.dp(4), 1.0f);
         if (mine) {
             bubble.setText(value);
         } else {
@@ -837,12 +838,12 @@ final class ChatPage {
             bubble.setLinkTextColor(BLUE);
         }
         bubble.setTextIsSelectable(true);
-        bubble.setPadding(host.dp(13), host.dp(10), host.dp(13), host.dp(10));
-        bubble.setBackground(host.round(mine ? PALE_BLUE : WHITE, 15));
+        bubble.setPadding(host.dp(14), host.dp(10), host.dp(14), host.dp(10));
+        bubble.setBackground(host.round(mine ? PALE_BLUE : WHITE, 16));
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
         size.gravity = mine ? Gravity.END : Gravity.START;
-        if (mine) size.leftMargin = host.dp(36);
-        size.bottomMargin = host.dp(8);
+        if (mine) size.leftMargin = host.dp(44);
+        size.bottomMargin = host.dp(10);
         bubble.setLayoutParams(size);
         return bubble;
     }

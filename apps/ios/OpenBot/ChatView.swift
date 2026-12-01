@@ -1046,8 +1046,11 @@ private struct MessageRow: View {
             if !message.text.isEmpty {
                 if message.mine {
                     Text(verbatim: message.text)
+                        .font(.system(size: 15.5))
+                        .lineSpacing(3.5)
+                        .foregroundStyle(AppTheme.text)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 13)
+                        .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 18))
                         .padding(.leading, 48)
@@ -1086,29 +1089,101 @@ private struct MessageRow: View {
 private struct MarkdownMessageView: View {
     let text: String
 
-    private enum Segment: Identifiable {
-        case prose(Int, String)
+    private enum Block: Identifiable {
+        case heading(Int, level: Int, text: String)
+        case paragraph(Int, text: String)
+        case bullet(Int, text: String)
+        case numbered(Int, marker: String, text: String)
+        case quote(Int, text: String)
+        case divider(Int)
         case code(Int, language: String?, body: String)
 
         var id: Int {
             switch self {
-            case .prose(let index, _): index
-            case .code(let index, _, _): index
+            case .heading(let i, _, _): i
+            case .paragraph(let i, _): i
+            case .bullet(let i, _): i
+            case .numbered(let i, _, _): i
+            case .quote(let i, _): i
+            case .divider(let i): i
+            case .code(let i, _, _): i
             }
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(parseSegments(text)) { segment in
-                switch segment {
-                case .prose(_, let content):
-                    let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        Text(attributed(trimmed))
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(parseBlocks(text)) { block in
+                switch block {
+                case .heading(_, let level, let content):
+                    Text(inlineMarkdown(content))
+                        .font(headingFont(level))
+                        .lineSpacing(3)
+                        .foregroundStyle(AppTheme.text)
+                        .textSelection(.enabled)
+                        .padding(.top, level == 1 ? 6 : 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                case .paragraph(_, let content):
+                    Text(inlineMarkdown(content))
+                        .font(.system(size: 15.5))
+                        .lineSpacing(4.5)
+                        .foregroundStyle(AppTheme.text)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                case .bullet(_, let content):
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("•")
+                            .font(.system(size: 15.5, weight: .bold))
+                            .foregroundStyle(AppTheme.accent)
+                            .padding(.top, 0.5)
+                        Text(inlineMarkdown(content))
+                            .font(.system(size: 15.5))
+                            .lineSpacing(4.5)
+                            .foregroundStyle(AppTheme.text)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(.leading, 2)
+
+                case .numbered(_, let marker, let content):
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(marker)
+                            .font(.system(size: 14.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(AppTheme.accent)
+                            .frame(minWidth: 20, alignment: .trailing)
+                            .padding(.top, 1)
+                        Text(inlineMarkdown(content))
+                            .font(.system(size: 15.5))
+                            .lineSpacing(4.5)
+                            .foregroundStyle(AppTheme.text)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                case .quote(_, let content):
+                    HStack(alignment: .top, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(AppTheme.accent)
+                            .frame(width: 3)
+                        Text(inlineMarkdown(content))
+                            .font(.system(size: 14.5))
+                            .lineSpacing(4)
+                            .foregroundStyle(AppTheme.muted)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(AppTheme.bubble.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+
+                case .divider:
+                    Rectangle()
+                        .fill(AppTheme.border)
+                        .frame(height: 0.75)
+                        .padding(.vertical, 4)
+
                 case .code(_, let language, let code):
                     CodeBlockCard(language: language, code: code)
                 }
@@ -1117,50 +1192,126 @@ private struct MarkdownMessageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func attributed(_ raw: String) -> AttributedString {
-        (try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(raw)
+    private func headingFont(_ level: Int) -> Font {
+        switch level {
+        case 1: .system(size: 19, weight: .bold)
+        case 2: .system(size: 17, weight: .bold)
+        default: .system(size: 15.5, weight: .semibold)
+        }
     }
 
-    private func parseSegments(_ source: String) -> [Segment] {
+    private func inlineMarkdown(_ raw: String) -> AttributedString {
+        var attributed = (try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(raw)
+        for run in attributed.runs {
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+                attributed[run.range].font = .system(size: 13.5, design: .monospaced)
+                attributed[run.range].backgroundColor = AppTheme.code
+                attributed[run.range].foregroundColor = AppTheme.accent
+            }
+        }
+        return attributed
+    }
+
+    private func parseBlocks(_ source: String) -> [Block] {
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var segments: [Segment] = []
-        var buffer: [String] = []
+        var blocks: [Block] = []
+        var paraBuffer: [String] = []
+        var codeBuffer: [String] = []
         var inCode = false
         var codeLang: String?
         var idx = 0
+
+        func flushParagraph() {
+            let joined = paraBuffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            paraBuffer = []
+            if !joined.isEmpty {
+                blocks.append(.paragraph(idx, text: joined))
+                idx += 1
+            }
+        }
 
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {
                 if !inCode {
-                    if !buffer.isEmpty {
-                        segments.append(.prose(idx, buffer.joined(separator: "\n")))
-                        idx += 1
-                        buffer = []
-                    }
+                    flushParagraph()
                     let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                     codeLang = lang.isEmpty ? nil : lang
                     inCode = true
                 } else {
-                    segments.append(.code(idx, language: codeLang, body: buffer.joined(separator: "\n")))
+                    blocks.append(.code(idx, language: codeLang, body: codeBuffer.joined(separator: "\n")))
                     idx += 1
-                    buffer = []
+                    codeBuffer = []
                     codeLang = nil
                     inCode = false
                 }
-            } else {
-                buffer.append(line)
+                continue
             }
-        }
-        if !buffer.isEmpty {
+
             if inCode {
-                segments.append(.code(idx, language: codeLang, body: buffer.joined(separator: "\n")))
+                codeBuffer.append(line)
+                continue
+            }
+
+            if trimmed.isEmpty {
+                flushParagraph()
+                continue
+            }
+
+            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+                flushParagraph()
+                blocks.append(.divider(idx))
+                idx += 1
+            } else if trimmed.hasPrefix("### ") {
+                flushParagraph()
+                blocks.append(.heading(idx, level: 3, text: String(trimmed.dropFirst(4))))
+                idx += 1
+            } else if trimmed.hasPrefix("## ") {
+                flushParagraph()
+                blocks.append(.heading(idx, level: 2, text: String(trimmed.dropFirst(3))))
+                idx += 1
+            } else if trimmed.hasPrefix("# ") {
+                flushParagraph()
+                blocks.append(.heading(idx, level: 1, text: String(trimmed.dropFirst(2))))
+                idx += 1
+            } else if trimmed.hasPrefix("> ") {
+                flushParagraph()
+                blocks.append(.quote(idx, text: String(trimmed.dropFirst(2))))
+                idx += 1
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("• ") {
+                flushParagraph()
+                blocks.append(.bullet(idx, text: String(trimmed.dropFirst(2))))
+                idx += 1
+            } else if let (marker, rest) = parseOrderedList(trimmed) {
+                flushParagraph()
+                blocks.append(.numbered(idx, marker: marker, text: rest))
+                idx += 1
             } else {
-                segments.append(.prose(idx, buffer.joined(separator: "\n")))
+                paraBuffer.append(line)
             }
         }
-        return segments
+
+        if inCode {
+            blocks.append(.code(idx, language: codeLang, body: codeBuffer.joined(separator: "\n")))
+        } else {
+            flushParagraph()
+        }
+        return blocks
+    }
+
+    private func parseOrderedList(_ line: String) -> (String, String)? {
+        var digits = ""
+        var index = line.startIndex
+        while index < line.endIndex, line[index].isNumber, digits.count < 3 {
+            digits.append(line[index])
+            index = line.index(after: index)
+        }
+        guard !digits.isEmpty, index < line.endIndex, line[index] == "." else { return nil }
+        let afterDot = line.index(after: index)
+        guard afterDot < line.endIndex, line[afterDot] == " " else { return nil }
+        let restStart = line.index(after: afterDot)
+        return ("\(digits).", String(line[restStart...]))
     }
 }
 
@@ -1196,7 +1347,8 @@ private struct CodeBlockCard: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: code)
-                    .font(.footnote.monospaced())
+                    .font(.system(size: 13, design: .monospaced))
+                    .lineSpacing(3.5)
                     .textSelection(.enabled)
                     .padding(12)
             }
