@@ -153,10 +153,20 @@ private struct BotList: View {
                     NavigationLink {
                         BotHistory(bot: bot, api: api, account: account)
                     } label: {
-                        ConversationRow(
-                            icon: "sparkles", title: bot.name, preview: bot.preview,
-                            status: bot.waiting == true ? "待确认" : bot.busy == true ? "运行中" : nil
-                        )
+                        HStack(spacing: 12) {
+                            BotAvatarView(botID: bot.id, avatar: bot.avatar, size: 40, busy: bot.busy == true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(bot.name).font(.body.weight(.semibold))
+                                if let preview = bot.preview, !preview.isEmpty {
+                                    Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if let status = bot.waiting == true ? "待确认" : bot.busy == true ? "运行中" : nil {
+                                Text(status).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
             }
@@ -703,9 +713,10 @@ private struct CreateGroupSheet: View {
                             if isPicked { selected.remove(bot.id) }
                             else if selected.count < 6 { selected.insert(bot.id) }
                         } label: {
-                            HStack {
+                            HStack(spacing: 10) {
                                 Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(isPicked ? Color.accentColor : .secondary)
+                                BotAvatarView(botID: bot.id, avatar: bot.avatar, size: 28)
                                 Text(bot.name).foregroundStyle(.primary)
                                 Spacer()
                             }

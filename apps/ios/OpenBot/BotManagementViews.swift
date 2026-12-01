@@ -13,6 +13,7 @@ struct CreateBotSheet: View {
 
     @State private var mode: Mode = .custom
     @State private var name = ""
+    @State private var avatar = "img:bot-teal"
     @State private var role = ""
     @State private var approvalMode = "smart"
     @State private var selectedProviderId = ""
@@ -45,6 +46,7 @@ struct CreateBotSheet: View {
 
                 if mode == .custom {
                     Section("基本信息") {
+                        BotAvatarPicker(selection: $avatar)
                         TextField("Bot 名称（例如：写作助手）", text: $name)
                         TextField("角色与职责描述（可选）", text: $role, axis: .vertical)
                             .lineLimit(3...6)
@@ -159,6 +161,7 @@ struct CreateBotSheet: View {
                 "bots",
                 CreateBotRequest(
                     name: trimmed,
+                    avatar: avatar,
                     role: role.trimmingCharacters(in: .whitespacesAndNewlines),
                     engine: "model",
                     providerId: selectedProviderId.isEmpty ? nil : selectedProviderId,
@@ -212,6 +215,7 @@ struct BotSettingsSheet: View {
     @State private var runningRoutineId: String?
     @State private var statusBanner: String?
     @State private var name = ""
+    @State private var avatar = "img:bot-teal"
     @State private var role = ""
     @State private var approvalMode = "smart"
     @State private var selectedProviderId = ""
@@ -232,6 +236,7 @@ struct BotSettingsSheet: View {
                     ProgressView("正在载入 Bot 设置…")
                 } else {
                     Section("基本信息") {
+                        BotAvatarPicker(selection: $avatar)
                         TextField("名称", text: $name)
                         TextField("角色与提示词", text: $role, axis: .vertical)
                             .lineLimit(3...8)
@@ -399,6 +404,7 @@ struct BotSettingsSheet: View {
             routines = rtList ?? []
             memories = memList ?? []
             name = loaded.name
+            avatar = loaded.avatar ?? "img:bot-teal"
             role = loaded.role ?? ""
             approvalMode = loaded.approvalMode ?? "smart"
             selectedProviderId = loaded.providerId ?? ""
@@ -472,6 +478,7 @@ struct BotSettingsSheet: View {
                 "bots/\(botID)",
                 UpdateBotRequest(
                     name: trimmed,
+                    avatar: avatar,
                     role: role.trimmingCharacters(in: .whitespacesAndNewlines),
                     providerId: selectedProviderId.isEmpty ? nil : selectedProviderId,
                     modelId: selectedModelId.isEmpty ? nil : selectedModelId,

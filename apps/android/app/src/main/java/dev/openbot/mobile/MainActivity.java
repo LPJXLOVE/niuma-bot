@@ -489,9 +489,11 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < result[0].length(); i++) {
                 JSONObject bot = result[0].optJSONObject(i);
                 if (bot == null) continue;
+                String botId = text(bot, "id");
+                String avatar = text(bot, "avatar");
                 String name = text(bot, "name");
                 String status = bot.optBoolean("waiting") ? "待确认" : bot.optBoolean("busy") ? "运行中" : "";
-                card(content, "✦", name, text(bot, "preview"), status, () -> {
+                botCard(content, botId, avatar, name, text(bot, "preview"), status, () -> {
                     back.push(() -> home("对话"));
                     history(bot);
                 });
@@ -1193,6 +1195,37 @@ public final class MainActivity extends Activity {
         TextView view = label(title, 14, MUTED, true);
         view.setPadding(0, dp(19), 0, dp(8));
         content.addView(view);
+    }
+
+    private LinearLayout botCard(LinearLayout parent, String botId, String avatar, String name, String preview, String status, Runnable action) {
+        LinearLayout card = row();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(12), dp(13), dp(12), dp(13));
+        card.setBackground(round(WHITE, 16));
+        card.setClickable(true);
+        card.setFocusable(true);
+        android.util.TypedValue selectable = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)) {
+            card.setForeground(getDrawable(selectable.resourceId));
+        }
+        card.setOnClickListener(view -> action.run());
+        View emblem = NiumaAvatarView.create(this, botId, avatar, dp(40));
+        card.addView(emblem, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        LinearLayout text = column();
+        text.setPadding(dp(12), 0, dp(8), 0);
+        text.addView(label(name, 17, INK, true));
+        if (!preview.isEmpty()) {
+            TextView line = label(preview, 14, MUTED, false);
+            line.setMaxLines(2);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            text.addView(line);
+        }
+        card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!status.isEmpty()) card.addView(label(status, 12, BLUE, true));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(7);
+        parent.addView(card, params);
+        return card;
     }
 
     private LinearLayout card(LinearLayout parent, String icon, String name, String preview, String status, Runnable action) {

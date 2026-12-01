@@ -163,10 +163,7 @@ struct SignInView: View {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: "bubble.left.and.bubble.right.fill")
-                            .font(.system(size: 35, weight: .semibold))
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
+                        BotAvatarView(botID: "niuma-signin", avatar: "img:bot-teal", size: 54)
                         Text("Niuma Bot").font(.largeTitle.bold())
                         Text("连接你的 Niuma Bot 服务器").foregroundStyle(.secondary)
                     }

@@ -390,6 +390,7 @@ struct RegenerateResponse: Decodable {
 }
 struct CreateBotRequest: Encodable {
     let name: String
+    let avatar: String?
     let role: String
     let engine: String
     let providerId: String?
@@ -398,6 +399,7 @@ struct CreateBotRequest: Encodable {
 }
 struct UpdateBotRequest: Encodable {
     let name: String
+    let avatar: String?
     let role: String
     let providerId: String?
     let modelId: String?
