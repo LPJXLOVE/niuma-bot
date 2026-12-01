@@ -449,6 +449,19 @@ public final class MainActivity extends Activity {
         browser.loadUrl(target);
     }
 
+    private int inboxBadgeCount = 0;
+    private TextView inboxBadgeView;
+
+    private void updateInboxBadge() {
+        if (inboxBadgeView == null) return;
+        if (inboxBadgeCount > 0) {
+            inboxBadgeView.setText(inboxBadgeCount > 99 ? "99+" : String.valueOf(inboxBadgeCount));
+            inboxBadgeView.setVisibility(View.VISIBLE);
+        } else {
+            inboxBadgeView.setVisibility(View.GONE);
+        }
+    }
+
     private void home(String tab) {
         currentHomeTab = tab;
         back.clear();
@@ -457,13 +470,51 @@ public final class MainActivity extends Activity {
         startTeamStream();
         workspace = column();
         root.addView(workspace, new LinearLayout.LayoutParams(-1, 0, 1));
+        View divider = new View(this);
+        divider.setBackgroundColor(CODE_BG);
+        root.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout tabs = row();
         tabs.setBackgroundColor(WHITE);
-        for (String item : new String[] {"对话", "待办", "成果", "设置"}) {
-            Button tabButton = button(item, item.equals(tab), () -> home(item));
-            tabButton.setSelected(item.equals(tab));
-            tabs.addView(tabButton, new LinearLayout.LayoutParams(0, dp(52), 1));
+        tabs.setPadding(dp(6), dp(6), dp(6), dp(8));
+        inboxBadgeView = null;
+        String[][] items = {
+                {"对话", "💬"},
+                {"待办", "🔔"},
+                {"成果", "📁"},
+                {"设置", "⚙️"}
+        };
+        for (String[] pair : items) {
+            String item = pair[0];
+            String icon = pair[1];
+            boolean active = item.equals(tab);
+            LinearLayout tabItem = column();
+            tabItem.setGravity(Gravity.CENTER);
+            tabItem.setPadding(dp(4), dp(6), dp(4), dp(6));
+            if (active) tabItem.setBackground(round(PALE_BLUE, 12));
+            tabItem.setClickable(true);
+            tabItem.setFocusable(true);
+            tabItem.setOnClickListener(v -> home(item));
+            LinearLayout iconRow = row();
+            iconRow.setGravity(Gravity.CENTER);
+            TextView iconView = label(icon, 16, active ? BLUE : MUTED, false);
+            iconRow.addView(iconView);
+            if ("待办".equals(item)) {
+                TextView badge = label("", 10, WHITE, true);
+                badge.setBackground(round(RED, 9));
+                badge.setPadding(dp(5), dp(1), dp(5), dp(1));
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+                bp.leftMargin = dp(3);
+                badge.setVisibility(View.GONE);
+                iconRow.addView(badge, bp);
+                inboxBadgeView = badge;
+            }
+            tabItem.addView(iconRow);
+            TextView titleView = label(item, 12, active ? BLUE : MUTED, active);
+            titleView.setPadding(0, dp(2), 0, 0);
+            tabItem.addView(titleView);
+            tabs.addView(tabItem, new LinearLayout.LayoutParams(0, -2, 1));
         }
+        updateInboxBadge();
         root.addView(tabs);
         switch (tab) {
             case "待办":
@@ -493,9 +544,14 @@ public final class MainActivity extends Activity {
                 String avatar = text(bot, "avatar");
                 String name = text(bot, "name");
                 String status = bot.optBoolean("waiting") ? "待确认" : bot.optBoolean("busy") ? "运行中" : "";
-                botCard(content, botId, avatar, name, text(bot, "preview"), status, () -> {
+                LinearLayout rowCard = botCard(content, botId, avatar, name, text(bot, "preview"), status, () -> {
+                    back.push(() -> home("对话"));
+                    openBotDirect(bot);
+                });
+                rowCard.setOnLongClickListener(v -> {
                     back.push(() -> home("对话"));
                     history(bot);
+                    return true;
                 });
             }
             if (result[0].length() == 0) content.addView(label("还没有 Bot。", 15, MUTED, false));
@@ -616,9 +672,28 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void openBotDirect(JSONObject bot) {
+        String name = text(bot, "name");
+        String recent = text(bot, "lastConversationId");
+        String botId = text(bot, "id");
+        showChat(name, recent.isEmpty() ? null : recent, recent.isEmpty() ? botId : null);
+        if (chat != null) {
+            chat.setHistoryAction(() -> {
+                back.push(() -> openBotDirect(bot));
+                history(bot);
+            });
+        }
+    }
+
     private void openBotChat(JSONObject bot, String title, String id) {
         back.push(() -> history(bot));
         showChat(title, id, id == null ? text(bot, "id") : null);
+        if (chat != null) {
+            chat.setHistoryAction(() -> {
+                back.push(() -> openBotChat(bot, title, id));
+                history(bot);
+            });
+        }
     }
 
     private void showChat(String title, String id, String botId) {
@@ -707,6 +782,11 @@ public final class MainActivity extends Activity {
                 JSONObject item = list.optJSONObject(i);
                 if (item != null && !item.optBoolean("read")) unreadIds.put(text(item, "id"));
             }
+            inboxBadgeCount = (approvals == null ? 0 : approvals.length())
+                    + (forms == null ? 0 : forms.length())
+                    + (reviews == null ? 0 : reviews.length())
+                    + unreadIds.length();
+            updateInboxBadge();
             if (list.length() > 0) {
                 section(content, "通知");
                 if (unreadIds.length() > 0) {
@@ -1221,11 +1301,22 @@ public final class MainActivity extends Activity {
             text.addView(line);
         }
         card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!status.isEmpty()) card.addView(label(status, 12, BLUE, true));
+        if (!status.isEmpty()) card.addView(statusPill(status));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(7);
         parent.addView(card, params);
         return card;
+    }
+
+    private TextView statusPill(String status) {
+        boolean isWarn = "待确认".equals(status) || "未读".equals(status);
+        boolean isActive = "运行中".equals(status) || "去填写".equals(status);
+        int fg = isWarn ? WARN_INK : isActive ? BLUE : MUTED;
+        int bg = isWarn ? WARN_BG : isActive ? PALE_BLUE : CODE_BG;
+        TextView pill = label(status, 11, fg, true);
+        pill.setBackground(round(bg, 10));
+        pill.setPadding(dp(8), dp(3), dp(8), dp(3));
+        return pill;
     }
 
     private LinearLayout card(LinearLayout parent, String icon, String name, String preview, String status, Runnable action) {
@@ -1255,7 +1346,7 @@ public final class MainActivity extends Activity {
             text.addView(line);
         }
         card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!status.isEmpty()) card.addView(label(status, 12, BLUE, true));
+        if (!status.isEmpty()) card.addView(statusPill(status));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(7);
         parent.addView(card, params);

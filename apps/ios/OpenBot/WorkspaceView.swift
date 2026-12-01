@@ -8,27 +8,39 @@ struct WorkspaceView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var inboxBadge = 0
     @State private var liveRevision = 0
+    @State private var chatPath = NavigationPath()
+    @State private var inboxPath = NavigationPath()
+    @State private var resultsPath = NavigationPath()
 
     var body: some View {
         TabView {
-            NavigationStack {
+            NavigationStack(path: $chatPath) {
                 BotList(api: api, account: account, liveRevision: liveRevision)
+                    .navigationDestination(for: BotHistoryRoute.self) { route in
+                        BotHistory(bot: route, api: api, account: account)
+                    }
                     .navigationDestination(for: ChatRoute.self) { route in
                         ChatView(route: route, api: api, account: account)
                     }
             }
             .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right") }
 
-            NavigationStack {
+            NavigationStack(path: $inboxPath) {
                 InboxView(api: api, account: account, liveRevision: liveRevision, badgeCount: $inboxBadge)
                     .navigationDestination(for: ChatRoute.self) { route in
                         ChatView(route: route, api: api, account: account)
+                            .task(id: route.noticeID) {
+                                guard let noticeID = route.noticeID else { return }
+                                if (try? await api.post("notifications/read", ReadNotices(ids: [noticeID])) as OK) != nil {
+                                    liveRevision += 1
+                                }
+                            }
                     }
             }
             .tabItem { Label("待办", systemImage: "bell") }
             .badge(inboxBadge)
 
-            NavigationStack {
+            NavigationStack(path: $resultsPath) {
                 ResultsView(api: api, account: account)
                     .navigationDestination(for: ChatRoute.self) { route in
                         ChatView(route: route, api: api, account: account)
@@ -38,8 +50,27 @@ struct WorkspaceView: View {
 
             NavigationStack {
                 Form {
-                    Section("账号") {
-                        LabeledContent("邮箱", value: user.email)
+                    Section {
+                        HStack(spacing: 14) {
+                            BotAvatarView(botID: user.email, avatar: "img:bot-teal", size: 52)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(user.email)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                if let team = auth.team {
+                                    Text(team.name)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(AppTheme.accent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(AppTheme.accentSoft, in: Capsule())
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    Section("账号与团队") {
                         if let current = auth.team, let teams = auth.teams, teams.count > 1 {
                             Menu {
                                 ForEach(teams) { team in
@@ -51,18 +82,33 @@ struct WorkspaceView: View {
                                     }
                                 }
                             } label: {
-                                LabeledContent("团队", value: current.name)
+                                LabeledContent("切换团队", value: current.name)
                             }
                         } else if let team = auth.team {
-                            LabeledContent("团队", value: team.name)
+                            LabeledContent("当前团队", value: team.name)
                         }
                     }
                     Section("连接") {
-                        Text(api.address.origin).font(.footnote.monospaced()).textSelection(.enabled)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("服务器地址").font(.caption).foregroundStyle(.secondary)
+                            Text(api.address.origin).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
+                        .padding(.vertical, 2)
                         Button("切换服务器") { account.changeServer() }
                     }
                     Section("推送通知") {
-                        LabeledContent("状态", value: MobilePushManager.shared.statusText)
+                        HStack {
+                            Text("状态")
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(MobilePushManager.shared.statusText.contains("已注册") || MobilePushManager.shared.statusText.contains("已开启") ? AppTheme.ok : AppTheme.muted)
+                                    .frame(width: 8, height: 8)
+                                Text(MobilePushManager.shared.statusText)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.subheadline)
+                        }
                         Button("开启 / 重新注册本机推送") {
                             Task { await MobilePushManager.shared.enablePush(api: api) }
                         }
@@ -74,6 +120,14 @@ struct WorkspaceView: View {
                     }
                     if let error = account.error {
                         Section { Text(error).foregroundStyle(.red) }
+                    }
+                    Section {
+                        HStack {
+                            Text("版本")
+                            Spacer()
+                            Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .disabled(account.busy)
@@ -150,23 +204,49 @@ private struct BotList: View {
             }
             Section("Bot") {
                 ForEach(bots.filter { matches($0.name, $0.preview) }) { bot in
-                    NavigationLink {
-                        BotHistory(bot: bot, api: api, account: account)
-                    } label: {
+                    NavigationLink(
+                        value: ChatRoute(
+                            title: bot.name,
+                            conversationID: bot.lastConversationId,
+                            botID: bot.id,
+                            botAvatar: bot.avatar,
+                            botName: bot.name
+                        )
+                    ) {
                         HStack(spacing: 12) {
-                            BotAvatarView(botID: bot.id, avatar: bot.avatar, size: 40, busy: bot.busy == true)
+                            BotAvatarView(botID: bot.id, avatar: bot.avatar, size: 42, busy: bot.busy == true)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(bot.name).font(.body.weight(.semibold))
                                 if let preview = bot.preview, !preview.isEmpty {
                                     Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                } else {
+                                    Text("点击开始对话").font(.subheadline).foregroundStyle(.tertiary)
                                 }
                             }
                             Spacer(minLength: 4)
-                            if let status = bot.waiting == true ? "待确认" : bot.busy == true ? "运行中" : nil {
-                                Text(status).font(.caption).foregroundStyle(.secondary)
+                            if bot.waiting == true {
+                                StatusBadge(text: "待确认", style: .waiting)
+                            } else if bot.busy == true {
+                                StatusBadge(text: "运行中", style: .running)
                             }
                         }
                         .padding(.vertical, 4)
+                    }
+                    .contextMenu {
+                        NavigationLink(
+                            value: ChatRoute(
+                                title: bot.name,
+                                conversationID: nil,
+                                botID: bot.id,
+                                botAvatar: bot.avatar,
+                                botName: bot.name
+                            )
+                        ) {
+                            Label("新对话", systemImage: "square.and.pencil")
+                        }
+                        NavigationLink(value: BotHistoryRoute(id: bot.id, name: bot.name, avatar: bot.avatar)) {
+                            Label("全部历史对话", systemImage: "clock.arrow.circlepath")
+                        }
                     }
                 }
             }
@@ -317,7 +397,7 @@ private struct BotList: View {
 }
 
 private struct BotHistory: View {
-    let bot: Bot
+    let bot: BotHistoryRoute
     let api: OpenBotAPI
     let account: Account
     @Environment(\.dismiss) private var dismiss
@@ -486,9 +566,15 @@ private struct InboxView: View {
                                 await decideApproval(item, decision: decision)
                             }
                             NavigationLink(value: ChatRoute(title: item.conversationTitle ?? item.botName ?? "对话", conversationID: item.conversationId)) {
-                                Text("进入对话查看上下文")
-                                    .font(.caption)
-                                    .foregroundStyle(.tint)
+                                HStack {
+                                    Label("进入对话查看上下文", systemImage: "bubble.left.and.bubble.right")
+                                        .font(.footnote.weight(.medium))
+                                    Spacer()
+                                }
+                                .foregroundStyle(AppTheme.accent)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
                             }
                         }
                         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
@@ -519,9 +605,15 @@ private struct InboxView: View {
                                 await decideReview(review, decision: decision, feedback: feedback)
                             }
                             NavigationLink(value: ChatRoute(title: review.conversationTitle ?? review.botName ?? review.title, conversationID: review.conversationId)) {
-                                Text("进入对话查看交付物")
-                                    .font(.caption)
-                                    .foregroundStyle(.tint)
+                                HStack {
+                                    Label("进入对话查看交付物", systemImage: "doc.text.magnifyingglass")
+                                        .font(.footnote.weight(.medium))
+                                    Spacer()
+                                }
+                                .foregroundStyle(AppTheme.accent)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
                             }
                         }
                     }
@@ -533,14 +625,13 @@ private struct InboxView: View {
                     Section("通知") {
                         ForEach(notices) { notice in
                             if let id = notice.conversationId {
-                                NavigationLink {
-                                    ChatView(
-                                        route: ChatRoute(title: notice.botName ?? notice.title, conversationID: id),
-                                        api: api,
-                                        account: account
+                                NavigationLink(
+                                    value: ChatRoute(
+                                        title: notice.botName ?? notice.title,
+                                        conversationID: id,
+                                        noticeID: notice.read ? nil : notice.id
                                     )
-                                    .task { await markRead(notice) }
-                                } label: { row(notice) }
+                                ) { row(notice) }
                             } else {
                                 Button {
                                     Task { await markRead(notice) }
@@ -572,11 +663,18 @@ private struct InboxView: View {
     }
 
     private func row(_ notice: Notice) -> some View {
-        ConversationRow(
-            icon: notice.read ? "bell" : "bell.badge.fill",
-            title: notice.title, preview: notice.body,
-            status: notice.read ? nil : "未读"
-        )
+        HStack(spacing: 10) {
+            if !notice.read {
+                Circle()
+                    .fill(AppTheme.accent)
+                    .frame(width: 8, height: 8)
+            }
+            ConversationRow(
+                icon: notice.read ? "bell" : "bell.badge.fill",
+                title: notice.title, preview: notice.body,
+                status: notice.read ? nil : "未读"
+            )
+        }
     }
 
     private func updateBadge() {
@@ -643,6 +741,44 @@ private struct InboxView: View {
     }
 }
 
+struct StatusBadge: View {
+    enum Style { case running, waiting, neutral }
+    let text: String
+    var style: Style = .neutral
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if style == .running {
+                Circle()
+                    .fill(AppTheme.accent)
+                    .frame(width: 6, height: 6)
+            }
+            Text(text)
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(background, in: Capsule())
+    }
+
+    private var foreground: Color {
+        switch style {
+        case .running: AppTheme.accent
+        case .waiting: AppTheme.warn
+        case .neutral: AppTheme.muted
+        }
+    }
+
+    private var background: Color {
+        switch style {
+        case .running: AppTheme.accentSoft
+        case .waiting: AppTheme.warnSoft
+        case .neutral: AppTheme.bubble
+        }
+    }
+}
+
 private struct ConversationRow: View {
     let icon: String
     let title: String
@@ -665,10 +801,188 @@ private struct ConversationRow: View {
             }
             Spacer(minLength: 4)
             if let status {
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                StatusBadge(
+                    text: status,
+                    style: status == "运行中" || status == "去填写" ? .running : status == "未读" || status == "待确认" ? .waiting : .neutral
+                )
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+struct BotHistorySheet: View {
+    let botID: String
+    let botName: String
+    let botAvatar: String?
+    let activeConversationID: String?
+    let api: OpenBotAPI
+    let account: Account
+    let onSelect: (ConversationSummary) -> Void
+    let onNewChat: () -> Void
+    let onOpenSettings: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var conversations: [ConversationSummary]?
+    @State private var renaming: ConversationSummary?
+    @State private var renameText = ""
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 12) {
+                        BotAvatarView(botID: botID, avatar: botAvatar, size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(botName).font(.headline)
+                            Text("切换历史对话或开启新话题")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            dismiss()
+                            onOpenSettings()
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .font(.body.weight(.medium))
+                                .padding(8)
+                                .background(AppTheme.bubble, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Bot 设置")
+                    }
+                    .padding(.vertical, 4)
+
+                    Button {
+                        dismiss()
+                        onNewChat()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Label("开启新对话", systemImage: "square.and.pencil")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.vertical, 10)
+                        .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .listRowSeparator(.hidden)
+                }
+
+                Section("历史对话") {
+                    if let error { RetryRow(error: error, retry: load) }
+                    if let conversations {
+                        if conversations.isEmpty {
+                            Text("还没有历史对话").foregroundStyle(.secondary)
+                        }
+                        ForEach(conversations) { conversation in
+                            let isCurrent = conversation.id == activeConversationID
+                            Button {
+                                dismiss()
+                                onSelect(conversation)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: isCurrent ? "checkmark.circle.fill" : "bubble.left")
+                                        .foregroundStyle(isCurrent ? AppTheme.accent : AppTheme.muted)
+                                        .frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(conversation.title)
+                                            .font(.body.weight(isCurrent ? .semibold : .regular))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if conversation.active == true {
+                                        StatusBadge(text: "运行中", style: .running)
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    Task { await delete(conversation) }
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                                Button {
+                                    renaming = conversation
+                                    renameText = conversation.title
+                                } label: {
+                                    Label("重命名", systemImage: "pencil")
+                                }
+                                .tint(AppTheme.accent)
+                            }
+                        }
+                    } else if error == nil {
+                        ProgressView("正在载入历史对话…")
+                    }
+                }
+            }
+            .navigationTitle("对话历史")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .refreshable { await load() }
+            .task { await load() }
+            .alert("重命名对话", isPresented: Binding(
+                get: { renaming != nil },
+                set: { if !$0 { renaming = nil } }
+            )) {
+                TextField("对话标题", text: $renameText)
+                Button("取消", role: .cancel) { renaming = nil }
+                Button("保存") {
+                    if let target = renaming {
+                        Task { await rename(target) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            let result: [ConversationSummary] = try await api.get("conversations", query: [.init(name: "botId", value: botID)])
+            try Task.checkCancellation()
+            conversations = result
+            error = nil
+        } catch where !Task.isCancelled {
+            self.error = error.localizedDescription
+            account.report(error)
+        } catch {}
+    }
+
+    private func rename(_ conversation: ConversationSummary) async {
+        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        renaming = nil
+        guard !trimmed.isEmpty else { return }
+        do {
+            let _: ConversationSummary = try await api.patch("conversations/\(conversation.id)", TitleUpdate(title: trimmed))
+            await load()
+        } catch where !Task.isCancelled {
+            self.error = error.localizedDescription
+            account.report(error)
+        } catch {}
+    }
+
+    private func delete(_ conversation: ConversationSummary) async {
+        do {
+            let _: OK = try await api.delete("conversations/\(conversation.id)")
+            conversations?.removeAll { $0.id == conversation.id }
+            if conversation.id == activeConversationID {
+                onNewChat()
+            }
+        } catch where !Task.isCancelled {
+            self.error = error.localizedDescription
+            account.report(error)
+        } catch {}
     }
 }
 
@@ -810,6 +1124,69 @@ private struct ResultsView: View {
                     query.isEmpty ? "暂无成果" : "没有匹配的成果",
                     systemImage: query.isEmpty ? "folder" : "magnifyingglass"
                 )
+            } else if filter == .media {
+                let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(filtered, id: \.artifact.id) { entry in
+                        Button {
+                            previewItem = entry.deliverable
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Group {
+                                    if entry.deliverable.kind == .image {
+                                        AuthenticatedImageView(item: entry.deliverable, api: api, account: account, maxHeight: 140)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 132)
+                                            .clipped()
+                                    } else {
+                                        ZStack {
+                                            AppTheme.accentSoft
+                                            Image(systemName: entry.deliverable.kind.systemImage)
+                                                .font(.title2.weight(.semibold))
+                                                .foregroundStyle(AppTheme.accent)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 132)
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                                Text(entry.deliverable.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if let botName = entry.artifact.bot?.name, !botName.isEmpty {
+                                    Text(botName)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(8)
+                            .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(AppTheme.border, lineWidth: 0.75)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                previewItem = entry.deliverable
+                            } label: {
+                                Label("预览", systemImage: "eye")
+                            }
+                            if let convId = entry.artifact.conversationId {
+                                NavigationLink(value: ChatRoute(title: entry.artifact.bot?.name ?? entry.deliverable.name, conversationID: convId, botID: entry.artifact.botId)) {
+                                    Label("查看来源对话", systemImage: "bubble.left")
+                                }
+                            }
+                        }
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } else {
                 ForEach(filtered, id: \.artifact.id) { entry in
                     Button {

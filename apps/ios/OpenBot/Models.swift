@@ -20,6 +20,7 @@ struct Bot: Decodable, Identifiable {
     let avatar: String?
     let engine: String?
     let preview: String?
+    let lastConversationId: String?
     let busy: Bool?
     let waiting: Bool?
 }
@@ -32,10 +33,19 @@ struct ConversationSummary: Decodable, Identifiable {
     let active: Bool?
 }
 
+struct BotHistoryRoute: Hashable {
+    let id: String
+    let name: String
+    let avatar: String?
+}
+
 struct ChatRoute: Hashable {
     let title: String
     var conversationID: String?
     var botID: String?
+    var botAvatar: String? = nil
+    var botName: String? = nil
+    var noticeID: String? = nil
 }
 
 struct Attachment: Codable, Identifiable, Hashable, Sendable {

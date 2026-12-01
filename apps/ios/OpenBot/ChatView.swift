@@ -8,7 +8,14 @@ struct ChatView: View {
     let account: Account
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    private enum ConversationOverride {
+        case initial
+        case conversation(id: String, title: String?)
+        case newChat
+    }
+
     @State private var chat = ChatState()
+    @State private var conversationOverride: ConversationOverride = .initial
     @State private var newConversationID: String?
     @State private var draft = ""
     @State private var pendingText: String?
@@ -22,6 +29,9 @@ struct ChatView: View {
     @State private var previewItem: DeliverableItem?
     @State private var showArtifacts = false
     @State private var showGroupBoard = false
+    @State private var showHistorySheet = false
+    @State private var showBotSettings = false
+    @State private var botDisplayName: String?
     @State private var showRenameAlert = false
     @State private var renameText = ""
     @State private var showDeleteConfirm = false
@@ -33,7 +43,25 @@ struct ChatView: View {
     private static let maxAttachments = 10
     private static let maxFileBytes = 100 * 1024 * 1024
 
-    private var conversationID: String? { newConversationID ?? route.conversationID }
+    private var conversationID: String? {
+        if let newConversationID { return newConversationID }
+        switch conversationOverride {
+        case .initial: return route.conversationID
+        case .conversation(let id, _): return id
+        case .newChat: return nil
+        }
+    }
+    private var resolvedBotName: String {
+        botDisplayName ?? route.botName ?? route.title
+    }
+    private var navigationTitleText: String {
+        if let loadedTitle = chat.title, !loadedTitle.isEmpty { return loadedTitle }
+        switch conversationOverride {
+        case .initial: return route.title
+        case .conversation(_, let title): return title ?? resolvedBotName
+        case .newChat: return resolvedBotName
+        }
+    }
     private var visibleMessages: ArraySlice<DisplayMessage> { chat.messages.suffix(messageLimit) }
     private var streamIdentity: String {
         "\(conversationID ?? "")-\(scenePhase == .active)-\(account.accessRevision)"
@@ -65,8 +93,34 @@ struct ChatView: View {
                         .frame(maxWidth: .infinity)
                     }
                     if conversationID == nil && pendingText == nil && pendingSentDeliverables.isEmpty {
-                        ContentUnavailableView("开始新对话", systemImage: "bubble.left")
-                            .padding(.vertical, 36)
+                        VStack(spacing: 14) {
+                            BotAvatarView(botID: route.botID ?? route.title, avatar: route.botAvatar, size: 64)
+                            VStack(spacing: 4) {
+                                Text(resolvedBotName)
+                                    .font(.title3.weight(.semibold))
+                                Text("发一段消息、拍照或上传文件，随时开始协作")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            HStack(spacing: 8) {
+                                ForEach(["帮我梳理今天的重点", "总结一份文档", "给个灵感方案"], id: \.self) { hint in
+                                    Button(hint) {
+                                        draft = hint
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(AppTheme.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(AppTheme.accentSoft, in: Capsule())
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.top, 4)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 44)
+                        .padding(.horizontal, 12)
                     } else if !chat.loaded && pendingText == nil && pendingSentDeliverables.isEmpty && error == nil {
                         ProgressView("正在载入消息…").frame(maxWidth: .infinity).padding()
                     }
@@ -200,20 +254,41 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-        .navigationTitle(chat.title ?? route.title)
+        .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
-            if conversationID != nil {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if route.botID != nil && !chat.isGroup {
+                    Button {
+                        showHistorySheet = true
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                    .accessibilityLabel("历史对话")
+                }
+                if conversationID != nil {
                     Button {
                         showArtifacts = true
                     } label: {
                         Image(systemName: "doc.on.doc")
                     }
                     .accessibilityLabel("查看对话交付物")
-
+                }
+                if conversationID != nil || route.botID != nil {
                     Menu {
+                        if route.botID != nil && !chat.isGroup {
+                            Button {
+                                startNewConversation()
+                            } label: {
+                                Label("开启新对话", systemImage: "square.and.pencil")
+                            }
+                            Button {
+                                showBotSettings = true
+                            } label: {
+                                Label("Bot 设置", systemImage: "gearshape")
+                            }
+                        }
                         if chat.isGroup {
                             Button {
                                 showGroupBoard = true
@@ -221,23 +296,25 @@ struct ChatView: View {
                                 Label("群看板", systemImage: "rectangle.3.group")
                             }
                         }
-                        if !chat.isGroup && chat.run == nil && !chat.messages.isEmpty {
+                        if conversationID != nil && !chat.isGroup && chat.run == nil && !chat.messages.isEmpty {
                             Button {
                                 Task { await regenerateLastReply() }
                             } label: {
                                 Label("重新生成回复", systemImage: "arrow.clockwise")
                             }
                         }
-                        Button {
-                            renameText = chat.title ?? route.title
-                            showRenameAlert = true
-                        } label: {
-                            Label("重命名对话", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            showDeleteConfirm = true
-                        } label: {
-                            Label("删除对话", systemImage: "trash")
+                        if conversationID != nil {
+                            Button {
+                                renameText = navigationTitleText
+                                showRenameAlert = true
+                            } label: {
+                                Label("重命名对话", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                showDeleteConfirm = true
+                            } label: {
+                                Label("删除对话", systemImage: "trash")
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -305,6 +382,33 @@ struct ChatView: View {
         .sheet(isPresented: $showGroupBoard) {
             if let id = conversationID {
                 GroupBoardSheet(groupID: id, api: api, account: account)
+            }
+        }
+        .sheet(isPresented: $showHistorySheet) {
+            if let botID = route.botID {
+                BotHistorySheet(
+                    botID: botID,
+                    botName: resolvedBotName,
+                    botAvatar: route.botAvatar,
+                    activeConversationID: conversationID,
+                    api: api,
+                    account: account,
+                    onSelect: { switchToConversation($0) },
+                    onNewChat: { startNewConversation() },
+                    onOpenSettings: { showBotSettings = true }
+                )
+                .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(isPresented: $showBotSettings) {
+            if let botID = route.botID {
+                BotSettingsSheet(
+                    botID: botID,
+                    api: api,
+                    account: account,
+                    onSaved: { newName in botDisplayName = newName },
+                    onDeleted: { dismiss() }
+                )
             }
         }
         .task(id: streamIdentity) {
@@ -397,43 +501,79 @@ struct ChatView: View {
 
                 TextField(dictation.recording ? "正在聆听…" : "发消息", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
-                    .padding(10)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(AppTheme.bubble, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20)
+                            .stroke(dictation.recording ? AppTheme.err.opacity(0.6) : AppTheme.border, lineWidth: 0.75)
+                    )
                     .accessibilityIdentifier("messageComposer")
-
-                Button {
-                    dictation.toggle(currentDraft: draft) { text in
-                        draft = text
-                    }
-                } label: {
-                    Image(systemName: dictation.recording ? "waveform.circle.fill" : "mic.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(dictation.recording ? AppTheme.err : .secondary)
-                }
-                .disabled(mutationInProgress)
-                .accessibilityLabel(dictation.recording ? "停止语音输入" : "语音输入")
 
                 if let run = chat.run {
                     Button {
                         Task { await stop(run) }
                     } label: {
-                        Image(systemName: "stop.circle.fill").font(.system(size: 33))
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(AppTheme.err)
                     }
                     .disabled(mutationInProgress)
                     .accessibilityLabel("停止运行")
                 }
-                Button {
-                    Task { await send() }
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
+
+                if canSend {
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 33))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                    .disabled(!canSend)
+                    .accessibilityLabel("发送消息")
+                } else {
+                    Button {
+                        dictation.toggle(currentDraft: draft) { text in
+                            draft = text
+                        }
+                    } label: {
+                        Image(systemName: dictation.recording ? "waveform.circle.fill" : "mic.circle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(dictation.recording ? AppTheme.err : .secondary)
+                    }
+                    .disabled(mutationInProgress)
+                    .accessibilityLabel(dictation.recording ? "停止语音输入" : "语音输入")
                 }
-                .disabled(!canSend)
-                .accessibilityLabel("发送消息")
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .animation(.easeInOut(duration: 0.16), value: canSend)
         }
         .background(.bar)
+    }
+
+    private func switchToConversation(_ item: ConversationSummary) {
+        guard item.id != conversationID else { return }
+        newConversationID = nil
+        conversationOverride = .conversation(id: item.id, title: item.title)
+        chat = ChatState()
+        pendingText = nil
+        pendingSentDeliverables = []
+        error = nil
+        messageLimit = 60
+        atLatest = true
+    }
+
+    private func startNewConversation() {
+        newConversationID = nil
+        conversationOverride = .newChat
+        chat = ChatState()
+        pendingText = nil
+        pendingSentDeliverables = []
+        error = nil
+        messageLimit = 60
+        atLatest = true
     }
 
     private func runLabel(_ run: ActiveRun) -> String {
@@ -828,17 +968,30 @@ private struct LiveReply: View {
             if !chat.tools.isEmpty {
                 DisclosureGroup("工具活动（\(chat.tools.count)）") {
                     ForEach(chat.tools) { tool in
-                        Label(tool.name, systemImage: tool.complete ? "checkmark.circle" : "hourglass")
+                        Label(tool.name, systemImage: tool.complete ? "checkmark.circle.fill" : "hourglass")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(tool.complete ? AppTheme.ok : .secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 3)
                     }
                 }
                 .font(.footnote.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(AppTheme.bubble, in: RoundedRectangle(cornerRadius: 12))
             }
             if !chat.liveText.isEmpty {
-                Text(verbatim: chat.liveText).textSelection(.enabled)
+                MarkdownMessageView(text: chat.liveText)
+            }
+            if chat.run != nil {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(AppTheme.accent)
+                        .frame(width: 6, height: 6)
+                    Text("正在生成…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -863,7 +1016,7 @@ private struct MessageRow: View {
                             HStack(alignment: .top, spacing: 6) {
                                 Image(systemName: step.failed ? "xmark.circle.fill" : "checkmark.circle.fill")
                                     .font(.caption)
-                                    .foregroundStyle(step.failed ? .red : .secondary)
+                                    .foregroundStyle(step.failed ? .red : AppTheme.ok)
                                     .padding(.top, 2)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(step.label)
@@ -888,16 +1041,32 @@ private struct MessageRow: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+                .background(AppTheme.bubble, in: RoundedRectangle(cornerRadius: 12))
             }
             if !message.text.isEmpty {
                 if message.mine {
                     Text(verbatim: message.text)
                         .textSelection(.enabled)
-                        .padding(11)
-                        .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 17))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 10)
+                        .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 18))
+                        .padding(.leading, 48)
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = message.text
+                            } label: {
+                                Label("复制消息", systemImage: "doc.on.doc")
+                            }
+                        }
                 } else {
-                    Text(markdown).textSelection(.enabled)
+                    MarkdownMessageView(text: message.text)
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = message.text
+                            } label: {
+                                Label("复制消息", systemImage: "doc.on.doc")
+                            }
+                        }
                 }
             }
             if !message.deliverables.isEmpty {
@@ -912,10 +1081,131 @@ private struct MessageRow: View {
         }
         .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
     }
+}
 
-    private var markdown: AttributedString {
-        (try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(message.text)
+private struct MarkdownMessageView: View {
+    let text: String
+
+    private enum Segment: Identifiable {
+        case prose(Int, String)
+        case code(Int, language: String?, body: String)
+
+        var id: Int {
+            switch self {
+            case .prose(let index, _): index
+            case .code(let index, _, _): index
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(parseSegments(text)) { segment in
+                switch segment {
+                case .prose(_, let content):
+                    let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        Text(attributed(trimmed))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                case .code(_, let language, let code):
+                    CodeBlockCard(language: language, code: code)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func attributed(_ raw: String) -> AttributedString {
+        (try? AttributedString(markdown: raw, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(raw)
+    }
+
+    private func parseSegments(_ source: String) -> [Segment] {
+        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var segments: [Segment] = []
+        var buffer: [String] = []
+        var inCode = false
+        var codeLang: String?
+        var idx = 0
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if !inCode {
+                    if !buffer.isEmpty {
+                        segments.append(.prose(idx, buffer.joined(separator: "\n")))
+                        idx += 1
+                        buffer = []
+                    }
+                    let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    codeLang = lang.isEmpty ? nil : lang
+                    inCode = true
+                } else {
+                    segments.append(.code(idx, language: codeLang, body: buffer.joined(separator: "\n")))
+                    idx += 1
+                    buffer = []
+                    codeLang = nil
+                    inCode = false
+                }
+            } else {
+                buffer.append(line)
+            }
+        }
+        if !buffer.isEmpty {
+            if inCode {
+                segments.append(.code(idx, language: codeLang, body: buffer.joined(separator: "\n")))
+            } else {
+                segments.append(.prose(idx, buffer.joined(separator: "\n")))
+            }
+        }
+        return segments
+    }
+}
+
+private struct CodeBlockCard: View {
+    let language: String?
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text((language ?? "code").lowercased())
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = code
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(copied ? AppTheme.ok : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(AppTheme.border.opacity(0.35))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(verbatim: code)
+                    .font(.footnote.monospaced())
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+        }
+        .background(AppTheme.code, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(AppTheme.border, lineWidth: 0.75)
+        )
     }
 }
 

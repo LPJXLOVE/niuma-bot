@@ -160,65 +160,143 @@ struct SignInView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        BotAvatarView(botID: "niuma-signin", avatar: "img:bot-teal", size: 54)
-                        Text("Niuma Bot").font(.largeTitle.bold())
-                        Text("连接你的 Niuma Bot 服务器").foregroundStyle(.secondary)
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 10) {
+                        BotAvatarView(botID: "niuma-signin", avatar: "img:bot-teal", size: 72)
+                        Text("Niuma Bot")
+                            .font(.largeTitle.bold())
+                        Text("连接你的 Niuma Bot 团队工作区")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 10)
-                    .listRowBackground(Color.clear)
-                }
-                if account.auth == nil || showAddress {
-                    Section("服务器") {
-                        TextField("https://openbot.mylover.space", text: $account.addressText)
-                            .keyboardType(.URL)
-                            .textContentType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("服务器地址")
-                        Button("连接服务器") { Task { await account.connect() } }
-                    }
-                }
-                if account.needsAccess, let address = account.api?.address {
-                    Section {
-                        Button("验证 Cloudflare Access") { account.accessAddress = address }
-                    }
-                }
-                if let auth = account.auth {
-                    if auth.needsSetup {
-                        Section {
-                            Text("请先在网页版初始化 Niuma Bot。")
-                            if let url = account.api?.address.url { Link("打开服务器", destination: url) }
-                        }
-                    } else {
-                        Section("Niuma Bot 账号") {
-                            TextField("邮箱", text: $email)
-                                .keyboardType(.emailAddress)
-                                .textContentType(.username)
+                    .padding(.top, 28)
+
+                    if account.auth == nil || showAddress {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("服务器地址")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("https://openbot.mylover.space", text: $account.addressText)
+                                .keyboardType(.URL)
+                                .textContentType(.URL)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
-                            SecureField("密码", text: $password)
-                                .textContentType(.password)
-                                .submitLabel(.go)
-                                .onSubmit(signIn)
-                            Button("登录", action: signIn)
+                                .accessibilityLabel("服务器地址")
+                                .padding(12)
+                                .background(AppTheme.bubble, in: RoundedRectangle(cornerRadius: 12))
+                            Button {
+                                Task { await account.connect() }
+                            } label: {
+                                Text("连接服务器")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .foregroundStyle(.white)
+                                    .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(16)
+                        .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppTheme.border, lineWidth: 0.75))
+                    }
+
+                    if account.needsAccess, let address = account.api?.address {
+                        Button {
+                            account.accessAddress = address
+                        } label: {
+                            Label("验证 Cloudflare Access", systemImage: "lock.shield")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .foregroundStyle(AppTheme.accent)
+                                .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let auth = account.auth {
+                        if auth.needsSetup {
+                            VStack(spacing: 12) {
+                                Text("请先在网页版初始化 Niuma Bot。")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                if let url = account.api?.address.url {
+                                    Link("打开服务器", destination: url)
+                                        .font(.headline)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 12)
+                                        .foregroundStyle(.white)
+                                        .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 12))
+                                }
+                            }
+                            .padding(16)
+                            .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppTheme.border, lineWidth: 0.75))
+                        } else {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("账号登录")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("邮箱", text: $email)
+                                    .keyboardType(.emailAddress)
+                                    .textContentType(.username)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .padding(12)
+                                    .background(AppTheme.bubble, in: RoundedRectangle(cornerRadius: 12))
+                                SecureField("密码", text: $password)
+                                    .textContentType(.password)
+                                    .submitLabel(.go)
+                                    .onSubmit(signIn)
+                                    .padding(12)
+                                    .background(AppTheme.bubble, in: RoundedRectangle(cornerRadius: 12))
+                                Button(action: signIn) {
+                                    Text("登录")
+                                        .font(.headline)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 13)
+                                        .foregroundStyle(.white)
+                                        .background(
+                                            (email.isEmpty || password.isEmpty) ? AppTheme.muted.opacity(0.45) : AppTheme.accent,
+                                            in: RoundedRectangle(cornerRadius: 12)
+                                        )
+                                }
+                                .buttonStyle(.plain)
                                 .disabled(email.isEmpty || password.isEmpty)
+                            }
+                            .padding(16)
+                            .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppTheme.border, lineWidth: 0.75))
                         }
                     }
+
+                    if let error = account.error {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.err)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(AppTheme.err.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                    }
+
+                    if account.busy {
+                        ProgressView("正在连接…")
+                            .padding(.top, 4)
+                    }
                 }
-                if let error = account.error {
-                    Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
-                }
-                if account.busy {
-                    Section { ProgressView("正在连接…") }
-                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 32)
             }
+            .background(AppTheme.sidebar.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
             .disabled(account.busy)
             .toolbar {
                 if account.auth != nil {
-                    Button("服务器") { showAddress.toggle() }
+                    Button(showAddress ? "收起服务器" : "服务器") {
+                        withAnimation(.easeInOut(duration: 0.2)) { showAddress.toggle() }
+                    }
                 }
             }
             .task {

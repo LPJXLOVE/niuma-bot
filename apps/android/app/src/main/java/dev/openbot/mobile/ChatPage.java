@@ -174,8 +174,15 @@ final class ChatPage {
         updateComposerButtons();
     }
 
+    private Runnable onOpenHistory;
+
+    void setHistoryAction(Runnable action) {
+        this.onOpenHistory = action;
+        updateArtifactsAction();
+    }
+
     private void updateArtifactsAction() {
-        if (id != null && !id.isEmpty()) {
+        if ((id != null && !id.isEmpty()) || onOpenHistory != null) {
             host.setTopAction("更多", this::showConversationMenu);
         } else {
             host.setTopAction(null, null);
@@ -183,21 +190,27 @@ final class ChatPage {
     }
 
     private void showConversationMenu() {
-        if (id == null || id.isEmpty()) return;
+        boolean hasConv = id != null && !id.isEmpty();
+        if (!hasConv && onOpenHistory == null) return;
         String conversationId = id;
-        boolean canRegen = members.isEmpty() && run == null && !messages.isEmpty();
+        boolean canRegen = hasConv && members.isEmpty() && run == null && !messages.isEmpty();
         List<String> list = new ArrayList<>();
-        if (!members.isEmpty()) list.add("群看板");
-        list.add("对话交付物");
-        if (canRegen) list.add("重新生成回复");
-        list.add("重命名对话");
-        list.add("删除对话");
+        if (onOpenHistory != null) list.add("历史对话 / 切换话题");
+        if (hasConv) {
+            if (!members.isEmpty()) list.add("群看板");
+            list.add("对话交付物");
+            if (canRegen) list.add("重新生成回复");
+            list.add("重命名对话");
+            list.add("删除对话");
+        }
         String[] options = list.toArray(new String[0]);
         new AlertDialog.Builder(host)
                 .setTitle("对话操作")
                 .setItems(options, (dialog, which) -> {
                     String choice = options[which];
-                    if ("群看板".equals(choice)) {
+                    if ("历史对话 / 切换话题".equals(choice)) {
+                        if (onOpenHistory != null) onOpenHistory.run();
+                    } else if ("群看板".equals(choice)) {
                         BotManager.showGroupBoardDialog(host, api, conversationId);
                     } else if ("对话交付物".equals(choice)) {
                         MediaViewer.showConversationArtifacts(host, api, conversationId);
