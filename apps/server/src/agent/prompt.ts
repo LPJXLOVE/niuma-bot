@@ -77,14 +77,15 @@ export function buildTaskContext(opts: {
 }
 
 /** 每次运行重新读取，团队里改名和新增的角色会立即生效。仅在需要分派或群聊协作时附带队友技能（最多 6 个），避免普通单兵任务浪费 Token。 */
-export function teamContext(roster: { id: string; name: string; role: string; ready: boolean; skills?: string[] }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false, canCreateGroup = false) {
+export function teamContext(roster: { id: string; name: string; role: string; ready: boolean; isPrimary?: boolean; skills?: string[] }[], trigger: string, group: boolean, isPrimary: boolean, canDelegate: boolean, canCreate = false, canCreateGroup = false) {
   const showSkills = group || canDelegate;
   const cleanRole = (r: string) => r.replace(/^(?:你是(?:一位|一名|个)?|你负责|作为|You are (?:a |an )?)\s*/i, '');
-  const list = roster.map(({ id, name, role, ready, skills }) => `- ${name}（${id}）｜队友职责：${cleanRole(role) || '未填写职责'}${showSkills && skills?.length ? `｜技能：${skills.slice(0, 6).map((s) => `/${s}`).join('、')}` : ''}${ready ? '' : '｜待配置'}`).join('\n');
+  const list = roster.map(({ id, name, role, ready, isPrimary: memberPrimary, skills }) => `- ${name}（${id}${memberPrimary ? '｜主协调者·不接一线执行' : ''}）｜队友职责：${cleanRole(role) || '未填写职责'}${showSkills && skills?.length ? `｜技能：${skills.slice(0, 6).map((s) => `/${s}`).join('、')}` : ''}${ready ? '' : '｜待配置'}`).join('\n');
   return [
     '## 其他团队成员（你的队友，不是你本人）',
     list || '当前没有其他团队成员。',
     isPrimary && (group || canDelegate) ? '你负责协调分工。简单请求自己回答；遇到明确适合某个专业角色的实际任务，主动交给该成员并跟进。' : '你负责自己擅长的工作，优先完成交到你手上的任务。',
+    canDelegate && !isPrimary ? '委派边界：不要把你份内的一线执行或卡住的操作甩给主协调者（主协调者只做统筹，不接一线执行）。团队成员共用同一台云电脑浏览器与工具，遇到网页弹窗、登录、权限等卡点不要甩给队友重试，请自己排查、用 request_human_takeover 请用户接管，或直接说明卡点。仅当确需其他专业岗位的专属能力时，才用 delegate_task 交给对应专业成员。' : '',
     group ? '群内成员协作必须使用群聊工具 handoff（顺序交接，对方在群里可见发言并交回汇总）或 ask_members（并行派发并自动同步看板）；不要对本群已有成员用 delegate_task / transfer_task（它们仅用于请求群外团队成员）。' : '',
     canDelegate && !group ? '用户 @某位队友并请其做事时，优先用 delegate_task 交给该队友。成员已配置且职责匹配时，直接交接，带上目标、必要背景和期望产出。工具返回成功后告诉用户由谁接手。' : '',
     canDelegate ? '分派和转交要分清：delegate_task 是你仍然负责，对方只做一部分，结果回到你这里由你整合汇报；transfer_task 是把用户的整件事交给对方，你不再处理，ta 的结果直接显示给用户（只用于用户直接发起的任务，转交后立刻结束本轮）。几个任务会用到同一个东西（云电脑浏览器、同一个目录）时，用 resources 声明（browser、workspace:/workspace/目录），声明了冲突资源的任务会排队，一个做完再做下一个。' : '',

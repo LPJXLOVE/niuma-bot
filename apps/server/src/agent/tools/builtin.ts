@@ -757,6 +757,22 @@ export function skillTools(ctx: RunContext, skillNames: string[]): ToolSet {
 
 export const MAX_DELEGATION_DEPTH = 3;
 
+/** 指挥链方向硬守卫：专业 Bot 不能反向把一线执行甩给主协调者（isPrimary） */
+export function checkDelegationAllowed(opts: {
+  callerIsPrimary: boolean;
+  targetIsPrimary: boolean;
+  targetName: string;
+  transfer: boolean;
+}): { ok: true } | { ok: false; error: string } {
+  if (!opts.callerIsPrimary && opts.targetIsPrimary) {
+    return {
+      ok: false,
+      error: `「${opts.targetName}」是团队主协调者（Chief of Staff），只负责统筹分派与汇总，不承接一线执行任务（不能用 ${opts.transfer ? 'transfer_task' : 'delegate_task'} 反向派活给它）。团队成员共用同一台云电脑浏览器，遇到网页弹窗、登录或权限卡点请自己排查、调用 request_human_takeover 请用户接管，或直接如实汇报卡点；如需其他专业能力请委派给对应专业岗成员，仅需确认全局口径时用 ask_bot 轻量咨询。`,
+    };
+  }
+  return { ok: true };
+}
+
 export function stripSecondPersonRole(role: string): string {
   return role
     .replace(/\s+/g, ' ')
@@ -768,7 +784,7 @@ export function stripSecondPersonRole(role: string): string {
 export async function teamRoster(bot: RunContext['bot']) {
   const rows = await db.select({
     id: schema.bots.id, name: schema.bots.name, role: schema.bots.role, engine: schema.bots.engine,
-    providerId: schema.bots.providerId, modelId: schema.bots.modelId,
+    providerId: schema.bots.providerId, modelId: schema.bots.modelId, isPrimary: schema.bots.isPrimary,
   }).from(schema.bots).where(and(ne(schema.bots.id, bot.id), eq(schema.bots.teamId, bot.teamId)));
   const botIds = rows.map((r) => r.id);
   // 正在忙的队友 & 每位队友掌握的技能：让主 Bot 派活时选得准
@@ -787,8 +803,8 @@ export async function teamRoster(bot: RunContext['bot']) {
     if (list.length < 12) list.push(s.name);
     skillsByBot.set(s.botId, list);
   }
-  return rows.map(({ id, name, role, engine, providerId, modelId }) => ({
-    id, name, role: stripSecondPersonRole(role), ready: engine !== 'model' || !!(providerId && modelId), busy: busy.has(id),
+  return rows.map(({ id, name, role, engine, providerId, modelId, isPrimary }) => ({
+    id, name, isPrimary: !!isPrimary, role: stripSecondPersonRole(role), ready: engine !== 'model' || !!(providerId && modelId), busy: busy.has(id),
     skills: skillsByBot.get(id) ?? [],
   }));
 }
@@ -816,6 +832,13 @@ export function teamTools(ctx: RunContext): ToolSet {
         const target = roster.find((bot) => bot.id === botId) ?? (named.length === 1 ? named[0] : undefined);
         if (!target) return { error: named.length > 1 ? '有多个同名 Bot，请使用团队名单中的 ID' : 'Bot 不存在，请先调用 list_bots' };
         if (!target.ready) return { error: `「${target.name}」尚未配置模型` };
+        const dirCheck = checkDelegationAllowed({
+          callerIsPrimary: !!ctx.bot.isPrimary,
+          targetIsPrimary: !!target.isPrimary,
+          targetName: target.name,
+          transfer,
+        });
+        if (!dirCheck.ok) return { error: dirCheck.error };
         if (!continueConversationId) {
           const [curConv] = await db
             .select({ kind: schema.conversations.kind, members: schema.conversations.members })

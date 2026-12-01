@@ -707,6 +707,13 @@ export async function runExternalAgent(
     if (sessionId) args.push('--resume', sessionId);
     if (cfg.model) args.push('--model', cfg.model);
     if (cfg.reasoningEffort) args.push('--effort', cfg.reasoningEffort);
+    if (ctx.trigger === 'delegate') {
+      // 委派子任务成本与轮次护栏：防止单次委派失控跑上百轮、烧掉数美元
+      const maxTurns = Math.max(10, Number(process.env.DELEGATE_MAX_STEPS ?? 80) || 80);
+      const maxBudget = Number(process.env.DELEGATE_MAX_BUDGET_USD ?? 5);
+      args.push('--max-turns', String(maxTurns));
+      if (Number.isFinite(maxBudget) && maxBudget > 0) args.push('--max-budget-usd', String(maxBudget));
+    }
     const claudeCleanups: (() => void)[] = [];
     const policy = bot.agentConfig?.mcpToolPolicy ?? {};
     const mcpServers: Record<string, unknown> = {};
