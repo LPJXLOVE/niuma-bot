@@ -378,3 +378,105 @@ struct Notice: Decodable, Identifiable {
     let conversationId: String?
     let botName: String?
 }
+
+struct BotDetail: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let avatar: String?
+    let role: String?
+    let engine: String?
+    let providerId: String?
+    let modelId: String?
+    let approvalMode: String?
+    let isPrimary: Bool?
+}
+
+struct ProviderInfo: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let models: [String]?
+}
+
+struct BotTemplate: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let avatar: String?
+    let summary: String?
+    let role: String?
+    let engine: String?
+}
+
+struct GlobalSearchResult: Decodable {
+    struct TopicHit: Decodable, Identifiable {
+        let id: String
+        let title: String
+        let botId: String?
+        let botName: String?
+    }
+
+    struct MessageHit: Decodable, Identifiable {
+        var id: String { conversationId + ":" + snippet }
+        let conversationId: String
+        let title: String
+        let botId: String?
+        let botName: String?
+        let snippet: String
+    }
+
+    struct ArtifactHit: Decodable, Identifiable {
+        let id: String
+        let kind: String
+        let title: String
+        let path: String?
+        let botId: String?
+        let botName: String?
+        let conversationId: String?
+
+        var asDeliverable: DeliverableItem? {
+            if kind == "page" {
+                return DeliverableItem.fromPage(id: id, title: title)
+            }
+            guard let botId, let path, !path.isEmpty else { return nil }
+            return DeliverableItem.fromBotMedia(botId: botId, path: path)
+        }
+    }
+
+    let topics: [TopicHit]?
+    let messages: [MessageHit]?
+    let artifacts: [ArtifactHit]?
+}
+
+struct RoutineInfo: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let triggerType: String?
+    let cron: String?
+    let enabled: Bool
+    let lastRunAt: String?
+}
+
+struct MemoryItem: Decodable, Identifiable {
+    let id: String
+    let title: String?
+    let content: String
+    let kind: String?
+    let trust: String?
+}
+
+struct GroupBoardState: Decodable {
+    struct BoardTask: Decodable, Identifiable {
+        let id: String
+        let title: String
+        let owner: String?
+        let status: String
+        let result: String?
+    }
+
+    struct Board: Decodable {
+        let goal: String?
+        let tasks: [BoardTask]?
+        let notes: String?
+    }
+
+    let board: Board?
+}

@@ -265,19 +265,33 @@ final class MediaItem {
 
     // ---------- Message & Deliverable Extraction ----------
 
+    static final class ToolStep {
+        final String label;
+        final String summary;
+        final boolean failed;
+
+        ToolStep(String label, String summary, boolean failed) {
+            this.label = label;
+            this.summary = summary == null ? "" : summary;
+            this.failed = failed;
+        }
+    }
+
     static final class DisplayMessage {
         final String id;
         final boolean mine;
         final String author;
         final String text;
         final List<MediaItem> items;
+        final List<ToolStep> toolSteps;
 
-        DisplayMessage(String id, boolean mine, String author, String text, List<MediaItem> items) {
+        DisplayMessage(String id, boolean mine, String author, String text, List<MediaItem> items, List<ToolStep> toolSteps) {
             this.id = id;
             this.mine = mine;
             this.author = author;
             this.text = text;
             this.items = items;
+            this.toolSteps = toolSteps;
         }
     }
 
@@ -348,7 +362,7 @@ final class MediaItem {
                 String bodyText = messageText(msg);
                 List<MediaItem> atts = userAttachments(msg);
                 if (!bodyText.isEmpty() || !atts.isEmpty()) {
-                    result.add(new DisplayMessage(text(msg, "id"), mine, mine ? "你" : "", bodyText, atts));
+                    result.add(new DisplayMessage(text(msg, "id"), mine, mine ? "你" : "", bodyText, atts, new ArrayList<>()));
                 }
             }
         }
@@ -381,6 +395,7 @@ final class MediaItem {
         String combined = joined.toString();
 
         List<MediaItem> deliverables = new ArrayList<>();
+        List<ToolStep> toolSteps = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
         Set<String> deliveredNames = new HashSet<>();
 
@@ -396,8 +411,15 @@ final class MediaItem {
                 String callId = text(p, "toolCallId");
                 String toolName = text(p, "toolName");
                 UnwrappedResult res = toolResults.get(runId + ":" + callId);
-                if (res == null) continue;
-                extractToolDeliverables(toolName, res, fallbackBot, deliverables, seenIds, deliveredNames);
+                boolean failed = res != null && isToolFailure(parseStructured(res.value), res.isError);
+                toolSteps.add(new ToolStep(
+                        InteractiveCards.toolLabel(toolName),
+                        InteractiveCards.approvalSummary(toolName, p.opt("input")),
+                        failed
+                ));
+                if (res != null) {
+                    extractToolDeliverables(toolName, res, fallbackBot, deliverables, seenIds, deliveredNames);
+                }
             }
         }
 
@@ -409,9 +431,9 @@ final class MediaItem {
             }
         }
 
-        if (!combined.isEmpty() || !deliverables.isEmpty()) {
+        if (!combined.isEmpty() || !deliverables.isEmpty() || !toolSteps.isEmpty()) {
             JSONObject last = group.get(group.size() - 1);
-            out.add(new DisplayMessage(text(last, "id"), false, author, combined, deliverables));
+            out.add(new DisplayMessage(text(last, "id"), false, author, combined, deliverables, toolSteps));
         }
     }
 

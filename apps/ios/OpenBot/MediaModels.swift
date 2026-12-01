@@ -173,8 +173,14 @@ struct DeliverableItem: Identifiable, Hashable, Sendable {
 }
 
 struct ConversationArtifact: Decodable, Identifiable {
+    struct BotRef: Decodable {
+        let id: String
+        let name: String
+    }
+
     let id: String
     let botId: String?
+    let conversationId: String?
     let kind: String
     let title: String
     let description: String?
@@ -184,6 +190,7 @@ struct ConversationArtifact: Decodable, Identifiable {
     let version: Int?
     let canvas: Bool?
     let updatedAt: String?
+    let bot: BotRef?
 
     var asDeliverable: DeliverableItem? {
         if kind == "page" {
@@ -238,6 +245,14 @@ struct PendingAttachment: Identifiable {
     }
 }
 
+struct ToolStep: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let label: String
+    let summary: String?
+    let failed: Bool
+}
+
 struct DisplayMessage: Identifiable, Equatable {
     let id: String
     let role: String
@@ -245,6 +260,25 @@ struct DisplayMessage: Identifiable, Equatable {
     let mine: Bool
     let text: String
     let deliverables: [DeliverableItem]
+    let toolSteps: [ToolStep]
+
+    init(
+        id: String,
+        role: String,
+        author: String?,
+        mine: Bool,
+        text: String,
+        deliverables: [DeliverableItem],
+        toolSteps: [ToolStep] = []
+    ) {
+        self.id = id
+        self.role = role
+        self.author = author
+        self.mine = mine
+        self.text = text
+        self.deliverables = deliverables
+        self.toolSteps = toolSteps
+    }
 }
 
 enum DeliverableExtractor {
@@ -283,6 +317,7 @@ enum DeliverableExtractor {
             let combinedText = textParts.joined(separator: "\n\n")
 
             var deliverables: [DeliverableItem] = []
+            var toolSteps: [ToolStep] = []
             var seenKeys = Set<String>()
             var deliveredBasenames = Set<String>()
 
@@ -292,19 +327,30 @@ enum DeliverableExtractor {
                 deliveredBasenames.insert(item.name.lowercased())
             }
 
-            // 1. Tool-produced deliverables
+            // 1. Tool-produced deliverables & step summaries
             for msg in group {
                 let msgBotId = msg.authorBotId ?? ownerBotId
                 for call in msg.content.toolCalls {
                     let key = "\(msg.runId ?? ""):\(call.toolCallId)"
-                    guard let res = resultsByKey[key] else { continue }
-                    extractToolDeliverables(
-                        toolName: call.toolName,
-                        output: res.value,
-                        isError: res.isError,
-                        fallbackBotId: msgBotId,
-                        append: appendUnique
-                    )
+                    let res = resultsByKey[key]
+                    let parsed = parseStructured(res?.value)
+                    let failed = res.map { isToolFailure(parsed, isError: $0.isError) } ?? false
+                    toolSteps.append(ToolStep(
+                        id: "\(msg.id):\(call.toolCallId)",
+                        name: call.toolName,
+                        label: ToolDisplayNames.label(for: call.toolName),
+                        summary: ToolDisplayNames.summary(toolName: call.toolName, input: call.input),
+                        failed: failed
+                    ))
+                    if let res {
+                        extractToolDeliverables(
+                            toolName: call.toolName,
+                            output: res.value,
+                            isError: res.isError,
+                            fallbackBotId: msgBotId,
+                            append: appendUnique
+                        )
+                    }
                 }
             }
 
@@ -317,14 +363,15 @@ enum DeliverableExtractor {
                 }
             }
 
-            if !combinedText.isEmpty || !deliverables.isEmpty {
+            if !combinedText.isEmpty || !deliverables.isEmpty || !toolSteps.isEmpty {
                 output.append(DisplayMessage(
                     id: group.last?.id ?? first.id,
                     role: "assistant",
                     author: author,
                     mine: false,
                     text: combinedText,
-                    deliverables: deliverables
+                    deliverables: deliverables,
+                    toolSteps: toolSteps
                 ))
             }
         }

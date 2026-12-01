@@ -255,8 +255,21 @@ final class OpenBotApi {
             String conversationId, Consumer<HttpURLConnection> onConnection,
             Consumer<JSONObject> onEvent
     ) throws Exception {
-        HttpURLConnection connection = connection(
-                "conversations/" + segment(conversationId) + "/events", "text/event-stream");
+        streamEvents("conversations/" + segment(conversationId) + "/events", onConnection, onEvent);
+    }
+
+    void teamEvents(
+            Consumer<HttpURLConnection> onConnection,
+            Consumer<JSONObject> onEvent
+    ) throws Exception {
+        streamEvents("events", onConnection, onEvent);
+    }
+
+    private void streamEvents(
+            String path, Consumer<HttpURLConnection> onConnection,
+            Consumer<JSONObject> onEvent
+    ) throws Exception {
+        HttpURLConnection connection = connection(path, "text/event-stream");
         try {
             onConnection.accept(connection);
             if (Thread.currentThread().isInterrupted()) return;

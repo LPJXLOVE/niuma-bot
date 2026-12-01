@@ -87,6 +87,11 @@ public final class MainActivity extends Activity {
     private int screen;
     private boolean connecting;
     boolean foreground;
+    private String currentHomeTab;
+    private java.util.concurrent.Future<?> teamStreamFuture;
+    private final java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> teamStreamConn = new java.util.concurrent.atomic.AtomicReference<>();
+    private final Runnable reconnectTeamStream = this::startTeamStream;
+    private int teamStreamFailures;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -115,21 +120,64 @@ public final class MainActivity extends Activity {
         super.onStart();
         foreground = true;
         if (chat != null) chat.resume();
+        startTeamStream();
     }
 
     @Override protected void onStop() {
         foreground = false;
         if (chat != null) chat.pause();
+        stopTeamStream();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
         screen++;
         if (chat != null) chat.pause();
+        stopTeamStream();
         if (accessDialog != null) accessDialog.dismiss();
         requests.shutdownNow();
         streams.shutdownNow();
         super.onDestroy();
+    }
+
+    private void startTeamStream() {
+        if (!foreground || api == null || auth == null || auth.optJSONObject("user") == null || teamStreamFuture != null) return;
+        main.removeCallbacks(reconnectTeamStream);
+        OpenBotApi client = api;
+        teamStreamFuture = streams.submit(() -> {
+            Exception failure = null;
+            try {
+                client.teamEvents(teamStreamConn::set, event -> main.post(() -> {
+                    teamStreamFailures = 0;
+                    if (chat == null && ("对话".equals(currentHomeTab) || "待办".equals(currentHomeTab))) {
+                        home(currentHomeTab);
+                    }
+                }));
+            } catch (Exception error) {
+                failure = error;
+            } finally {
+                teamStreamConn.set(null);
+                Exception result = failure;
+                main.post(() -> {
+                    teamStreamFuture = null;
+                    if (!foreground || api != client) return;
+                    if (result instanceof OpenBotApi.Failure) {
+                        OpenBotApi.Failure issue = (OpenBotApi.Failure) result;
+                        if (issue.access || issue.expired) return;
+                    }
+                    main.postDelayed(reconnectTeamStream, 1_500L << Math.min(teamStreamFailures++, 4));
+                });
+            }
+        });
+    }
+
+    private void stopTeamStream() {
+        main.removeCallbacks(reconnectTeamStream);
+        java.util.concurrent.Future<?> f = teamStreamFuture;
+        teamStreamFuture = null;
+        if (f != null) f.cancel(true);
+        java.net.HttpURLConnection conn = teamStreamConn.getAndSet(null);
+        if (conn != null) streams.submit(conn::disconnect);
     }
 
     @SuppressWarnings("deprecation")
@@ -352,14 +400,16 @@ public final class MainActivity extends Activity {
     }
 
     private void home(String tab) {
+        currentHomeTab = tab;
         back.clear();
         page(tab);
         loginForm = null;
+        startTeamStream();
         workspace = column();
         root.addView(workspace, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout tabs = row();
         tabs.setBackgroundColor(WHITE);
-        for (String item : new String[] {"对话", "待办", "设置"}) {
+        for (String item : new String[] {"对话", "待办", "成果", "设置"}) {
             Button tabButton = button(item, item.equals(tab), () -> home(item));
             tabButton.setSelected(item.equals(tab));
             tabs.addView(tabButton, new LinearLayout.LayoutParams(0, dp(52), 1));
@@ -369,6 +419,9 @@ public final class MainActivity extends Activity {
             case "待办":
             case "通知":
                 notices();
+                break;
+            case "成果":
+                results();
                 break;
             case "设置": settings(); break;
             default: bots();
@@ -381,6 +434,7 @@ public final class MainActivity extends Activity {
         content.addView(label("正在载入对话…", 15, MUTED, false));
         call(() -> new JSONArray[] {client.array("bots/overview"), client.array("groups")}, result -> {
             content.removeAllViews();
+            setTopAction("更多", () -> showWorkspaceMenu(result[0]));
             section(content, "Bot");
             for (int i = 0; i < result[0].length(); i++) {
                 JSONObject bot = result[0].optJSONObject(i);
@@ -407,11 +461,45 @@ public final class MainActivity extends Activity {
         }, error -> retry(content, error, () -> home("对话")));
     }
 
+    private void showWorkspaceMenu(JSONArray botsList) {
+        List<String> opts = new ArrayList<>();
+        opts.add("全局搜索");
+        opts.add("新建 Bot");
+        if (botsList.length() >= 2) opts.add("新建群聊");
+        String[] choices = opts.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle("操作")
+                .setItems(choices, (d, which) -> {
+                    String picked = choices[which];
+                    if ("全局搜索".equals(picked)) {
+                        BotManager.showGlobalSearchDialog(this, api, (title, convId, botId) -> {
+                            back.push(() -> home("对话"));
+                            showChat(title, convId, botId);
+                        });
+                    } else if ("新建 Bot".equals(picked)) {
+                        BotManager.showCreateBotMenu(this, api, () -> home("对话"));
+                    } else if ("新建群聊".equals(picked)) {
+                        showCreateGroupDialog(botsList);
+                    }
+                })
+                .show();
+    }
+
     private void history(JSONObject bot) {
         page(text(bot, "name"));
         LinearLayout content = scrollContent(root);
         String botId = text(bot, "id");
         String name = text(bot, "name");
+        setTopAction("设置", () -> BotManager.showBotSettingsDialog(
+                this,
+                api,
+                botId,
+                newName -> {
+                    try { bot.put("name", newName); } catch (Exception ignored) {}
+                    setPageTitle(newName);
+                },
+                () -> home("对话")
+        ));
         String recent = text(bot, "lastConversationId");
         if (!recent.isEmpty()) {
             content.addView(button("继续最近对话", true, () -> openBotChat(bot, name, recent)));
@@ -597,6 +685,159 @@ public final class MainActivity extends Activity {
 
             if (totalShown == 0) content.addView(label("暂无待办与通知。", 15, MUTED, false));
         }, error -> retry(content, error, () -> home("待办")));
+    }
+
+    private void showCreateGroupDialog(JSONArray botsList) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = column();
+        box.setPadding(dp(18), dp(12), dp(18), dp(8));
+        scroll.addView(box);
+
+        EditText titleInput = field("群聊名称（例如：内容选题小组）", InputType.TYPE_CLASS_TEXT);
+        box.addView(titleInput);
+        TextView hint = label("选择成员（2–6 个 Bot）：", 13, MUTED, true);
+        hint.setPadding(0, dp(12), 0, dp(6));
+        box.addView(hint);
+
+        List<String> selectedIds = new ArrayList<>();
+        for (int i = 0; i < botsList.length(); i++) {
+            JSONObject bot = botsList.optJSONObject(i);
+            if (bot == null) continue;
+            String bid = text(bot, "id");
+            String name = text(bot, "name");
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(name);
+            cb.setTextColor(INK);
+            cb.setOnCheckedChangeListener((buttonView, checked) -> {
+                if (checked) {
+                    if (selectedIds.size() >= 6) {
+                        buttonView.setChecked(false);
+                        Toast.makeText(this, "群聊最多选择 6 个 Bot", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!selectedIds.contains(bid)) selectedIds.add(bid);
+                } else {
+                    selectedIds.remove(bid);
+                }
+            });
+            box.addView(cb);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("新建群聊")
+                .setView(scroll)
+                .setPositiveButton("创建", (d, w) -> {
+                    String title = titleInput.getText().toString().trim();
+                    if (title.isEmpty() || selectedIds.size() < 2) {
+                        showProblem("请输入群聊名称并至少选择 2 个 Bot。");
+                        return;
+                    }
+                    JSONArray botIds = new JSONArray();
+                    for (String bid : selectedIds) botIds.put(bid);
+                    OpenBotApi client = api;
+                    call(() -> client.post("groups", object("title", title, "botIds", botIds)), unused -> home("对话"));
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void results() {
+        setTopAction("刷新", () -> home("成果"));
+        LinearLayout content = scrollContent(workspace);
+        EditText search = field("搜索成果或 Bot", InputType.TYPE_CLASS_TEXT);
+        content.addView(search);
+
+        LinearLayout filterRow = row();
+        filterRow.setPadding(0, dp(8), 0, dp(8));
+        content.addView(filterRow);
+
+        LinearLayout listBox = column();
+        listBox.addView(label("正在载入成果…", 15, MUTED, false));
+        content.addView(listBox);
+
+        final List<JSONObject> rawArtifacts = new ArrayList<>();
+        final String[] currentFilter = {"全部"};
+
+        Runnable render = new Runnable() {
+            @Override public void run() {
+                filterRow.removeAllViews();
+                for (String tab : new String[] {"全部", "媒体", "文件", "页面"}) {
+                    Button b = button(tab, tab.equals(currentFilter[0]), () -> {
+                        currentFilter[0] = tab;
+                        this.run();
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
+                    lp.rightMargin = dp(4);
+                    filterRow.addView(b, lp);
+                }
+                listBox.removeAllViews();
+                String q = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                int shown = 0;
+                for (JSONObject art : rawArtifacts) {
+                    MediaItem item = MediaItem.fromArtifact(art);
+                    if (item == null) continue;
+                    boolean ok;
+                    switch (currentFilter[0]) {
+                        case "媒体":
+                            ok = item.kind == MediaItem.Kind.IMAGE || item.kind == MediaItem.Kind.VIDEO || item.kind == MediaItem.Kind.AUDIO;
+                            break;
+                        case "文件":
+                            ok = item.kind == MediaItem.Kind.PDF || item.kind == MediaItem.Kind.MARKDOWN || item.kind == MediaItem.Kind.FILE;
+                            break;
+                        case "页面":
+                            ok = item.kind == MediaItem.Kind.PAGE;
+                            break;
+                        default:
+                            ok = true;
+                    }
+                    if (!ok) continue;
+                    JSONObject botObj = art.optJSONObject("bot");
+                    String botName = botObj == null ? "" : text(botObj, "name");
+                    if (!q.isEmpty()
+                            && !item.name.toLowerCase(java.util.Locale.ROOT).contains(q)
+                            && !botName.toLowerCase(java.util.Locale.ROOT).contains(q)
+                            && !text(art, "path").toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                        continue;
+                    }
+                    shown++;
+                    LinearLayout cardView = MediaViewer.buildDeliverableCard(MainActivity.this, api, item, () -> MediaViewer.preview(MainActivity.this, api, item));
+                    String convId = text(art, "conversationId");
+                    if (!convId.isEmpty()) {
+                        cardView.setOnLongClickListener(v -> {
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle(item.name)
+                                    .setItems(new String[] {"预览", "查看来源对话"}, (d, which) -> {
+                                        if (which == 0) MediaViewer.preview(MainActivity.this, api, item);
+                                        else {
+                                            back.push(() -> home("成果"));
+                                            showChat(botName.isEmpty() ? item.name : botName, convId, null);
+                                        }
+                                    })
+                                    .show();
+                            return true;
+                        });
+                    }
+                    listBox.addView(cardView);
+                }
+                if (shown == 0) listBox.addView(label("暂无匹配的成果。", 15, MUTED, false));
+            }
+        };
+
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) { render.run(); }
+        });
+
+        OpenBotApi client = api;
+        call(() -> client.array("artifacts?limit=150"), array -> {
+            rawArtifacts.clear();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj != null) rawArtifacts.add(obj);
+            }
+            render.run();
+        }, error -> retry(listBox, error, () -> home("成果")));
     }
 
     private void settings() {

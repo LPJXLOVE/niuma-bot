@@ -53,6 +53,8 @@ final class ChatPage {
     private final LinearLayout cards;
     private final TextView live;
     private final TextView status;
+    private final HorizontalScrollView mentionScroll;
+    private final LinearLayout mentionStrip;
     private final HorizontalScrollView attachmentScroll;
     private final LinearLayout attachmentStrip;
     private final EditText composer;
@@ -116,6 +118,14 @@ final class ChatPage {
         LinearLayout composerArea = host.column();
         composerArea.setBackgroundColor(WHITE);
 
+        mentionScroll = new HorizontalScrollView(host);
+        mentionScroll.setHorizontalScrollBarEnabled(false);
+        mentionScroll.setVisibility(View.GONE);
+        mentionStrip = host.row();
+        mentionStrip.setPadding(host.dp(12), host.dp(6), host.dp(12), host.dp(2));
+        mentionScroll.addView(mentionStrip);
+        composerArea.addView(mentionScroll);
+
         attachmentScroll = new HorizontalScrollView(host);
         attachmentScroll.setHorizontalScrollBarEnabled(false);
         attachmentScroll.setVisibility(View.GONE);
@@ -141,7 +151,10 @@ final class ChatPage {
         composer.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) { updateComposerButtons(); }
+            @Override public void afterTextChanged(Editable s) {
+                updateComposerButtons();
+                updateMentionSuggestions();
+            }
         });
         footer.addView(composer, new LinearLayout.LayoutParams(0, -2, 1));
 
@@ -166,13 +179,29 @@ final class ChatPage {
     private void showConversationMenu() {
         if (id == null || id.isEmpty()) return;
         String conversationId = id;
-        String[] options = {"对话交付物", "重命名对话", "删除对话"};
+        boolean canRegen = members.isEmpty() && run == null && !messages.isEmpty();
+        List<String> list = new ArrayList<>();
+        if (!members.isEmpty()) list.add("群看板");
+        list.add("对话交付物");
+        if (canRegen) list.add("重新生成回复");
+        list.add("重命名对话");
+        list.add("删除对话");
+        String[] options = list.toArray(new String[0]);
         new AlertDialog.Builder(host)
                 .setTitle("对话操作")
                 .setItems(options, (dialog, which) -> {
-                    if (which == 0) {
+                    String choice = options[which];
+                    if ("群看板".equals(choice)) {
+                        BotManager.showGroupBoardDialog(host, api, conversationId);
+                    } else if ("对话交付物".equals(choice)) {
                         MediaViewer.showConversationArtifacts(host, api, conversationId);
-                    } else if (which == 1) {
+                    } else if ("重新生成回复".equals(choice)) {
+                        busy(true);
+                        host.call(() -> api.post("conversations/" + segment(conversationId) + "/regenerate", object()), unused -> {
+                            busy(false);
+                            scheduleRefresh(100);
+                        }, error -> { busy(false); host.handle(error); });
+                    } else if ("重命名对话".equals(choice)) {
                         EditText input = host.field("对话标题", InputType.TYPE_CLASS_TEXT);
                         input.setText(titleText);
                         LinearLayout box = host.column();
@@ -191,7 +220,7 @@ final class ChatPage {
                                 })
                                 .setNegativeButton("取消", null)
                                 .show();
-                    } else if (which == 2) {
+                    } else if ("删除对话".equals(choice)) {
                         new AlertDialog.Builder(host)
                                 .setTitle("删除对话")
                                 .setMessage("确定删除这个对话？删除后无法恢复。")
@@ -202,6 +231,36 @@ final class ChatPage {
                     }
                 })
                 .show();
+    }
+
+    private void updateMentionSuggestions() {
+        mentionStrip.removeAllViews();
+        if (members.isEmpty()) {
+            mentionScroll.setVisibility(View.GONE);
+            return;
+        }
+        String textValue = composer.getText().toString();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:^|\\s)@([^\\s@]*)$").matcher(textValue);
+        if (!m.find()) {
+            mentionScroll.setVisibility(View.GONE);
+            return;
+        }
+        String query = m.group(1) == null ? "" : m.group(1).toLowerCase(java.util.Locale.ROOT);
+        int shown = 0;
+        for (String name : members.values()) {
+            if (!query.isEmpty() && !name.toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
+            shown++;
+            Button chip = host.button("@" + name, false, () -> {
+                String current = composer.getText().toString();
+                String replaced = current.replaceFirst("@[^\\s@]*$", "@" + java.util.regex.Matcher.quoteReplacement(name) + " ");
+                composer.setText(replaced);
+                composer.setSelection(replaced.length());
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, host.dp(36));
+            lp.rightMargin = host.dp(6);
+            mentionStrip.addView(chip, lp);
+        }
+        mentionScroll.setVisibility(shown > 0 ? View.VISIBLE : View.GONE);
     }
 
     private void showAttachMenu() {
@@ -623,9 +682,53 @@ final class ChatPage {
         for (int i = start; i < messages.size(); i++) {
             MediaItem.DisplayMessage msg = messages.get(i);
             if (!msg.mine && !msg.author.isEmpty()) history.addView(host.label(msg.author, 12, MUTED, true));
+            if (!msg.mine && !msg.toolSteps.isEmpty()) history.addView(buildToolStepsView(msg.toolSteps));
             if (!msg.text.isEmpty()) history.addView(bubble(msg.text, msg.mine));
             if (!msg.items.isEmpty()) renderDeliverables(history, msg.items, msg.mine);
         }
+    }
+
+    private View buildToolStepsView(List<MediaItem.ToolStep> steps) {
+        int failedCount = 0;
+        for (MediaItem.ToolStep s : steps) if (s.failed) failedCount++;
+        String headerText = failedCount > 0
+                ? "▸ 执行过程（" + steps.size() + " 步 · " + failedCount + " 步失败）"
+                : "▸ 执行过程（" + steps.size() + " 步）";
+
+        LinearLayout box = host.column();
+        box.setPadding(host.dp(10), host.dp(6), host.dp(10), host.dp(6));
+        box.setBackground(host.round(WHITE, 12));
+
+        TextView toggle = host.label(headerText, 12, MUTED, true);
+        box.addView(toggle);
+
+        LinearLayout details = host.column();
+        details.setVisibility(View.GONE);
+        details.setPadding(0, host.dp(6), 0, 0);
+        for (MediaItem.ToolStep s : steps) {
+            String prefix = s.failed ? "✕ " : "✓ ";
+            details.addView(host.label(prefix + s.label, 12, s.failed ? RED : INK, false));
+            if (!s.summary.isEmpty()) {
+                TextView sum = host.label(s.summary, 11, MUTED, false);
+                sum.setTypeface(Typeface.MONOSPACE);
+                sum.setMaxLines(2);
+                sum.setEllipsize(TextUtils.TruncateAt.END);
+                sum.setPadding(host.dp(14), 0, 0, host.dp(4));
+                details.addView(sum);
+            }
+        }
+        box.addView(details);
+
+        toggle.setOnClickListener(v -> {
+            boolean open = details.getVisibility() == View.VISIBLE;
+            details.setVisibility(open ? View.GONE : View.VISIBLE);
+            toggle.setText((open ? "▸ " : "▾ ") + headerText.substring(2));
+        });
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = host.dp(6);
+        box.setLayoutParams(lp);
+        return box;
     }
 
     private void renderDeliverables(LinearLayout parent, List<MediaItem> items, boolean alignRight) {

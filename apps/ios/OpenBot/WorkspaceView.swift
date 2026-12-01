@@ -5,12 +5,14 @@ struct WorkspaceView: View {
     let auth: AuthState
     let user: AuthState.User
     let account: Account
+    @Environment(\.scenePhase) private var scenePhase
     @State private var inboxBadge = 0
+    @State private var liveRevision = 0
 
     var body: some View {
         TabView {
             NavigationStack {
-                BotList(api: api, account: account)
+                BotList(api: api, account: account, liveRevision: liveRevision)
                     .navigationDestination(for: ChatRoute.self) { route in
                         ChatView(route: route, api: api, account: account)
                     }
@@ -18,13 +20,21 @@ struct WorkspaceView: View {
             .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right") }
 
             NavigationStack {
-                InboxView(api: api, account: account, badgeCount: $inboxBadge)
+                InboxView(api: api, account: account, liveRevision: liveRevision, badgeCount: $inboxBadge)
                     .navigationDestination(for: ChatRoute.self) { route in
                         ChatView(route: route, api: api, account: account)
                     }
             }
             .tabItem { Label("待办", systemImage: "bell") }
             .badge(inboxBadge)
+
+            NavigationStack {
+                ResultsView(api: api, account: account)
+                    .navigationDestination(for: ChatRoute.self) { route in
+                        ChatView(route: route, api: api, account: account)
+                    }
+            }
+            .tabItem { Label("成果", systemImage: "folder") }
 
             NavigationStack {
                 Form {
@@ -78,19 +88,53 @@ struct WorkspaceView: View {
                 .background(.regularMaterial)
             }
         }
+        .task(id: "\(scenePhase == .active)-\(account.accessRevision)") {
+            guard scenePhase == .active else { return }
+            await observeTeamEvents()
+        }
+    }
+
+    private func observeTeamEvents() async {
+        var attempt = 0
+        while !Task.isCancelled {
+            do {
+                try await api.stream("events") { _ in
+                    attempt = 0
+                    liveRevision += 1
+                }
+            } catch where !Task.isCancelled {
+                switch error as? APIError {
+                case .sessionExpired, .accessRequired:
+                    account.report(error)
+                    return
+                default:
+                    break
+                }
+            } catch { return }
+            guard !Task.isCancelled else { return }
+            attempt = min(attempt + 1, 5)
+            do { try await Task.sleep(for: .seconds(1 << (attempt - 1))) }
+            catch { return }
+        }
     }
 }
 
 private struct BotList: View {
     let api: OpenBotAPI
     let account: Account
+    let liveRevision: Int
     @Environment(\.scenePhase) private var scenePhase
-    private var refreshKey: String { "\(scenePhase)-\(account.accessRevision)" }
+    private var refreshKey: String { "\(scenePhase)-\(account.accessRevision)-\(liveRevision)" }
     @State private var bots: [Bot] = []
     @State private var groups: [ConversationSummary] = []
     @State private var loaded = false
     @State private var error: String?
     @State private var query = ""
+    @State private var searchResult: GlobalSearchResult?
+    @State private var searching = false
+    @State private var previewItem: DeliverableItem?
+    @State private var showCreateBot = false
+    @State private var showCreateGroup = false
 
     var body: some View {
         List {
@@ -122,20 +166,117 @@ private struct BotList: View {
                     }
                 }
             }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if searching && searchResult == nil {
+                    Section("全文搜索") { ProgressView("正在搜索历史消息与成果…") }
+                }
+                if let topics = searchResult?.topics, !topics.isEmpty {
+                    Section("相关话题") {
+                        ForEach(topics) { topic in
+                            NavigationLink(value: ChatRoute(title: topic.title, conversationID: topic.id, botID: topic.botId)) {
+                                ConversationRow(icon: "bubble.left", title: topic.title, preview: topic.botName, status: nil)
+                            }
+                        }
+                    }
+                }
+                if let hits = searchResult?.messages, !hits.isEmpty {
+                    Section("消息内容") {
+                        ForEach(hits) { hit in
+                            NavigationLink(value: ChatRoute(title: hit.title, conversationID: hit.conversationId, botID: hit.botId)) {
+                                ConversationRow(icon: "text.magnifyingglass", title: hit.title, preview: hit.snippet, status: hit.botName)
+                            }
+                        }
+                    }
+                }
+                if let arts = searchResult?.artifacts, !arts.isEmpty {
+                    Section("相关成果") {
+                        ForEach(arts) { art in
+                            if let item = art.asDeliverable {
+                                Button {
+                                    previewItem = item
+                                } label: {
+                                    ConversationRow(icon: item.kind.systemImage, title: item.name, preview: art.botName, status: item.kind.label)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
             if loaded && error == nil && !bots.contains(where: { matches($0.name, $0.preview) }) &&
-                !groups.contains(where: { matches($0.title, $0.preview) }) {
+                !groups.contains(where: { matches($0.title, $0.preview) }) &&
+                (searchResult?.topics?.isEmpty ?? true) &&
+                (searchResult?.messages?.isEmpty ?? true) &&
+                (searchResult?.artifacts?.isEmpty ?? true) &&
+                !searching {
                 ContentUnavailableView(
-                    query.isEmpty ? "还没有 Bot" : "没有匹配的对话",
+                    query.isEmpty ? "还没有 Bot" : "没有匹配的对话或消息",
                     systemImage: query.isEmpty ? "bubble.left" : "magnifyingglass"
                 )
             }
         }
         .navigationTitle("对话")
-        .searchable(text: $query, prompt: "搜索 Bot 或群聊")
+        .searchable(text: $query, prompt: "搜索 Bot、历史消息或成果")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        showCreateBot = true
+                    } label: {
+                        Label("新建 Bot", systemImage: "sparkles")
+                    }
+                    if bots.count >= 2 {
+                        Button {
+                            showCreateGroup = true
+                        } label: {
+                            Label("新建群聊", systemImage: "person.2.badge.plus")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("新建")
+            }
+        }
+        .sheet(isPresented: $showCreateBot) {
+            CreateBotSheet(api: api, account: account) {
+                Task { await load() }
+            }
+        }
+        .sheet(isPresented: $showCreateGroup) {
+            CreateGroupSheet(bots: bots, api: api, account: account) {
+                Task { await load() }
+            }
+        }
+        .sheet(item: $previewItem) { item in
+            MediaPreviewSheet(item: item, api: api, account: account)
+        }
         .refreshable { await load() }
         .task(id: refreshKey) {
             if scenePhase == .active { await load() }
         }
+        .task(id: query) {
+            await performGlobalSearch()
+        }
+    }
+
+    private func performGlobalSearch() async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            searchResult = nil
+            searching = false
+            return
+        }
+        searching = true
+        defer { searching = false }
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let result: GlobalSearchResult = try await api.get("search", query: [.init(name: "q", value: trimmed)])
+            try Task.checkCancellation()
+            searchResult = result
+        } catch where !Task.isCancelled {
+            searchResult = nil
+        } catch {}
     }
 
     private func matches(_ title: String, _ preview: String?) -> Bool {
@@ -163,14 +304,17 @@ private struct BotHistory: View {
     let bot: Bot
     let api: OpenBotAPI
     let account: Account
+    @Environment(\.dismiss) private var dismiss
+    @State private var botName: String?
     @State private var conversations: [ConversationSummary]?
     @State private var renaming: ConversationSummary?
     @State private var renameText = ""
+    @State private var showBotSettings = false
     @State private var error: String?
 
     var body: some View {
         List {
-            NavigationLink(value: ChatRoute(title: bot.name, botID: bot.id)) {
+            NavigationLink(value: ChatRoute(title: botName ?? bot.name, botID: bot.id)) {
                 Label("新对话", systemImage: "square.and.pencil")
                     .foregroundStyle(.tint)
             }
@@ -220,7 +364,26 @@ private struct BotHistory: View {
                 }
             }
         }
-        .navigationTitle(bot.name)
+        .navigationTitle(botName ?? bot.name)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showBotSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("Bot 设置")
+            }
+        }
+        .sheet(isPresented: $showBotSettings) {
+            BotSettingsSheet(
+                botID: bot.id,
+                api: api,
+                account: account,
+                onSaved: { newName in botName = newName },
+                onDeleted: { dismiss() }
+            )
+        }
         .refreshable { await load() }
         .task(id: account.accessRevision) { await load() }
         .alert("重命名对话", isPresented: Binding(
@@ -276,9 +439,10 @@ private struct BotHistory: View {
 private struct InboxView: View {
     let api: OpenBotAPI
     let account: Account
+    let liveRevision: Int
     @Binding var badgeCount: Int
     @Environment(\.scenePhase) private var scenePhase
-    private var refreshKey: String { "\(scenePhase)-\(account.accessRevision)" }
+    private var refreshKey: String { "\(scenePhase)-\(account.accessRevision)-\(liveRevision)" }
     @State private var inbox: InboxData?
     @State private var notices: [Notice]?
     @State private var error: String?
@@ -501,5 +665,215 @@ struct RetryRow: View {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             Button("重试") { Task { await retry() } }.buttonStyle(.borderless)
         }
+    }
+}
+
+private struct CreateGroupSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let bots: [Bot]
+    let api: OpenBotAPI
+    let account: Account
+    let onCreated: () -> Void
+
+    @State private var title = ""
+    @State private var selected: Set<String> = []
+    @State private var busy = false
+    @State private var error: String?
+
+    private var canCreate: Bool {
+        !busy && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selected.count >= 2 && selected.count <= 6
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("群聊名称") {
+                    TextField("例如：内容选题小组", text: $title)
+                }
+                Section("选择成员（2–6 个 Bot，已选 \(selected.count)）") {
+                    ForEach(bots) { bot in
+                        let isPicked = selected.contains(bot.id)
+                        Button {
+                            if isPicked { selected.remove(bot.id) }
+                            else if selected.count < 6 { selected.insert(bot.id) }
+                        } label: {
+                            HStack {
+                                Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isPicked ? Color.accentColor : .secondary)
+                                Text(bot.name).foregroundStyle(.primary)
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                if let error {
+                    Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("新建群聊")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("创建") { Task { await create() } }
+                        .disabled(!canCreate)
+                }
+            }
+        }
+    }
+
+    private func create() async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, selected.count >= 2 else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        let ordered = bots.map(\.id).filter { selected.contains($0) }
+        do {
+            let _: ConversationSummary = try await api.post("groups", CreateGroupRequest(title: trimmed, botIds: ordered))
+            onCreated()
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+            account.report(error)
+        }
+    }
+}
+
+private struct ResultsView: View {
+    let api: OpenBotAPI
+    let account: Account
+    @Environment(\.scenePhase) private var scenePhase
+    private var refreshKey: String { "\(scenePhase)-\(account.accessRevision)" }
+
+    enum Filter: String, CaseIterable {
+        case all = "全部"
+        case media = "媒体"
+        case files = "文件"
+        case pages = "页面"
+    }
+
+    @State private var artifacts: [ConversationArtifact]?
+    @State private var filter: Filter = .all
+    @State private var query = ""
+    @State private var previewItem: DeliverableItem?
+    @State private var error: String?
+
+    private var filtered: [(artifact: ConversationArtifact, deliverable: DeliverableItem)] {
+        let list: [(artifact: ConversationArtifact, deliverable: DeliverableItem)] = (artifacts ?? []).compactMap { art in
+            guard let item = art.asDeliverable else { return nil }
+            return (artifact: art, deliverable: item)
+        }
+        return list.filter { entry in
+            let kindOK: Bool
+            switch filter {
+            case .all: kindOK = true
+            case .media: kindOK = entry.deliverable.kind == .image || entry.deliverable.kind == .video || entry.deliverable.kind == .audio
+            case .files: kindOK = entry.deliverable.kind == .pdf || entry.deliverable.kind == .markdown || entry.deliverable.kind == .file
+            case .pages: kindOK = entry.deliverable.kind == .htmlPage
+            }
+            guard kindOK else { return false }
+            if query.isEmpty { return true }
+            return entry.deliverable.name.localizedStandardContains(query)
+                || entry.artifact.bot?.name.localizedStandardContains(query) == true
+                || entry.artifact.path?.localizedStandardContains(query) == true
+        }
+    }
+
+    var body: some View {
+        List {
+            if let error { Section { RetryRow(error: error, retry: load) } }
+            if artifacts == nil && error == nil {
+                ProgressView("正在载入成果…")
+            } else if filtered.isEmpty && error == nil {
+                ContentUnavailableView(
+                    query.isEmpty ? "暂无成果" : "没有匹配的成果",
+                    systemImage: query.isEmpty ? "folder" : "magnifyingglass"
+                )
+            } else {
+                ForEach(filtered, id: \.artifact.id) { entry in
+                    Button {
+                        previewItem = entry.deliverable
+                    } label: {
+                        HStack(spacing: 12) {
+                            if entry.deliverable.kind == .image {
+                                AuthenticatedImageView(item: entry.deliverable, api: api, account: account, maxHeight: 46)
+                                    .frame(width: 46, height: 46)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                            } else {
+                                Image(systemName: entry.deliverable.kind.systemImage)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .frame(width: 46, height: 46)
+                                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(entry.deliverable.name)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text([entry.artifact.bot?.name, entry.deliverable.subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            previewItem = entry.deliverable
+                        } label: {
+                            Label("预览", systemImage: "eye")
+                        }
+                        if let convId = entry.artifact.conversationId {
+                            NavigationLink(value: ChatRoute(title: entry.artifact.bot?.name ?? entry.deliverable.name, conversationID: convId, botID: entry.artifact.botId)) {
+                                Label("查看来源对话", systemImage: "bubble.left")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Picker("筛选", selection: $filter) {
+                ForEach(Filter.allCases, id: \.self) { option in
+                    Text(option.rawValue).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+        .navigationTitle("成果")
+        .searchable(text: $query, prompt: "搜索成果或 Bot")
+        .refreshable { await load() }
+        .sheet(item: $previewItem) { item in
+            MediaPreviewSheet(item: item, api: api, account: account)
+        }
+        .task(id: refreshKey) {
+            if scenePhase == .active { await load() }
+        }
+    }
+
+    private func load() async {
+        do {
+            let result: [ConversationArtifact] = try await api.get("artifacts", query: [.init(name: "limit", value: "150")])
+            try Task.checkCancellation()
+            artifacts = result
+            error = nil
+        } catch where !Task.isCancelled {
+            self.error = error.localizedDescription
+            account.report(error)
+        } catch {}
     }
 }

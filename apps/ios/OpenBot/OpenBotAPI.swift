@@ -369,3 +369,39 @@ struct SecretSubmission: Encodable {
     let password: String?
     let value: String?
 }
+struct CreateGroupRequest: Encodable {
+    let title: String
+    let botIds: [String]
+}
+struct RegenerateResponse: Decodable {
+    let runId: String?
+}
+struct CreateBotRequest: Encodable {
+    let name: String
+    let role: String
+    let engine: String
+    let providerId: String?
+    let modelId: String?
+    let approvalMode: String
+}
+struct UpdateBotRequest: Encodable {
+    let name: String
+    let role: String
+    let providerId: String?
+    let modelId: String?
+    let approvalMode: String
+}
+struct ImportTemplateRequest: Encodable {
+    let templateId: String
+    let providerId: String?
+    let modelId: String?
+}
+struct ImportTemplateResponse: Decodable {
+    let bot: BotDetail?
+}
+struct RoutineToggleRequest: Encodable {
+    let enabled: Bool
+}
+struct CreateMemoryRequest: Encodable {
+    let content: String
+}

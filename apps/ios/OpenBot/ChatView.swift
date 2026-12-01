@@ -19,6 +19,7 @@ struct ChatView: View {
     @State private var photoSelections: [PhotosPickerItem] = []
     @State private var previewItem: DeliverableItem?
     @State private var showArtifacts = false
+    @State private var showGroupBoard = false
     @State private var showRenameAlert = false
     @State private var renameText = ""
     @State private var showDeleteConfirm = false
@@ -211,6 +212,20 @@ struct ChatView: View {
                     .accessibilityLabel("查看对话交付物")
 
                     Menu {
+                        if chat.isGroup {
+                            Button {
+                                showGroupBoard = true
+                            } label: {
+                                Label("群看板", systemImage: "rectangle.3.group")
+                            }
+                        }
+                        if !chat.isGroup && chat.run == nil && !chat.messages.isEmpty {
+                            Button {
+                                Task { await regenerateLastReply() }
+                            } label: {
+                                Label("重新生成回复", systemImage: "arrow.clockwise")
+                            }
+                        }
                         Button {
                             renameText = chat.title ?? route.title
                             showRenameAlert = true
@@ -275,6 +290,11 @@ struct ChatView: View {
                 )
             }
         }
+        .sheet(isPresented: $showGroupBoard) {
+            if let id = conversationID {
+                GroupBoardSheet(groupID: id, api: api, account: account)
+            }
+        }
         .task(id: streamIdentity) {
             if let id = conversationID, scenePhase == .active {
                 await observe(id)
@@ -290,8 +310,45 @@ struct ChatView: View {
         }
     }
 
+    private var mentionSuggestions: [Bot] {
+        guard !chat.groupMembers.isEmpty,
+              let range = draft.range(of: #"(?:^|\s)@([^\s@]*)$"#, options: .regularExpression) else {
+            return []
+        }
+        let segment = String(draft[range])
+        let query = segment.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        if query.isEmpty { return chat.groupMembers }
+        return chat.groupMembers.filter { $0.name.localizedStandardContains(query) }
+    }
+
+    private func insertMention(_ member: Bot) {
+        if let range = draft.range(of: #"@([^\s@]*)$"#, options: .regularExpression) {
+            draft.replaceSubrange(range, with: "@\(member.name) ")
+        }
+    }
+
     private var composer: some View {
         VStack(spacing: 0) {
+            if !mentionSuggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(mentionSuggestions) { member in
+                            Button {
+                                insertMention(member)
+                            } label: {
+                                Label(member.name, systemImage: "at")
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(.tint.opacity(0.14), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                }
+            }
             if !pendingAttachments.isEmpty {
                 PendingAttachmentStrip(
                     items: pendingAttachments,
@@ -557,6 +614,17 @@ struct ChatView: View {
         } catch { handle(error) }
     }
 
+    private func regenerateLastReply() async {
+        guard let id = conversationID, !mutationInProgress else { return }
+        mutationInProgress = true
+        defer { mutationInProgress = false }
+        error = nil
+        do {
+            let _: RegenerateResponse = try await api.post("conversations/\(id)/regenerate", EmptyBody())
+            chat.requestRefresh()
+        } catch { handle(error) }
+    }
+
     private func handle(_ failure: Error) {
         if failure is CancellationError || (failure as? URLError)?.code == .cancelled { return }
         error = failure.localizedDescription
@@ -575,7 +643,9 @@ private final class ChatState {
 
     var title: String?
     var messages: [DisplayMessage] = []
+    var groupMembers: [Bot] = []
     var memberNames: [String: String] = [:]
+    var isGroup: Bool { !groupMembers.isEmpty }
     var followups: [Followup] = []
     var approvals: [Approval] = []
     var userForms: [UserForm] = []
@@ -594,7 +664,8 @@ private final class ChatState {
 
     func load(_ detail: Conversation, fallbackBotId: String?) {
         title = detail.title
-        memberNames = (detail.groupMembers ?? []).reduce(into: [:]) { $0[$1.id] = $1.name }
+        groupMembers = detail.groupMembers ?? []
+        memberNames = groupMembers.reduce(into: [:]) { $0[$1.id] = $1.name }
         messages = DeliverableExtractor.buildDisplayMessages(
             from: detail.messages,
             defaultBotId: detail.botId ?? fallbackBotId,
@@ -747,6 +818,40 @@ private struct MessageRow: View {
         VStack(alignment: message.mine ? .trailing : .leading, spacing: 8) {
             if let author = message.author {
                 Text(author).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            if !message.mine && !message.toolSteps.isEmpty {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(message.toolSteps) { step in
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: step.failed ? "xmark.circle.fill" : "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(step.failed ? .red : .secondary)
+                                    .padding(.top, 2)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(step.label)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    if let summary = step.summary, !summary.isEmpty {
+                                        Text(summary)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.tertiary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                } label: {
+                    let failedCount = message.toolSteps.filter(\.failed).count
+                    Text(failedCount > 0 ? "执行过程（\(message.toolSteps.count) 步 · \(failedCount) 步失败）" : "执行过程（\(message.toolSteps.count) 步）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
             }
             if !message.text.isEmpty {
                 if message.mine {
