@@ -17,7 +17,27 @@ const SEARCH = new Set(['web_search', 'WebSearch']);
 const TEAM = new Set(['delegate_task', 'handoff', 'ask_members', 'cloud_task', 'Task', 'Agent']);
 const ASK = new Set(['ask_bot']);
 const COMPUTER = new Set(['cua_repl', 'computer', 'computer_use']);
-const QUIET = new Set(['list_bots', 'get_current_time', 'TodoWrite', 'todo_list', 'update_plan', 'deliver_files', 'use_skill', 'Skill', 'list_secrets', 'list_routines', 'AskUserQuestion']);
+const QUIET = new Set(['list_bots', 'get_current_time', 'TodoWrite', 'todo_list', 'update_plan', 'deliver_files', 'list_secrets', 'list_routines', 'AskUserQuestion']);
+const SKILL_TOOL = new Set(['use_skill', 'Skill']);
+
+/** 提取本轮使用过的技能名（兼容模型 Bot 的 use_skill、Claude Code 的 Skill、以及本机引擎读取 skills/<name>/SKILL.md） */
+export function usedSkills(tools: ToolStep[]): string[] {
+  const out = new Set<string>();
+  for (const s of tools) {
+    const i = (s.input ?? {}) as any;
+    if (s.name === 'use_skill' && typeof i.name === 'string' && i.name.trim()) {
+      out.add(`/${i.name.trim().replace(/^\/+/, '')}`);
+    } else if (s.name === 'Skill') {
+      const n = String(i.skill ?? i.name ?? '').trim();
+      if (n) out.add(`/${n.replace(/^\/+/, '')}`);
+    } else if (READ.has(s.name)) {
+      const p = String(i.path ?? i.file_path ?? i.Path ?? i.AbsolutePath ?? '');
+      const m = p.match(/(?:^|[/\\])skills[/\\]([^/\\]+)[/\\]SKILL\.md$/i);
+      if (m?.[1]) out.add(`/${m[1]}`);
+    }
+  }
+  return [...out];
+}
 
 /** 过滤本机 CLI 内部读取 MCP schema 的噪音步骤（如 agy 的 ~/.gemini/antigravity-cli/mcp/…） */
 export function isInternalNoise(t: { name?: string; input?: unknown }): boolean {
@@ -64,6 +84,10 @@ export function activityParts(rawTools: ToolStep[], locale: Locale = getLocale()
   const isComputer = (name: string) => COMPUTER.has(name) || name.startsWith('mcp__cua_repl__');
   const n = (set: Set<string>) => tools.filter((s) => (set === COMPUTER ? isComputer(s.name) : set.has(s.name))).length;
   const parts: string[] = [];
+  const skills = usedSkills(tools);
+  if (skills.length) {
+    parts.push(skills.length > 2 ? t('activity.usedSkillMore', { skills: skills.slice(0, 2).join(sep) }) : t('activity.usedSkill', { skills: skills.join(sep) }));
+  }
   const searches = n(SEARCH);
   const pageSteps = tools.filter((s) => PAGE.has(s.name));
   const browse = n(BROWSE);
@@ -120,7 +144,7 @@ export function activityParts(rawTools: ToolStep[], locale: Locale = getLocale()
   const apps = [...new Set(tools.filter((s) => s.name.startsWith('mcp__') && !isComputer(s.name)).map((s) => s.name.split('__')[1]))];
   if (apps.length) parts.push(apps.length > 2 ? t('activity.usedAppsMore', { apps: apps.slice(0, 2).join(sep) }) : t('activity.usedApps', { apps: apps.slice(0, 2).join(sep) }));
   // 其余没归类的
-  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'canvas_read', 'remember', 'forget'].includes(name);
+  const known = (name: string) => [CMD, READ, WRITE, PAGE, BROWSE, SEARCH, TEAM, ASK, QUIET, COMPUTER, SKILL_TOOL].some((s) => s.has(name)) || isComputer(name) || name.startsWith('mcp__') || ['send_email', 'publish_page', 'generate_image', 'canvas_write', 'canvas_edit', 'canvas_read', 'remember', 'update_memory', 'recall', 'recall_history', 'forget'].includes(name);
   const other = [...new Set(tools.filter((s) => !known(s.name)).map((s) => toolLabel(s.name, locale)))];
   if (other.length) parts.push(other.slice(0, 2).join(sep));
   return parts;

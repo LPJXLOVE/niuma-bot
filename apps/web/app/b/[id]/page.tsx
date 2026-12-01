@@ -159,6 +159,17 @@ function BotChatPage({ botId }: { botId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botId, loadConvs]);
 
+  // 监听设置抽屉里的技能增删改事件，立刻刷新聊天页的 /技能 列表与描述
+  useEffect(() => {
+    const onSkillsChanged = (ev: Event) => {
+      const targetBotId = (ev as CustomEvent<{ botId?: string }>).detail?.botId;
+      if (targetBotId && targetBotId !== botId) return;
+      api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => {});
+    };
+    window.addEventListener('openbot:skills', onSkillsChanged);
+    return () => window.removeEventListener('openbot:skills', onSkillsChanged);
+  }, [botId]);
+
   // ?draft=：试运行技能时预填输入框（只用一次）
   useEffect(() => {
     if (!ready || !draftRef.current) return;

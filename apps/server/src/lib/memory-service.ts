@@ -7,6 +7,7 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { taintedBy } from './auto-review.js';
+import { intentOf } from './auto-review-rules.js';
 import { newId } from './id.js';
 import {
   cleanMemory,
@@ -22,6 +23,7 @@ import {
 } from './memory.js';
 import { computeEmbedding } from './memory-embed.js';
 import { trashMemory } from './memory-trash.js';
+import { isGroundedInUserUtterances } from './reflect-ground.js';
 
 export interface MemoryActor {
   botId: string;
@@ -46,10 +48,31 @@ export type MemoryOpResult =
   | { ok: true; id: string; scope: 'bot' | 'user'; pending?: boolean; note?: string; updated?: boolean }
   | { ok: false; error: string };
 
-async function resolveTaint(actor: MemoryActor): Promise<string | null> {
+function extractUserText(c: any): string {
+  const inner = c?.content ?? c;
+  if (typeof inner === 'string') return inner;
+  if (!Array.isArray(inner)) return '';
+  return inner.filter((p: any) => p?.type === 'text').map((p: any) => String(p.text ?? '')).join('\n');
+}
+
+async function resolveTaint(actor: MemoryActor, content?: string): Promise<string | null> {
   if (actor.taintedOverride !== undefined) return actor.taintedOverride;
   if (!actor.runId) return null;
-  return taintedBy(actor.runId).catch(() => null);
+  const taint = await taintedBy(actor.runId).catch(() => null);
+  if (!taint) return null;
+  // 读过外部内容时，核对记忆正文是否出自本对话中用户本人的原话；出自用户原话则免审放行，避免误报打扰
+  if (content && actor.conversationId) {
+    const recentUsers = await db
+      .select({ content: schema.messages.content })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, actor.conversationId), eq(schema.messages.role, 'user')))
+      .orderBy(desc(schema.messages.seq))
+      .limit(10)
+      .catch(() => []);
+    const userTexts = recentUsers.map((m) => intentOf(extractUserText(m.content))).filter((x): x is string => !!x);
+    if (isGroundedInUserUtterances(content, userTexts)) return null;
+  }
+  return taint;
 }
 
 /** 异步计算并回填 embedding（不阻塞主流程） */
@@ -75,7 +98,7 @@ export async function rememberMemory(actor: MemoryActor, input: UpsertMemoryInpu
   // 用户画像层（跨所有 Bot 共享）
   if (input.scope === 'user') {
     const { saveUserProfileItem } = await import('./user-profile.js');
-    const taint = await resolveTaint(actor);
+    const taint = await resolveTaint(actor, m.content);
     const res = await saveUserProfileItem(actor.teamId, {
       content: m.content,
       title: m.title,
@@ -104,7 +127,7 @@ export async function rememberMemory(actor: MemoryActor, input: UpsertMemoryInpu
   if (dup) return { ok: true, id: dup.id, scope: 'bot', note: '已经记过了' };
 
   const id = newId('mem');
-  const taint = await resolveTaint(actor);
+  const taint = await resolveTaint(actor, m.content);
   const t = trustFor(taint);
   const expiresAt = defaultExpiresAt(m.kind, input.ttlDays);
   await db.insert(schema.memories).values({
@@ -145,7 +168,7 @@ export async function updateMemory(
     return { ok: false, error: '这是用户手动添加的记忆，只读，不能自动修改；如需变更请让用户在设置页操作。' };
   }
 
-  const taint = await resolveTaint(actor);
+  const taint = await resolveTaint(actor, m.content);
   const nextKind: MemoryKind | null = m.kind ?? (isKind(old.kind) ? old.kind : null);
   const nextTitle = m.title ?? old.title;
   const expiresAt = input.ttlDays !== undefined ? defaultExpiresAt(nextKind, input.ttlDays) : old.expiresAt;

@@ -192,6 +192,8 @@ export const commonMessages = {
   'tool.run_routine': { 'zh-CN': '测试定时任务', en: 'Run routine' },
 
   // Activity summary
+  'activity.usedSkill': { 'zh-CN': '使用技能 {skills}', en: 'Used skill {skills}' },
+  'activity.usedSkillMore': { 'zh-CN': '使用技能 {skills} 等', en: 'Used skills {skills}, etc.' },
   'activity.media': { 'zh-CN': '处理音视频', en: 'Processed media' },
   'activity.tests': { 'zh-CN': '运行测试', en: 'Ran tests' },
   'activity.build': { 'zh-CN': '构建检查', en: 'Ran build check' },

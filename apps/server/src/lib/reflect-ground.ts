@@ -31,18 +31,7 @@ export const MIN_COVERAGE = 0.6;
 /** 记忆正文里最多允许连续几个字在那条用户发言里找不到 */
 export const MAX_GAP = 5;
 
-/**
- * @param content 记忆正文
- * @param evidence 模型给出的用户原话摘抄
- * @param userTexts 这次复盘里用户本人说的话（已经去掉定时任务带进来的外部数据、其他 Bot 交回的结果）
- */
-export function groundedInUser(content: string, evidence: unknown, userTexts: string[]): boolean {
-  if (typeof evidence !== 'string') return false;
-  const ev = norm(evidence);
-  if (ev.length < MIN_EVIDENCE) return false;
-  const source = userTexts.map(norm).find((u) => u.includes(ev));
-  if (!source) return false;
-  const body = norm(content).replace(FRAMING, '');
+function bodyCoveredBy(body: string, source: string): boolean {
   const grams = bigrams(body);
   if (!grams.length) return false;
   // 每个字只要所在的某个二字组出现在用户发言里，就算对得上
@@ -61,4 +50,30 @@ export function groundedInUser(content: string, evidence: unknown, userTexts: st
     if (gap > MAX_GAP) return false;
   }
   return true;
+}
+
+/**
+ * @param content 记忆正文
+ * @param evidence 模型给出的用户原话摘抄
+ * @param userTexts 这次复盘里用户本人说的话（已经去掉定时任务带进来的外部数据、其他 Bot 交回的结果）
+ */
+export function groundedInUser(content: string, evidence: unknown, userTexts: string[]): boolean {
+  if (typeof evidence !== 'string') return false;
+  const ev = norm(evidence);
+  if (ev.length < MIN_EVIDENCE) return false;
+  const source = userTexts.map(norm).find((u) => u.includes(ev));
+  if (!source) return false;
+  const body = norm(content).replace(FRAMING, '');
+  return bodyCoveredBy(body, source);
+}
+
+/**
+ * remember / update_memory 工具专用：无需模型手抄 evidence，直接核对记忆正文是否出自某条用户原话。
+ * 只要某条用户发言能以 >=60% 二元组覆盖率且最大连续空隙 <=5 字覆盖记忆正文（至少 6 字），即判定为用户亲口提出，
+ * 即使本轮读过网页/邮件也自动放行，消除误报；外部网页注入的内容因不在用户发言里，仍会被拦截进待确认。
+ */
+export function isGroundedInUserUtterances(content: string, userTexts: string[]): boolean {
+  const body = norm(content).replace(FRAMING, '');
+  if (body.length < MIN_EVIDENCE) return false;
+  return userTexts.map(norm).some((source) => source.length >= MIN_EVIDENCE && bodyCoveredBy(body, source));
 }

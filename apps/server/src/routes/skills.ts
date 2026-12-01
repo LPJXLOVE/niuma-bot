@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { actorOf, auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
-import { uploadsDir } from '../lib/paths.js';
+import { defaultAgentCwd, uploadsDir } from '../lib/paths.js';
+import { syncNativeSkills } from '../lib/skill-native.js';
 import { finishImport, importDirOf, normalizeName, previewImport, takeImport } from '../lib/skill-import.js';
 import { contentTypeOf, listFiles, readSkillFile, removeSkillFile, replaceDir, skillDir, teamSkillDir, writeSkillFile } from '../lib/skill-files.js';
 import { deleteTeamSkill, filesOf, getHistory, getPublishPolicy, getSource, getTeamSkills, isPrivate, publishTeamSkill, purgeSkill, recordHistory, saveTeamSkills, setPublishPolicy, setSource, skillUsage, visibleTo } from '../lib/skills.js';
@@ -22,6 +23,19 @@ const skillBody = z.object({
 
 const err = (msg: string, statusCode: number) => Object.assign(new Error(msg), { statusCode });
 const byOf = (req: any) => actorOf(req).name;
+
+/** 技能增删改后立即把本机引擎（Codex / Claude Code / Antigravity）工作目录里的原生 SKILL.md 同步到最新 */
+async function syncBotNativeSkills(botId: string) {
+  try {
+    const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, botId)).limit(1);
+    if (!bot || bot.engine === 'model') return;
+    const rows = await db.select().from(schema.skills).where(eq(schema.skills.botId, botId));
+    const cwd = bot.agentConfig?.cwd?.trim() || defaultAgentCwd(bot.id);
+    await syncNativeSkills(cwd, bot.engine, rows);
+  } catch (e: any) {
+    console.warn('[skills] syncNativeSkills failed:', e?.message ?? e);
+  }
+}
 
 /** 新建或覆盖同名技能（覆盖时记历史）；文件目录由调用方处理 */
 async function upsertSkill(botId: string, v: { name: string; description: string; content: string }, overwrite: boolean, by: string, force = false) {
@@ -68,6 +82,7 @@ export async function skillRoutes(app: FastifyInstance) {
     await botOf(req, req.params.id);
     const b = skillBody.parse(req.body);
     const [s] = await db.insert(schema.skills).values({ id: newId('skill'), botId: req.params.id, ...b }).returning();
+    await syncBotNativeSkills(req.params.id);
     return { ...s, lint: lintSkill(s.content) };
   });
 
@@ -76,6 +91,7 @@ export async function skillRoutes(app: FastifyInstance) {
     const b = skillBody.extend({ description: z.string() }).partial().parse(req.body);
     await recordHistory(old.id, old, b, byOf(req));
     const [s] = await db.update(schema.skills).set(b).where(eq(schema.skills.id, req.params.sid)).returning();
+    await syncBotNativeSkills(old.botId);
     return { ...s, lint: lintSkill(s.content) };
   });
 
@@ -85,6 +101,7 @@ export async function skillRoutes(app: FastifyInstance) {
     if (src && (await getTeamSkills(tenant(req).teamId)).some((x) => x.id === src.teamSkillId && x.required)) throw err('这是团队必装的技能，不能从 Bot 上删除（管理员可以取消必装）', 409);
     await db.delete(schema.skills).where(eq(schema.skills.id, req.params.sid));
     await purgeSkill(req.params.sid);
+    await syncBotNativeSkills(cur.botId);
     return { ok: true };
   });
 
@@ -188,6 +205,7 @@ export async function skillRoutes(app: FastifyInstance) {
     if (!h) throw err('这个历史版本不存在', 404);
     await recordHistory(cur.id, cur, { content: h.content, description: h.description }, byOf(req));
     const [s] = await db.update(schema.skills).set({ content: h.content, description: h.description }).where(eq(schema.skills.id, cur.id)).returning();
+    await syncBotNativeSkills(cur.botId);
     await auditReq(req, { action: 'skill.update', target: { type: 'skill', id: cur.id }, summary: `恢复技能「${cur.name}」的历史版本` });
     return s;
   });

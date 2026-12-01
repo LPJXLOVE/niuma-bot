@@ -27,6 +27,7 @@ export function summarize(name: string, input: any, locale: Locale = getLocale()
   if (name === 'edit_files' && Array.isArray(input.changes)) return input.changes.map((c: any) => String(c.path).split('/').pop()).join(', ');
   if (input.description) return input.description;
   if (name === 'remember') return input.content;
+  if (name === 'Skill') return input.skill ?? input.name ?? '';
   if (name === 'use_skill' || name === 'save_skill' || name === 'install_skill' || name === 'create_routine' || name === 'create_bot') return input.name;
   if (name === 'publish_page' || name === 'canvas_write' || name === 'create_group') return input.title;
   if (name === 'canvas_edit') return translate(chatMessages, 'tool.canvasEdits', { n: input.edits?.length ?? 0 }, locale);

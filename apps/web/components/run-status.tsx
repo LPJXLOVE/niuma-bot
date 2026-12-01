@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
 import { toolLabel } from '@/lib/api';
+import { usedSkills } from '@/lib/activity';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { Avatar } from './avatar';
@@ -76,10 +77,16 @@ export function RunAvatar({ info }: { info?: RunInfo }) {
 /** 还没有任何过程内容时（排队、刚启动）单独显示的一行 */
 export function RunLine({ steps = [], info }: { steps?: Doing[]; info: RunInfo }) {
   const { locale } = useI18n();
+  const activeSkills = usedSkills(steps.filter((s) => s.kind === 'tool' && s.name).map((s) => ({ name: s.name!, input: s.input })));
   return (
     <div className="flex max-w-full items-center gap-2 py-1 pl-1.5 text-[13px] text-muted" role="status" aria-live="polite">
       <RunAvatar info={info} />
       <span className="min-w-0 truncate">{liveDoing(steps, info, false, locale)}</span>
+      {activeSkills.length > 0 && (
+        <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-medium text-accent">
+          {activeSkills.slice(0, 2).join(' · ')}
+        </span>
+      )}
       <Elapsed startedAt={info.startedAt} />
     </div>
   );

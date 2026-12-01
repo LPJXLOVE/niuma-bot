@@ -32,6 +32,9 @@ export function SkillsTab({ botId }: { botId: string }) {
   const [menuId, setMenuId] = useState<string | null>(null);
 
   const load = useCallback(() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setList), [botId]);
+  const notifyChanged = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('openbot:skills', { detail: { botId } }));
+  }, [botId]);
   const loadTeam = useCallback(() => api<TeamSkill[]>('/api/team-skills').then(setTeam).catch(() => setTeam([])), []);
   const loadPolicy = useCallback(() => api<SkillPolicy>('/api/team-skills/policy').then(setPolicy).catch(() => {}), []);
   useEffect(() => { load(); loadTeam(); loadPolicy(); }, [load, loadTeam, loadPolicy]);
@@ -56,9 +59,16 @@ export function SkillsTab({ botId }: { botId: string }) {
     setError(null);
     try {
       const body = { name: edit.name, description: edit.description ?? '', content: edit.content };
-      await api(edit.id ? `/api/skills/${edit.id}` : `/api/bots/${botId}/skills`, { method: edit.id ? 'PATCH' : 'POST', body });
+      const saved = await api<Skill>(edit.id ? `/api/skills/${edit.id}` : `/api/bots/${botId}/skills`, { method: edit.id ? 'PATCH' : 'POST', body });
+      // 立即用接口返回值更新本地列表，避免关闭弹窗瞬间读到旧数据，再 await 拉全量详情并通知聊天页刷新
+      setList((prev) =>
+        edit.id
+          ? prev.map((item) => (item.id === saved.id ? { ...item, ...saved } : item))
+          : [...prev, saved].sort((a, b) => a.name.localeCompare(b.name)),
+      );
       setEdit(null);
-      load();
+      await load();
+      notifyChanged();
     } catch (e: any) { setError(e.message); }
     setSaving(false);
   }
@@ -68,10 +78,10 @@ export function SkillsTab({ botId }: { botId: string }) {
     const target = scope === 'private' ? m('skills.targetPrivateDesc') : m('skills.targetTeamDesc');
     const scopeLabel = scope === 'private' ? m('skills.scopePrivate') : m('skills.scopeTeam');
     if (!confirm(published ? m('skills.publishUpdateConfirm', { name: s.name, scope: scopeLabel }) : m('skills.publishNewConfirm', { name: s.name, target }))) return;
-    run('pub' + s.id + scope, async () => { await api('/api/team-skills', { method: 'POST', body: { skillId: s.id, scope } }); await Promise.all([load(), loadTeam()]); }, scope === 'private' ? m('skills.savedPrivate') : m('skills.publishedTeam'));
+    run('pub' + s.id + scope, async () => { await api('/api/team-skills', { method: 'POST', body: { skillId: s.id, scope } }); await Promise.all([load(), loadTeam()]); notifyChanged(); }, scope === 'private' ? m('skills.savedPrivate') : m('skills.publishedTeam'));
   };
   const install = (teamSkillId: string, overwrite = false) =>
-    run('ins' + teamSkillId, async () => { await api(`/api/bots/${botId}/skills/install`, { method: 'POST', body: { teamSkillId, overwrite } }); await load(); }, overwrite ? m('skills.updated') : m('skills.added'));
+    run('ins' + teamSkillId, async () => { await api(`/api/bots/${botId}/skills/install`, { method: 'POST', body: { teamSkillId, overwrite } }); await load(); notifyChanged(); }, overwrite ? m('skills.updated') : m('skills.added'));
   const tryRun = (s: Skill) => router.push(`/b/${botId}?new=1&draft=${encodeURIComponent('/' + s.name + ' ')}`);
 
   return (
@@ -88,9 +98,9 @@ export function SkillsTab({ botId }: { botId: string }) {
 
       <TeamLibrary team={team} list={list} policy={policy} busy={busy} onInstall={install} onChanged={() => { loadTeam(); load(); }} onPolicy={loadPolicy} setError={setError} />
 
-      {importing && <ImportDialog botId={botId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
-      {edit && <EditorDialog edit={edit} setEdit={setEdit} saving={saving} error={error} onSave={save} onCancel={() => { setEdit(null); setError(null); }} onFiles={(files) => { setEdit((e) => (e ? { ...e, files } : e)); load(); }} />}
-      {historyOf && <HistoryDialog skill={historyOf} onClose={() => setHistoryOf(null)} onRestored={() => { setHistoryOf(null); load(); }} />}
+      {importing && <ImportDialog botId={botId} onDone={() => { setImporting(false); void load().then(notifyChanged); }} onCancel={() => setImporting(false)} />}
+      {edit && <EditorDialog edit={edit} setEdit={setEdit} saving={saving} error={error} onSave={save} onCancel={() => { setEdit(null); setError(null); }} onFiles={(files) => { setEdit((e) => (e ? { ...e, files } : e)); void load().then(notifyChanged); }} />}
+      {historyOf && <HistoryDialog skill={historyOf} onClose={() => setHistoryOf(null)} onRestored={() => { setHistoryOf(null); void load().then(notifyChanged); }} />}
 
       {list.length > 0 ? (
         <div className="card divide-y divide-line">
