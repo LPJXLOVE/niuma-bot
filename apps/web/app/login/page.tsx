@@ -3,6 +3,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { api } from '@/lib/api';
+import { useBranding } from '@/lib/branding';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 
@@ -18,6 +19,7 @@ function Login() {
   const params = useSearchParams();
   const { t: tc } = useI18n();
   const t = useMessages(shellMessages);
+  const { branding } = useBranding();
   const [state, setState] = useState<{ needsSetup: boolean } | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -58,38 +60,43 @@ function Login() {
       <div className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))]">
         <LanguageSwitcher variant="compact" />
       </div>
-      <form onSubmit={submit} className="w-full max-w-sm rounded-3xl border border-line bg-panel p-7 shadow-soft">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="" className="mx-auto size-14 rounded-2xl" />
-        <h1 className="mt-4 text-center text-xl font-semibold">{state?.needsSetup ? t('login.setupTitle') : t('login.loginTitle')}</h1>
-        <p className="mt-1 text-center text-sm text-muted">{state?.needsSetup ? t('login.setupSubtitle') : t('login.loginSubtitle')}</p>
-        <div className="mt-6 space-y-3">
-          <label className="block">
-            <span className="label">{t('login.email')}</span>
-            <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-          </label>
-          <label className="block">
-            <span className="label">{t('login.password')}{state?.needsSetup && t('login.passwordMinHint')}</span>
-            <input className="input" type="password" autoComplete={state?.needsSetup ? 'new-password' : 'current-password'} required minLength={state?.needsSetup ? 8 : 1} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </label>
-          {state?.needsSetup && (
+      <div className="w-full max-w-sm">
+        <form onSubmit={submit} className="w-full rounded-3xl border border-line bg-panel p-7 shadow-soft">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={branding.logoUrl || '/logo.png'} alt={branding.appName} className="mx-auto size-14 rounded-2xl object-contain" />
+          <h1 className="mt-4 text-center text-xl font-semibold">{state?.needsSetup ? t('login.setupTitle') : t('login.loginTitle', { brand: branding.appName })}</h1>
+          <p className="mt-1 text-center text-sm text-muted">{state?.needsSetup ? t('login.setupSubtitle') : (branding.loginSubtitle || t('login.loginSubtitle'))}</p>
+          <div className="mt-6 space-y-3">
             <label className="block">
-              <span className="label">{t('login.teamNameOptional')}</span>
-              <input className="input" placeholder={t('login.teamNamePlaceholder')} value={teamName} onChange={(e) => setTeamName(e.target.value)} />
+              <span className="label">{t('login.email')}</span>
+              <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
             </label>
-          )}
-          {state?.needsSetup && (
             <label className="block">
-              <span className="label">{t('login.confirmPassword')}</span>
-              <input className="input" type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+              <span className="label">{t('login.password')}{state?.needsSetup && t('login.passwordMinHint')}</span>
+              <input className="input" type="password" autoComplete={state?.needsSetup ? 'new-password' : 'current-password'} required minLength={state?.needsSetup ? 8 : 1} value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
-          )}
-        </div>
-        {error && <div className="mt-3 rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
-        <button className="btn-primary mt-5 w-full py-2.5" disabled={busy || !state}>
-          {busy ? tc('pleaseWait') : state?.needsSetup ? t('login.createAndEnter') : t('login.signIn')}
-        </button>
-      </form>
+            {state?.needsSetup && (
+              <label className="block">
+                <span className="label">{t('login.teamNameOptional')}</span>
+                <input className="input" placeholder={t('login.teamNamePlaceholder')} value={teamName} onChange={(e) => setTeamName(e.target.value)} />
+              </label>
+            )}
+            {state?.needsSetup && (
+              <label className="block">
+                <span className="label">{t('login.confirmPassword')}</span>
+                <input className="input" type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+              </label>
+            )}
+          </div>
+          {error && <div className="mt-3 rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
+          <button className="btn-primary mt-5 w-full py-2.5" disabled={busy || !state}>
+            {busy ? tc('pleaseWait') : state?.needsSetup ? t('login.createAndEnter') : t('login.signIn')}
+          </button>
+        </form>
+        {!branding.hidePoweredBy && (
+          <p className="mt-4 text-center text-[11px] text-muted">Powered by Niuma Bot · AGPL-3.0</p>
+        )}
+      </div>
     </div>
   );
 }

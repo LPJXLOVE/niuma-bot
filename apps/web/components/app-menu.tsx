@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, teamRoleLabel, type AuthState, type SessionUser } from '@/lib/api';
+import { useBranding } from '@/lib/branding';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, GridIcon, ListIcon, LogoutIcon, MonitorIcon, MoreIcon, UserIcon, UsersIcon } from './icons';
@@ -27,6 +28,7 @@ export function AppMenu({ me, auth, mobile = false }: { me: SessionUser; auth: A
   const path = usePathname();
   const { locale } = useI18n();
   const t = useMessages(shellMessages);
+  const { branding } = useBranding();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const isAdmin = me.teamRole === 'owner' || me.teamRole === 'admin';
@@ -84,6 +86,18 @@ export function AppMenu({ me, auth, mobile = false }: { me: SessionUser; auth: A
               <span className="flex-1">{t('menu.quickChat')}</span>
               {!mobile && <kbd className="rounded bg-code px-1.5 font-mono text-[11px] text-muted">{mac ? '⌘K' : 'Ctrl K'}</kbd>}
             </button>
+            {branding.supportUrl && (
+              <a
+                href={branding.supportUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                role="menuitem"
+                className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm transition hover:bg-hover"
+              >
+                <span className="text-muted"><MoreIcon className="size-4" /></span>
+                {locale === 'zh-CN' ? '帮助与支持' : 'Help & Support'}
+              </a>
+            )}
             <button
               role="menuitem"
               className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm text-err transition hover:bg-err/10"
@@ -96,6 +110,11 @@ export function AppMenu({ me, auth, mobile = false }: { me: SessionUser; auth: A
               {t('menu.logout')}
             </button>
           </div>
+          {!branding.hidePoweredBy && (
+            <div className="mt-1 border-t border-line px-2.5 pt-1.5 pb-0.5 text-[10px] text-muted">
+              Powered by Niuma Bot · AGPL-3.0
+            </div>
+          )}
         </div>
       )}
       {mobile ? (

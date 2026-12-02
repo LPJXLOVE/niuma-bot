@@ -84,6 +84,65 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec postgres
 - API Key 用 `SECRET_KEY` 加密存储。**`SECRET_KEY` 一旦设置不要再改**，否则已保存的 API Key 无法解密。
 - 本机 Agent 引擎（Codex / Claude Code）在服务器上默认不可用：它们需要装在 worker 容器里并登录。需要的话可以基于 `apps/server/Dockerfile` 扩展镜像。
 
+## 云托管（预构建镜像）与自动备份
+
+适用于专属云托管（一客一机）或在线企业私有化：目标机不现场 `docker build`，直接从 GHCR / 阿里云 ACR / 腾讯云 TCR 拉取预构建镜像（由 [.github/workflows/docker-images.yml](../.github/workflows/docker-images.yml) 在打 `v*` 标签或手动触发时自动构建推送）。
+
+### 一键开通单租户实例
+
+```bash
+bash deploy/provision-tenant.sh \
+  --tenant acme \
+  --domain acme.cloud.example.com \
+  --registry ghcr.io/your-org \
+  --tag v1.0.0 \
+  --license-key "NB1...." \
+  --brand-name "星辰 AI 助手" \
+  --hide-powered-by
+```
+
+脚本会自动生成随机 `SECRET_KEY` 与 `POSTGRES_PASSWORD`（写入 `600` 权限的 `deploy/.env`，已存在时拒绝覆盖以保护密钥）、拉取预构建镜像并等待 `/api/health` 就绪。
+
+### 每日自动备份与恢复
+
+```bash
+# 手动执行一次备份（支持通过 S3_URI / RCLONE_REMOTE / OSS_URI 自动上传异地对象存储）
+BACKUP_DIR=/var/backups/niumabot RETENTION_DAYS=14 bash deploy/backup.sh
+
+# 加入 cron（每天凌晨 3 点备份，可选配 BACKUP_PASSPHRASE 加密 .env）
+0 3 * * * BACKUP_DIR=/var/backups/niumabot RETENTION_DAYS=14 bash /opt/niumabot/deploy/backup.sh >> /var/log/niumabot-backup.log 2>&1
+
+# 从指定备份目录校验并恢复（需确保 .env 中 SECRET_KEY 与原实例一致）
+bash deploy/restore.sh --from /var/backups/niumabot/acme-20261201T030000Z --yes
+```
+
+---
+
+## 企业纯内网离线私有化交付
+
+适用于无公网访问的金融、政企与强安全内网环境：
+
+1. **在有网的打包机上导出完整离线包**（包含 `server / web / sandbox / postgres / redis / caddy / alpine` 全部 7 个镜像、脚本与 `SHA256SUMS`）：
+
+```bash
+bash deploy/export-offline-bundle.sh --tag v1.0.0 --platform linux/amd64 --out-dir ./dist-offline
+```
+
+2. **将生成的 `niumabot-offline-v1.0.0-linux-amd64.tar.gz` 拷入目标内网服务器并一键安装**：
+
+```bash
+tar -xzf niumabot-offline-v1.0.0-linux-amd64.tar.gz && cd niumabot-offline-v1.0.0-linux-amd64
+bash deploy/install-offline.sh \
+  --domain ai.corp.local \
+  --license-key "NB1...." \
+  --brand-name "星辰 AI 助手" \
+  --hide-powered-by
+```
+
+安装脚本会自动校验 `SHA256SUMS`、执行 `docker load`，并默认使用 [Caddyfile.internal](Caddyfile.internal) 启用内网 HTTPS（不依赖 Let's Encrypt）；如需替换企业自有 CA 证书，按 `Caddyfile.internal` 顶部注释挂载证书即可。
+
+---
+
 ## 在本机试跑生产配置
 
 ```bash

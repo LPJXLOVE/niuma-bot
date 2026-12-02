@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, teamRoleLabel, type AuthState } from '@/lib/api';
+import { useBranding } from '@/lib/branding';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { TeamAvatar } from './avatar';
@@ -15,6 +16,7 @@ const MenuLink = ({ href, children, onClick }: { href: string; children: React.R
 export function TeamSwitcher({ auth }: { auth: AuthState }) {
   const { locale, t: tc } = useI18n();
   const t = useMessages(shellMessages);
+  const { branding } = useBranding();
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
@@ -51,8 +53,8 @@ export function TeamSwitcher({ auth }: { auth: AuthState }) {
       <button onClick={() => setOpen(!open)} className="flex min-w-0 items-center gap-2 rounded-xl px-1.5 py-1 transition hover:bg-hover">
         <TeamAvatar id={team?.id ?? 'openbot'} />
         <span className="min-w-0 text-left leading-tight">
-          <span className="block truncate font-semibold tracking-tight">{team?.name ?? 'Niuma Bot'}</span>
-          <span className="block text-[10px] text-muted">Niuma Bot · {team ? teamRoleLabel(team.role, locale) : ''}</span>
+          <span className="block truncate font-semibold tracking-tight">{team?.name ?? branding.appName}</span>
+          <span className="block text-[10px] text-muted">{branding.appName} · {team ? teamRoleLabel(team.role, locale) : ''}</span>
         </span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted" />
       </button>

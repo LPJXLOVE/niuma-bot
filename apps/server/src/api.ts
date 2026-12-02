@@ -37,6 +37,7 @@ import { pushRoutes } from './routes/push.js';
 import { reviewRoutes } from './routes/reviews.js';
 import { nodeRoutes } from './routes/nodes.js';
 import { mobileRoutes } from './routes/mobile.js';
+import { enterpriseRoutes } from './routes/enterprise.js';
 
 if (config.runMigrations) await runMigrations();
 
@@ -46,7 +47,7 @@ const app = Fastify({ logger: { level: 'info' }, trustProxy: true, bodyLimit: 10
 await app.register(cookie);
 await app.register(cors, { origin: [config.webOrigin], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], credentials: true });
 
-const PUBLIC = ['/api/health', '/api/auth/state', '/api/auth/setup', '/api/auth/login', '/api/auth/logout', '/api/nodes/pair/exchange'];
+const PUBLIC = ['/api/health', '/api/branding', '/api/auth/state', '/api/auth/setup', '/api/auth/login', '/api/auth/logout', '/api/nodes/pair/exchange'];
 
 /** 鉴权：登录会话（Cookie）或 ADMIN_TOKEN（给脚本 / 自动化用） */
 app.addHook('onRequest', async (req, reply) => {
@@ -107,5 +108,6 @@ await app.register(reviewRoutes);
 await app.register(groupBoardRoutes);
 await app.register(nodeRoutes);
 await app.register(mobileRoutes);
+await app.register(enterpriseRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

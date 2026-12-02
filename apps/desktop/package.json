@@ -2,6 +2,7 @@
   "name": "@openbot/desktop",
   "version": "0.1.0",
   "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
   "author": "Niuma Bot",
   "description": "Niuma Bot Desktop Client (macOS / Windows / Linux)",
   "main": "dist/main.js",

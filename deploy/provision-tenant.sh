@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# Niuma Bot 专属云托管 / 私有化单实例一键初始化与启动脚本
+# 适用于阿里云 ECS、腾讯云 CVM、AWS EC2、DigitalOcean、Hetzner 等任意 Linux 主机。
+#
+# 示例：
+#   bash deploy/provision-tenant.sh \
+#     --tenant acme \
+#     --domain acme.cloud.example.com \
+#     --registry ghcr.io/your-org \
+#     --tag v1.0.0 \
+#     --license-key "NB1...." \
+#     --brand-name "星辰 AI 助手" \
+#     --hide-powered-by
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMPOSE_FILE="${SCRIPT_DIR}/docker-compose.cloud.yml"
+ENV_FILE="${SCRIPT_DIR}/.env"
+
+TENANT="openbot-prod"
+DOMAIN=""
+REGISTRY=""
+TAG="latest"
+TLS_MODE="public"
+LICENSE_KEY=""
+LICENSE_PUBLIC_KEY=""
+BRAND_NAME=""
+BRAND_LOGO_URL=""
+BRAND_FAVICON_URL=""
+BRAND_LOGIN_SUBTITLE=""
+BRAND_SUPPORT_URL=""
+BRAND_HIDE_POWERED_BY="0"
+WORKER_CONCURRENCY="4"
+FORCE="0"
+NO_START="0"
+SKIP_PULL="0"
+
+usage() {
+  cat <<EOF
+Usage: bash deploy/provision-tenant.sh --domain <fqdn> [options]
+
+Required:
+  --domain <fqdn>                Access domain (e.g. acme.cloud.example.com)
+
+Options:
+  --tenant <slug>                Compose project & sandbox prefix (default: openbot-prod)
+  --registry <prefix>            Image registry prefix (e.g. ghcr.io/your-org or registry.cn-hangzhou.aliyuncs.com/ns)
+                                 Leave empty to use local/offline loaded image names (niumabot-*:tag)
+  --tag <tag>                    Image tag (default: latest)
+  --tls-mode <public|internal>   public = Let's Encrypt (default); internal = intranet self-signed TLS
+  --env-file <path>              Target .env path (default: deploy/.env)
+  --worker-concurrency <n>       Concurrent worker runs (default: 4)
+  --license-key <NB1...>         Commercial Ed25519 license key
+  --license-public-key <pem>     Optional custom Ed25519 SPKI public key (single-line \n escaped or base64)
+  --brand-name <name>            White-label brand name (requires white_label license)
+  --brand-logo <url>             White-label logo URL
+  --brand-favicon <url>          White-label favicon URL
+  --brand-subtitle <text>        White-label login subtitle
+  --brand-support <url>          White-label support URL
+  --hide-powered-by              Hide "Powered by Niuma Bot · AGPL-3.0"
+  --skip-pull                    Skip docker compose pull (for offline loaded images)
+  --no-start                     Only generate .env without starting containers
+  --force                        Overwrite existing .env (WARNING: regenerates SECRET_KEY!)
+  -h, --help                     Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --tenant) TENANT="$2"; shift 2 ;;
+    --domain) DOMAIN="$2"; shift 2 ;;
+    --registry) REGISTRY="${2%/}"; shift 2 ;;
+    --tag) TAG="$2"; shift 2 ;;
+    --tls-mode) TLS_MODE="$2"; shift 2 ;;
+    --env-file) ENV_FILE="$2"; shift 2 ;;
+    --worker-concurrency) WORKER_CONCURRENCY="$2"; shift 2 ;;
+    --license-key) LICENSE_KEY="$2"; shift 2 ;;
+    --license-public-key) LICENSE_PUBLIC_KEY="$2"; shift 2 ;;
+    --brand-name) BRAND_NAME="$2"; shift 2 ;;
+    --brand-logo) BRAND_LOGO_URL="$2"; shift 2 ;;
+    --brand-favicon) BRAND_FAVICON_URL="$2"; shift 2 ;;
+    --brand-subtitle) BRAND_LOGIN_SUBTITLE="$2"; shift 2 ;;
+    --brand-support) BRAND_SUPPORT_URL="$2"; shift 2 ;;
+    --hide-powered-by) BRAND_HIDE_POWERED_BY="1"; shift ;;
+    --skip-pull) SKIP_PULL="1"; shift ;;
+    --no-start) NO_START="1"; shift ;;
+    --force) FORCE="1"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+if [[ -z "${DOMAIN}" ]]; then
+  echo "Error: --domain is required" >&2
+  usage >&2
+  exit 1
+fi
+
+if [[ "${TLS_MODE}" != "public" && "${TLS_MODE}" != "internal" ]]; then
+  echo "Error: --tls-mode must be 'public' or 'internal'" >&2
+  exit 1
+fi
+
+if ! [[ "${TENANT}" =~ ^[a-z0-9][a-z0-9_-]{0,40}$ ]]; then
+  echo "Error: --tenant must match ^[a-z0-9][a-z0-9_-]{0,40}$" >&2
+  exit 1
+fi
+
+if [[ -f "${ENV_FILE}" && "${FORCE}" != "1" ]]; then
+  echo "Error: ${ENV_FILE} already exists. Refusing to overwrite (SECRET_KEY protects encrypted API keys)." >&2
+  echo "Pass --force if you really intend to recreate it." >&2
+  exit 1
+fi
+
+if ! command -v openssl >/dev/null 2>&1; then
+  echo "Error: openssl is required to generate random secrets." >&2
+  exit 1
+fi
+
+SECRET_KEY="$(openssl rand -hex 32)"
+POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+
+if [[ -n "${REGISTRY}" ]]; then
+  SERVER_IMAGE="${REGISTRY}/niumabot-server:${TAG}"
+  WEB_IMAGE="${REGISTRY}/niumabot-web:${TAG}"
+  SANDBOX_IMAGE="${REGISTRY}/niumabot-sandbox:${TAG}"
+else
+  SERVER_IMAGE="niumabot-server:${TAG}"
+  WEB_IMAGE="niumabot-web:${TAG}"
+  SANDBOX_IMAGE="niumabot-sandbox:${TAG}"
+fi
+
+CADDYFILE_PATH="./Caddyfile"
+if [[ "${TLS_MODE}" == "internal" ]]; then
+  CADDYFILE_PATH="./Caddyfile.internal"
+fi
+
+mkdir -p "$(dirname "${ENV_FILE}")"
+umask 077
+cat > "${ENV_FILE}" <<EOF
+# Generated by provision-tenant.sh on $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+# WARNING: Back up SECRET_KEY securely and never change it after data is saved.
+COMPOSE_PROJECT_NAME=${TENANT}
+COMPOSE_NETWORK=${TENANT}-net
+SANDBOX_PREFIX=${TENANT}-sandbox
+
+DOMAIN=${DOMAIN}
+SECRET_KEY=${SECRET_KEY}
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+WORKER_CONCURRENCY=${WORKER_CONCURRENCY}
+
+SERVER_IMAGE=${SERVER_IMAGE}
+WEB_IMAGE=${WEB_IMAGE}
+SANDBOX_IMAGE=${SANDBOX_IMAGE}
+CADDYFILE_PATH=${CADDYFILE_PATH}
+
+HTTP_PORT=80
+HTTPS_PORT=443
+
+# Commercial License & White-Label
+LICENSE_KEY=${LICENSE_KEY}
+LICENSE_PUBLIC_KEY=${LICENSE_PUBLIC_KEY}
+BRAND_NAME=${BRAND_NAME}
+BRAND_LOGO_URL=${BRAND_LOGO_URL}
+BRAND_FAVICON_URL=${BRAND_FAVICON_URL}
+BRAND_LOGIN_SUBTITLE=${BRAND_LOGIN_SUBTITLE}
+BRAND_SUPPORT_URL=${BRAND_SUPPORT_URL}
+BRAND_HIDE_POWERED_BY=${BRAND_HIDE_POWERED_BY}
+EOF
+chmod 600 "${ENV_FILE}"
+
+echo "Wrote ${ENV_FILE} (mode 600)."
+echo "  Tenant: ${TENANT}"
+echo "  Domain: https://${DOMAIN} (TLS mode: ${TLS_MODE})"
+echo "  Images: ${SERVER_IMAGE}, ${WEB_IMAGE}, ${SANDBOX_IMAGE}"
+
+if [[ "${NO_START}" == "1" ]]; then
+  echo "Skipping container startup (--no-start)."
+  exit 0
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Error: docker is not installed. Install Docker first: curl -fsSL https://get.docker.com | sh" >&2
+  exit 1
+fi
+
+if [[ "${SKIP_PULL}" != "1" ]]; then
+  echo "Pulling prebuilt images..."
+  docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" pull
+fi
+
+echo "Starting Niuma Bot stack..."
+docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" up -d --no-build
+
+echo "Waiting for API healthcheck..."
+for i in $(seq 1 30); do
+  if docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" exec -T api node -e "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+    echo "Niuma Bot is healthy and ready at https://${DOMAIN}"
+    echo ""
+    echo "Recommended: schedule daily backups with cron (e.g. 03:00 daily):"
+    echo "  0 3 * * * ENV_FILE=${ENV_FILE} bash ${SCRIPT_DIR}/backup.sh >> /var/log/niumabot-backup.log 2>&1"
+    exit 0
+  fi
+  sleep 2
+done
+
+echo "Warning: API did not report healthy within 60s. Check logs with:" >&2
+echo "  docker compose -f ${COMPOSE_FILE} --env-file ${ENV_FILE} logs -f api worker" >&2
+exit 1

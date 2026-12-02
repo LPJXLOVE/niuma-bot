@@ -1,6 +1,7 @@
 {
   "name": "@openbot/web",
   "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",

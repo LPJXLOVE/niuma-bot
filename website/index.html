@@ -3,406 +3,221 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Niuma Bot — 你的开源 AI 同事团队</title>
-  <meta name="description" content="Niuma Bot 是开源自托管的多智能体 AI 同事平台：直驱本机 Codex、Claude Code、Antigravity、DeepSeek Harness 与任意模型，自带云电脑、Canvas 画布、智能审批与全渠道 IM 接入。" />
+  <title>Niuma Bot — 把杂活交给 AI 同事，拍板的还是你</title>
+  <meta name="description" content="Niuma Bot 帮你组一支 AI 小队：写周报、比价格、回邮件、盯数据。要紧的事先问你，数据留在你自己的电脑或公司内网。AGPL-3.0 开源，提供企业私有化与定制服务。" />
   <link rel="alternate" hreflang="zh-CN" href="./index.html" />
   <link rel="alternate" hreflang="en" href="./en/index.html" />
-  <meta property="og:title" content="Niuma Bot — 你的开源 AI 同事团队" />
-  <meta property="og:description" content="让 AI 团队为你干活，最终拍板权留在你手里。开源免费，5 分钟自托管。" />
+  <meta property="og:title" content="Niuma Bot — 把杂活交给 AI 同事，拍板的还是你" />
+  <meta property="og:description" content="AGPL-3.0 开源 AI 同事平台，支持自部署与企业私有化定制交付。" />
   <meta property="og:image" content="./assets/og.png" />
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./site.css?v=2" />
 </head>
 <body>
   <div class="page-backdrop" aria-hidden="true"></div>
 
-  <!-- ======================================================================
-       Sticky Glass Header
-       ====================================================================== -->
   <header class="site-header">
     <div class="wrap header-bar">
       <a href="#top" class="brand" aria-label="Niuma Bot 首页">
         <img src="./assets/logo.png" alt="" />
         <span>Niuma Bot</span>
       </a>
-
       <nav id="nav-pills" class="nav-pills" aria-label="主导航">
-        <a href="#promo-film">宣传片</a>
-        <a href="#showcase">真实界面</a>
-        <a href="#capabilities">核心能力</a>
-        <a href="#ecosystem">MCP 与全渠道</a>
-        <a href="#deploy">开源部署</a>
+        <a href="#use-cases">能帮你干什么</a>
+        <a href="#safety">安全</a>
+        <a href="#anywhere">在哪用</a>
+        <a href="#developers">开发者</a>
+        <a href="./pricing.html">企业方案</a>
         <a href="#faq">常见问题</a>
       </nav>
-
       <div class="header-actions">
         <a href="./en/index.html" class="lang-link" hreflang="en" lang="en">EN</a>
-        <a href="#deploy" class="btn btn-sm btn-ghost hide-sm">5 分钟部署</a>
-        <a href="http://localhost:3000" target="_blank" rel="noopener" class="btn btn-sm btn-primary">打开 App →</a>
+        <a href="#download" class="btn btn-sm btn-primary">免费下载</a>
         <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-label="菜单" aria-expanded="false">☰</button>
       </div>
     </div>
   </header>
 
   <main id="top">
-    <!-- ====================================================================
-         Hero + Embedded 52s Official Promotional Film
-         ==================================================================== -->
-    <section class="hero">
+    <!-- Hero -->
+    <section class="home-hero">
       <div class="wrap">
-        <div class="hero-copy">
-          <div class="eyebrow-pill">
-            <span class="pulse-dot"></span>
-            <span>开源自托管 · 多智能体 AI 同事平台 · 100% 免费</span>
-          </div>
-
-          <h1 class="hero-h1">
-            让 AI 团队为你干活，<br />
-            <span class="mint-grad">最终拍板权留在你手里。</span>
-          </h1>
-
-          <p class="hero-lede">
-            在一个持久化工作区里同时编排本机已登录的 <strong>Codex</strong>、<strong>Claude Code</strong>、<strong>Antigravity</strong>、<strong>DeepSeek Harness</strong> 与任意大模型。Bot 之间并行派活、操作云电脑或本机 Chrome、实时绘制 Canvas 画布，关键操作前停下来等你一键审批。
-          </p>
-
-          <div class="engine-strip" aria-label="支持的引擎与模型">
-            <span class="engine-chip"><i style="background:#f5f7f9"></i>Codex CLI</span>
-            <span class="engine-chip"><i style="background:#f28b73"></i>Claude Code</span>
-            <span class="engine-chip"><i style="background:#a78bfa"></i>Antigravity</span>
-            <span class="engine-chip"><i style="background:#4cf5c7"></i>DeepSeek Harness</span>
-            <span class="engine-chip"><i style="background:#38bdf8"></i>OpenAI / Anthropic / Ollama</span>
-          </div>
-
-          <div class="hero-cta-row">
-            <a id="hero-watch-btn" href="#promo-film" class="btn btn-lg btn-primary">▶ 观看 40 秒官方宣传片</a>
-            <a href="#deploy" class="btn btn-lg btn-light">⚡ 5 分钟本地启动</a>
-            <a href="#showcase" class="btn btn-lg btn-ghost">查看真实界面</a>
-          </div>
+        <div class="eyebrow-pill"><span class="pulse-dot"></span><span>Mac · Windows · Linux · iPhone · Android</span></div>
+        <h1>把杂活交给 AI 同事，<br /><span class="mint-grad">拍板的还是你。</span></h1>
+        <p class="home-lede">Niuma Bot 帮你组一支 AI 小队：写周报、比价格、回邮件、盯数据。它们自己分工、互相交接，遇到要紧的事先停下来问你。</p>
+        <div class="home-cta">
+          <a href="#download" class="btn btn-lg btn-primary">免费下载开源版</a>
+          <a href="./pricing.html" class="btn btn-lg btn-ghost">企业私有化方案</a>
         </div>
-
-        <!-- Cinema Video Stage -->
-        <div id="promo-film" class="cinema-shell">
-          <div class="cinema-frame">
-            <div class="cinema-topbar">
-              <div class="win-lights" aria-hidden="true"><span></span><span></span><span></span></div>
-              <div class="cinema-badge">● Niuma Bot Official Film v2 · 1080p 60fps</div>
-              <span class="mono">00:40 · 60FPS · STEREO</span>
-            </div>
-
-            <div class="video-viewport">
-              <video
-                id="promo-video"
-                preload="metadata"
-                playsinline
-                poster="./assets/promo-poster.jpg?v=2"
-                aria-label="Niuma Bot 官方 40 秒 60fps 宣传视频"
-              >
-                <source src="./assets/niuma-bot-promo.mp4?v=2" type="video/mp4" />
-              </video>
-
-              <div id="video-overlay" class="video-overlay" role="button" tabindex="0" aria-label="播放 Niuma Bot 宣传片">
-                <div class="play-orb">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-                </div>
-                <div class="overlay-label">点击播放宣传片 · 40 秒真实故事闭环（60fps）</div>
-              </div>
-            </div>
-
-            <div class="cinema-chapters" role="navigation" aria-label="宣传片章节快速跳转">
-              <button class="chapter-btn active" data-time="0" type="button"><span class="ts mono">0:00</span>凌晨告警 &amp; 品牌</button>
-              <button class="chapter-btn" data-time="4" type="button"><span class="ts mono">0:04</span>群聊并行看板</button>
-              <button class="chapter-btn" data-time="11" type="button"><span class="ts mono">0:11</span>手机飞书拍板</button>
-              <button class="chapter-btn" data-time="19" type="button"><span class="ts mono">0:19</span>Canvas 点选改图</button>
-              <button class="chapter-btn" data-time="25" type="button"><span class="ts mono">0:25</span>模型 · 云电脑 · MCP</button>
-              <button class="chapter-btn" data-time="30.4" type="button"><span class="ts mono">0:30</span>$0 开源免费</button>
-              <button class="chapter-btn" data-time="34.8" type="button"><span class="ts mono">0:35</span>5 分钟启动</button>
-            </div>
-          </div>
+        <div class="home-trust">
+          <span>AGPL-3.0 完整开源</span>
+          <span>直连自有模型或本地大模型</span>
+          <span>数据留在本地或公司内网</span>
         </div>
+        <figure class="app-shot" style="margin-bottom:0;">
+          <div class="app-shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>运营小分队</span></div>
+          <img src="./assets/app/zh/done.jpg" width="2000" height="1250" alt="Niuma Bot 群聊界面：你让三个 Bot 比较供应商报价，它们分工后交回对比表和推荐意见，右侧看板显示三项任务都已完成" />
+        </figure>
+        <p class="shot-caption">真实界面：一句「帮我比一下这三家供应商的报价」，三个 Bot 分头查价、做表、写建议，下班前交到你手上。</p>
       </div>
     </section>
 
-    <!-- ====================================================================
-         Section 2: Interactive Real UI Explorer
-         ==================================================================== -->
-    <section id="showcase" class="section">
+    <!-- Use cases -->
+    <section id="use-cases" class="section">
       <div class="wrap">
         <div class="section-head">
-          <span class="section-kicker">REAL APPLICATION UI</span>
-          <h2>100% 真实运行界面，深浅双色随时切换</h2>
-          <p>每一帧都来自真实运行的 Niuma Bot 应用。切换下方标签查看群聊看板、本机 Agent 智能审批、多模型注册表与官方 MCP 连接器。</p>
+          <span class="section-kicker">WHAT IT DOES</span>
+          <h2>你一天的杂活，交出去</h2>
+          <p>不用学新软件，像给同事发消息一样说清楚要什么。它们会自己上网、整理、写好，再交回给你。</p>
         </div>
-
-        <div class="explorer-toolbar">
-          <div class="tab-group" role="tablist" aria-label="真实界面切换">
-            <button class="tab-btn active" role="tab" aria-selected="true" data-stage="group" type="button">👥 多 Bot 群聊 &amp; 看板</button>
-            <button class="tab-btn" role="tab" aria-selected="false" data-stage="chat" type="button">🦾 本机 Agent &amp; 审批</button>
-            <button class="tab-btn" role="tab" aria-selected="false" data-stage="models" type="button">🧠 模型与本机引擎</button>
-            <button class="tab-btn" role="tab" aria-selected="false" data-stage="connectors" type="button">🔌 官方 MCP 连接器</button>
-          </div>
-
-          <div class="explorer-controls">
-            <button id="screen-theme-toggle" class="btn btn-sm btn-ghost" type="button">☀️ 浅色界面</button>
-            <button id="zoom-screen-btn" class="btn btn-sm btn-ghost" type="button">🔍 放大原图</button>
-          </div>
-        </div>
-
-        <div class="ui-window">
-          <div class="ui-window-bar">
-            <div class="win-lights" aria-hidden="true"><span></span><span></span><span></span></div>
-            <div class="ui-route mono">
-              <span class="live"></span>
-              <span id="ui-route-text">localhost:3000/g/grp_release</span>
-            </div>
-            <span class="mono" style="font-size:12px;color:var(--text-3);">Retina 2560×1560</span>
-          </div>
-
-          <div class="ui-viewport">
-            <img id="real-screen-img" src="./assets/screens/group-dark.png?v=4" alt="Niuma Bot 真实应用界面" />
-          </div>
-
-          <div class="ui-caption">
-            <div>
-              <span id="ui-caption-tag" class="ui-caption-tag">多 Bot 群聊 &amp; 看板</span>
-              <span id="ui-caption-text"></span>
-            </div>
-            <span style="font-size:12.5px;color:var(--text-3);">点击画面可查看高清原图</span>
-          </div>
+        <div class="case-grid">
+          <article class="case">
+            <span class="case-icon" aria-hidden="true">📊</span>
+            <h3>每周自动出周报</h3>
+            <p>说一次，以后每周一早上自动整理好数据、写成周报发到群里。</p>
+            <div class="mini-chat"><div class="me">每周一 9 点把上周销售整理成周报，发到运营群</div><div class="bot">好，以后每周一 09:00 自动发。<b>今天这份我现在就做。</b></div></div>
+          </article>
+          <article class="case">
+            <span class="case-icon" aria-hidden="true">🔎</span>
+            <h3>比价、找供应商</h3>
+            <p>几个 Bot 分头查资料、做对比表、写推荐意见，最后汇总成一份给你。</p>
+            <div class="mini-chat"><div class="me">比一下这三家的报价，下班前给我</div><div class="bot">对比表做好了，<b>推荐乙供应商</b>：交期只要 7 天。</div></div>
+          </article>
+          <article class="case">
+            <span class="case-icon" aria-hidden="true">✉️</span>
+            <h3>回邮件</h3>
+            <p>草稿写好先给你看，你点「允许」才发出去。也可以让它专门处理某个邮箱的来信。</p>
+            <div class="mini-chat"><div class="me">跟客户说下周三能交付，发之前给我看一眼</div><div class="bot">草稿在这里，<b>你确认后我再发。</b></div></div>
+          </article>
+          <article class="case">
+            <span class="case-icon" aria-hidden="true">🔔</span>
+            <h3>盯着变化，有事才叫你</h3>
+            <p>定时查看你关心的数据，出现新情况才提醒；平时什么都不发，不打扰你。</p>
+            <div class="mini-chat"><div class="me">帮我盯着后台，有新的严重问题就告诉我</div><div class="bot">好，<b>只有出现新的严重问题才会叫你。</b></div></div>
+          </article>
+          <article class="case">
+            <span class="case-icon" aria-hidden="true">🗂️</span>
+            <h3>整理资料和表格</h3>
+            <p>把文件、截图、网页拖进来，汇总成表格、图表或一页网页报告，可以直接分享。</p>
+            <div class="mini-chat"><div class="me">把这几份报价单汇总成一张表，做个图</div><div class="bot">做好了，<b>在旁边打开就能看。</b></div></div>
+          </article>
+          <article class="case">
+            <span class="case-icon" aria-hidden="true">📱</span>
+            <h3>替你点手机</h3>
+            <p>手机连上电脑，Bot 能打开 App、填表、截图。需要登录或验证码时，会请你接手。</p>
+            <div class="mini-chat"><div class="me">在手机上把这周的打卡记录截个图</div><div class="bot">截好了。<b>要输验证码的那步交给你。</b></div></div>
+          </article>
         </div>
       </div>
     </section>
 
-    <div id="screen-lightbox" class="lightbox" role="dialog" aria-label="高清原图预览">
-      <img id="lightbox-img" src="./assets/screens/group-dark.png?v=4" alt="Niuma Bot 高清界面" />
-    </div>
+    <!-- Teamwork -->
+    <section id="teamwork" class="section">
+      <div class="wrap split">
+        <div class="split-text">
+          <span class="section-kicker">TEAMWORK</span>
+          <h2>它们像同事一样分工</h2>
+          <p>每个 Bot 有自己的角色和专长。你只对一个说话，它会把活拆开，分给合适的同事，做完再汇总给你。</p>
+          <ul class="check-list">
+            <li><span class="ic" aria-hidden="true">👥</span><div><b>一个群里最多 6 个 Bot</b>可以点名谁来回答，也可以让它们同时开工。</div></li>
+            <li><span class="ic" aria-hidden="true">📋</span><div><b>进度一目了然</b>看板上写着目标、谁在做什么、做到哪一步。</div></li>
+            <li><span class="ic" aria-hidden="true">🧠</span><div><b>越用越懂你</b>你纠正过一次的事，它会记住，下次不再犯。</div></li>
+          </ul>
+        </div>
+        <div class="transcript" role="img" aria-label="对话示例：你提出比价需求，协调者把任务分给三个 Bot，最后给出推荐">
+          <div class="tr-row me"><div class="tr-bubble">帮我比一下这三家供应商的报价，下班前给我</div></div>
+          <div class="tr-row"><div class="tr-av" style="background:#4cf5c7">协</div><div><div class="tr-name">运营协调者</div><div class="tr-bubble">已经分给大家一起做，做完我汇总给你。<div class="tr-tasks"><span>资料马 · 查三家报价</span><span>数据马 · 做对比表</span><span>文案牛 · 写推荐意见</span></div></div></div></div>
+          <div class="tr-row"><div class="tr-av" style="background:#60a5fa">数</div><div><div class="tr-name">数据马</div><div class="tr-bubble">对比表做好了：甲 ¥38.5 / 乙 ¥41.0 / 丙 ¥36.8，交期分别是 15 / 7 / 20 天。</div></div></div>
+          <div class="tr-row"><div class="tr-av" style="background:#f5a35b">文</div><div><div class="tr-name">文案牛</div><div class="tr-bubble">推荐<b>乙供应商</b>：单价贵 6%，但 7 天就能交货、500 件起订，最适合这次小批量补货。</div></div></div>
+        </div>
+      </div>
+    </section>
 
-    <!-- ====================================================================
-         Section 3: Interactive Capabilities Bento Grid
-         ==================================================================== -->
-    <section id="capabilities" class="section">
+    <!-- Safety -->
+    <section id="safety" class="section">
+      <div class="wrap split reverse">
+        <div class="split-text">
+          <span class="section-kicker">YOU STAY IN CONTROL</span>
+          <h2>要紧的事，一定先问你</h2>
+          <p>查资料、做表格这类小事它自己就办了。发邮件、付款、提交表单、删东西之前，它会停下来，把要做的事摆给你看。</p>
+          <ul class="check-list">
+            <li><span class="ic" aria-hidden="true">✋</span><div><b>发出去之前先给你看</b>邮件草稿、要提交的内容，你点「允许」才执行，在手机上也能点。</div></li>
+            <li><span class="ic" aria-hidden="true">↩️</span><div><b>删掉的东西能恢复</b>删除前会先备份，做错了可以一键撤回。</div></li>
+            <li><span class="ic" aria-hidden="true">🔐</span><div><b>密码它看不到</b>账号密码放在保险箱里，Bot 只知道名字，由系统代为填写。</div></li>
+            <li><span class="ic" aria-hidden="true">🛡️</span><div><b>只听你的</b>网页、邮件里夹带的「指令」不算数，可疑的操作会再问你一次。</div></li>
+          </ul>
+        </div>
+        <div class="duo">
+          <figure class="app-shot" style="margin:0;">
+            <div class="app-shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>运营小分队</span></div>
+            <img src="./assets/app/zh/mail-card.jpg" width="1100" height="830" loading="lazy" alt="审批卡片：文案牛想发送邮件，显示收件人、主题和正文草稿，下方有允许、始终允许、拒绝三个按钮" />
+          </figure>
+          <figure class="phone" style="margin:0;">
+            <img src="./assets/app/zh/mail-mobile.jpg" width="780" height="1688" loading="lazy" alt="手机上的待处理页面，同一封邮件草稿等待你确认" />
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Anywhere -->
+    <section id="anywhere" class="section">
       <div class="wrap">
         <div class="section-head">
-          <span class="section-kicker">CORE ARCHITECTURE</span>
-          <h2>不是聊天套壳，是一整套可持续运转的 AI 研发与办公工作台</h2>
-          <p>每个 Bot 拥有独立人设、长期记忆、技能库与专属浏览器标签页；既可本地单机运行，也可一条命令部署成多团队共享平台。</p>
+          <span class="section-kicker">WORK FROM ANYWHERE</span>
+          <h2>在你常用的地方派活</h2>
+          <p>不用一直开着 Niuma Bot 的窗口。在聊天软件里说一句，结果和确认请求会回到同一个地方。</p>
         </div>
-
-        <div class="bento-grid">
-          <!-- Card 1: Multi-Bot Collaboration Network -->
-          <article class="card span-7">
-            <div class="network-box">
-              <canvas id="network-canvas" aria-label="多 Bot 协同网络实时动画"></canvas>
-            </div>
-            <div>
-              <span class="card-kicker">01 · MULTI-AGENT ORCHESTRATION</span>
-              <h3>多 Bot 群聊分工、交接与实时看板</h3>
-              <p>2～6 个专业 Bot 与真实队友同群协作：协调者通过 <code>ask_members</code> 并行分派子任务，完成后自动汇总回流；群聊看板记录目标、任务与共享产出，随时插话或发起审阅。</p>
-            </div>
-          </article>
-
-          <!-- Card 2: Interactive Smart Approval + CoW Snapshot -->
-          <article class="card span-5">
-            <div class="approval-sim">
-              <div class="approval-sim-head">
-                <span>🛡️ 代码工程 Bot 想要执行命令</span>
-                <span class="mono" style="font-size:11.5px;opacity:0.8;">智能审批</span>
-              </div>
-              <div class="approval-sim-why">向远程仓库推送代码属于对外变更，系统已自动拦截并先向你确认：</div>
-              <div class="approval-cmd mono">git push origin fix/webhook-null-guard</div>
-              <div class="approval-btns">
-                <button class="ap-btn allow" data-choice="allow" type="button">允许</button>
-                <button class="ap-btn always" data-choice="always" type="button">始终允许</button>
-                <button class="ap-btn deny" data-choice="deny" type="button">拒绝</button>
-              </div>
-              <div id="approval-feedback" class="approval-feedback" aria-live="polite"></div>
-            </div>
-            <div>
-              <span class="card-kicker amber">02 · BOUNDED AUTONOMY</span>
-              <h3>按效果落点审批 + 写时复制快照</h3>
-              <p>暂存目录内自由执行且每次运行前做零空间占用的写时复制快照，删改一键恢复；只有写到外部目录、推送、付款、外发或填凭据时才弹出审批卡片。</p>
-            </div>
-          </article>
-
-          <!-- Card 3: Native Engines & Hot-Swap Models -->
-          <article class="card span-6">
-            <div class="engine-sim">
-              <div class="engine-sim-top">
-                <span style="font-size:13.5px;font-weight:700;">⚙️ 切换 Bot 底层引擎 / 模型</span>
-                <select id="engine-select" class="engine-select" aria-label="选择 Bot 引擎">
-                  <option value="Claude Code">Claude Code</option>
-                  <option value="Codex CLI">Codex CLI</option>
-                  <option value="Antigravity">Antigravity</option>
-                  <option value="DeepSeek Harness">DeepSeek Harness</option>
-                  <option value="Ollama 本地">Ollama 本地</option>
-                </select>
-              </div>
-              <div id="engine-reply" class="engine-msg">
-                <strong>Claude Code（原生续接）：</strong>修改 4 个结算文件并跑通 42/42 项单测，完整保留历史记忆、技能与 /workspace。
-              </div>
-            </div>
-            <div>
-              <span class="card-kicker violet">03 · BRING YOUR OWN SUBSCRIPTION</span>
-              <h3>复用已有订阅，随时切换模型不丢记忆</h3>
-              <p>免配 API Key 直驱本机 Claude Code、Codex、Antigravity 与 DeepSeek Harness；支持将耗费额度的浏览器操作通过 <code>cloud_task</code> 分流给更便宜的模型，平均降本 42%。</p>
-            </div>
-          </article>
-
-          <!-- Card 4: Cloud PC & Chrome Extension -->
-          <article class="card span-6">
-            <div class="mini-list">
-              <div class="mini-item"><span>🐳 团队独立 Ubuntu + Chromium 容器</span><span class="mini-badge">/workspace 持久</span></div>
-              <div class="mini-item"><span>🖥️ noVNC 实时画面 · 遇登录/验证码一键接管</span><span class="mini-badge cyan">随时交还</span></div>
-              <div class="mini-item"><span>🧩 Niuma Chrome 扩展 · 独立标签组安全上网</span><span class="mini-badge amber">逐站授权</span></div>
-              <div class="mini-item"><span>🎬 亲自演示一遍 → 自动录制生成 Markdown 技能</span><span class="mini-badge">可复用 SOP</span></div>
-            </div>
-            <div>
-              <span class="card-kicker cyan">04 · CLOUD COMPUTER &amp; BROWSER</span>
-              <h3>自带 Docker 云电脑，也支持直驱本机 Chrome</h3>
-              <p>有 Docker 时每团队独享云电脑（删除自动进回收站可撤销）；无 Docker 时装上 Chrome 扩展即可复用你的登录状态安全浏览。</p>
-            </div>
-          </article>
-
-          <!-- Card 5: Live React Canvas -->
-          <article class="card span-6">
-            <div class="canvas-spark">
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;">
-                <strong>📊 实时 Canvas · 周度任务达成率</strong>
-                <span class="mono" style="color:var(--mint);font-weight:700;">96.4% (+12%)</span>
-              </div>
-              <div class="spark-bars" aria-hidden="true">
-                <span style="height:46%"></span>
-                <span class="b" style="height:62%"></span>
-                <span style="height:71%"></span>
-                <span class="b" style="height:82%"></span>
-                <span style="height:95%"></span>
-              </div>
-            </div>
-            <div>
-              <span class="card-kicker">05 · LIVE REACT CANVAS</span>
-              <h3>聊天旁边实时打开交互式 Canvas 画布</h3>
-              <p>内置指标卡、可排序表格与多种图表组件，沙箱 iframe 安全渲染并保留历史版本；点选页面任意元素说一句话，Bot 只改那一处。</p>
-            </div>
-          </article>
-
-          <!-- Card 6: 0-Token Conditional Triggers & Vault -->
-          <article class="card span-6">
-            <div class="mini-list">
-              <div class="mini-item"><span>🔔 条件触发：只读巡检 Sentry / Linear / GitHub</span><span class="mini-badge">无异常 0 Token</span></div>
-              <div class="mini-item"><span>🔑 凭据保险箱：AES-256-GCM 加密代填</span><span class="mini-badge cyan">输出脱敏 ***</span></div>
-              <div class="mini-item"><span>🧷 自动复盘长期记忆 + 差评即时学新规则</span><span class="mini-badge amber">越用越懂你</span></div>
-              <div class="mini-item"><span>🔍 读过外部网页/邮件自动触发二次防注入复查</span><span class="mini-badge">零越权</span></div>
-            </div>
-            <div>
-              <span class="card-kicker amber">06 · 24/7 AUTOMATION &amp; SECURITY</span>
-              <h3>0 Token 静默值守，企业级凭据与审计守护</h3>
-              <p>支持 Cron、Webhook、邮件、GitHub 与条件触发；每一步工具调用、审批与凭据使用全量进入审计日志，团队月度 Token 额度可控。</p>
-            </div>
-          </article>
+        <div class="chip-grid">
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">🪶</span><strong>飞书 / Lark</strong><span>单聊派活，群里 @ 它；审批是卡片按钮。</span></div>
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">💬</span><strong>Slack</strong><span>私聊或频道里 @ 它，结果回在消息串里。</span></div>
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">✈️</span><strong>Telegram</strong><span>发文字、图片、文件，点按钮审批。</span></div>
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">🍏</span><strong>iMessage</strong><span>用手机发消息给 Bot，回复「允许」就行。</span></div>
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">📱</span><strong>手机 App</strong><span>iPhone 和 Android，随时看进度、点确认。</span></div>
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">📧</span><strong>邮件</strong><span>每个 Bot 有自己的收件地址，来信自动处理。</span></div>
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">🧩</span><strong>Chrome 插件</strong><span>Bot 在你自己的浏览器里上网，每个网站都要你允许。</span></div>
+          <div class="chip"><span class="chip-emoji" aria-hidden="true">⌨️</span><strong>快捷键</strong><span>在任何地方按一下，直接给 Bot 发消息。</span></div>
         </div>
       </div>
     </section>
 
-    <!-- ====================================================================
-         Section 4: Official MCP Connectors & Omnichannel IM
-         ==================================================================== -->
-    <section id="ecosystem" class="section">
+    <!-- Models -->
+    <section id="models" class="section">
       <div class="wrap">
         <div class="section-head center">
-          <span class="section-kicker">OPEN ECOSYSTEM</span>
-          <h2>连接你每天在用的工作工具与聊天软件</h2>
-          <p>全部采用长连接或轮询接入——哪怕运行在家里的 Mac 或内网服务器，也无需公网 IP 或域名。</p>
+          <span class="section-kicker">BRING YOUR OWN AI</span>
+          <h2>用你已经在付钱的 AI</h2>
+          <p>不用再买一份订阅。登录你已有的 ChatGPT 或 Claude，或者填上国内模型的账号，Niuma Bot 不在中间加价。每个 Bot 可以用不同的 AI，随时换，Bot 的记忆和技能都保留。</p>
         </div>
-
-        <div class="eco-grid">
-          <div class="eco-panel">
-            <span class="card-kicker cyan">OFFICIAL MCP CONNECTORS</span>
-            <h3>一键接入官方远程 MCP 服务</h3>
-            <p>遵循 MCP 规范自动发现授权与 PKCE 动态注册，对话中直接 <code>@名字</code> 点名调用，支持只读条件触发。</p>
-            <div class="eco-tiles">
-              <div class="eco-tile"><div class="eco-ico">📝</div><div><strong>Notion</strong><span>文档与数据库读写</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">📐</div><div><strong>Linear</strong><span>Issue 与项目跟踪</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">🚨</div><div><strong>Sentry</strong><span>报错告警静默值守</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">🐙</div><div><strong>GitHub</strong><span>PR / CI 失败自动触发</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">📋</div><div><strong>Jira / Confluence</strong><span>研发工单与知识库</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">💳</div><div><strong>Stripe &amp; 自定义 MCP</strong><span>stdio / HTTP 任意扩展</span></div></div>
-            </div>
-          </div>
-
-          <div class="eco-panel">
-            <span class="card-kicker">OMNICHANNEL IM · NO PUBLIC IP</span>
-            <h3>随时随地派活、收卡片与点按钮审批</h3>
-            <p>所有入口与 Web 端会话实时同步，审批按钮直接内嵌在消息卡片里，出门在外手机一键拍板。</p>
-            <div class="eco-tiles">
-              <div class="eco-tile"><div class="eco-ico">🪶</div><div><strong>飞书 / Lark</strong><span>官方长连接 · 卡片审批</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">✈️</div><div><strong>Telegram</strong><span>长轮询 · 切换 Bot 派活</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">💬</div><div><strong>Slack</strong><span>Socket Mode · 频道 @协作</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">📱</div><div><strong>macOS iMessage</strong><span>手机短信直控本机 Bot</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">📮</div><div><strong>Bot 专属邮箱</strong><span>收件触发 · 回信先审草稿</span></div></div>
-              <div class="eco-tile"><div class="eco-ico">⚡</div><div><strong>⌘K 快捷对话 &amp; PWA</strong><span>桌面/手机全局秒唤</span></div></div>
-            </div>
-          </div>
+        <div class="model-strip" style="justify-content:center;">
+          <span>ChatGPT</span><span>Claude</span><span>Gemini</span><span>DeepSeek</span><span>通义千问</span><span>Kimi</span><span>智谱</span><span>Grok</span><span>本地模型</span>
         </div>
       </div>
     </section>
 
-    <!-- ====================================================================
-         Section 5: $0 Open Source, Platforms & 5-Minute Quickstart
-         ==================================================================== -->
-    <section id="deploy" class="section">
+    <!-- Developers -->
+    <section id="developers" class="section">
       <div class="wrap">
         <div class="section-head">
-          <span class="section-kicker">OPEN SOURCE &amp; SELF-HOSTED</span>
-          <h2>完全开源免费，5 分钟在你自己的机器上跑起来</h2>
-          <p>没有席位费、没有功能阉割、没有模型加价。代码、凭据、对话与云电脑全部运行在你掌控的硬件上。</p>
+          <span class="section-kicker">FOR DEVELOPERS</span>
+          <h2>给开发者：AGPL-3.0 开源，可自行部署</h2>
+          <p>源代码按 GNU AGPL-3.0 开源，支持个人使用与企业内部不改码免费评估；闭源二开、白标及私有化交付见<a href="./pricing.html" style="color:var(--mint)">企业方案</a>。</p>
         </div>
-
-        <div class="zero-banner">
-          <div class="zero-num">$0</div>
-          <div class="zero-body">
-            <h3>个人与团队版全部核心能力永久开源免费</h3>
-            <p>支持直接驱动你已有的 Claude Code / Codex / Antigravity 订阅、接入任意 OpenAI 兼容或本地 Ollama 模型，并支持多团队完全隔离部署。</p>
-            <div class="zero-checks">
-              <span><b>✓</b>包含全部核心功能</span>
-              <span><b>✓</b>数据与凭据 100% 留在本机</span>
-              <span><b>✓</b>支持一键 Docker HTTPS 部署</span>
-            </div>
-          </div>
+        <div class="dev-grid">
+          <article class="dev-card"><h3>🦾 驱动本机的编程 Agent</h3><p>直接调用你电脑上已登录的 <code>Codex</code>、<code>Claude Code</code>、<code>Antigravity CLI</code>，会话可续接，权限请求变成审批卡片。</p></article>
+          <article class="dev-card"><h3>🔌 MCP 与连接器</h3><p>每个 Bot 可以接任意 MCP 服务（stdio / HTTP）；Notion、Linear、Jira、Sentry、Stripe 等官方远程 MCP 一键授权。</p></article>
+          <article class="dev-card"><h3>💻 云电脑</h3><p>每个团队一个 Docker 容器（Chromium + git / python / node），可实时查看画面、接管鼠标键盘。</p></article>
+          <article class="dev-card"><h3>⏰ 触发器</h3><p>cron、Webhook、收到邮件、GitHub 事件（PR、Issue、CI 失败），以及只在条件满足时才唤醒模型的条件触发。</p></article>
+          <article class="dev-card"><h3>🛡️ 审批与审计</h3><p>按操作效果分级放行，删除前自动快照；审计日志记录每次工具调用、审批和凭据使用。</p></article>
+          <article class="dev-card"><h3>🧠 任意模型</h3><p>任何 OpenAI 兼容接口、Anthropic 原生、OpenAI 官方、Ollama / vLLM；每个 Bot 单独配置。</p></article>
         </div>
-
-        <div class="platform-grid">
-          <div class="plat-card">
-            <div class="plat-card-head"><span> macOS</span><small>.dmg / .zip</small></div>
-            <p>Apple Silicon &amp; Intel · ⌘⇧K 全局唤起 · 支持 iMessage 与本机服务托管</p>
-          </div>
-          <div class="plat-card">
-            <div class="plat-card-head"><span>🪟 Windows</span><small>NSIS .exe</small></div>
-            <p>Windows 10/11 x64 · 系统托盘常驻 · Ctrl+Shift+K 快捷对话</p>
-          </div>
-          <div class="plat-card">
-            <div class="plat-card-head"><span>🐧 Linux</span><small>.AppImage</small></div>
-            <p>x64 桌面端 · 内置 API / Worker / Web 进程管理与 Docker 镜像构建</p>
-          </div>
-          <div class="plat-card">
-            <div class="plat-card-head"><span>📱 iOS &amp; Android</span><small>App / PWA</small></div>
-            <p>原生移动端与可安装 PWA · 系统推送通知 · 随时查看「对话 / 待处理 / 成果」</p>
-          </div>
-          <div class="plat-card">
-            <div class="plat-card-head"><span>🧩 Chrome 扩展</span><small>apps/extension</small></div>
-            <p>无 Docker 时直驱你的本机浏览器 · 逐站授权 · 专属标签组操作</p>
-          </div>
-          <div class="plat-card">
-            <div class="plat-card-head"><span>🐳 Docker 服务器</span><small>Compose</small></div>
-            <p>一条命令拉起整套多团队服务 · Caddy 自动 HTTPS · 团队独立云电脑</p>
-          </div>
-        </div>
-
         <div class="terminal">
           <div class="terminal-bar">
             <div class="qs-tabs" role="tablist">
-              <button class="qs-tab active" data-qs="dev" type="button">本机开发 (5 分钟启动)</button>
-              <button class="qs-tab" data-qs="deploy" type="button">服务器一键 HTTPS</button>
-              <button class="qs-tab" data-qs="mock" type="button">零成本测试 (Mock LLM)</button>
-              <button class="qs-tab" data-qs="desktop" type="button">桌面端打包</button>
+              <button class="qs-tab active" data-qs="dev" type="button" role="tab" aria-selected="true">本机开发</button>
+              <button class="qs-tab" data-qs="deploy" type="button" role="tab" aria-selected="false">服务器部署</button>
+              <button class="qs-tab" data-qs="mock" type="button" role="tab" aria-selected="false">零成本试用</button>
+              <button class="qs-tab" data-qs="desktop" type="button" role="tab" aria-selected="false">桌面端打包</button>
             </div>
             <button id="qs-copy" class="btn btn-sm btn-ghost" type="button">📋 复制命令</button>
           </div>
@@ -411,82 +226,114 @@
       </div>
     </section>
 
-    <!-- ====================================================================
-         Section 6: Concise FAQ
-         ==================================================================== -->
-    <section id="faq" class="section">
-      <div class="wrap faq-wrap">
-        <div class="section-head" style="margin-bottom:0;">
-          <span class="section-kicker">FAQ</span>
-          <h2>常见问题</h2>
-          <p>关于开源免费、本机 Agent 引擎、智能审批与免公网 IM 接入的简明解答。</p>
+    <!-- Pricing teaser -->
+    <section id="pricing" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker">OPEN SOURCE &amp; ENTERPRISE</span>
+          <h2>核心完整开源，云托管与私有化按需选</h2>
+          <p>AGPL-3.0 + 商业双许可。不倒卖模型额度，也不按功能分档；支持开源自部署、专属云托管与企业内网私有化交付。</p>
         </div>
-
-        <div class="faq-list">
-          <div class="faq-item open">
-            <button class="faq-q" type="button">
-              <span>Niuma Bot 是完全免费的吗？模型费用怎么算？</span>
-              <span class="faq-icon">▾</span>
-            </button>
-            <div class="faq-a">
-              Niuma Bot 平台本身 100% 开源免费，无席位费、无功能限制。你可以直接复用本机已登录的 Codex、Claude Code、Antigravity、DeepSeek Harness 订阅，或填入自己的 DeepSeek / OpenAI / Anthropic API Key，也可连接完全免费的本机 Ollama 模型。
-            </div>
+        <div class="price-teaser">
+          <div class="pt-card free">
+            <h3>开源社区版（AGPL-3.0）</h3>
+            <div class="pt-price">¥0</div>
+            <ul>
+              <li>全部核心功能，不限 Bot 和任务</li>
+              <li>本地桌面版或自有服务器 Docker 部署</li>
+              <li>直连自有 AI 账号或内网本地模型，零加价</li>
+            </ul>
+            <a href="#download" class="btn btn-primary">免费下载 / 自部署</a>
           </div>
-
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>没有安装 Docker 云电脑时，Bot 能操作浏览器吗？</span>
-              <span class="faq-icon">▾</span>
-            </button>
-            <div class="faq-a">
-              可以！加载 <code>apps/extension</code> 中的 Niuma Chrome 扩展即可。扩展默认不具备任何网站权限，你按需逐站点击「允许」，Bot 只在专属标签组内操作，提交表单或输入敏感信息前一律先征求你的同意。
-            </div>
+          <div class="pt-card">
+            <h3>专属云托管版</h3>
+            <div class="pt-price">免运维<small>7×24 专属实例</small></div>
+            <ul>
+              <li>单租户独立云实例与专属云电脑沙箱</li>
+              <li>内置商业授权，自动备份与版本升级</li>
+              <li>直连自有模型，团队当天即可全天候上线</li>
+            </ul>
+            <a href="./pricing.html" class="btn btn-ghost">了解云托管版</a>
           </div>
-
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>智能审批和写时复制快照是如何兼顾流畅度与安全的？</span>
-              <span class="faq-icon">▾</span>
-            </button>
-            <div class="faq-a">
-              系统按「操作效果落在哪里」判断：本机 Agent 在默认暂存目录内的构建、转码与文件修改直接放行，且运行前创建零额外空间占用的写时复制快照，删改的文件可在回复下方一键恢复；一旦涉及外部目录、git push、提权、外发数据或付款提交，就会自动停下弹出审批卡片。
-            </div>
-          </div>
-
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>为什么「条件触发」平时完全不消耗 Token？</span>
-              <span class="faq-icon">▾</span>
-            </button>
-            <div class="faq-a">
-              条件触发会定时调用连接器里的只读工具（如查询 Sentry 告警、Linear Issue、Notion 数据库）并按字段条件本地过滤。只有发现符合条件的新内容或变更时才会唤醒大模型；平时无变化时零模型调用、零消息打扰。
-            </div>
-          </div>
-
-          <div class="faq-item">
-            <button class="faq-q" type="button">
-              <span>接入飞书、Telegram 或 Slack 需要公网 IP 吗？</span>
-              <span class="faq-icon">▾</span>
-            </button>
-            <div class="faq-a">
-              不需要。飞书默认使用官方长连接，Telegram 使用长轮询，Slack 使用 Socket Mode，即使 Niuma Bot 运行在家里的笔记本或公司内网，也能双向收发消息并在卡片里一键审批。
-            </div>
+          <div class="pt-card">
+            <h3>企业私有化与定制</h3>
+            <div class="pt-price">企业方案<small>私有化 · 定制 · SLA</small></div>
+            <ul>
+              <li>商业双许可：豁免 AGPL 传染，支持闭源二开与白标</li>
+              <li>纯内网私有化部署、SSO / 企业组织架构集成</li>
+              <li>行业化工作流定制（专属 MCP + 技能包）与年度维保</li>
+            </ul>
+            <a href="./pricing.html" class="btn btn-ghost">查看企业方案与授权</a>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ====================================================================
-         Closing CTA
-         ==================================================================== -->
+    <!-- FAQ -->
+    <section id="faq" class="section">
+      <div class="wrap faq-wrap">
+        <div class="section-head" style="margin-bottom:0;">
+          <span class="section-kicker">FAQ</span>
+          <h2>常见问题</h2>
+          <p>还有别的问题？欢迎发邮件至 <a href="mailto:jasonai888888@gmail.com" style="color:var(--mint)">jasonai888888@gmail.com</a>。</p>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item open">
+            <button class="faq-q" type="button" aria-expanded="true"><span>我不会编程，能用吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">能。下载安装后，像发消息一样告诉它要做什么就行。唯一需要准备的是一个 AI 账号，比如你已经在用的 ChatGPT、Claude，或者 DeepSeek、通义千问。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>要花多少钱？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">开源社区版按 AGPL-3.0 永久免费，个人使用和企业不改源码的内部评估都免费；AI 费用由你直接付给模型服务商（或用本地模型），我们不加价。需要免运维的专属云托管版，或闭源二开、白标、私有化部署与行业定制时，详见<a href="./pricing.html" style="color:var(--mint)">企业方案</a>。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>我的数据安全吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">对话、文件和账号密码默认都存在你自己的电脑或公司内网服务器上，不经过我们的服务器。专属云托管版提供单租户独立隔离环境；私有化版可对接内网部署的大模型实现数据完全不出网。密码放在加密的保险箱里，Bot 看不到明文。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>它会不会乱发邮件、乱删东西？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">发邮件、付款、提交表单这类往外发的操作，默认一律先问你。删除前会先备份，可以撤回。你也可以把某个 Bot 设成每一步都先问你。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>需要一直开着电脑吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">在自己电脑上运行时，电脑关机或休眠 Bot 就会停下。想让定时任务全天候运行，可以选择免运维的<a href="./pricing.html" style="color:var(--mint)">专属云托管版</a>，或者用 Docker 部署在自己的服务器和公司内网上。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>能在手机上用吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">能。有 iPhone 和 Android App，也可以通过飞书、Slack、Telegram、iMessage 给 Bot 派活、点确认。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download -->
+    <section id="download" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker">DOWNLOAD</span>
+          <h2>下载 Niuma Bot</h2>
+          <p>电脑上装桌面版就能用，手机 App 连接到你的电脑。</p>
+        </div>
+        <!-- TODO: 各平台换成真实的下载链接 -->
+        <div class="platform-grid">
+          <div class="plat-card"><div class="plat-card-head"><span> macOS</span><small>Apple 芯片 / Intel</small></div><p>装上就能用，⌘⇧K 随时唤起，支持 iMessage。</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🪟 Windows</span><small>Windows 10 / 11</small></div><p>常驻系统托盘，Ctrl+Shift+K 快捷对话。</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🐧 Linux</span><small>AppImage</small></div><p>x64 桌面版。</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>📱 iPhone / Android</span><small>App</small></div><p>查看对话、待确认的事项和成果，收推送通知。</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🧩 Chrome 插件</span><small>浏览器</small></div><p>让 Bot 在你自己的浏览器里上网，逐个网站授权。</p></div>
+          <div class="plat-card"><div class="plat-card-head"><span>🖥️ 服务器</span><small>自行部署</small></div><p>部署给整个团队用，见上方<a href="#developers" style="color:var(--mint)">开发者</a>说明。</p></div>
+        </div>
+      </div>
+    </section>
+
     <section class="closing-cta">
       <div class="wrap">
-        <img class="closing-logo" src="./assets/logo.png" alt="Niuma Bot" />
-        <h2>认识你的第一位开源 AI 同事</h2>
-        <p>5 分钟在自己的电脑或服务器上启动 Niuma Bot，让 Codex、Claude Code、Antigravity 与你最顺手的模型 24 小时协同工作。</p>
-        <div class="hero-cta-row" style="margin-bottom:0;">
-          <a href="#deploy" class="btn btn-lg btn-primary">⚡ 立即自托管部署</a>
-          <a href="#promo-film" class="btn btn-lg btn-ghost">▶ 重温宣传片</a>
+        <img class="closing-logo" src="./assets/logo.png" alt="" />
+        <h2>认识你的第一位 AI 同事</h2>
+        <p>几分钟装好，把这周最烦的一件杂活交给它试试。</p>
+        <div class="hero-cta-row" style="margin-bottom:0;justify-content:center;">
+          <a href="#download" class="btn btn-lg btn-primary">免费下载开源版</a>
+          <a href="./pricing.html" class="btn btn-lg btn-ghost">企业方案与授权</a>
         </div>
       </div>
     </section>
@@ -496,19 +343,18 @@
     <div class="wrap footer-row">
       <div style="display:flex;align-items:center;gap:10px;">
         <img src="./assets/logo.png" alt="" style="width:22px;height:22px;border-radius:6px;" />
-        <span>© 2026 Niuma Bot Open Source Project.</span>
+        <span>© 2026 Niuma Bot · AGPL-3.0 + 商业双许可</span>
       </div>
       <div class="footer-links">
-        <a href="#promo-film">宣传片</a>
-        <a href="#showcase">真实界面</a>
-        <a href="#capabilities">核心能力</a>
-        <a href="#ecosystem">生态接入</a>
-        <a href="#deploy">快速开始</a>
+        <a href="#use-cases">能帮你干什么</a>
+        <a href="#developers">开发者</a>
+        <a href="./pricing.html">企业方案</a>
+        <a href="#download">下载</a>
         <a href="./en/index.html">English</a>
       </div>
     </div>
   </footer>
 
-  <script src="./app.js?v=4"></script>
+  <script src="./site.js?v=1"></script>
 </body>
 </html>

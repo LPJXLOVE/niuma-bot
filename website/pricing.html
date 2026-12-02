@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>企业方案与授权 — Niuma Bot</title>
+  <meta name="description" content="Niuma Bot 采用 AGPL-3.0 + 商业双许可：开源社区版免费自部署，面向团队与企业提供专属云托管版、内网私有化部署、行业化工作流定制与年度维保。" />
+  <link rel="alternate" hreflang="zh-CN" href="./pricing.html" />
+  <link rel="alternate" hreflang="en" href="./en/pricing.html" />
+  <meta property="og:title" content="Niuma Bot 企业方案与授权" />
+  <meta property="og:description" content="AGPL-3.0 开源底座 + 专属云托管、企业私有化部署、行业化工作流定制与年度维保。" />
+  <meta property="og:image" content="./assets/og.png" />
+  <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./pricing.css?v=3" />
+</head>
+<body>
+  <div class="page-backdrop" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="wrap header-bar">
+      <a href="./index.html" class="brand" aria-label="Niuma Bot 首页">
+        <img src="./assets/logo.png" alt="" />
+        <span>Niuma Bot</span>
+      </a>
+
+      <nav id="nav-pills" class="nav-pills" aria-label="主导航">
+        <a href="./index.html#use-cases">能帮你干什么</a>
+        <a href="./index.html#developers">开发者</a>
+        <a href="./pricing.html" aria-current="page">企业方案</a>
+        <a href="#pricing-faq">常见问题</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="./en/pricing.html" class="lang-link" hreflang="en" lang="en">EN</a>
+        <a href="./index.html#download" class="btn btn-sm btn-primary">免费下载</a>
+        <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-label="菜单" aria-expanded="false">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="pricing-hero">
+      <div class="wrap">
+        <span class="section-kicker">OPEN SOURCE &amp; ENTERPRISE</span>
+        <h1>核心完整开源，<span class="mint-grad">企业落地交给原厂。</span></h1>
+        <p class="pricing-lede">
+          Niuma Bot 采用 <strong>AGPL-3.0 + 商业双许可</strong>。我们不倒卖模型额度，也不赚个人零散月费；
+          你可以直接免费自部署验证价值，需要<strong>专属云托管（免运维 7×24 运行）、企业内网私有化部署、行业化工作流定制与年度维保</strong>时，由原厂直接交付。
+        </p>
+      </div>
+    </section>
+
+    <!-- 三种版本 + 定制维保叠加卡片 -->
+    <section class="price-block" id="plans">
+      <div class="wrap">
+        <div class="tier-grid three">
+          <article class="tier">
+            <span class="tier-kicker">AGPL-3.0</span>
+            <span class="tier-name">开源社区版</span>
+            <div class="tier-price"><b>¥0</b><i>永久免费</i></div>
+            <p class="tier-desc">适合个人开发者、极客与企业内部不改源码的 POC 评估。</p>
+            <ul>
+              <li>完整核心能力：多 Bot 协作、云电脑沙箱、智能审批、MCP、技能与定时触发</li>
+              <li>直连自有模型账号或本地大模型（vLLM / Ollama），零中间加价</li>
+              <li>桌面版开箱即用，或 Docker 一键部署在自有服务器</li>
+              <li>遵循 GNU AGPL-3.0 协议，保留品牌标识与源码声明</li>
+            </ul>
+            <a href="./index.html#download" class="btn btn-ghost tier-cta">免费下载 / 自部署</a>
+          </article>
+
+          <article class="tier">
+            <span class="tier-kicker">MANAGED CLOUD</span>
+            <span class="tier-name">专属云托管版</span>
+            <div class="tier-price"><b>按实例订阅</b><i>免运维 · 7×24 在线</i></div>
+            <p class="tier-desc">适合不想自建和运维服务器、想让团队快速全天候上线的团队与中小企业。</p>
+            <ul>
+              <li><strong>单租户独立实例</strong>：独享隔离环境与专属云电脑沙箱，电脑关机任务照跑</li>
+              <li><strong>内置商业授权</strong>：合规用于企业商业工作，支持多人协作与飞书/Slack 接入</li>
+              <li><strong>全托管运维</strong>：自动 HTTPS、定时数据备份、版本平滑升级与安全补丁</li>
+              <li><strong>直连自有模型</strong>：不赚模型差价，自由配置模型服务商账号或 API 网关</li>
+            </ul>
+            <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-ghost tier-cta">预约开通云托管</a>
+          </article>
+
+          <article class="tier featured">
+            <span class="tier-flag">企业首选</span>
+            <span class="tier-kicker">COMMERCIAL LICENSE</span>
+            <span class="tier-name">企业私有化版</span>
+            <div class="tier-price"><b>按需报价</b><i>年付 / 买断可选</i></div>
+            <p class="tier-desc">适合数据严控不出内网、需要闭源二次开发或白标 OEM 的企业与集成商。</p>
+            <ul>
+              <li><strong>商业双许可授权</strong>：免除 AGPL-3.0 开源传染义务，支持内部闭源二开</li>
+              <li><strong>白标 OEM 定制</strong>：替换为企业自有 Logo、产品名称与独立域名</li>
+              <li><strong>生产级内网私有化</strong>：支持纯离线环境部署、高可用架构与国产算力/私有模型</li>
+              <li><strong>身份与合规治理</strong>：对接企业 SSO、飞书/钉钉/企微组织架构、审计合规与对公发票</li>
+            </ul>
+            <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-primary tier-cta">预约私有化演示</a>
+          </article>
+        </div>
+
+        <article class="addon-card" aria-label="行业定制与年度维保">
+          <div class="addon-head">
+            <span class="tier-kicker">CUSTOM WORKFLOWS &amp; ANNUAL SLA</span>
+            <h3>行业化工作流定制与年度维保</h3>
+            <p>可叠加于云托管版或私有化版。围绕真实业务流程在 2~4 周内由原厂工程师端到端落地，底座不魔改、可持续平滑升级。</p>
+          </div>
+          <ul class="addon-list">
+            <li>开发专属 MCP 连接器，打通 ERP / CRM / OA / 电商后台或内部数据库</li>
+            <li>沉淀行业技能包（Skills）、Bot 角色模板与人工审批风控规则</li>
+            <li>年度 SLA 维保：上游模型/CLI 引擎持续适配、版本升级、专属支持群与培训</li>
+          </ul>
+          <div class="addon-action">
+            <span class="addon-tag">项目制交付 + 年度维保</span>
+            <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">咨询定制与报价</a>
+          </div>
+        </article>
+
+        <div class="boundary-note">
+          <strong>🛡️ 免传染边界承诺：</strong>即使使用 AGPL-3.0 开源版，你编写的 <strong>技能（Skills）</strong>、独立对接的 <strong>外部 MCP 服务与业务系统</strong>，以及 Bot 产出的所有 <strong>文档、代码、报表和数据</strong> 均 100% 归你所有，不受 AGPL 开源义务影响。同时，无论哪个版本，Niuma Bot 均不加价转售模型额度。
+        </div>
+      </div>
+    </section>
+
+    <!-- 典型落地场景 -->
+    <section class="section" id="scenarios">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker">INDUSTRY DELIVERY</span>
+          <h2>适合原厂定制落地的典型业务场景</h2>
+          <p>依托云电脑浏览器、手机控制、凭据保险箱、人工审批与条件触发，直接切入高 ROI 业务环节。</p>
+        </div>
+        <div class="scenario-grid">
+          <article class="scenario-card">
+            <h3>🛒 电商与社媒运营团队</h3>
+            <p>多平台后台自动巡检、竞品价格与评论波动监控、跨平台商品信息同步、手机端矩阵辅助与每日经营简报直推飞书。</p>
+            <div class="scenario-tags"><span>浏览器自动化</span><span>手机控制</span><span>条件触发</span></div>
+          </article>
+          <article class="scenario-card">
+            <h3>⚙️ 研发、测试与运维团队</h3>
+            <p>监听 Sentry 告警与 GitHub PR/CI 失败自动排查定位、驱动本机编程 Agent 修复并提交审阅、自动化回归测试与发布巡检。</p>
+            <div class="scenario-tags"><span>本机 Agent</span><span>GitHub 触发</span><span>审计日志</span></div>
+          </article>
+          <article class="scenario-card">
+            <h3>🏢 企业运营与新一代 AI-RPA</h3>
+            <p>替代脆弱的传统 RPA 脚本，通过「录制生成技能 + 视觉浏览器 + 凭据保险箱 + 人工审批卡」完成跨老旧系统对账、填表与工单流转。</p>
+            <div class="scenario-tags"><span>录制技能</span><span>凭据保险箱</span><span>审批兜底</span></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 对比 -->
+    <section class="section" id="compare">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-kicker">EDITION COMPARISON</span>
+          <h2>三个版本怎么选</h2>
+          <p>一份代码底座：个人/POC 用开源，免运维选云托管，强合规与内网部署选私有化。</p>
+        </div>
+        <div class="compare-table" role="table">
+          <div class="ct-row ct-head" role="row">
+            <span role="columnheader">维度</span>
+            <span role="columnheader">开源社区版（AGPL-3.0）</span>
+            <span role="columnheader">专属云托管版</span>
+            <span role="columnheader" class="ct-us">企业私有化版</span>
+          </div>
+          <div class="ct-row" role="row">
+            <span role="rowheader">运行与运维</span>
+            <span role="cell">本地桌面版或自行维护 Docker</span>
+            <span role="cell">单租户云端独立实例，原厂 7×24 运维</span>
+            <span role="cell" class="ct-us">企业内网 / 纯离线高可用部署</span>
+          </div>
+          <div class="ct-row" role="row">
+            <span role="rowheader">许可与合规</span>
+            <span role="cell">AGPL-3.0（改码对外服务须开源）</span>
+            <span role="cell">含商业使用授权，免除 AGPL 顾虑</span>
+            <span role="cell" class="ct-us">商业双许可，支持闭源二开与渠道交付</span>
+          </div>
+          <div class="ct-row" role="row">
+            <span role="rowheader">品牌与白标</span>
+            <span role="cell">须保留 Niuma Bot 品牌标识与声明</span>
+            <span role="cell">支持专属子域名 / 企业工作空间</span>
+            <span role="cell" class="ct-us">完整白标 OEM（Logo、名称与域名）</span>
+          </div>
+          <div class="ct-row" role="row">
+            <span role="rowheader">模型与数据</span>
+            <span role="cell">直连自有模型或本机模型，零加价</span>
+            <span role="cell">数据独享隔离，直连企业自有模型 API</span>
+            <span role="cell" class="ct-us">数据完全不出内网，支持私有大模型</span>
+          </div>
+          <div class="ct-row" role="row">
+            <span role="rowheader">定制与支持</span>
+            <span role="cell">GitHub 社区支持</span>
+            <span role="cell">原厂运维支持，可叠加行业定制包</span>
+            <span role="cell" class="ct-us">专属工程师群、SLA、行业定制与对公发票</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="pricing-faq" class="section">
+      <div class="wrap faq-wrap">
+        <div class="section-head" style="margin-bottom:0;">
+          <span class="section-kicker">FAQ</span>
+          <h2>授权与企业服务常见问题</h2>
+          <p>关于 AGPL-3.0 边界、云托管版与私有化交付。</p>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item open">
+            <button class="faq-q" type="button" aria-expanded="true"><span>企业在内部免费试用会触发 AGPL-3.0 吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">如果企业<strong>不修改源码</strong>，原样部署在内部服务器或电脑上做评估（POC）或日常使用，并保留版权与开源声明，完全免费且无需公开任何自有代码。只有在修改源码并对外/对员工通过网络提供服务，却不愿公开修改代码时，才需要购买商业授权。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>专属云托管版和自己买服务器部署有什么区别？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">专属云托管版由原厂提供<strong>单租户独立隔离实例和云电脑沙箱</strong>，开箱即用、自动 HTTPS、定时备份、版本升级与故障监控全部由我们负责，并且已包含企业商业授权。适合不想投入运维人力、希望团队当天就能 7×24 跑起定时任务的团队。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>我们写的技能（Skills）、外部 MCP 和 Bot 产出会被传染吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">不会。AGPL-3.0 只约束 Niuma Bot 本体代码及其衍生修改；你编写的技能文件、角色模板、独立运行的外部 MCP Server，以及 Bot 生成的文档、代码和报表完全归企业所有。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>什么情况下需要购买企业私有化与商业授权？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">常见 4 种情况：① 数据必须留在公司内网或纯离线环境；② 需要在企业内网或客户现场闭源二次开发；③ 需要去掉 Niuma Bot 品牌标识换成自家 Logo（白标 OEM）；④ 公司法务合规要求豁免 AGPL 协议，或集成商需要打包交付给第三方客户。完整条款见仓库 <code>COMMERCIAL-LICENSE.md</code>。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>行业工作流定制会变成难以升级的「一次性外包」吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">不会。我们坚持「底座主干统一 + 外挂业务资产」原则，所有定制能力优先沉淀为标准 MCP 连接器、技能包（Skills）、角色模板和审批规则，无论跑在专属云托管版还是企业私有化版上，都能平滑升级开源主干的新能力。</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false"><span>模型费用怎么算？会加价吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">所有版本都不卖模型额度、不赚差价。开源版和云托管版直连你自己的模型服务商账号或 API 网关；企业私有化版还可以完全对接内网本地部署的开源大模型（vLLM / Ollama 等）。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing-cta" id="contact">
+      <div class="wrap">
+        <img class="closing-logo" src="./assets/logo.png" alt="Niuma Bot" />
+        <h2>先用开源版跑起来，云托管或私有化随时找我们</h2>
+        <p>欢迎先用开源版验证能力；如需开通专属云托管实例、获取私有化报价或预约 1v1 行业场景演示，直接填写在线预约表单，或发邮件至 <a href="mailto:jasonai888888@gmail.com?subject=Niuma%20Bot%20%E4%BC%81%E4%B8%9A%E6%96%B9%E6%A1%88%E4%B8%8E%E5%95%86%E4%B8%9A%E6%8E%88%E6%9D%83%E5%92%A8%E8%AF%A2" style="color:var(--mint);font-weight:600;">jasonai888888@gmail.com</a>。</p>
+        <div class="hero-cta-row" style="margin-bottom:0;justify-content:center;">
+          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-lg btn-primary">预约 1v1 方案演示</a>
+          <a href="./index.html#download" class="btn btn-lg btn-ghost">免费下载开源版</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="./assets/logo.png" alt="" style="width:22px;height:22px;border-radius:6px;" />
+        <span>© 2026 Niuma Bot · AGPL-3.0 + 商业双许可</span>
+      </div>
+      <div class="footer-links">
+        <a href="./index.html">首页</a>
+        <a href="./pricing.html">企业方案</a>
+        <a href="./en/pricing.html">English</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./pricing.js?v=3"></script>
+</body>
+</html>

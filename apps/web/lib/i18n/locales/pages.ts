@@ -386,6 +386,7 @@ export const pagesMessages = {
   'team.tab.extension': { 'zh-CN': '浏览器扩展', en: 'Extension' },
   'team.tab.mailbox': { 'zh-CN': '邮箱', en: 'Mailbox' },
   'team.tab.digest': { 'zh-CN': '每日简报', en: 'Digest' },
+  'team.tab.enterprise': { 'zh-CN': '授权与品牌', en: 'License & Brand' },
   'team.tab.general': { 'zh-CN': '团队', en: 'General' },
   'team.memberSummary': { 'zh-CN': '{n} 位成员 · {role}', en: '{n} members · {role}' },
   'team.addMember': { 'zh-CN': '添加成员', en: 'Add Member' },

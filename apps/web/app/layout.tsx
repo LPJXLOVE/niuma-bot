@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Shell } from '@/components/shell';
+import { BrandingProvider } from '@/lib/branding';
 import { I18nProvider } from '@/lib/i18n';
 import { ThemeProvider } from '@/lib/theme';
 
@@ -35,7 +36,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <ThemeProvider>
           <I18nProvider>
-            <Shell>{children}</Shell>
+            <BrandingProvider>
+              <Shell>{children}</Shell>
+            </BrandingProvider>
           </I18nProvider>
         </ThemeProvider>
       </body>

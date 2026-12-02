@@ -1,6 +1,7 @@
 {
   "name": "@openbot/server",
   "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "scripts": {
     "dev:api": "tsx watch --env-file=../../.env src/api.ts",
@@ -11,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:push": "drizzle-kit push",
     "mock-llm": "node scripts/mock-llm.mjs",
+    "license": "node scripts/license-cli.mjs",
     "db:generate": "drizzle-kit generate",
     "test": "node --import tsx --test --test-concurrency=1 --test-timeout=300000 --test-global-setup=test/global-setup.ts test/*.test.ts",
     "eval": "node --import tsx evals/run.ts",

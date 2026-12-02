@@ -245,3 +245,10 @@ website/                    官网
 - [x] Bot 操作手机（Android / iPhone）
 - [ ] 企业微信入口
 - [ ] 桌面版签名与自动更新；手机 App 后台推送
+
+## 许可证与企业服务
+
+Niuma Bot 采用 **AGPL-3.0 + 商业双许可（Dual Licensing）** 模式：
+
+- **开源版（[GNU AGPL-3.0](LICENSE)）**：完整源代码公开，个人使用、技术研究、以及企业**不修改源码**的内部评估与部署免费。你编写的技能（Skills）、独立对接的外部 MCP 服务以及 Bot 产出的所有成果均归你所有，不受 AGPL 传染。
+- **企业商业授权与服务（[COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md)）**：提供**专属云托管版**（单租户独立实例、免运维 7×24 运行）、**企业私有化部署与商业双许可**（豁免 AGPL 传染、闭源二开、白标去品牌），以及**行业化工作流定制交付与年度维保（SLA）**。详情见[企业方案页](website/pricing.html)，可[在线预约 1v1 演示](https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light)或发邮件至 [jasonai888888@gmail.com](mailto:jasonai888888@gmail.com)。

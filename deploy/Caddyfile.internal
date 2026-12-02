@@ -1,0 +1,26 @@
+# 纯内网 / 离线私有化 Caddy 配置（不依赖公网 Let's Encrypt）
+# 使用方式：在 deploy/.env 中设置 CADDYFILE_PATH=./Caddyfile.internal
+# 如需使用企业自有 CA 签发的证书，把 `tls internal` 改为 `tls /etc/caddy/certs/tls.crt /etc/caddy/certs/tls.key`
+# 并在 docker-compose.cloud.yml 中挂载证书目录即可。
+{$DOMAIN} {
+	tls internal
+
+	# API（含 SSE 和远程画面 WebSocket）：不压缩，保证实时推送
+	handle /api/* {
+		reverse_proxy api:4000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy web:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

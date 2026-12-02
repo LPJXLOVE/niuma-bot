@@ -95,6 +95,7 @@ export const shellMessages = {
   'sidebar.waitingApproval': { 'zh-CN': '🛡️ 等待你批准', en: '🛡️ Waiting for approval' },
   'sidebar.working': { 'zh-CN': '正在工作…', en: 'Working…' },
   'sidebar.noMessages': { 'zh-CN': '还没有消息', en: 'No messages yet' },
+  'sidebar.inGroup': { 'zh-CN': '在群聊「{title}」协作', en: 'Working in “{title}”' },
   'sidebar.noModelWarning': { 'zh-CN': '⚠️ 未配置模型', en: '⚠️ No model configured' },
   'sidebar.collapseTopics': { 'zh-CN': '收起期次列表', en: 'Collapse topics' },
   'sidebar.expandTopics': { 'zh-CN': '展开期次列表', en: 'Expand topics' },
@@ -216,7 +217,7 @@ export const shellMessages = {
   'avatar.emojiTitle': { 'zh-CN': '或者输入一个 emoji', en: 'Or enter an emoji' },
 
   // Home onboarding
-  'home.title': { 'zh-CN': '开始使用 Niuma Bot', en: 'Get started with Niuma Bot' },
+  'home.title': { 'zh-CN': '开始使用 {brand}', en: 'Get started with {brand}' },
   'home.subtitle': { 'zh-CN': '接入模型，创建你的第一个 Bot。', en: 'Connect a model and create your first bot.' },
   'home.step1Title': { 'zh-CN': '配置模型（可选）', en: 'Configure a Model (Optional)' },
   'home.step1Desc': {
@@ -230,7 +231,7 @@ export const shellMessages = {
   'login.connectFailed': { 'zh-CN': '无法连接服务：{error}', en: 'Unable to connect to server: {error}' },
   'login.passwordMismatch': { 'zh-CN': '两次输入的密码不一致', en: 'Passwords do not match' },
   'login.setupTitle': { 'zh-CN': '创建管理员账号', en: 'Create Admin Account' },
-  'login.loginTitle': { 'zh-CN': '登录 Niuma Bot', en: 'Sign in to Niuma Bot' },
+  'login.loginTitle': { 'zh-CN': '登录 {brand}', en: 'Sign in to {brand}' },
   'login.setupSubtitle': {
     'zh-CN': '第一次使用：这个账号将拥有全部权限',
     en: 'First-time setup: this account will have full permissions',

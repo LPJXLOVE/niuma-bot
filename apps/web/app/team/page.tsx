@@ -12,6 +12,7 @@ import { FeishuSettings } from '@/components/feishu-settings';
 import { SlackSettings } from '@/components/slack-settings';
 import { ImessageSettings } from '@/components/imessage-settings';
 import { DigestSettings } from '@/components/digest-settings';
+import { EnterpriseBrandingSettings } from '@/components/enterprise-branding-settings';
 import { PageHeader } from '@/components/shell';
 import { api, memoryKindLabel, teamRoleLabel, type AuthState, type MemoryKind, type TeamRole } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
@@ -28,6 +29,7 @@ const TEAM_TABS = [
   { id: '\u90ae\u7bb1', key: 'team.tab.mailbox' as const },
   { id: '\u6bcf\u65e5\u7b80\u62a5', key: 'team.tab.digest' as const },
   { id: '\u56e2\u961f', key: 'team.tab.general' as const },
+  { id: '\u6388\u6743\u4e0e\u54c1\u724c', key: 'team.tab.enterprise' as const },
 ] as const;
 type TeamTab = (typeof TEAM_TABS)[number]['id'];
 const MEMORY_KINDS: MemoryKind[] = ['user', 'feedback', 'project', 'reference'];
@@ -181,6 +183,8 @@ export default function TeamPage() {
               <DigestSettings isAdmin={isAdmin} embedded />
             </div>
           )}
+
+          {tab === TEAM_TABS[7].id && <EnterpriseBrandingSettings isAdmin={isAdmin} />}
 
           {tab === TEAM_TABS[6].id && (
             <>

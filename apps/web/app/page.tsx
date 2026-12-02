@@ -5,6 +5,7 @@ import { useContext, useEffect, useState } from 'react';
 import { TeamAvatar } from '@/components/avatar';
 import { TeamIdContext } from '@/components/me';
 import { api, type BotOverview, type Provider } from '@/lib/api';
+import { useBranding } from '@/lib/branding';
 import { useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 
@@ -13,6 +14,7 @@ export default function Home() {
   const router = useRouter();
   const teamId = useContext(TeamIdContext);
   const t = useMessages(shellMessages);
+  const { branding } = useBranding();
   const [state, setState] = useState<{ bots: BotOverview[]; providers: Provider[] } | null>(null);
 
   useEffect(() => {
@@ -39,7 +41,7 @@ export default function Home() {
         <div className="flex justify-center">
           <TeamAvatar id={teamId} size={64} />
         </div>
-        <h1 className="mt-4 text-xl font-semibold">{t('home.title')}</h1>
+        <h1 className="mt-4 text-xl font-semibold">{t('home.title', { brand: branding.appName })}</h1>
         <p className="mt-1 text-sm text-muted">{t('home.subtitle')}</p>
         <div className="mt-6 space-y-2 text-left">
           <Step n={1} done={state.providers.length > 0} href="/models" title={t('home.step1Title')} desc={t('home.step1Desc')} />
