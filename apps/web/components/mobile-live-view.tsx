@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_URL, api } from '@/lib/api';
 import { Dialog } from './dialog';
-import { ExpandIcon, RefreshIcon, ShrinkIcon, SmartphoneIcon, XIcon } from './icons';
+import { ExpandIcon, RefreshIcon, ScreenOffIcon, ScreenWakeIcon, ShrinkIcon, SmartphoneIcon, XIcon } from './icons';
 
 interface RecordedMobileStep {
   action: 'tap' | 'longPress' | 'swipe' | 'type' | 'key';
@@ -41,6 +41,7 @@ export interface MobileDeviceItem {
     height?: number;
     portalInstalled?: boolean;
     portalEnabled?: boolean;
+    screenOn?: boolean;
     error?: string;
   };
 }
@@ -73,6 +74,8 @@ export function MobileLiveView({
   const [textInput, setTextInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [screenState, setScreenState] = useState<'awake' | 'locked' | null>(null);
+  const [powerPending, setPowerPending] = useState<'wake' | 'lock' | null>(null);
   const [tapRipple, setTapRipple] = useState<{ xPct: number; yPct: number; id: number } | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; xPct: number; yPct: number; at: number } | null>(null);
   const lastWheelAtRef = useRef<number>(0);
@@ -124,6 +127,10 @@ export function MobileLiveView({
     void (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())?.catch(() => {});
 
   const active = devices.find((d) => d.id === deviceId) ?? devices[0] ?? null;
+  useEffect(() => {
+    const on = active?.status?.screenOn;
+    setScreenState(typeof on === 'boolean' ? (on ? 'awake' : 'locked') : null);
+  }, [active?.id, active?.status?.screenOn]);
   const isIos = active?.os === 'ios' || active?.driver === 'wda';
   const online = !!active?.status?.online;
   const phoneW = active?.status?.width ?? active?.meta?.width ?? (isIos ? 402 : 1080);
@@ -143,11 +150,14 @@ export function MobileLiveView({
     window.setTimeout(() => setTapRipple((cur) => (cur?.id === id ? null : cur)), 380);
   };
 
-  const sendInput = async (body: Record<string, unknown>) => {
-    if (!active) return;
+  const sendInput = async (body: Record<string, unknown>): Promise<boolean> => {
+    if (!active) return false;
     setBusy(true);
     try {
       await api(`/api/mobile/devices/${active.id}/input`, { method: 'POST', body });
+      if (body.action !== 'key' || body.key !== 'lock') {
+        setScreenState((cur) => (cur === 'locked' ? null : cur));
+      }
       if (recording) {
         const a = String(body.action ?? '');
         if (a === 'tap') {
@@ -163,10 +173,29 @@ export function MobileLiveView({
           setRecordedSteps((s) => [...s, { action: 'key', detail: `调用 mobile_press_key 按下 ${body.key}` }]);
         }
       }
+      return true;
     } catch (e: any) {
       flash(e?.message ?? '操作失败');
+      return false;
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleScreenPower = async (mode: 'wake' | 'lock') => {
+    if (!active || busy) return;
+    setPowerPending(mode);
+    try {
+      const ok = await sendInput({ action: 'key', key: mode });
+      if (!ok) return;
+      setScreenState(mode === 'wake' ? 'awake' : 'locked');
+      flash(mode === 'wake' ? '已亮屏并解锁' : '已息屏锁屏');
+      if (mode === 'wake' && streamError) {
+        setStreamError(false);
+        setStreamKey((k) => k + 1);
+      }
+    } finally {
+      setPowerPending(null);
     }
   };
 
@@ -358,31 +387,36 @@ export function MobileLiveView({
             </span>
           )}
           {active && online && (
-            <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-sidebar p-0.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-hover p-0.5" role="group" aria-label="屏幕开关控制">
               <button
                 type="button"
-                className="flex size-6 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                className={`flex size-6 items-center justify-center rounded-full transition active:scale-90 disabled:opacity-40 ${
+                  screenState === 'awake'
+                    ? 'bg-panel text-amber-500 shadow-soft'
+                    : 'text-muted hover:bg-panel/70 hover:text-amber-500'
+                }`}
                 disabled={busy}
-                onClick={() => sendInput({ action: 'key', key: 'wake' })}
+                onClick={() => void handleScreenPower('wake')}
                 title="亮屏并解锁"
                 aria-label="亮屏并解锁"
+                aria-pressed={screenState === 'awake'}
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-                </svg>
+                <ScreenWakeIcon className={`size-[14px] ${powerPending === 'wake' ? 'animate-pulse' : ''}`} />
               </button>
               <button
                 type="button"
-                className="flex size-6 items-center justify-center rounded-full text-muted transition hover:bg-hover hover:text-fg disabled:opacity-40"
+                className={`flex size-6 items-center justify-center rounded-full transition active:scale-90 disabled:opacity-40 ${
+                  screenState === 'locked'
+                    ? 'bg-panel text-fg shadow-soft'
+                    : 'text-muted hover:bg-panel/70 hover:text-fg'
+                }`}
                 disabled={busy}
-                onClick={() => sendInput({ action: 'key', key: 'lock' })}
+                onClick={() => void handleScreenPower('lock')}
                 title="息屏锁屏"
                 aria-label="息屏锁屏"
+                aria-pressed={screenState === 'locked'}
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden>
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-                </svg>
+                <ScreenOffIcon className={`size-[14px] ${powerPending === 'lock' ? 'animate-pulse' : ''}`} />
               </button>
             </div>
           )}
@@ -488,6 +522,19 @@ export function MobileLiveView({
                         className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 size-8 animate-ping rounded-full border-2 border-accent bg-accent/30"
                         style={{ left: `${tapRipple.xPct}%`, top: `${tapRipple.yPct}%` }}
                       />
+                    )}
+                    {screenState === 'locked' && (
+                      <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleScreenPower('wake')}
+                          className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900/85 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition hover:border-amber-400/50 hover:bg-zinc-900 active:scale-95 disabled:opacity-50"
+                        >
+                          <ScreenWakeIcon className={`size-3.5 text-amber-400 ${powerPending === 'wake' ? 'animate-pulse' : ''}`} />
+                          <span>{powerPending === 'wake' ? '正在亮屏…' : '点击亮屏'}</span>
+                        </button>
+                      </div>
                     )}
                   </>
                 )}

@@ -310,7 +310,10 @@ export class WdaIosDriver implements MobileDriver {
         { timeoutMs: 4000 },
       );
       if (st?.sessionId) this.sessionId = st.sessionId;
-      const size = await this.getWindowSize();
+      const [size, lockedRes] = await Promise.all([
+        this.getWindowSize(),
+        this.wda<{ value?: boolean }>('/wda/locked', { timeoutMs: 3000 }).catch(() => null),
+      ]);
       return {
         online: true,
         state: 'ready',
@@ -320,6 +323,7 @@ export class WdaIosDriver implements MobileDriver {
         height: size.height,
         portalInstalled: true,
         portalEnabled: true,
+        screenOn: typeof lockedRes?.value === 'boolean' ? !lockedRes.value : undefined,
       };
     } catch (e: any) {
       return {

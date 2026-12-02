@@ -53,6 +53,7 @@ export interface MobileDeviceStatus {
   height?: number;
   portalInstalled?: boolean;
   portalEnabled?: boolean;
+  screenOn?: boolean;
   error?: string;
 }
 

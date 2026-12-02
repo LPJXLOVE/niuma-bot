@@ -447,11 +447,12 @@ export class AdbPortalDriver implements MobileDriver {
           error: match.state === 'unauthorized' ? '请在手机屏幕上点击「允许 USB 调试」' : `设备状态异常：${match.state}`,
         };
       }
-      const [size, modelOut, verOut, portal] = await Promise.all([
+      const [size, modelOut, verOut, portal, screenOn] = await Promise.all([
         this.getScreenSize(),
         this.shell('getprop ro.product.model', 5000).catch(() => ''),
         this.shell('getprop ro.build.version.release', 5000).catch(() => ''),
         this.checkPortal(),
+        this.isScreenAwake().catch(() => undefined),
       ]);
       return {
         online: true,
@@ -462,6 +463,7 @@ export class AdbPortalDriver implements MobileDriver {
         height: size.height,
         portalInstalled: portal.installed,
         portalEnabled: portal.enabled,
+        screenOn,
       };
     } catch (e: any) {
       return { online: false, state: 'error', error: e?.message ?? String(e) };
