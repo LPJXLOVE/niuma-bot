@@ -1,25 +1,157 @@
 import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
+import { decrypt, encrypt } from './crypto.js';
 import { getSetting, setSetting } from './settings.js';
 import { sandboxCall } from '../sandbox/index.js';
 
 export const DEFAULT_BROWSER_PROFILE_ID = 'default';
+export const DEFAULT_PROXY_BYPASS = 'localhost,127.0.0.1,.local';
+
+export interface StoredBrowserProxy {
+  /** 标准代理地址（不含账密），例如 http://1.2.3.4:8080 或 socks5://1.2.3.4:1080 */
+  server: string;
+  username?: string;
+  passwordEnc?: string;
+  bypass?: string;
+}
+
+export interface BrowserProxyView {
+  server: string;
+  username?: string;
+  hasPassword: boolean;
+  bypass?: string;
+}
+
+export interface ResolvedBrowserProxy {
+  server: string;
+  username?: string;
+  password?: string;
+  bypass?: string;
+}
+
+export interface BrowserProxyInput {
+  server: string;
+  username?: string;
+  password?: string;
+  /** true 表示清空已保存密码 */
+  clearPassword?: boolean;
+  bypass?: string;
+}
 
 export interface StoredBrowserProfile {
   id: string;
   name: string;
   description?: string;
+  proxy?: StoredBrowserProxy | null;
   createdAt: string;
 }
 
-export interface BrowserProfileView extends StoredBrowserProfile {
+export interface BrowserProfileView {
+  id: string;
+  name: string;
+  description?: string;
+  proxy?: BrowserProxyView | null;
+  createdAt: string;
   isDefault: boolean;
   usedBy: { id: string; name: string }[];
 }
 
 const keyOf = (teamId: string) => `browser-profiles:${teamId}`;
+const defaultMetaKeyOf = (teamId: string) => `browser-profile-default:${teamId}`;
 const bad = (msg: string, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
+
+const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'socks5:', 'socks4:']);
+
+/**
+ * 校验并归一化代理输入：
+ * - 支持直接粘贴带账密的 URL（如 http://user:pass@1.2.3.4:8080 或 socks5://user:pass@host:1080）
+ * - 也支持分开填写 server / username / password
+ * - 空 server 视为关闭代理（返回 null）
+ */
+export function normalizeProxyInput(
+  input: BrowserProxyInput | null | undefined,
+  existing?: StoredBrowserProxy | null,
+): StoredBrowserProxy | null {
+  if (input === null) return null;
+  if (input === undefined) return existing ?? null;
+  const rawServer = input.server.trim();
+  if (!rawServer) return null;
+
+  // 允许省略协议，默认按 http:// 处理
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawServer) ? rawServer : `http://${rawServer}`;
+  let u: URL;
+  try {
+    u = new URL(candidate);
+  } catch {
+    throw bad('代理地址格式不正确，例如 http://1.2.3.4:8080 或 socks5://1.2.3.4:1080');
+  }
+  if (!ALLOWED_PROTOCOLS.has(u.protocol.toLowerCase())) {
+    throw bad('仅支持 http、https、socks5、socks4 协议代理');
+  }
+  if (!u.hostname) throw bad('代理地址缺少主机名或 IP');
+  if (u.port) {
+    const portNum = Number(u.port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      throw bad('代理端口必须在 1 到 65535 之间');
+    }
+  }
+
+  const cleanServer = `${u.protocol.toLowerCase()}//${u.hostname}${u.port ? `:${u.port}` : ''}`;
+  const urlUser = u.username ? decodeURIComponent(u.username) : '';
+  const urlPass = u.password ? decodeURIComponent(u.password) : '';
+
+  const username = (input.username !== undefined ? input.username.trim() : urlUser || existing?.username || '').slice(0, 128) || undefined;
+
+  let passwordEnc: string | undefined;
+  if (input.clearPassword) {
+    passwordEnc = undefined;
+  } else if (input.password !== undefined && input.password !== '') {
+    passwordEnc = encrypt(input.password);
+  } else if (urlPass) {
+    passwordEnc = encrypt(urlPass);
+  } else if (existing?.passwordEnc) {
+    passwordEnc = existing.passwordEnc;
+  }
+
+  const bypassRaw = input.bypass !== undefined ? input.bypass.trim() : existing?.bypass ?? '';
+  const bypass = bypassRaw.slice(0, 300) || undefined;
+
+  return {
+    server: cleanServer,
+    ...(username ? { username } : {}),
+    ...(passwordEnc ? { passwordEnc } : {}),
+    ...(bypass ? { bypass } : {}),
+  };
+}
+
+function toProxyView(p?: StoredBrowserProxy | null): BrowserProxyView | null {
+  if (!p?.server) return null;
+  return {
+    server: p.server,
+    ...(p.username ? { username: p.username } : {}),
+    hasPassword: !!p.passwordEnc,
+    ...(p.bypass ? { bypass: p.bypass } : {}),
+  };
+}
+
+export function resolveStoredProxy(p?: StoredBrowserProxy | null): ResolvedBrowserProxy | null {
+  if (!p?.server) return null;
+  let password: string | undefined;
+  if (p.passwordEnc) {
+    try {
+      password = decrypt(p.passwordEnc);
+    } catch {
+      password = undefined;
+    }
+  }
+  return {
+    server: p.server,
+    ...(p.username ? { username: p.username } : {}),
+    ...(password ? { password } : {}),
+    bypass: p.bypass || DEFAULT_PROXY_BYPASS,
+  };
+}
 
 async function readStored(teamId: string): Promise<StoredBrowserProfile[]> {
   const raw = await getSetting<StoredBrowserProfile[]>(keyOf(teamId));
@@ -27,10 +159,16 @@ async function readStored(teamId: string): Promise<StoredBrowserProfile[]> {
   return raw.filter((p) => p && typeof p.id === 'string' && p.id !== DEFAULT_BROWSER_PROFILE_ID && typeof p.name === 'string');
 }
 
+async function readDefaultProxy(teamId: string): Promise<StoredBrowserProxy | null> {
+  const raw = await getSetting<{ proxy?: StoredBrowserProxy | null }>(defaultMetaKeyOf(teamId));
+  return raw?.proxy?.server ? raw.proxy : null;
+}
+
 /** 列出团队所有浏览器身份（包含内置的「默认共享」以及各身份正在被哪些 Bot 使用） */
 export async function listBrowserProfiles(teamId: string): Promise<BrowserProfileView[]> {
-  const [custom, teamBots] = await Promise.all([
+  const [custom, defaultProxy, teamBots] = await Promise.all([
     readStored(teamId),
+    readDefaultProxy(teamId),
     db.select({ id: schema.bots.id, name: schema.bots.name, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.teamId, teamId)),
   ]);
   const validIds = new Set([DEFAULT_BROWSER_PROFILE_ID, ...custom.map((p) => p.id)]);
@@ -46,6 +184,7 @@ export async function listBrowserProfiles(teamId: string): Promise<BrowserProfil
     id: DEFAULT_BROWSER_PROFILE_ID,
     name: '默认共享',
     description: '团队内所有未单独指定身份的 Bot 共用这里的登录状态',
+    proxy: toProxyView(defaultProxy),
     createdAt: '',
     isDefault: true,
     usedBy: usedMap.get(DEFAULT_BROWSER_PROFILE_ID) ?? [],
@@ -53,43 +192,94 @@ export async function listBrowserProfiles(teamId: string): Promise<BrowserProfil
   return [
     def,
     ...custom.map((p) => ({
-      ...p,
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      proxy: toProxyView(p.proxy),
+      createdAt: p.createdAt,
       isDefault: false,
       usedBy: usedMap.get(p.id) ?? [],
     })),
   ];
 }
 
-export async function createBrowserProfile(teamId: string, input: { name: string; description?: string }): Promise<BrowserProfileView> {
+/** 读取指定身份解密后的代理配置（供云电脑启动 Chromium 使用） */
+export async function getBrowserProfileProxy(teamId: string, profileId?: string | null): Promise<ResolvedBrowserProxy | null> {
+  const pid = !profileId || profileId === DEFAULT_BROWSER_PROFILE_ID ? DEFAULT_BROWSER_PROFILE_ID : profileId;
+  if (pid === DEFAULT_BROWSER_PROFILE_ID) {
+    return resolveStoredProxy(await readDefaultProxy(teamId));
+  }
+  const custom = await readStored(teamId);
+  const hit = custom.find((p) => p.id === pid);
+  if (!hit) return resolveStoredProxy(await readDefaultProxy(teamId));
+  return resolveStoredProxy(hit.proxy);
+}
+
+export async function createBrowserProfile(
+  teamId: string,
+  input: { name: string; description?: string; proxy?: BrowserProxyInput | null },
+): Promise<BrowserProfileView> {
   const name = input.name.trim();
   if (!name) throw bad('身份名称不能为空');
   const custom = await readStored(teamId);
   if (custom.length >= 30) throw bad('一个团队最多创建 30 个自定义浏览器身份');
   if (custom.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw bad('已经有同名的浏览器身份');
+  const proxy = normalizeProxyInput(input.proxy, null);
   const item: StoredBrowserProfile = {
     id: `bp_${randomBytes(6).toString('hex')}`,
     name: name.slice(0, 40),
     description: input.description?.trim().slice(0, 120) || undefined,
+    ...(proxy ? { proxy } : {}),
     createdAt: new Date().toISOString(),
   };
   await setSetting(keyOf(teamId), [...custom, item]);
-  return { ...item, isDefault: false, usedBy: [] };
+  return {
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    proxy: toProxyView(item.proxy),
+    createdAt: item.createdAt,
+    isDefault: false,
+    usedBy: [],
+  };
 }
 
-export async function updateBrowserProfile(teamId: string, id: string, input: { name?: string; description?: string }): Promise<BrowserProfileView> {
-  if (id === DEFAULT_BROWSER_PROFILE_ID) throw bad('默认共享身份不可修改');
+export async function updateBrowserProfile(
+  teamId: string,
+  id: string,
+  input: { name?: string; description?: string; proxy?: BrowserProxyInput | null },
+): Promise<BrowserProfileView> {
+  if (id === DEFAULT_BROWSER_PROFILE_ID) {
+    if (input.proxy === undefined) throw bad('默认共享身份仅支持修改代理配置');
+    const prevProxy = await readDefaultProxy(teamId);
+    const nextProxy = normalizeProxyInput(input.proxy, prevProxy);
+    await setSetting(defaultMetaKeyOf(teamId), { proxy: nextProxy });
+    // 重启默认浏览器实例让新代理生效（磁盘登录态完整保留）
+    await sandboxCall(teamId, '/browser', { action: 'restart_profile', profile: DEFAULT_BROWSER_PROFILE_ID }, 15_000).catch(() => {});
+    const all = await listBrowserProfiles(teamId);
+    return all.find((p) => p.id === DEFAULT_BROWSER_PROFILE_ID)!;
+  }
+
   const custom = await readStored(teamId);
   const idx = custom.findIndex((p) => p.id === id);
   if (idx < 0) throw bad('找不到这个浏览器身份', 404);
   const nextName = input.name !== undefined ? input.name.trim() : custom[idx].name;
   if (!nextName) throw bad('身份名称不能为空');
   if (custom.some((p, i) => i !== idx && p.name.toLowerCase() === nextName.toLowerCase())) throw bad('已经有同名的浏览器身份');
+
+  const proxyChanged = input.proxy !== undefined;
+  const nextProxy = proxyChanged ? normalizeProxyInput(input.proxy, custom[idx].proxy) : custom[idx].proxy;
+
   custom[idx] = {
     ...custom[idx],
     name: nextName.slice(0, 40),
     description: input.description !== undefined ? (input.description.trim().slice(0, 120) || undefined) : custom[idx].description,
+    proxy: nextProxy ?? null,
   };
   await setSetting(keyOf(teamId), custom);
+  if (proxyChanged) {
+    await sandboxCall(teamId, '/browser', { action: 'restart_profile', profile: id }, 15_000).catch(() => {});
+  }
   const all = await listBrowserProfiles(teamId);
   return all.find((p) => p.id === id)!;
 }
@@ -131,7 +321,8 @@ export async function getBrowserProfileHint(teamId: string, profileId?: string |
   const custom = await readStored(teamId);
   const hit = custom.find((p) => p.id === profileId);
   if (!hit) return null;
-  return `当前云电脑浏览器身份：「${hit.name}」${hit.description ? `（${hit.description}）` : ''}。仅操作此身份对应的账号；需要人工扫码或登录时请明确告知用户在「${hit.name}」身份下登录。`;
+  const proxyHint = hit.proxy?.server ? `，已配置独立代理 ${hit.proxy.server}` : '';
+  return `当前云电脑浏览器身份：「${hit.name}」${hit.description ? `（${hit.description}）` : ''}${proxyHint}。仅操作此身份对应的账号；需要人工扫码或登录时请明确告知用户在「${hit.name}」身份下登录。`;
 }
 
 /** 将团队里的某个浏览器身份分配给指定 Bot（支持 Bot ID 或团队内唯一名称；profileId 为空或 default 表示切回默认共享） */

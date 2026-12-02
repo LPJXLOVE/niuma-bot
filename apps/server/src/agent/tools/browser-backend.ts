@@ -1,3 +1,4 @@
+import { getBrowserProfileProxy } from '../../lib/browser-profiles.js';
 import { callNode, hasBrowserNode } from '../../lib/nodes.js';
 import { sandboxCall, sandboxStatus } from '../../sandbox/index.js';
 
@@ -34,5 +35,6 @@ export async function browserCall<T = any>(teamId: string, body: Record<string, 
     return res.result as T;
   }
   if (!(await sandboxStatus().catch(() => ({ ready: false }))).ready) throw new Error(NO_BROWSER);
-  return sandboxCall<T>(teamId, '/browser', body, timeoutMs);
+  const proxy = body.proxy !== undefined ? body.proxy : await getBrowserProfileProxy(teamId, body.profile as string | undefined).catch(() => null);
+  return sandboxCall<T>(teamId, '/browser', { ...body, proxy }, timeoutMs);
 }

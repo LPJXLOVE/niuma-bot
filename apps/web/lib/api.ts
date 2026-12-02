@@ -48,10 +48,17 @@ export interface McpServer { name: string; type: 'stdio' | 'http'; command?: str
 export type Engine = 'model' | 'codex' | 'claude-code' | 'antigravity' | 'deepseek-harness' | 'acp';
 export interface WebSearchStatus { configured: boolean; provider: 'tavily'; enabled: boolean }
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'max';
+export interface BrowserProxy {
+  server: string;
+  username?: string;
+  hasPassword: boolean;
+  bypass?: string;
+}
 export interface BrowserProfile {
   id: string;
   name: string;
   description?: string;
+  proxy?: BrowserProxy | null;
   isDefault: boolean;
   createdAt: string;
   usedBy: { id: string; name: string }[];

@@ -3,8 +3,28 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type BrowserProfile } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useDeleteConfirmation } from './delete-confirmation';
+import { Dialog } from './dialog';
 
-/** 团队级云电脑浏览器身份管理（支持同一个网址登录不同账号并自由分配给不同 Bot） */
+interface ProxyForm {
+  server: string;
+  username: string;
+  password: string;
+  bypass: string;
+}
+
+interface ProxyTestResult {
+  ok: boolean;
+  ip?: string;
+  location?: string;
+  isp?: string;
+  latencyMs?: number;
+  viaProxy?: boolean;
+  error?: string;
+}
+
+const EMPTY_PROXY: ProxyForm = { server: '', username: '', password: '', bypass: '' };
+
+/** 团队级云电脑浏览器身份管理（支持多账号隔离与按身份弹窗配置独立代理 IP） */
 export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile[]) => void }) {
   const { locale, t: tc } = useI18n();
   const isEn = locale === 'en';
@@ -16,6 +36,12 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const [proxyTarget, setProxyTarget] = useState<BrowserProfile | null>(null);
+  const [proxyForm, setProxyForm] = useState<ProxyForm>(EMPTY_PROXY);
+  const [proxyHasPass, setProxyHasPass] = useState(false);
+  const [proxyTesting, setProxyTesting] = useState(false);
+  const [proxyTest, setProxyTest] = useState<ProxyTestResult | null>(null);
+  const [proxyErr, setProxyErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -33,13 +59,27 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
     void load();
   }, [load]);
 
+  function buildProxyPayload(f: ProxyForm) {
+    const server = f.server.trim();
+    if (!server) return null;
+    return {
+      server,
+      ...(f.username.trim() ? { username: f.username.trim() } : { username: '' }),
+      ...(f.password ? { password: f.password } : {}),
+      ...(f.bypass.trim() ? { bypass: f.bypass.trim() } : { bypass: '' }),
+    };
+  }
+
   async function create(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
     setBusy(true);
     setErr(null);
     try {
-      await api('/api/sandbox/browser-profiles', { method: 'POST', body: { name: name.trim(), description: desc.trim() || undefined } });
+      await api('/api/sandbox/browser-profiles', {
+        method: 'POST',
+        body: { name: name.trim(), description: desc.trim() || undefined },
+      });
       setName('');
       setDesc('');
       setCreating(false);
@@ -56,13 +96,65 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
     setBusy(true);
     setErr(null);
     try {
-      await api(`/api/sandbox/browser-profiles/${id}`, { method: 'PATCH', body: { name: editName.trim(), description: editDesc.trim() } });
+      await api(`/api/sandbox/browser-profiles/${id}`, {
+        method: 'PATCH',
+        body: { name: editName.trim(), description: editDesc.trim() },
+      });
       setEditingId(null);
       await load();
     } catch (e: any) {
       setErr(e.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  function openProxyDialog(p: BrowserProfile) {
+    setProxyTarget(p);
+    setProxyForm({
+      server: p.proxy?.server ?? '',
+      username: p.proxy?.username ?? '',
+      password: '',
+      bypass: p.proxy?.bypass ?? '',
+    });
+    setProxyHasPass(!!p.proxy?.hasPassword);
+    setProxyTest(null);
+    setProxyErr(null);
+  }
+
+  async function saveProxy() {
+    if (!proxyTarget || busy) return;
+    setBusy(true);
+    setProxyErr(null);
+    try {
+      await api(`/api/sandbox/browser-profiles/${proxyTarget.id}`, {
+        method: 'PATCH',
+        body: { proxy: buildProxyPayload(proxyForm) },
+      });
+      setProxyTarget(null);
+      await load();
+    } catch (e: any) {
+      setProxyErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runProxyTest() {
+    if (!proxyTarget || proxyTesting) return;
+    setProxyTesting(true);
+    setProxyTest(null);
+    setProxyErr(null);
+    try {
+      const res = await api<ProxyTestResult>(`/api/sandbox/browser-profiles/${proxyTarget.id}/test-proxy`, {
+        method: 'POST',
+        body: { proxy: buildProxyPayload(proxyForm) },
+      });
+      setProxyTest(res);
+    } catch (e: any) {
+      setProxyTest({ ok: false, error: e?.message ?? String(e) });
+    } finally {
+      setProxyTesting(false);
     }
   }
 
@@ -92,8 +184,8 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
           <div className="text-sm font-medium">{isEn ? 'Cloud Browser Profiles' : '云电脑浏览器身份'}</div>
           <div className="mt-0.5 text-xs text-muted">
             {isEn
-              ? 'Create separate browser profiles to stay logged into different accounts on the same site, then assign them to any bots in Bot Settings.'
-              : '创建多个隔离的浏览器身份，同一个网址可以同时登录不同账号，在 Bot 设置里自由分配。'}
+              ? 'Create isolated browser profiles with optional dedicated HTTP/SOCKS5 proxies for multi-store anti-association or intranet access.'
+              : '创建多个隔离的浏览器身份，支持按身份绑定独立 HTTP / SOCKS5 代理 IP（适合多店铺防关联、跨境访问或企业内网出口）。'}
           </div>
         </div>
         {!creating && (
@@ -111,7 +203,7 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
             <input
               autoFocus
               className="input min-w-40 flex-1 text-sm"
-              placeholder={isEn ? 'Profile name (e.g. XHS Main, Client A)' : '身份名称（如：小红书-主号、客户A后台）'}
+              placeholder={isEn ? 'Profile name (e.g. Store A, XHS Main)' : '身份名称（如：抖店-1号店、小红书主号）'}
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={40}
@@ -142,7 +234,7 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
               <div className="flex flex-1 flex-wrap items-center gap-2">
                 <input className="input h-8 min-w-36 flex-1 text-xs" value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={40} />
                 <input className="input h-8 min-w-40 flex-1 text-xs" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} placeholder={isEn ? 'Note' : '备注'} maxLength={120} />
-                <button className="btn-primary h-8 px-2.5 text-xs" disabled={!editName.trim() || busy} onClick={() => saveEdit(p.id)}>{tc('save')}</button>
+                <button className="btn-primary h-8 px-2.5 text-xs" disabled={!editName.trim() || busy} onClick={() => void saveEdit(p.id)}>{tc('save')}</button>
                 <button className="btn h-8 px-2.5 text-xs" onClick={() => setEditingId(null)}>{tc('cancel')}</button>
               </div>
             ) : (
@@ -151,6 +243,11 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-medium">{p.isDefault ? (isEn ? 'Default Shared' : p.name) : p.name}</span>
                     {p.isDefault && <span className="rounded-full bg-hover px-2 py-0.5 text-[10px] text-muted">{isEn ? 'Default' : '默认'}</span>}
+                    {p.proxy?.server && (
+                      <span className="rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[10px] text-accent">
+                        {isEn ? 'Proxy' : '代理'} {p.proxy.server}
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
                     {p.description && <span>{p.description}</span>}
@@ -161,22 +258,153 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
                     </span>
                   </div>
                 </div>
-                {!p.isDefault && (
-                  <div className="flex shrink-0 items-center gap-3 pt-0.5 text-xs">
-                    <button
-                      className="text-muted transition hover:text-fg"
-                      onClick={() => { setEditingId(p.id); setEditName(p.name); setEditDesc(p.description ?? ''); }}
-                    >
-                      {tc('edit')}
-                    </button>
-                    <button className="text-muted transition hover:text-err" onClick={() => remove(p)}>{tc('delete')}</button>
-                  </div>
-                )}
+                <div className="flex shrink-0 items-center gap-3 pt-0.5 text-xs">
+                  <button
+                    type="button"
+                    className="text-muted transition hover:text-accent"
+                    onClick={() => openProxyDialog(p)}
+                  >
+                    {p.proxy?.server ? (isEn ? 'Proxy' : '代理设置') : (isEn ? 'Set proxy' : '配置代理')}
+                  </button>
+                  {!p.isDefault && (
+                    <>
+                      <button
+                        type="button"
+                        className="text-muted transition hover:text-fg"
+                        onClick={() => { setEditingId(p.id); setEditName(p.name); setEditDesc(p.description ?? ''); }}
+                      >
+                        {tc('edit')}
+                      </button>
+                      <button type="button" className="text-muted transition hover:text-err" onClick={() => void remove(p)}>
+                        {tc('delete')}
+                      </button>
+                    </>
+                  )}
+                </div>
               </>
             )}
           </div>
         ))}
       </div>
+
+      {proxyTarget && (
+        <Dialog
+          title={
+            isEn
+              ? `Proxy Settings · ${proxyTarget.isDefault ? 'Default Shared' : proxyTarget.name}`
+              : `配置代理 · ${proxyTarget.name}`
+          }
+          description={
+            isEn
+              ? 'Bind a dedicated HTTP / HTTPS / SOCKS5 proxy to this browser profile. Leave the server URL empty for direct connection. Saving restarts this profile browser while keeping all cookies.'
+              : '为该浏览器身份绑定独立的 HTTP / HTTPS / SOCKS5 代理。代理地址留空表示直连；保存后会自动重启该身份浏览器，磁盘上的登录态完整保留。'
+          }
+          busy={busy}
+          dismissOnBackdrop
+          onClose={() => setProxyTarget(null)}
+          footer={
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <div>
+                {proxyForm.server.trim() && (
+                  <button
+                    type="button"
+                    className="btn h-8 px-2.5 text-xs text-err hover:bg-err/10"
+                    disabled={busy || proxyTesting}
+                    onClick={() => { setProxyForm(EMPTY_PROXY); setProxyHasPass(false); setProxyTest(null); }}
+                  >
+                    {isEn ? 'Clear proxy' : '清空代理'}
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="btn h-8 px-3 text-xs"
+                  disabled={busy || proxyTesting}
+                  onClick={() => void runProxyTest()}
+                >
+                  {proxyTesting ? (isEn ? 'Testing…' : '检测中…') : (isEn ? 'Test Exit IP' : '检测出口 IP')}
+                </button>
+                <button type="button" className="btn h-8 px-3 text-xs" disabled={busy} onClick={() => setProxyTarget(null)}>
+                  {tc('cancel')}
+                </button>
+                <button type="button" className="btn-primary h-8 px-3.5 text-xs" disabled={busy} onClick={() => void saveProxy()}>
+                  {busy ? tc('saving') : tc('save')}
+                </button>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="label">{isEn ? 'Proxy URL' : '代理地址'}</label>
+              <input
+                data-dialog-focus
+                className="input font-mono text-xs"
+                placeholder={isEn ? 'http://1.2.3.4:8080 or socks5://user:pass@host:1080' : '如 http://1.2.3.4:8080 或 socks5://user:pass@host:1080'}
+                value={proxyForm.server}
+                onChange={(e) => setProxyForm({ ...proxyForm, server: e.target.value })}
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="label">{isEn ? 'Username (optional)' : '用户名（可选）'}</label>
+                <input
+                  className="input font-mono text-xs"
+                  placeholder={isEn ? 'Proxy username' : '代理用户名'}
+                  value={proxyForm.username}
+                  onChange={(e) => setProxyForm({ ...proxyForm, username: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="label">{isEn ? 'Password (optional)' : '密码（可选）'}</label>
+                <input
+                  className="input font-mono text-xs"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={
+                    proxyHasPass
+                      ? (isEn ? 'Saved, leave blank to keep' : '已保存，留空表示不修改')
+                      : (isEn ? 'Proxy password' : '代理密码')
+                  }
+                  value={proxyForm.password}
+                  onChange={(e) => setProxyForm({ ...proxyForm, password: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="label">{isEn ? 'Bypass Domains (optional)' : '直连域名例外（可选）'}</label>
+              <input
+                className="input font-mono text-xs"
+                placeholder="localhost,127.0.0.1,.local"
+                value={proxyForm.bypass}
+                onChange={(e) => setProxyForm({ ...proxyForm, bypass: e.target.value })}
+              />
+            </div>
+
+            {proxyErr && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{proxyErr}</div>}
+
+            {proxyTest && (
+              <div className={`rounded-lg px-3 py-2 text-xs ${proxyTest.ok ? 'bg-ok/10 text-ok' : 'bg-err/10 text-err'}`}>
+                {proxyTest.ok ? (
+                  <span>
+                    {isEn ? 'Exit IP: ' : '当前出口 IP：'}
+                    <span className="font-mono font-medium">{proxyTest.ip}</span>
+                    {proxyTest.location ? ` · ${proxyTest.location}` : ''}
+                    {proxyTest.isp ? ` · ${proxyTest.isp}` : ''}
+                    {proxyTest.latencyMs ? ` (${proxyTest.latencyMs}ms)` : ''}
+                    {proxyTest.viaProxy === false ? (isEn ? ' · Direct' : ' · 直连') : ''}
+                  </span>
+                ) : (
+                  <span>{proxyTest.error}</span>
+                )}
+              </div>
+            )}
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

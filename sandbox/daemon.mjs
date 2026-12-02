@@ -281,11 +281,33 @@ function getSlot(profileId) {
   const id = sanitizeProfile(profileId);
   let slot = slots.get(id);
   if (!slot) {
-    slot = { id, ctx: null, page: null, launching: null, owned: new Map(), ownerOf: new WeakMap(), lastUsedAt: Date.now() };
+    slot = { id, ctx: null, page: null, launching: null, proxy: null, proxyKey: 'null', owned: new Map(), ownerOf: new WeakMap(), lastUsedAt: Date.now() };
     slots.set(id, slot);
   }
   slot.lastUsedAt = Date.now();
   return slot;
+}
+
+function normalizePlaywrightProxy(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.server) return null;
+  const out = { server: String(raw.server) };
+  if (raw.username) out.username = String(raw.username);
+  if (raw.password) out.password = String(raw.password);
+  if (raw.bypass) out.bypass = String(raw.bypass);
+  return out;
+}
+
+async function syncSlotProxy(slot, rawProxy) {
+  if (rawProxy === undefined) return;
+  const next = normalizePlaywrightProxy(rawProxy);
+  const nextKey = JSON.stringify(next);
+  if (slot.proxyKey === nextKey) return;
+  slot.proxy = next;
+  slot.proxyKey = nextKey;
+  if (slot.ctx) {
+    // 代理变更：关闭旧 Chromium 实例，下次操作自动以新代理重启（磁盘登录态完整保留）
+    await slot.ctx.close().catch(() => {});
+  }
 }
 
 async function pageFor(owner, profileId = DEFAULT_PROFILE) {
@@ -344,6 +366,7 @@ async function openPage(slot) {
     slot.ctx = await chromium.launchPersistentContext(dir, {
       headless: !headed,
       viewport: headed ? null : { width: 1280, height: 860 },
+      ...(slot.proxy ? { proxy: slot.proxy } : {}),
       args: [
         '--hide-crash-restore-bubble',
         '--lang=zh-CN',
@@ -526,6 +549,7 @@ async function focusWindow(slot, p) {
 async function record(body) {
   if (body.action === 'record_start') {
     const slot = getSlot(body.profile);
+    await syncSlotProxy(slot, body.proxy);
     const p = await getPage(slot.id);
     await focusWindow(slot, p);
     recording.on = true;
@@ -691,6 +715,53 @@ async function assertBrowsable(url, owner) {
 
 async function browser(body) {
   if (String(body.action).startsWith('record_')) return record(body);
+  if (body.action === 'restart_profile') {
+    const id = sanitizeProfile(body.profile);
+    const slot = slots.get(id);
+    if (slot) {
+      if (body.proxy !== undefined) {
+        const next = normalizePlaywrightProxy(body.proxy);
+        slot.proxy = next;
+        slot.proxyKey = JSON.stringify(next);
+      }
+      if (slot.ctx) await slot.ctx.close().catch(() => {});
+    }
+    return { restarted: true, profile: id };
+  }
+  if (body.action === 'test_proxy') {
+    const proxy = normalizePlaywrightProxy(body.proxy);
+    const { chromium } = await import('playwright').catch(() => {
+      throw new Error('执行环境中没有安装 playwright，无法检测代理');
+    });
+    const started = Date.now();
+    const browserInst = await chromium.launch({ headless: true, ...(proxy ? { proxy } : {}) });
+    try {
+      const ctx = await browserInst.newContext();
+      const pg = await ctx.newPage();
+      const endpoints = [
+        { url: 'https://ipwho.is/', parse: (j) => ({ ip: j.ip, location: [j.country, j.city].filter(Boolean).join(' · '), isp: j.connection?.isp || j.connection?.org }) },
+        { url: 'https://api.ipify.org?format=json', parse: (j) => ({ ip: j.ip }) },
+        { url: 'https://httpbin.org/ip', parse: (j) => ({ ip: String(j.origin || '').split(',')[0].trim() }) },
+      ];
+      let lastErr = '无法连接出口检测服务';
+      for (const ep of endpoints) {
+        try {
+          const resp = await pg.goto(ep.url, { waitUntil: 'domcontentloaded', timeout: 12_000 });
+          if (!resp || !resp.ok()) { lastErr = `HTTP ${resp?.status() ?? 'ERR'}`; continue; }
+          const text = await pg.evaluate(() => document.body?.innerText || '');
+          const data = ep.parse(JSON.parse(text));
+          if (data?.ip) {
+            return { ok: true, ip: data.ip, location: data.location || '', isp: data.isp || '', latencyMs: Date.now() - started, viaProxy: !!proxy };
+          }
+        } catch (e) {
+          lastErr = e?.message || String(e);
+        }
+      }
+      throw new Error(`代理连通性检测失败：${lastErr}`);
+    } finally {
+      await browserInst.close().catch(() => {});
+    }
+  }
   if (body.action === 'delete_profile') {
     const id = sanitizeProfile(body.profile);
     if (id === DEFAULT_PROFILE) throw new Error('不能删除默认浏览器身份');
@@ -703,6 +774,7 @@ async function browser(body) {
     return { deleted: true, profile: id };
   }
   const slot = getSlot(body.profile);
+  await syncSlotProxy(slot, body.proxy);
   const owner = body.owner ? String(body.owner) : '';
   const mine = slot.owned.get(owner);
   let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);

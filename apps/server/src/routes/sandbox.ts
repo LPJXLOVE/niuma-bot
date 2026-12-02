@@ -6,7 +6,7 @@ import { getVncTarget, sandboxCall, sandboxStatus } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { draftFromRecording } from '../lib/recording.js';
-import { createBrowserProfile, deleteBrowserProfile, listBrowserProfiles, resolveBrowserProfileId, updateBrowserProfile } from '../lib/browser-profiles.js';
+import { createBrowserProfile, deleteBrowserProfile, getBrowserProfileProxy, listBrowserProfiles, normalizeProxyInput, resolveBrowserProfileId, resolveStoredProxy, updateBrowserProfile } from '../lib/browser-profiles.js';
 import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 
@@ -62,20 +62,64 @@ export async function sandboxRoutes(app: FastifyInstance) {
       owner = b?.id;
       if (!profile) profile = await resolveBrowserProfileId(teamId, b?.agentConfig?.browserProfileId);
     }
-    return sandboxCall(teamId, '/browser', { action: 'wake', owner, profile }, 60_000);
+    const proxy = await getBrowserProfileProxy(teamId, profile).catch(() => null);
+    return sandboxCall(teamId, '/browser', { action: 'wake', owner, profile, proxy }, 60_000);
   });
 
-  /** 团队浏览器身份（多账号自由分配）：成员可读，管理员可增删改 */
+  const proxySchema = z
+    .object({
+      server: z.string().max(300),
+      username: z.string().max(128).optional(),
+      password: z.string().max(256).optional(),
+      clearPassword: z.boolean().optional(),
+      bypass: z.string().max(300).optional(),
+    })
+    .nullish();
+
+  /** 团队浏览器身份（多账号自由分配，支持按身份配置独立代理）：成员可读，管理员可增删改 */
   app.get('/api/sandbox/browser-profiles', async (req) => listBrowserProfiles(tenant(req).teamId));
   app.post('/api/sandbox/browser-profiles', async (req) => {
     const { teamId } = requireTeamAdmin(req);
-    const b = z.object({ name: z.string().min(1).max(40), description: z.string().max(120).optional() }).parse(req.body);
+    const b = z
+      .object({
+        name: z.string().min(1).max(40),
+        description: z.string().max(120).optional(),
+        proxy: proxySchema,
+      })
+      .parse(req.body);
     return createBrowserProfile(teamId, b);
   });
   app.patch<{ Params: { id: string } }>('/api/sandbox/browser-profiles/:id', async (req) => {
     const { teamId } = requireTeamAdmin(req);
-    const b = z.object({ name: z.string().min(1).max(40).optional(), description: z.string().max(120).optional() }).parse(req.body);
+    const b = z
+      .object({
+        name: z.string().min(1).max(40).optional(),
+        description: z.string().max(120).optional(),
+        proxy: proxySchema,
+      })
+      .parse(req.body);
     return updateBrowserProfile(teamId, req.params.id, b);
+  });
+  app.post<{ Params: { id: string } }>('/api/sandbox/browser-profiles/:id/test-proxy', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const b = z.object({ proxy: proxySchema }).optional().parse(req.body ?? undefined);
+    let proxy = await getBrowserProfileProxy(teamId, req.params.id);
+    if (b?.proxy !== undefined) {
+      // 允许在保存前直接测试表单里刚填好的代理
+      const stored = normalizeProxyInput(b.proxy, proxy ? { server: proxy.server, username: proxy.username } : null);
+      proxy = resolveStoredProxy(stored);
+      // 若表单未重填密码但已保存过密码，复用旧密码测试
+      if (proxy && !proxy.password && !b.proxy?.clearPassword) {
+        const saved = await getBrowserProfileProxy(teamId, req.params.id);
+        if (saved?.password && saved.server === proxy.server) proxy.password = saved.password;
+      }
+    }
+    return sandboxCall<{ ok: boolean; ip: string; location?: string; isp?: string; latencyMs: number; viaProxy: boolean }>(
+      teamId,
+      '/browser',
+      { action: 'test_proxy', proxy },
+      30_000,
+    );
   });
   app.delete<{ Params: { id: string } }>('/api/sandbox/browser-profiles/:id', async (req) => {
     const { teamId } = requireTeamAdmin(req);
@@ -94,7 +138,8 @@ export async function sandboxRoutes(app: FastifyInstance) {
   app.post<{ Body: { profile?: string } | null }>('/api/sandbox/recording/start', async (req) => {
     const { teamId } = tenant(req);
     const profile = await resolveBrowserProfileId(teamId, req.body?.profile);
-    return sandboxCall(teamId, '/browser', { action: 'record_start', profile }, 60_000);
+    const proxy = await getBrowserProfileProxy(teamId, profile).catch(() => null);
+    return sandboxCall(teamId, '/browser', { action: 'record_start', profile, proxy }, 60_000);
   });
   app.post<{ Body: { title?: string } | null }>('/api/sandbox/recording/stop', async (req) => {
     const r = await sandboxCall<{ events: any[]; durationMs: number; wasRecording: boolean }>(tenant(req).teamId, '/browser', { action: 'record_stop' }, 30_000);
