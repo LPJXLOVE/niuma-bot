@@ -1,12 +1,22 @@
 name: desktop-release
 
-# 打 tag（desktop-v0.1.0）或手动触发：构建桌面端，macOS 签名并公证，最后创建草稿 Release。
-# 三个平台都是「单机版」（自带 Postgres / Redis / 服务，装好就能用），这些程序按 CPU 架构编译，所以每个架构各用一台机器构建。
-# Windows 的 Redis 用 MSYS2 从官方源码编译。需要的密钥见 apps/desktop/RELEASING.md。
+# 打 tag（desktop-v0.1.0 / desktop-v0.1.0-beta.1）或手动触发：
+# 在 5 台机器上构建三平台单机版安装包（内置 Postgres / Redis / 服务），跑完冒烟测试后发布到 GitHub Releases。
+# 配置苹果签名密钥（MAC_CSC_LINK 等）时自动签名并公证；未配置时自动以 Pre-release 发布并在说明中提示首次打开方式。
 on:
   push:
     tags: ['desktop-v*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：填标签名（如 desktop-v0.1.0-beta.1）则直接创建/更新 GitHub Release；留空则仅上传构建产物'
+        required: false
+        default: ''
+      prerelease:
+        description: '标记为 Pre-release（未配置 macOS 签名证书或标签含 - 时会自动标为 Pre-release）'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -41,6 +51,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
       # Windows 版 Redis 用 MSYS2 编译（scripts/bundle.mjs 的 buildRedisWindows）
       - name: Set up MSYS2 (Windows)
         if: runner.os == 'Windows'
@@ -59,13 +70,6 @@ jobs:
       - run: npm ci
       - run: npm test -w @openbot/desktop
 
-      # 发布 tag 时，macOS 缺证书就直接失败：未签名的包会被系统拦下，不能当成正式版发出去
-      - name: Refuse to release an unsigned macOS build
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/') && env.MAC_CSC_LINK == ''
-        run: |
-          echo "::error::缺少 MAC_CSC_LINK 等签名密钥，拒绝发布未签名的 macOS 版本（见 apps/desktop/RELEASING.md）"
-          exit 1
-
       - name: Write the notarization API key
         if: runner.os == 'macOS' && env.MAC_CSC_LINK != ''
         env:
@@ -83,7 +87,7 @@ jobs:
             export CSC_LINK="$MAC_CSC_LINK" CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD"
             npm run ${{ matrix.script }} -w @openbot/desktop
           else
-            echo "::warning::没有配置 macOS 签名证书，产出的是未签名、未公证的包，只适合内部测试（见 apps/desktop/RELEASING.md）"
+            echo "::warning::没有配置 macOS 签名证书，产出未签名/未公证的测试版安装包（发布时将自动标为 Pre-release）"
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             npm run ${{ matrix.script }} -w @openbot/desktop -- -c.mac.notarize=false
           fi
@@ -111,10 +115,7 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run ${{ matrix.script }} -w @openbot/desktop
 
-      # 用安装包自己的 Electron 和 Resources/bundle 把内置服务全部拉起来，确认装好就能用（数据库能初始化、迁移能跑完、网页能打开）。
-      # 先把应用复制到仓库外面再测：在仓库里跑时，Node 找不到的包会一路往上找到仓库根目录的 node_modules，
-      # 漏打进安装包的依赖（比如只有 Next.js 间接带进来的 sharp）在 CI 上照样能加载，到用户电脑上才报错。
-      # SMOKE_BUNDLE_UNDER 让冒烟脚本确认测的是复制出去的那份，而不是仓库里的 bundle/。
+      # 用安装包自己的 Electron 和 Resources/bundle 把内置服务全部拉起来，确认装好就能用
       - name: Smoke test the bundled services (macOS)
         if: runner.os == 'macOS'
         working-directory: apps/desktop
@@ -124,13 +125,12 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/smoke/Niuma Bot.app"
           SMOKE_BUNDLE_UNDER="$RUNNER_TEMP/smoke" ELECTRON_RUN_AS_NODE=1 "$RUNNER_TEMP/smoke/Niuma Bot.app/Contents/MacOS/Niuma Bot" scripts/smoke-bundle.mjs
 
-      # 构建机装了 Visual Studio / MSYS2，缺 DLL 也能跑，冒烟测试发现不了：静态检查每个 exe / dll 的依赖都随安装包带上了
+      # 静态检查 Windows 每个 exe / dll 的依赖都随安装包带上了
       - name: Check bundled DLL dependencies (Windows)
         if: runner.os == 'Windows'
         working-directory: apps/desktop
         run: node scripts/check-win-deps.mjs
 
-      # GitHub 的 Windows 机器以管理员身份运行：这一步同时验证了 pg_ctl 降权启动 Postgres 的路径
       - name: Smoke test the bundled services (Windows)
         if: runner.os == 'Windows'
         working-directory: apps/desktop
@@ -150,7 +150,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/smoke" && cp -R "$dir" "$RUNNER_TEMP/smoke/app"
           SMOKE_BUNDLE_UNDER="$RUNNER_TEMP/smoke" ELECTRON_RUN_AS_NODE=1 "$RUNNER_TEMP/smoke/app/niuma-bot" scripts/smoke-bundle.mjs
 
-      # 构建成功不等于签名和公证真的生效：逐项验证
+      # 仅在配置了苹果签名证书时逐项验证签名与公证
       - name: Verify signature and notarization (macOS)
         if: runner.os == 'macOS' && env.MAC_CSC_LINK != ''
         working-directory: apps/desktop/release
@@ -162,7 +162,6 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$app"
             spctl --assess --type execute --verbose=4 "$app"
             xcrun stapler validate "$app"
-            # 内置的 Postgres / Redis 是 Resources 里的独立程序，--deep 不一定覆盖到：逐个检查签名和 hardened runtime
             find "$app/Contents/Resources/bundle" -type f \( -perm -u+x -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
               file -b "$f" | grep -q 'Mach-O' || continue
               codesign --verify --strict "$f"
@@ -181,7 +180,7 @@ jobs:
             apps/desktop/release/*.AppImage
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -191,7 +190,63 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Prepare checksums and release metadata
+        id: meta
+        shell: bash
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+
+          PRERELEASE="false"
+          if [ -z "$MAC_CSC_LINK" ] || [[ "$TAG" == *-* ]] || [ "$INPUT_PRERELEASE" = "true" ]; then
+            PRERELEASE="true"
+          fi
+
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+
+          cat > release-notes.md <<'EOF'
+          ## Niuma Bot Desktop
+
+          单机桌面端安装包（内置 Postgres、Redis 与 Niuma Bot 服务，装上即可在本地使用，也可连接团队服务器）。
+
+          ### 平台对应文件
+          - **macOS (Apple Silicon / M 系列)**：`*-mac-arm64.dmg`（或 `.zip`）
+          - **macOS (Intel)**：`*-mac-x64.dmg`（或 `.zip`）
+          - **Windows (x64)**：`*-win-x64.exe`
+          - **Linux (x64 / arm64)**：`*-linux-x64.AppImage` / `*-linux-arm64.AppImage`
+          - **校验文件**：`SHA256SUMS.txt`
+          EOF
+
+          if [ -z "$MAC_CSC_LINK" ] || [ -z "$WIN_CSC_LINK" ]; then
+            cat >> release-notes.md <<'EOF'
+
+          > **安装提示（未签名预览版）**
+          > - **macOS**：首次打开如遇系统拦截，可在「系统设置 → 隐私与安全性」中点「仍要打开」，或在终端执行：
+          >   ```bash
+          >   xattr -dr com.apple.quarantine "/Applications/Niuma Bot.app"
+          >   ```
+          > - **Windows**：SmartScreen 提示「未知发布者」时，点「更多信息 → 仍要运行」。
+          EOF
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Niuma Bot Desktop (${{ steps.meta.outputs.tag }})
+          draft: false
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          body_path: release-notes.md
           files: dist/*
