@@ -32,9 +32,11 @@ npm install && docker compose up -d && npm run db:push
 # 3. Build the Cloud Computer image & start API(4000) / Worker / Web(3000)
 npm run sandbox:build && npm run dev`,
         deploy: `# One-command server deploy with automatic HTTPS & Cloud Computer
-cd deploy
-cp .env.example .env   # Set DOMAIN and SECRET_KEY
-docker compose up -d --build`,
+cp deploy/.env.example deploy/.env   # Set DOMAIN, SECRET_KEY & POSTGRES_PASSWORD
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+
+# Prebuilt cloud / air-gapped offline deploy:
+# bash deploy/provision-tenant.sh --domain ai.example.com --registry ghcr.io/<org>`,
         mock: `# Try tools, memory & approval cards with no API cost
 npm run mock-llm -w @openbot/server
 # Local OpenAI-compatible mock endpoint: http://127.0.0.1:11999/v1`,
@@ -54,9 +56,11 @@ npm install && docker compose up -d && npm run db:push
 # 3. 构建云电脑镜像并启动 API(4000) / Worker / Web(3000)
 npm run sandbox:build && npm run dev`,
         deploy: `# 服务器一键部署（含自动 HTTPS、登录与云电脑）
-cd deploy
-cp .env.example .env   # 填写 DOMAIN 与 SECRET_KEY
-docker compose up -d --build`,
+cp deploy/.env.example deploy/.env   # 填写 DOMAIN、SECRET_KEY 与 POSTGRES_PASSWORD
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+
+# 预构建云托管 / 纯内网离线部署：
+# bash deploy/provision-tenant.sh --domain ai.example.com --registry ghcr.io/<org>`,
         mock: `# 不花模型费用，体验工具调用、记忆与审批卡片
 npm run mock-llm -w @openbot/server
 # 本地假模型服务：http://127.0.0.1:11999/v1（OpenAI 兼容）`,
@@ -80,8 +84,9 @@ npm run dist:linux -w @openbot/desktop  # Linux (.AppImage)`,
     });
     if (code) code.textContent = snippets[key];
   };
-  tabs.forEach((t) => t.addEventListener('click', () => render(t.dataset.qs || 'dev')));
-  if (code) render('dev');
+  const initialKey = document.querySelector('.qs-tab.active')?.dataset.qs || 'deploy';
+  tabs.forEach((t) => t.addEventListener('click', () => render(t.dataset.qs || initialKey)));
+  if (code) render(initialKey);
 
   copyBtn?.addEventListener('click', async () => {
     const prev = copyBtn.textContent;
