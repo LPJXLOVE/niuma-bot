@@ -3,6 +3,7 @@
   "name": "Niuma Bot",
   "version": "0.1.0",
   "description": "让 Niuma Bot 用你自己的 Chrome 上网：只访问你允许的网站，沿用你已经登录的账号。",
+  "homepage_url": "https://lpjxlove.github.io/niuma-bot/",
   "minimum_chrome_version": "116",
   "permissions": [
     "tabs",
@@ -25,11 +26,17 @@
     "default_title": "Niuma Bot",
     "default_popup": "popup.html",
     "default_icon": {
-      "128": "icon.png"
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
     }
   },
   "icons": {
-    "128": "icon.png"
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
   },
   "optional_permissions": [
     "debugger"
