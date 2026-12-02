@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Niuma Bot — 能进生产环境的开源 AI 数字员工</title>
-  <meta name="description" content="连接浏览器、手机、企业系统与大模型，自动完成电商巡检、跨系统对账、告警排查与运营汇报。高风险操作先审批、凭据密文隔离、AGPL-3.0 开源，提供专属云托管与企业私有化定制。" />
+  <meta name="description" content="在一个持久工作区里运行 DeepSeek、Claude、Codex、OpenAI 与内网本地模型。AI 同事自动分工、操作浏览器与手机、关键动作先审批——AGPL-3.0 开源免费评估，原厂交付专属云托管与企业私有化。" />
   <link rel="alternate" hreflang="zh-CN" href="./index.html" />
   <link rel="alternate" hreflang="en" href="./en/index.html" />
   <meta property="og:title" content="Niuma Bot — 能进生产环境的开源 AI 数字员工" />
@@ -12,347 +12,517 @@
   <meta property="og:image" content="./assets/og.png" />
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
   <link rel="stylesheet" href="./styles.css?v=5" />
-  <link rel="stylesheet" href="./site.css?v=2" />
+  <link rel="stylesheet" href="./site.css?v=3" />
 </head>
-<body>
-  <div class="page-backdrop" aria-hidden="true"></div>
-
+<body class="home-page">
   <header class="site-header">
     <div class="wrap header-bar">
       <a href="#top" class="brand" aria-label="Niuma Bot 首页">
         <img src="./assets/logo.png" alt="" />
         <span>Niuma Bot</span>
       </a>
+
       <nav id="nav-pills" class="nav-pills" aria-label="主导航">
-        <a href="#use-cases">业务场景</a>
-        <a href="#safety">安全护栏</a>
-        <a href="#developers">开源与部署</a>
-        <a href="./pricing.html">企业方案</a>
+        <a href="#features">核心能力</a>
+        <a href="#teams">企业方案</a>
+        <a href="#developers">开源部署</a>
+        <a href="./pricing.html">授权与定价</a>
         <a href="#faq">常见问题</a>
+        <a href="#download">下载</a>
       </nav>
+
       <div class="header-actions">
         <a href="./en/index.html" class="lang-link" hreflang="en" lang="en">EN</a>
-        <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">预约 1v1 演示</a>
+        <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn sm pill-white">预约演示</a>
+        <a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer" class="pill-btn sm pill-glass">GitHub →</a>
         <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-label="菜单" aria-expanded="false">☰</button>
       </div>
     </div>
   </header>
 
   <main id="top">
-    <!-- Hero -->
-    <section class="home-hero">
+    <!-- 1. HERO -->
+    <section class="ob-hero">
+      <div class="ob-hero-grid" aria-hidden="true"></div>
+      <div class="ob-hero-beam" aria-hidden="true"></div>
       <div class="wrap">
-        <div class="eyebrow-pill"><span class="pulse-dot"></span><span>AGPL-3.0 开源 · 支持内网私有化与专属云托管 · 飞书 / Slack / 桌面 / 移动端</span></div>
-        <h1>能进生产环境的 AI 数字员工，<br /><span class="mint-grad">执行归它，拍板归你。</span></h1>
-        <p class="home-lede">连接浏览器、手机、企业业务系统与大模型，自动完成电商巡检、跨系统对账、告警排查与运营汇报。关键动作卡片审批、凭据密文隔离、全程可审计——免费自部署验证，原厂交付云托管与内网私有化。</p>
-        <div class="home-cta">
-          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-lg btn-primary">预约 1v1 企业演示</a>
-          <a href="#developers" class="btn btn-lg btn-ghost">开源版 10 分钟自部署</a>
+        <div class="ob-announce">
+          <span class="ob-announce-badge">AGPL-3.0</span>
+          <span>开源可自部署 · 专属云托管 · 企业内网私有化 · macOS · Windows · Linux</span>
         </div>
-        <div class="home-trust">
-          <span>数据不出企业内网 · 凭据密文隔离</span>
-          <span>高风险操作先审批 · 删除前自动快照</span>
-          <span>直连自有模型或本地大模型 · 零加价</span>
-        </div>
-        <figure class="app-shot" style="margin-bottom:0;">
-          <div class="app-shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>运营小分队</span></div>
-          <img src="./assets/app/zh/done.jpg" width="2000" height="1250" alt="Niuma Bot 多 Agent 协作界面：运营协调者把供应商比价任务分派给三个专业 Bot 并行查价、制表和写推荐结论，右侧看板实时显示三项交付进度" />
-        </figure>
-        <p class="shot-caption">真实运行界面：下发「对比三家供应商报价与交期」，协调者自动拆解并分派给 3 个专业 Bot 并行查价、制表、出结论，所有步骤与产出可追溯。</p>
-      </div>
-    </section>
 
-    <!-- Use cases -->
-    <section id="use-cases" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">PRODUCTION USE CASES</span>
-          <h2>不是玩具聊天框，直接顶替高频重复岗位</h2>
-          <p>具备云电脑浏览器、真机手机控制、凭据保险箱与条件触发能力，直接切入算得出 ROI 的业务环节。</p>
-        </div>
-        <div class="case-grid">
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">🛒</span>
-            <h3>电商与竞品全天巡检</h3>
-            <p>定时巡检多平台店铺价格、库存与差评异动；平时静默不烧 Token，触发阈值立刻发飞书卡片提醒并给调价建议。</p>
-            <div class="mini-chat"><div class="me">每小时盯住 20 家竞品主力款，降价超过 5% 立刻推运营群</div><div class="bot">已配置条件触发，<b>只在出现降价或差评异常时唤醒并汇报。</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">🏢</span>
-            <h3>跨老旧系统 AI-RPA 对账录单</h3>
-            <p>替代一改版就报错的传统 RPA：通过「录制生成技能 + 视觉浏览器 + 凭据保险箱」操作无 API 的 ERP/财务后台，提交前弹审批卡。</p>
-            <div class="mini-chat"><div class="me">把今天导出的采购单核对后录入旧版 ERP，提交前给我确认</div><div class="bot">38 笔核对完成（2 笔异常已标红），<b>等你点「允许」后正式提交。</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">⚙️</span>
-            <h3>研发与运维告警自动排查</h3>
-            <p>监听 Sentry 严重报错与 GitHub PR / CI 失败，自动拉起编码 Agent 定位根因、给修复方案并沉淀排查报告，大幅缩短 MTTR。</p>
-            <div class="mini-chat"><div class="me">盯住生产 Sentry，出现新的 P0 报错自动查提交记录定位原因</div><div class="bot">捕获订单接口空指针，<b>已定位到昨晚 PR #412 并附修复草稿。</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">🔎</span>
-            <h3>供应链寻源与多方比价</h3>
-            <p>多个专业 Bot 并行查资料、核交期、生成交互式数据看板与采购推荐报告，把半天的手工整理压缩到几分钟。</p>
-            <div class="mini-chat"><div class="me">比一下这三家供应商的阶梯报价和交期，下班前出对比看板</div><div class="bot">交互式对比表已生成，<b>推荐乙供应商</b>：交期 7 天、综合成本最低。</div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">✉️</span>
-            <h3>客户邮件与工单自动响应</h3>
-            <p>每个 Bot 可绑定专属邮箱：来信与附件自动解析、查询内部资料起草回复，强制经负责人确认后发出，杜绝误发事故。</p>
-            <div class="mini-chat"><div class="me">售后邮箱来信自动查订单状态起草回复，发之前必须给我看一眼</div><div class="bot">已核对订单与物流草拟回信，<b>你点「允许」后我再发送。</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">📱</span>
-            <h3>移动端后台业务自动化</h3>
-            <p>通过 ADB / iOS 驱动真机，自动操作仅限手机端的抖店、企微或社媒后台；遇到登录与验证码时自动通知人工接管。</p>
-            <div class="mini-chat"><div class="me">每天 18 点拉取抖店手机端转化截图并汇总到飞书日报</div><div class="bot">已定时接入，<b>遇短信验证码会自动弹卡片请你接手。</b></div></div>
-          </article>
-        </div>
-      </div>
-    </section>
+        <h1 class="ob-hero-title">
+          <span>认识</span>
+          <span class="ob-title-icon"><img src="./assets/logo.png" alt="" /></span>
+          <span>Niuma Bot</span>
+        </h1>
 
-    <!-- Teamwork -->
-    <section id="teamwork" class="section">
-      <div class="wrap split">
-        <div class="split-text">
-          <span class="section-kicker">MULTI-AGENT ORCHESTRATION</span>
-          <h2>多角色协作，像一条标准化业务流水线</h2>
-          <p>每个 Bot 绑定独立角色、模型、MCP 权限与行业技能包。业务人员只需对协调者下达目标，任务自动拆解、并行执行、结果回流并沉淀看板。</p>
-          <ul class="check-list">
-            <li><span class="ic" aria-hidden="true">👥</span><div><b>并行分派与交接闭环</b>一个协作群支持最多 6 个专业 Bot 并行推进，看板实时记录目标、分工与共享产出。</div></li>
-            <li><span class="ic" aria-hidden="true">📚</span><div><b>经验沉淀为团队资产</b>重复 3 次的流程自动建议固化为技能（Skills）或定时任务，员工离职流程不丢。</div></li>
-            <li><span class="ic" aria-hidden="true">📊</span><div><b>交互式 Canvas 报告</b>直接产出可排序表格、图表看板和带版本历史的网页报告，一键分享给管理层。</div></li>
-          </ul>
-        </div>
-        <div class="transcript" role="img" aria-label="对话示例：你提出比价需求，协调者把任务分给三个 Bot，最后给出推荐">
-          <div class="tr-row me"><div class="tr-bubble">帮我比一下这三家供应商的报价，下班前给我</div></div>
-          <div class="tr-row"><div class="tr-av" style="background:#4cf5c7">协</div><div><div class="tr-name">运营协调者</div><div class="tr-bubble">已经分给大家一起做，做完我汇总给你。<div class="tr-tasks"><span>资料马 · 查三家报价</span><span>数据马 · 做对比表</span><span>文案牛 · 写推荐意见</span></div></div></div></div>
-          <div class="tr-row"><div class="tr-av" style="background:#60a5fa">数</div><div><div class="tr-name">数据马</div><div class="tr-bubble">对比表做好了：甲 ¥38.5 / 乙 ¥41.0 / 丙 ¥36.8，交期分别是 15 / 7 / 20 天。</div></div></div>
-          <div class="tr-row"><div class="tr-av" style="background:#f5a35b">文</div><div><div class="tr-name">文案牛</div><div class="tr-bubble">推荐<b>乙供应商</b>：单价贵 6%，但 7 天就能交货、500 件起订，最适合这次小批量补货。</div></div></div>
-        </div>
-      </div>
-    </section>
+        <p class="ob-hero-sub">
+          在一个持久工作区里运行 <strong>DeepSeek、Claude、Codex、OpenAI 与内网本地模型</strong>。<br />
+          AI 数字员工自动分工、操作浏览器与真机手机、高风险动作弹卡片审批——<strong>执行归它，拍板归你。</strong>
+        </p>
 
-    <!-- Safety -->
-    <section id="safety" class="section">
-      <div class="wrap split reverse">
-        <div class="split-text">
-          <span class="section-kicker">ENTERPRISE GUARDRAILS</span>
-          <h2>敢放进企业生产环境跑的 4 道安全护栏</h2>
-          <p>Agent 落不进生产，最大的阻力不是不够聪明，而是「怕它失控」。Niuma Bot 把权限、凭据、回滚和审计做进了执行引擎底层。</p>
-          <ul class="check-list">
-            <li><span class="ic" aria-hidden="true">✋</span><div><b>高风险操作强制审批</b>发邮件、付款、提交表单、跨目录写入一律先停下来弹审批卡片，在飞书 / Slack / 手机上即可一键拍板。</div></li>
-            <li><span class="ic" aria-hidden="true">🔐</span><div><b>AES-256-GCM 凭据保险箱</b>系统账号与 API 密钥加密存放，由服务端代填并自动脱敏输出，大模型永远看不到明文密码。</div></li>
-            <li><span class="ic" aria-hidden="true">↩️</span><div><b>删除前快照 + 全量审计日志</b>文件删除自动备份可一键恢复；每次工具调用、审批人、凭据使用全部写入团队审计日志。</div></li>
-            <li><span class="ic" aria-hidden="true">🛡️</span><div><b>防提示词注入二次审核</b>读取过外部网页、邮件或第三方数据后，敏感放行操作自动触发模型复查，拦截外部恶意指令劫持。</div></li>
-          </ul>
+        <div class="ob-hero-ctas">
+          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn lg pill-white">预约 1v1 企业演示</a>
+          <a href="#download" class="pill-btn lg pill-glass">免费下载 / 开源自部署</a>
         </div>
-        <div class="duo">
-          <figure class="app-shot" style="margin:0;">
-            <div class="app-shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>运营小分队</span></div>
-            <img src="./assets/app/zh/mail-card.jpg" width="1100" height="830" loading="lazy" alt="审批卡片：文案牛想发送邮件，显示收件人、主题和正文草稿，下方有允许、始终允许、拒绝三个按钮" />
-          </figure>
-          <figure class="phone" style="margin:0;">
-            <img src="./assets/app/zh/mail-mobile.jpg" width="780" height="1688" loading="lazy" alt="手机上的待处理页面，同一封邮件草稿等待你确认" />
-          </figure>
-        </div>
-      </div>
-    </section>
 
-    <!-- Anywhere -->
-    <section id="anywhere" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">OMNICHANNEL ENTRY</span>
-          <h2>无缝接入团队现有办公入口</h2>
-          <p>不改变员工使用习惯：在飞书、Slack、邮件或手机里直接派活与审批，后台自动路由到对应部门的 Bot 与隔离工作区。</p>
+        <div class="ob-hero-meta">
+          <span>数据留在本地或公司内网</span>
+          <span>AES-256 凭据隔离 · 删除前自动快照</span>
+          <span>直连自有模型 · 零加价</span>
         </div>
-        <div class="chip-grid">
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🪶</span><strong>飞书 / Lark</strong><span>长连接免公网地址，单聊/群聊 @ 派活，审批卡片一键点。</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">💬</span><strong>Slack</strong><span>Socket Mode 接入，频道消息串自动跟进与按钮审批。</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">📧</span><strong>企业邮箱</strong><span>每个 Bot 独立收件地址，来信与附件自动触发处理。</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🔌</span><strong>MCP / Webhook</strong><span>标准协议打通 Notion、Jira、Sentry 及企业自研 ERP/CRM。</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">✈️</span><strong>Telegram</strong><span>出海与跨国团队移动端随时派活、接收图表与审批。</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">📱</span><strong>iOS / Android App</strong><span>原生移动端管理待审批事项、查看成果并接收系统推送。</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🧩</span><strong>Chrome 插件</strong><span>复用员工本机已登录内网会话，按站点精细授权。</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🏷️</span><strong>配置化白标</strong><span>商业授权支持一键替换企业 Logo、名称与独立域名。</span></div>
-        </div>
-      </div>
-    </section>
 
-    <!-- Models -->
-    <section id="models" class="section">
-      <div class="wrap">
-        <div class="section-head center">
-          <span class="section-kicker">MODEL SOVEREIGNTY</span>
-          <h2>模型自主可控，零差价，支持纯内网本地算力</h2>
-          <p>不绑定特定模型厂商，也不倒卖 Token 积分。每个 Bot 可按成本与精度单独选型——复杂推理用旗舰模型，批量巡检用轻量模型，涉密内网直连私有部署模型。</p>
-        </div>
-        <div class="model-strip" style="justify-content:center;">
-          <span>DeepSeek</span><span>通义千问</span><span>Kimi</span><span>智谱</span><span>Claude</span><span>OpenAI</span><span>Gemini</span><span>Grok</span><span>vLLM / Ollama 私有模型</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Developers -->
-    <section id="developers" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">OPEN SOURCE &amp; ARCHITECTURE</span>
-          <h2>给技术团队：AGPL-3.0 代码全透明，10 分钟跑通内网 POC</h2>
-          <p>核心底座开源可审计，支持单机 Docker 快速评估、预构建镜像云托管与纯内网离线交付。Skills、外部 MCP 与业务产出 100% 归企业所有，不受 AGPL 传染；商业授权详见<a href="./pricing.html" style="color:var(--mint)">企业方案</a>。</p>
-        </div>
-        <div class="dev-grid">
-          <article class="dev-card"><h3>🦾 驱动本机编程 Agent</h3><p>直接桥接团队已有的 <code>Codex</code>、<code>Claude Code</code>、<code>Antigravity CLI</code> 与 <code>DeepSeek Harness</code>，权限请求转审批卡片。</p></article>
-          <article class="dev-card"><h3>🔌 标准 MCP 与企业连接器</h3><p>支持 stdio / HTTP MCP，一键 OAuth 接入 Notion、Linear、Jira、Sentry、Stripe，或封装企业私有 ERP/数据库接口。</p></article>
-          <article class="dev-card"><h3>💻 隔离云电脑沙箱</h3><p>每团队独立 Docker 容器（Ubuntu + Chromium + Python/Node），支持 noVNC 实时查看与人工接管鼠标键盘。</p></article>
-          <article class="dev-card"><h3>⏰ 事件与条件触发器</h3><p>支持 Cron、Webhook、邮件、GitHub 事件，以及「仅在只读查询命中新异常时才唤醒模型」的低成本条件触发。</p></article>
-          <article class="dev-card"><h3>🛡️ 多团队隔离与审计</h3><p>团队级数据、沙箱与 Token 额度完全隔离，所有工具调用、审批决策和凭据使用留痕可查。</p></article>
-          <article class="dev-card"><h3>📦 离线私有化与白标</h3><p>提供纯内网离线镜像导出包、离线 Ed25519 商业 License 校验与免改码配置化白标，平滑跟进主干升级。</p></article>
-        </div>
-        <div class="terminal">
-          <div class="terminal-bar">
-            <div class="qs-tabs" role="tablist">
-              <button class="qs-tab active" data-qs="deploy" type="button" role="tab" aria-selected="true">服务器部署</button>
-              <button class="qs-tab" data-qs="dev" type="button" role="tab" aria-selected="false">本机开发</button>
-              <button class="qs-tab" data-qs="mock" type="button" role="tab" aria-selected="false">零成本试用</button>
-              <button class="qs-tab" data-qs="desktop" type="button" role="tab" aria-selected="false">桌面端打包</button>
+        <!-- Interactive macOS App Window -->
+        <div class="ob-window-wrap">
+          <div class="ob-window-glow" aria-hidden="true"></div>
+          <div class="ob-window">
+            <div class="ob-window-bar">
+              <div class="ob-traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="ob-window-tabs" role="tablist" aria-label="真实界面预览">
+                <button type="button" class="ob-win-tab active" role="tab" aria-selected="true"
+                  data-src="./assets/app/zh/done.jpg"
+                  data-alt="多 Agent 群聊协作与实时任务看板"
+                  data-caption="群聊协作：一句需求自动拆解分派给 3 个专业 Bot 并行查价、制表、出结论，右侧看板全程可追溯。">群聊协作看板</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
+                  data-src="./assets/app/zh/mail-card.jpg"
+                  data-alt="高风险操作人工审批卡片"
+                  data-caption="安全审批：发邮件、付款、提交表单默认停下来弹审批卡片，在网页、飞书或手机上点「允许」才执行。">审批与风控</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
+                  data-src="./assets/screens/connectors-dark.png"
+                  data-alt="标准 MCP 连接器与企业系统集成"
+                  data-caption="MCP 与连接器：一键授权接入 Notion、Jira、Sentry、Linear 及企业自研 ERP / 数据库接口。">MCP 连接器</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
+                  data-src="./assets/screens/models-dark.png"
+                  data-alt="多模型服务商与本机 Agent 路由配置"
+                  data-caption="模型自主可控：每个 Bot 单独配置不同大模型或本机 Codex / Claude Code，直连无差价。">多模型路由</button>
+              </div>
+              <span class="ob-window-badge">LIVE WORKSPACE</span>
             </div>
-            <button id="qs-copy" class="btn btn-sm btn-ghost" type="button">📋 复制命令</button>
+            <div class="ob-window-stage">
+              <img id="hero-win-img" src="./assets/app/zh/done.jpg" width="2000" height="1250" alt="多 Agent 群聊协作与实时任务看板" />
+            </div>
+            <div class="ob-window-caption">
+              <span id="hero-win-caption">群聊协作：一句需求自动拆解分派给 3 个专业 Bot 并行查价、制表、出结论，右侧看板全程可追溯。</span>
+            </div>
           </div>
-          <pre class="terminal-pre"><code id="qs-code"></code></pre>
         </div>
       </div>
     </section>
 
-    <!-- Pricing teaser -->
-    <section id="pricing" class="section">
+    <!-- 2. AGENT CONSTELLATION NETWORK -->
+    <section class="ob-network" id="network">
       <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">OPEN SOURCE &amp; ENTERPRISE</span>
-          <h2>开源评估零门槛，生产落地按需选</h2>
-          <p>AGPL-3.0 + 商业双许可。不赚个人零散月费，也不加价倒卖模型；团队可根据安全合规与运维人力，选择自部署、专属云托管或企业内网私有化。</p>
+        <div class="ob-sec-head center">
+          <span class="ob-kicker">MULTI-AGENT CONSTELLATION</span>
+          <h2>你的 AI 数字员工协同作战</h2>
+          <p>每个角色独立配置模型、工具与审批策略，把高频重复业务拆成 7×24 自动运转的标准化流水线。</p>
         </div>
-        <div class="price-teaser">
-          <div class="pt-card free">
-            <h3>开源社区版（AGPL-3.0）</h3>
-            <div class="pt-price">¥0</div>
-            <ul>
-              <li>全部核心能力，不限 Bot 与任务数</li>
-              <li>适合个人使用与企业不改码内网 POC 评估</li>
-              <li>直连自有 AI 账号或本地大模型，零加价</li>
-            </ul>
-            <a href="#download" class="btn btn-primary">免费下载 / 自部署</a>
+
+        <div class="ob-orbit-stage">
+          <svg class="ob-orbit-svg" viewBox="0 0 1040 440" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+            <circle cx="520" cy="220" r="115" fill="none" stroke="rgba(255,255,255,0.07)" stroke-dasharray="4 6" />
+            <circle cx="520" cy="220" r="205" fill="none" stroke="rgba(76,245,199,0.12)" stroke-dasharray="5 7" />
+            <circle cx="520" cy="220" r="320" fill="none" stroke="rgba(255,255,255,0.05)" stroke-dasharray="3 8" />
+            <g stroke="rgba(76,245,199,0.22)" stroke-width="1.2" stroke-dasharray="4 5">
+              <line x1="520" y1="220" x2="220" y2="105" />
+              <line x1="520" y1="220" x2="820" y2="105" />
+              <line x1="520" y1="220" x2="170" y2="235" />
+              <line x1="520" y1="220" x2="870" y2="235" />
+              <line x1="520" y1="220" x2="265" y2="355" />
+              <line x1="520" y1="220" x2="775" y2="355" />
+            </g>
+          </svg>
+
+          <div class="ob-orbit-center"><img src="./assets/logo.png" alt="Niuma Bot Hub" /></div>
+
+          <div class="ob-node" style="left:21%;top:24%;">
+            <span class="ob-node-ico" style="background:#61e2b7;">🛒</span>
+            <div class="ob-node-txt"><strong>电商竞品巡检</strong><small>DeepSeek · 条件触发</small></div>
           </div>
-          <div class="pt-card">
-            <h3>专属云托管版</h3>
-            <div class="pt-price">免运维<small>7×24 专属实例</small></div>
-            <ul>
-              <li>单租户独立云实例与专属云电脑沙箱</li>
-              <li>内置商业授权，含每日自动备份与版本升级</li>
-              <li>直连自有模型，团队当天即可全天候上线</li>
-            </ul>
-            <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">预约开通云托管</a>
+          <div class="ob-node" style="left:79%;top:24%;">
+            <span class="ob-node-ico" style="background:#cbb2ff;">🏢</span>
+            <div class="ob-node-txt"><strong>AI-RPA 对账录单</strong><small>Claude · 视觉浏览器</small></div>
           </div>
-          <div class="pt-card">
-            <h3>企业私有化与定制</h3>
-            <div class="pt-price">企业方案<small>私有化 · 定制 · SLA</small></div>
-            <ul>
-              <li>商业双许可：豁免 AGPL 传染，支持闭源二开与白标</li>
-              <li>纯内网离线部署、SSO 与企业组织架构对接</li>
-              <li>2~4 周行业工作流定制（专属 MCP + 技能包）与年度维保</li>
-            </ul>
-            <a href="./pricing.html" class="btn btn-ghost">查看完整企业方案</a>
+          <div class="ob-node" style="left:16%;top:54%;">
+            <span class="ob-node-ico" style="background:#7ec4ff;">⚙️</span>
+            <div class="ob-node-txt"><strong>研发告警排查</strong><small>Codex · Sentry / PR</small></div>
+          </div>
+          <div class="ob-node" style="left:84%;top:54%;">
+            <span class="ob-node-ico" style="background:#f2c96d;">🔎</span>
+            <div class="ob-node-txt"><strong>供应链比价寻源</strong><small>Qwen · Canvas 看板</small></div>
+          </div>
+          <div class="ob-node" style="left:26%;top:81%;">
+            <span class="ob-node-ico" style="background:#ffad96;">✉️</span>
+            <div class="ob-node-txt"><strong>邮件工单响应</strong><small>专属邮箱 · 草稿审批</small></div>
+          </div>
+          <div class="ob-node" style="left:74%;top:81%;">
+            <span class="ob-node-ico" style="background:#8be0c5;">📱</span>
+            <div class="ob-node-txt"><strong>移动端后台自动化</strong><small>ADB / iOS · 人工接管</small></div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- FAQ -->
-    <section id="faq" class="section">
-      <div class="wrap faq-wrap">
-        <div class="section-head" style="margin-bottom:0;">
-          <span class="section-kicker">FAQ</span>
-          <h2>企业评估常见问题</h2>
-          <p>还有其他架构或合作问题？发邮件至 <a href="mailto:jasonai888888@gmail.com" style="color:var(--mint)">jasonai888888@gmail.com</a>。</p>
+    <!-- 3. ASYMMETRIC BENTO FEATURE GRID -->
+    <section class="ob-sec" id="features">
+      <div class="wrap">
+        <div class="ob-sec-head">
+          <span class="ob-kicker">WHAT NIUMA BOT DOES</span>
+          <h2>不是玩具聊天框，为生产闭环而建</h2>
+          <p>从多角色并行协作到凭据保险箱、视觉浏览器与真机控制，把企业里最耗人力的重复流程一次接管。</p>
         </div>
-        <div class="faq-list">
+
+        <div class="ob-bento">
+          <!-- Card 1 -->
+          <article class="bento-card span-7">
+            <h3>像真实团队一样分工与交接</h3>
+            <p>一个群聊最多 6 个专业 Bot 并行开工。对协调者说一句目标，自动拆解、执行、汇总成可交互 Canvas 看板并留存审计轨迹。</p>
+            <div class="bento-chat">
+              <div class="bc-row">
+                <span class="bc-av" style="background:#61e2b7;">协</span>
+                <div class="bc-bub">
+                  <strong>运营协调者</strong> · 已拆分任务并分派给 3 位成员并行执行
+                  <div class="bc-tags"><span>资料马 · 核查三家报价</span><span>数据马 · 生成对比看板</span><span>文案牛 · 输出采购建议</span></div>
+                </div>
+              </div>
+              <div class="bc-row">
+                <span class="bc-av" style="background:#7ec4ff;">数</span>
+                <div class="bc-bub">对比表已完成：甲 ¥38.5 / 乙 ¥41.0 / 丙 ¥36.8，交期 15 / 7 / 20 天。</div>
+              </div>
+              <div class="bc-row">
+                <span class="bc-av" style="background:#f2c96d;">文</span>
+                <div class="bc-bub">推荐 <strong>乙供应商</strong>：7 天交货、500 件起订，综合断货风险最低。</div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2 -->
+          <article class="bento-card span-5">
+            <h3>直连任意模型与本机 Agent</h3>
+            <p>不卖积分、不加价。每个 Bot 可按成本与精度单独选模型，或直接驱动本机已登录的编码 Agent，支持纯内网本地算力。</p>
+            <div class="ob-marquee-wrap" aria-hidden="true">
+              <div class="ob-marquee">
+                <span class="ob-m-pill">DeepSeek</span><span class="ob-m-pill">Claude Code</span><span class="ob-m-pill">Codex</span><span class="ob-m-pill">通义千问</span><span class="ob-m-pill">OpenAI</span><span class="ob-m-pill">Kimi</span>
+                <span class="ob-m-pill">DeepSeek</span><span class="ob-m-pill">Claude Code</span><span class="ob-m-pill">Codex</span><span class="ob-m-pill">通义千问</span><span class="ob-m-pill">OpenAI</span><span class="ob-m-pill">Kimi</span>
+              </div>
+              <div class="ob-marquee rev">
+                <span class="ob-m-pill">vLLM 内网模型</span><span class="ob-m-pill">Ollama</span><span class="ob-m-pill">Gemini</span><span class="ob-m-pill">Antigravity CLI</span><span class="ob-m-pill">智谱 GLM</span><span class="ob-m-pill">Grok</span>
+                <span class="ob-m-pill">vLLM 内网模型</span><span class="ob-m-pill">Ollama</span><span class="ob-m-pill">Gemini</span><span class="ob-m-pill">Antigravity CLI</span><span class="ob-m-pill">智谱 GLM</span><span class="ob-m-pill">Grok</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 3: High-contrast Mint Accent Card -->
+          <article class="bento-card accent-mint span-5">
+            <h3>数据留在你的本机或企业内网</h3>
+            <p>对话、工作区文件、浏览器登录态和账号凭据 100% 落在你可控的机器上，不经过第三方 SaaS 中转。</p>
+            <div class="local-folder-card">
+              <div class="local-folder-head"><span>ON YOUR INFRASTRUCTURE</span><span>AES-256-GCM</span></div>
+              <div class="local-folder-grid">
+                <div class="local-folder-item">🔐 凭据保险箱</div>
+                <div class="local-folder-item">📁 隔离工作区</div>
+                <div class="local-folder-item">↩️ 删除前快照</div>
+                <div class="local-folder-item">📜 全量审计日志</div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 4 -->
+          <article class="bento-card span-7">
+            <h3>4 道生产级安全护栏，不怕 Agent 失控</h3>
+            <p>发邮件、付款、提交表单与越界写入强制弹审批卡；读取外部网页后自动触发防提示词注入二次复查，在飞书、Slack 或手机上即可一键拍板。</p>
+            <div class="bento-approval">
+              <div class="ba-head"><span>🛡️ 需要人工确认 · 外部邮件发送</span><span>飞书 / 手机同步</span></div>
+              <div class="ba-body"><strong>收件人：</strong>partner@vendor.com · <strong>主题：</strong>Q4 补货采购确认单（38 项核对完成，等待你拍板发出）</div>
+              <div class="ba-actions">
+                <span class="ba-allow">✓ 允许执行</span>
+                <span class="ba-deny">修改意见退回</span>
+                <span class="ba-deny">拒绝</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 5 -->
+          <article class="bento-card span-6">
+            <h3>条件触发：平时零消耗，有异常才叫醒模型</h3>
+            <p>定时调用只读工具轮询 Sentry、GitHub、电商后台或数据库；没变化时什么都不发生、零 Token 燃烧，命中条件立刻执行并推送飞书卡片。</p>
+            <div class="bento-flow">
+              <div class="bf-trigger"><span>⚡ 条件触发 · 每 15 分钟只读检查</span><span>0 Token 待机</span></div>
+              <div class="bf-branches">
+                <div class="bf-node"><strong>电商巡检 Bot</strong>发现竞品降价 &gt; 5%，生成调价建议</div>
+                <div class="bf-node"><strong>飞书 / Slack 通知</strong>卡片推送负责人，一键审批落地</div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 6 -->
+          <article class="bento-card span-6">
+            <h3>操作真实浏览器与手机，打通无 API 老系统</h3>
+            <p>每团队独立 Docker 云电脑（Chromium + noVNC 实时接管），支持录制操作自动生成技能，也能通过 ADB / iOS 驱动真机处理移动端后台。</p>
+            <div class="bento-flow">
+              <div class="bf-branches" style="border-top:0;padding-top:0;">
+                <div class="bf-node"><strong>💻 隔离云电脑 + 录制技能</strong>视觉元素标注点击，凭据自动代填脱敏</div>
+                <div class="bf-node"><strong>📱 Android / iOS 真机控制</strong>遇短信验证码或登录自动请求人工接管</div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. OPTICAL GLASS LENS ¥0 CENTERPIECE -->
+    <section class="ob-zero" id="open-source">
+      <div class="wrap">
+        <div class="ob-zero-eyebrow">OPEN SOURCE CORE · GNU AGPL-3.0</div>
+        <div class="ob-zero-stage">
+          <div class="ob-zero-num">¥0</div>
+          <div class="ob-glass-lens" aria-hidden="true"></div>
+        </div>
+        <div class="ob-zero-checks">
+          <span>全部核心功能完整开源</span>
+          <span>个人使用与企业不改码内网 POC 永久免费</span>
+          <span>Skills、外部 MCP 与业务产出 100% 归你所有</span>
+        </div>
+        <div class="ob-hero-ctas" style="margin-bottom:0;">
+          <a href="#download" class="pill-btn lg pill-white">免费下载 / 自部署</a>
+          <a href="./pricing.html" class="pill-btn lg pill-glass">查看企业授权与方案 →</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. STICKY 2-COLUMN ENTERPRISE TEAMS SHOWCASE -->
+    <section class="ob-sec" id="teams">
+      <div class="wrap ob-teams-grid">
+        <div class="ob-teams-sticky">
+          <span class="ob-kicker">NIUMA BOT FOR TEAMS &amp; ENTERPRISE</span>
+          <h2>Niuma Bot 企业方案</h2>
+          <p class="ob-teams-lead">把 AI 数字员工真正落进公司生产环境。</p>
+          <p class="ob-teams-desc">开源版让你 10 分钟零门槛验证实力；需要免运维 7×24 云托管、纯内网离线私有化、白标 OEM 去品牌或 2~4 周行业工作流定制交付时，由原厂工程师直接兜底。</p>
+          <div class="ob-teams-ctas">
+            <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn pill-white">预约 1v1 演示</a>
+            <a href="./pricing.html" class="pill-btn pill-glass">查看完整方案 →</a>
+          </div>
+
+          <div class="ob-rail" aria-label="企业方案目录">
+            <button type="button" class="ob-rail-item active" data-step="01" data-tone="mint"><span class="num">01</span><span>专属云托管版（单租户免运维）</span></button>
+            <button type="button" class="ob-rail-item" data-step="02" data-tone="violet"><span class="num">02</span><span>企业内网私有化与白标 OEM</span></button>
+            <button type="button" class="ob-rail-item" data-step="03" data-tone="amber"><span class="num">03</span><span>行业化工作流定制交付</span></button>
+            <button type="button" class="ob-rail-item" data-step="04" data-tone="sky"><span class="num">04</span><span>原厂年度维保与 SLA 陪跑</span></button>
+          </div>
+        </div>
+
+        <div class="ob-teams-stack">
+          <article class="team-pastel mint" data-step="01">
+            <div class="tp-top"><span class="tp-eyebrow">MANAGED CLOUD</span><span class="tp-count">01 / 04</span></div>
+            <h3>专属云托管：单租户隔离，7×24 免运维在线</h3>
+            <p>一客一机独立云实例与专属云电脑沙箱，电脑关机定时任务照常执行；含自动 HTTPS、每日加密备份至对象存储、版本平滑升级与商业使用授权。</p>
+            <ul class="tp-bullets"><li>单租户独立 VM</li><li>内置商业授权</li><li>每日自动备份</li><li>自有模型零加价</li></ul>
+          </article>
+
+          <article class="team-pastel violet" data-step="02">
+            <div class="tp-top"><span class="tp-eyebrow">ON-PREM &amp; WHITE-LABEL</span><span class="tp-count">02 / 04</span></div>
+            <h3>企业内网私有化：纯离线交付与配置化白标</h3>
+            <p>AGPL-3.0 商业双许可豁免开源传染义务，支持闭源二次开发；提供 7 镜像纯内网离线包、Ed25519 离线 License 校验与免改码白标替换企业 Logo 与域名。</p>
+            <ul class="tp-bullets"><li>纯内网离线安装包</li><li>豁免 AGPL 传染</li><li>配置化白标 OEM</li><li>对接本地大模型</li></ul>
+          </article>
+
+          <article class="team-pastel amber" data-step="03">
+            <div class="tp-top"><span class="tp-eyebrow">CUSTOM WORKFLOWS</span><span class="tp-count">03 / 04</span></div>
+            <h3>行业工作流定制：2~4 周端到端跑通业务</h3>
+            <p>不魔改主干底座，将企业业务逻辑沉淀为专属 MCP 连接器（ERP / CRM / OA / 数据库）、行业技能包与审批风控规则，持续享受开源主干升级。</p>
+            <ul class="tp-bullets"><li>专属 MCP 连接器</li><li>行业技能包沉淀</li><li>底座统一不魔改</li><li>2~4 周上线见效</li></ul>
+          </article>
+
+          <article class="team-pastel sky" data-step="04">
+            <div class="tp-top"><span class="tp-eyebrow">ANNUAL SLA</span><span class="tp-count">04 / 04</span></div>
+            <h3>年度维保与 SLA：模型与引擎持续适配兜底</h3>
+            <p>大模型接口、上游 CLI 引擎与业务后台频繁迭代，由原厂工程师团队提供持续版本升级、安全补丁、专属技术支持群与季度业务复盘。</p>
+            <ul class="tp-bullets"><li>原厂专属支持群</li><li>上游模型持续适配</li><li>版本与安全升级</li><li>正规对公发票</li></ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. DEVELOPERS QUICK-START -->
+    <section class="ob-sec" id="developers" style="padding-top:40px;">
+      <div class="wrap">
+        <div class="ob-sec-head">
+          <span class="ob-kicker">FOR ENGINEERING TEAMS</span>
+          <h2>10 分钟在你的服务器跑通 POC</h2>
+          <p>支持单机 Docker 构建、预构建镜像云托管一键开通，以及无公网环境的离线安装包。完整脚本见仓库 <code>deploy/</code>。</p>
+        </div>
+
+        <div class="ob-terminal">
+          <div class="ob-terminal-bar">
+            <div class="ob-qs-tabs" role="tablist">
+              <button class="qs-tab active" data-qs="deploy" type="button" role="tab" aria-selected="true">服务器一键部署</button>
+              <button class="qs-tab" data-qs="cloud" type="button" role="tab" aria-selected="false">预构建云托管</button>
+              <button class="qs-tab" data-qs="offline" type="button" role="tab" aria-selected="false">纯内网离线包</button>
+              <button class="qs-tab" data-qs="dev" type="button" role="tab" aria-selected="false">本机开发</button>
+            </div>
+            <button id="qs-copy" class="pill-btn sm pill-glass" type="button">📋 复制命令</button>
+          </div>
+          <pre class="ob-terminal-pre"><code id="qs-code"></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. SPLIT 2-COLUMN FAQ -->
+    <section class="ob-sec" id="faq">
+      <div class="wrap ob-faq-grid">
+        <div>
+          <span class="ob-kicker">FAQ</span>
+          <h2 style="margin:0 0 12px;font-size:clamp(32px,4vw,46px);font-weight:800;letter-spacing:-0.035em;">常见问题</h2>
+          <p style="margin:0 0 18px;font-size:15px;color:var(--ob-text-muted);line-height:1.65;">关于技术边界、数据安全、AGPL-3.0 授权与企业交付。</p>
+          <a href="mailto:jasonai888888@gmail.com" style="color:var(--ob-mint);font-weight:600;font-size:14.5px;">还有其他问题？发邮件给 jasonai888888@gmail.com →</a>
+        </div>
+
+        <div class="ob-faq-list">
           <div class="faq-item open">
-            <button class="faq-q" type="button" aria-expanded="true"><span>和市面上通用 AI Agent 平台或传统 RPA 有什么区别？</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">传统 RPA 依赖固定 DOM 坐标、页面微调就报错；多数云端 Agent 只能聊文本、碰不到内网系统和手机后台。Niuma Bot 同时打通<strong>云电脑浏览器 + 手机真机操作 + 凭据保险箱 + 人工审批卡 + 私有化零模型加价</strong>，专为真实业务闭环设计。</div>
+            <button class="faq-q" type="button" aria-expanded="true"><span>和市面上通用 AI Agent 或传统 RPA 有什么区别？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">传统 RPA 遇页面小改版就报错；多数云端 Agent 只能聊文本、碰不到内网后台和手机 App。Niuma Bot 打通了<strong>隔离云电脑浏览器 + 真机手机控制 + AES-256 凭据保险箱 + 人工审批卡 + 私有化零模型加价</strong>，专为企业生产闭环而生。</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>公司核心数据与账号密码安全吗？</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">对话、文件与业务数据全部留在公司自有服务器或单租户专属云实例中，不与其他客户共享。账号密码采用 AES-256-GCM 加密存放，由服务端代填且日志自动脱敏，大模型看不到明文。私有化版本支持纯内网离线部署并直连本地模型。</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>企业核心数据和账号密码安全吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">对话、文件与工作区全部留在公司自有服务器或单租户云实例中。账号密码采用 AES-256-GCM 加密存放，由服务端代填且日志自动脱敏，大模型永远看不到明文。私有化版本支持纯内网离线部署并直连本地大模型。</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>Bot 会不会乱发邮件、误删数据或被恶意网页诱导？</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">发邮件、提交表单、付款等外部副作用操作默认强制弹审批卡片，负责人点击「允许」才执行；删除前自动快照可一键恢复；读取过外部网页、邮件或第三方数据后还会触发自动复查，防止 Prompt Injection 越权操作。</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>Bot 会不会乱发邮件、误删文件或被恶意网页诱导？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">发邮件、付款、提交表单等外部操作默认强制弹审批卡片，负责人点击「允许」才执行；删除前自动快照可一键恢复；读取过外部网页、邮件或第三方数据后自动触发二次策略复查，拦截 Prompt Injection 越权指令。</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>AGPL-3.0 开源版免费，企业什么时候需要付费？</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">个人使用以及企业<strong>不修改源码</strong>在内部评估（POC）均完全免费，且 Skills、外部 MCP 与业务产出不受 AGPL 传染。需要免运维的专属云托管、闭源二次开发、白标 OEM 去品牌、纯内网离线交付、行业定制或年度 SLA 维保时，再签商业方案，详见<a href="./pricing.html" style="color:var(--mint)">企业方案</a>。</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>AGPL-3.0 开源版免费，什么情况需要买商业授权？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">个人使用与企业<strong>不修改源码</strong>的内部评估（POC）均完全免费，且 Skills、外部 MCP 与业务产出不受 AGPL 传染。需要免运维专属云托管、闭源二次开发、白标 OEM 去品牌、纯内网离线交付、行业定制或年度维保时，再签企业方案，详见<a href="./pricing.html" style="color:var(--ob-mint)">授权与定价</a>。</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>支持对接公司现有的 ERP / CRM / 内部数据库吗？</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">支持。一方面可以通过标准 MCP 协议与 Webhook 接入内部 API 与数据库；另一方面对于没有接口的老旧系统，可直接通过浏览器视觉操作与录制技能打通。选择行业定制服务后，原厂工程师可在 2~4 周内完成端到端落地且不魔改底座。</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>支持对接我们公司现有的 ERP / CRM / 内部数据库吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">支持。有接口的系统通过标准 MCP 协议与 Webhook 接入；无接口的老旧系统通过视觉浏览器与录制技能打通。原厂工程师可在 2~4 周内完成定制落地，且不魔改底座代码。</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>团队 7×24 运行需要一直开着员工电脑吗？</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">不需要。桌面版适合个人快速体验；团队生产环境推荐使用免运维的<a href="./pricing.html" style="color:var(--mint)">专属云托管版</a>，或用 Docker / 纯内网离线包部署到公司服务器，全天候稳定执行定时巡检与事件触发任务。</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>支持全天候 7×24 运行而不开员工电脑吗？</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">支持。桌面端适合个人快速试用；团队生产运行推荐直接开通<a href="./pricing.html" style="color:var(--ob-mint)">专属云托管版</a>，或用 Docker / 离线安装包部署到公司服务器。</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Download & Deploy -->
-    <section id="download" class="section">
+    <!-- 8. SOLID PASTEL 3x2 DEPLOY & DOWNLOAD MATRIX -->
+    <section class="ob-sec" id="download">
       <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">DEPLOY &amp; DOWNLOAD</span>
+        <div class="ob-sec-head">
+          <span class="ob-kicker">DEPLOY &amp; DOWNLOAD</span>
           <h2>选择你的启动方式</h2>
-          <p>团队生产优先服务器部署或专属云托管；个人快速体验可直接安装桌面端。</p>
+          <p>企业生产优先服务器自部署、专属云托管或纯内网离线包；个人评估可直接下载三平台桌面端。</p>
         </div>
-        <div class="platform-grid">
-          <div class="plat-card"><div class="plat-card-head"><span>🖥️ 服务器 / 私有化</span><small>推荐团队生产</small></div><p>支持 Docker Compose 一键部署、预构建云托管镜像与纯内网离线安装包，见上方<a href="#developers" style="color:var(--mint)">开源与部署</a>。</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>☁️ 专属云托管</span><small>免运维 7×24</small></div><p>单租户独立实例与专属云电脑，含每日自动备份与商业授权，<a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" style="color:var(--mint)">在线预约开通</a>。</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>💻 桌面版</span><small>macOS / Windows / Linux</small></div><p>自带数据库与服务装上即用，适合个人评估与驱动本机编程 Agent。<a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer" style="color:var(--mint)">前往 GitHub Releases 下载</a>。</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>📱 iPhone / Android</span><small>原生 App</small></div><p>连接团队实例，随时处理审批卡片、查看业务成果并接收推送。</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>🧩 Chrome 插件</span><small>浏览器扩展</small></div><p>复用员工本机内网登录态，按站点逐个授权，仅在专属标签组运行。</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>🪶 飞书 / Slack / 邮件</span><small>办公入口</small></div><p>免安装客户端，直接在公司现有聊天群或邮箱里派活与审批。</p></div>
+
+        <div class="ob-dl-grid">
+          <article class="dl-pastel mint">
+            <div class="dl-top"><span class="dl-ico">🖥️</span><span class="dl-chip">RECOMMENDED</span></div>
+            <h3>服务器 / 私有化</h3>
+            <p>Docker Compose 一键部署、预构建云镜像与 7 镜像纯内网离线包。</p>
+            <div class="dl-links"><a href="#developers">查看部署命令</a><a href="https://github.com/LPJXLOVE/niuma-bot/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">运维文档 →</a></div>
+          </article>
+
+          <article class="dl-pastel violet">
+            <div class="dl-top"><span class="dl-ico">☁️</span><span class="dl-chip">MANAGED</span></div>
+            <h3>专属云托管版</h3>
+            <p>单租户独立云实例与专属云电脑，含每日加密备份与商业授权。</p>
+            <div class="dl-links"><a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer">预约开通实例 →</a><a href="./pricing.html">方案详情</a></div>
+          </article>
+
+          <article class="dl-pastel amber">
+            <div class="dl-top"><span class="dl-ico">🍎</span><span class="dl-chip">AVAILABLE</span></div>
+            <h3>macOS 桌面版</h3>
+            <p>内置数据库与服务端装上即用，支持 Apple Silicon 与 Intel，支持 iMessage。</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">GitHub Releases 下载 →</a></div>
+          </article>
+
+          <article class="dl-pastel sky">
+            <div class="dl-top"><span class="dl-ico">🪟</span><span class="dl-chip">AVAILABLE</span></div>
+            <h3>Windows 桌面版</h3>
+            <p>Windows 10 / 11 单机安装包，常驻系统托盘与全局快捷对话。</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">GitHub Releases 下载 →</a></div>
+          </article>
+
+          <article class="dl-pastel coral">
+            <div class="dl-top"><span class="dl-ico">🐧</span><span class="dl-chip">AVAILABLE</span></div>
+            <h3>Linux 桌面版</h3>
+            <p>提供 x64 与 arm64 AppImage 单机包，自带完整本地运行环境。</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">GitHub Releases 下载 →</a></div>
+          </article>
+
+          <article class="dl-pastel sage">
+            <div class="dl-top"><span class="dl-ico">🪶</span><span class="dl-chip">OMNICHANNEL</span></div>
+            <h3>飞书 / Slack / 移动端</h3>
+            <p>原生 iOS / Android App、Chrome 扩展，以及飞书/Slack/Telegram/邮箱入口。</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer">查看开源仓库 →</a></div>
+          </article>
         </div>
       </div>
     </section>
 
-    <section class="closing-cta">
+    <!-- 9. CLOSING CTA -->
+    <section class="ob-closing">
       <div class="wrap">
-        <img class="closing-logo" src="./assets/logo.png" alt="" />
-        <h2>挑 1 个最耗人力的重复流程，2 周跑通上线</h2>
-        <p>欢迎先用开源版在内网评估，或直接预约原厂工程师做 1v1 业务场景拆解与私有化方案演示。</p>
-        <div class="hero-cta-row" style="margin-bottom:0;justify-content:center;">
-          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-lg btn-primary">预约 1v1 企业演示</a>
-          <a href="./pricing.html" class="btn btn-lg btn-ghost">查看授权与企业方案</a>
+        <img class="ob-closing-logo" src="./assets/logo.png" alt="Niuma Bot" />
+        <h2>挑 1 个最耗人力的重复流程，<br />2 周跑通上线</h2>
+        <p>欢迎先用 AGPL-3.0 开源版在内网评估，或直接预约原厂工程师做 1v1 业务场景拆解与私有化方案演示。</p>
+        <div class="ob-hero-ctas" style="margin-bottom:0;">
+          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn lg pill-white">预约 1v1 企业演示</a>
+          <a href="./pricing.html" class="pill-btn lg pill-glass">查看企业授权与方案</a>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap footer-row">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <img src="./assets/logo.png" alt="" style="width:22px;height:22px;border-radius:6px;" />
-        <span>© 2026 Niuma Bot · AGPL-3.0 + 商业双许可</span>
+  <!-- 10. STRUCTURED FOOTER -->
+  <footer class="ob-footer">
+    <div class="wrap">
+      <div class="ob-footer-grid">
+        <div class="ob-footer-brand">
+          <a href="#top" class="brand"><img src="./assets/logo.png" alt="" /><span>Niuma Bot</span></a>
+          <p>能进生产环境的开源 AI 数字员工平台。AGPL-3.0 开源底座，提供专属云托管、企业内网私有化、白标 OEM 与行业定制服务。</p>
+          <a href="mailto:jasonai888888@gmail.com" style="color:var(--ob-mint);font-size:13.5px;font-weight:600;">jasonai888888@gmail.com</a>
+        </div>
+
+        <div class="ob-footer-col">
+          <h4>PRODUCT</h4>
+          <ul>
+            <li><a href="#features">核心能力</a></li>
+            <li><a href="#teams">企业方案</a></li>
+            <li><a href="./pricing.html">授权与定价</a></li>
+            <li><a href="#download">部署与下载</a></li>
+          </ul>
+        </div>
+
+        <div class="ob-footer-col">
+          <h4>RESOURCES</h4>
+          <ul>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer">GitHub 仓库</a></li>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">桌面版 Releases</a></li>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">服务器与离线部署指南</a></li>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot/blob/main/COMMERCIAL-LICENSE.md" target="_blank" rel="noopener noreferrer">商业授权条款</a></li>
+          </ul>
+        </div>
+
+        <div class="ob-footer-col">
+          <h4>ENTERPRISE</h4>
+          <ul>
+            <li><a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer">预约 1v1 演示（飞书）</a></li>
+            <li><a href="mailto:jasonai888888@gmail.com">商务邮箱联系</a></li>
+            <li><a href="./en/index.html">English Version</a></li>
+          </ul>
+        </div>
       </div>
-      <div class="footer-links">
-        <a href="#use-cases">业务场景</a>
-        <a href="#developers">开源与部署</a>
-        <a href="./pricing.html">企业方案</a>
-        <a href="#download">部署与下载</a>
-        <a href="./en/index.html">English</a>
+
+      <div class="ob-footer-bottom">
+        <span>© 2026 Niuma Bot · Dual-licensed under GNU AGPL-3.0 &amp; Commercial License</span>
+        <span class="ob-live-pill"><span class="ob-live-dot"></span><span>Open Source · Managed Cloud · Air-Gapped On-Prem</span></span>
       </div>
     </div>
   </footer>
 
-  <script src="./site.js?v=2"></script>
+  <script src="./site.js?v=3"></script>
 </body>
 </html>

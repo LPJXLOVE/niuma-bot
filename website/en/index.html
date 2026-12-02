@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Niuma Bot — Production-Ready Open-Source AI Coworkers</title>
-  <meta name="description" content="Connect browsers, mobile devices, internal systems, and any LLM to automate e-commerce ops, cross-system RPA, incident triage, and reporting. Human approvals, encrypted vaults, AGPL-3.0 open source, with Managed Cloud and on-prem delivery." />
+  <meta name="description" content="Run DeepSeek, Claude, Codex, OpenAI, and private local LLMs in one persistent workspace. Multi-agent teams operate browsers & phones with mandatory human approvals—AGPL-3.0 open source, with Managed Cloud and air-gapped on-prem delivery." />
   <link rel="alternate" hreflang="zh-CN" href="../index.html" />
   <link rel="alternate" hreflang="en" href="./index.html" />
   <meta property="og:title" content="Niuma Bot — Production-Ready Open-Source AI Coworkers" />
@@ -12,347 +12,511 @@
   <meta property="og:image" content="../assets/og.png" />
   <link rel="icon" type="image/png" href="../assets/icon-192.png" />
   <link rel="stylesheet" href="../styles.css?v=5" />
-  <link rel="stylesheet" href="../site.css?v=2" />
+  <link rel="stylesheet" href="../site.css?v=3" />
 </head>
-<body>
-  <div class="page-backdrop" aria-hidden="true"></div>
-
+<body class="home-page">
   <header class="site-header">
     <div class="wrap header-bar">
       <a href="#top" class="brand" aria-label="Niuma Bot home">
         <img src="../assets/logo.png" alt="" />
         <span>Niuma Bot</span>
       </a>
+
       <nav id="nav-pills" class="nav-pills" aria-label="Main navigation">
-        <a href="#use-cases">Use cases</a>
-        <a href="#safety">Guardrails</a>
-        <a href="#developers">Open source</a>
+        <a href="#features">Features</a>
+        <a href="#teams">For Teams</a>
+        <a href="#developers">Deploy</a>
         <a href="./pricing.html">Enterprise</a>
         <a href="#faq">FAQ</a>
+        <a href="#download">Download</a>
       </nav>
+
       <div class="header-actions">
         <a href="../index.html" class="lang-link" hreflang="zh-CN" lang="zh-CN">中文</a>
-        <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">Book a demo</a>
+        <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn sm pill-white">Book demo</a>
+        <a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer" class="pill-btn sm pill-glass">GitHub →</a>
         <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-label="Menu" aria-expanded="false">☰</button>
       </div>
     </div>
   </header>
 
   <main id="top">
-    <!-- Hero -->
-    <section class="home-hero">
+    <!-- 1. HERO -->
+    <section class="ob-hero">
+      <div class="ob-hero-grid" aria-hidden="true"></div>
+      <div class="ob-hero-beam" aria-hidden="true"></div>
       <div class="wrap">
-        <div class="eyebrow-pill"><span class="pulse-dot"></span><span>AGPL-3.0 Open Source · On-Prem &amp; Managed Cloud · Slack / Lark / Desktop / Mobile</span></div>
-        <h1>Production-ready AI coworkers.<br /><span class="mint-grad">They execute. You approve.</span></h1>
-        <p class="home-lede">Connect sandboxed browsers, phones, internal systems, and your own LLMs to automate storefront monitoring, cross-system reconciliation, alert triage, and ops reporting—with approval cards, encrypted credential vaults, and full audit trails.</p>
-        <div class="home-cta">
-          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-lg btn-primary">Book a 1:1 enterprise demo</a>
-          <a href="#developers" class="btn btn-lg btn-ghost">Self-host in 10 minutes</a>
+        <div class="ob-announce">
+          <span class="ob-announce-badge">AGPL-3.0</span>
+          <span>Open Source · Managed Cloud · Air-Gapped On-Prem · macOS · Windows · Linux</span>
         </div>
-        <div class="home-trust">
-          <span>Data stays on your network · Encrypted vaults</span>
-          <span>Human approval cards · Snapshots before delete</span>
-          <span>Bring your own or private LLMs · Zero markup</span>
-        </div>
-        <figure class="app-shot" style="margin-bottom:0;">
-          <div class="app-shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>Ops Crew</span></div>
-          <img src="../assets/app/en/done.jpg" width="2000" height="1250" alt="Niuma Bot multi-agent workspace: a coordinator splits supplier quote comparison across three specialist bots and tracks deliverables on the live board" />
-        </figure>
-        <p class="shot-caption">Real workspace: send “Compare quotes and lead times from these three suppliers,” and a coordinator dispatches three specialist bots in parallel with full step-by-step traceability.</p>
-      </div>
-    </section>
 
-    <!-- Use cases -->
-    <section id="use-cases" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">PRODUCTION USE CASES</span>
-          <h2>Built for measurable ROI, not chat demos</h2>
-          <p>Equipped with sandboxed browsers, real phone automation, encrypted vaults, and condition triggers to take over high-frequency operational work.</p>
-        </div>
-        <div class="case-grid">
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">🛒</span>
-            <h3>24/7 e-commerce &amp; competitor monitoring</h3>
-            <p>Watch prices, stock, and negative reviews across storefronts. Stays silent with zero token burn until a threshold triggers an alert card in Slack or Lark.</p>
-            <div class="mini-chat"><div class="me">Monitor 20 competitor SKUs hourly; ping #ops if any drops over 5%</div><div class="bot">Condition trigger active—<b>only wakes up and reports on real anomalies.</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">🏢</span>
-            <h3>Next-gen AI-RPA across legacy portals</h3>
-            <p>Replace brittle RPA scripts with recorded skills, visual browser control, and encrypted vaults across ERPs without APIs—pausing for approval before submit.</p>
-            <div class="mini-chat"><div class="me">Reconcile today’s PO sheet into the legacy ERP and ask before submitting</div><div class="bot">38 rows verified (2 flagged). <b>Ready to submit once you click Allow.</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">⚙️</span>
-            <h3>Engineering &amp; DevOps alert triage</h3>
-            <p>React to Sentry errors and GitHub PR/CI failures automatically—drive coding agents to trace root causes, draft fixes, and cut incident MTTR.</p>
-            <div class="mini-chat"><div class="me">Watch production Sentry; trace any new P0 back to recent commits</div><div class="bot">Null pointer in checkout API traced to <b>PR #412 with a draft fix ready.</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">🔎</span>
-            <h3>Sourcing &amp; vendor quote comparison</h3>
-            <p>Parallel specialist bots collect quotes, verify lead times, and build interactive comparison boards with clear sourcing recommendations.</p>
-            <div class="mini-chat"><div class="me">Compare pricing tiers and lead times from these 3 vendors by 5 PM</div><div class="bot">Interactive table ready. <b>Recommend Vendor B</b>: 7-day lead time, lowest total cost.</div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">✉️</span>
-            <h3>Inbound email &amp; ticket drafting</h3>
-            <p>Each bot gets a dedicated inbox address: reads attachments, looks up internal records, and drafts replies that only send after human sign-off.</p>
-            <div class="mini-chat"><div class="me">Draft replies to support inbox with order status, always ask before sending</div><div class="bot">Draft ready with tracking details—<b>click Allow to send.</b></div></div>
-          </article>
-          <article class="case">
-            <span class="case-icon" aria-hidden="true">📱</span>
-            <h3>Mobile-only app automation</h3>
-            <p>Drive real Android and iOS devices via ADB / WDA for workflows locked inside mobile apps, handing control back automatically for logins or captchas.</p>
-            <div class="mini-chat"><div class="me">Capture daily conversion dashboards from our mobile seller app at 6 PM</div><div class="bot">Scheduled—<b>will ping you for takeover whenever SMS verification pops up.</b></div></div>
-          </article>
-        </div>
-      </div>
-    </section>
+        <h1 class="ob-hero-title">
+          <span>Meet</span>
+          <span class="ob-title-icon"><img src="../assets/logo.png" alt="" /></span>
+          <span>Niuma Bot</span>
+        </h1>
 
-    <!-- Teamwork -->
-    <section id="teamwork" class="section">
-      <div class="wrap split">
-        <div class="split-text">
-          <span class="section-kicker">MULTI-AGENT ORCHESTRATION</span>
-          <h2>Multi-agent workflows that run like an ops pipeline</h2>
-          <p>Assign each bot its own role, LLM, MCP permissions, and skill pack. Give one coordinator the goal—it splits work, runs specialists in parallel, and compiles deliverables on a live board.</p>
-          <ul class="check-list">
-            <li><span class="ic" aria-hidden="true">👥</span><div><b>Parallel dispatch &amp; handoffs</b>Up to 6 specialist bots per crew with structured goals, ownership, and shared outputs.</div></li>
-            <li><span class="ic" aria-hidden="true">📚</span><div><b>Repeatable SOPs as Skills</b>Repeated tasks auto-convert into reusable Markdown skills and schedules so institutional knowledge sticks.</div></li>
-            <li><span class="ic" aria-hidden="true">📊</span><div><b>Interactive Canvas dashboards</b>Generate sortable tables, charts, and versioned web reports shareable with leadership.</div></li>
-          </ul>
-        </div>
-        <div class="transcript" role="img" aria-label="Sample conversation: you ask for a quote comparison, the coordinator splits it across three bots, and returns a recommendation">
-          <div class="tr-row me"><div class="tr-bubble">Compare quotes from these three suppliers by the end of the day</div></div>
-          <div class="tr-row"><div class="tr-av" style="background:#4cf5c7">C</div><div><div class="tr-name">Ops Coordinator</div><div class="tr-bubble">Split across the team—I’ll pull it together once they’re done.<div class="tr-tasks"><span>Research · Check quotes</span><span>Data · Build table</span><span>Writer · Recommendation</span></div></div></div></div>
-          <div class="tr-row"><div class="tr-av" style="background:#60a5fa">D</div><div><div class="tr-name">Data Bot</div><div class="tr-bubble">Table’s ready: A $38.50 / B $41.00 / C $36.80, lead times 15 / 7 / 20 days.</div></div></div>
-          <div class="tr-row"><div class="tr-av" style="background:#f5a35b">W</div><div><div class="tr-name">Writer Bot</div><div class="tr-bubble">Go with <b>Supplier B</b>: 6% more per unit, but 7-day delivery and a 500-unit MOQ fit this restock best.</div></div></div>
-        </div>
-      </div>
-    </section>
+        <p class="ob-hero-sub">
+          Run <strong>Claude, Codex, DeepSeek, OpenAI, and private VPC models</strong> in one persistent workspace.
+          AI coworkers split jobs, operate browsers &amp; phones, and pause for human approval—<strong>they execute, you approve.</strong>
+        </p>
 
-    <!-- Safety -->
-    <section id="safety" class="section">
-      <div class="wrap split reverse">
-        <div class="split-text">
-          <span class="section-kicker">ENTERPRISE GUARDRAILS</span>
-          <h2>Four layers of control built into the runtime</h2>
-          <p>Agents stall in production because teams can’t risk silent mistakes. Niuma Bot enforces approvals, secret isolation, snapshots, and auditing at the engine level.</p>
-          <ul class="check-list">
-            <li><span class="ic" aria-hidden="true">✋</span><div><b>Mandatory human approvals</b>Outgoing emails, payments, form submissions, and out-of-scope writes pause for one-click sign-off in Slack, Lark, or mobile.</div></li>
-            <li><span class="ic" aria-hidden="true">🔐</span><div><b>AES-256-GCM secret vault</b>Credentials are encrypted at rest, injected server-side, and redacted from tool logs—models never see plaintext passwords.</div></li>
-            <li><span class="ic" aria-hidden="true">↩️</span><div><b>Pre-delete snapshots &amp; audit log</b>Workspace deletions back up automatically for instant undo; every tool call, approval, and secret access is logged.</div></li>
-            <li><span class="ic" aria-hidden="true">🛡️</span><div><b>Prompt-injection defense</b>After reading untrusted web pages or inbound email, sensitive actions trigger an automated second-pass policy check.</div></li>
-          </ul>
+        <div class="ob-hero-ctas">
+          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn lg pill-white">Book a 1:1 enterprise demo</a>
+          <a href="#download" class="pill-btn lg pill-glass">Download / Self-host free</a>
         </div>
-        <div class="duo">
-          <figure class="app-shot" style="margin:0;">
-            <div class="app-shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>Ops Crew</span></div>
-            <img src="../assets/app/en/mail-card.jpg" width="1100" height="830" loading="lazy" alt="Approval card: Writer Bot wants to send an email, showing recipient, subject and draft with Allow, Always allow and Deny buttons" />
-          </figure>
-          <figure class="phone" style="margin:0;">
-            <img src="../assets/app/en/mail-mobile.jpg" width="780" height="1688" loading="lazy" alt="Pending inbox on a phone showing the same email draft waiting for approval" />
-          </figure>
-        </div>
-      </div>
-    </section>
 
-    <!-- Anywhere -->
-    <section id="anywhere" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">OMNICHANNEL ENTRY</span>
-          <h2>Meet your team where they already work</h2>
-          <p>Zero workflow friction: assign jobs and approve actions right inside Slack, Lark, email, or mobile—routed to isolated team workspaces.</p>
+        <div class="ob-hero-meta">
+          <span>Data stays on your machine or VPC</span>
+          <span>AES-256 secret vault · Snapshots before delete</span>
+          <span>Bring your own models · Zero markup</span>
         </div>
-        <div class="chip-grid">
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">💬</span><strong>Slack</strong><span>Socket Mode with no public endpoint required; thread replies &amp; approval buttons.</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🪶</span><strong>Lark / Feishu</strong><span>Long-connection mode, DMs or group @mentions, interactive approval cards.</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">📧</span><strong>Dedicated Email</strong><span>Per-bot inbox addresses trigger workflows from incoming emails and attachments.</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🔌</span><strong>MCP &amp; Webhooks</strong><span>Connect Notion, Jira, Sentry, Stripe, or private internal ERPs and databases.</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">✈️</span><strong>Telegram</strong><span>Assign work, receive reports, and tap approval buttons from anywhere.</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">📱</span><strong>iOS / Android Apps</strong><span>Native mobile apps for approvals, deliverables, and push alerts.</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🧩</span><strong>Chrome Extension</strong><span>Reuse signed-in intranet browser sessions with per-site explicit permission.</span></div>
-          <div class="chip"><span class="chip-emoji" aria-hidden="true">🏷️</span><strong>White-Label Ready</strong><span>Swap brand name, logo, and domain via config under a commercial license.</span></div>
-        </div>
-      </div>
-    </section>
 
-    <!-- Models -->
-    <section id="models" class="section">
-      <div class="wrap">
-        <div class="section-head center">
-          <span class="section-kicker">MODEL SOVEREIGNTY</span>
-          <h2>Bring your own models—or run 100% air-gapped</h2>
-          <p>No vendor lock-in and zero token markup. Configure each bot independently—use flagship models for complex reasoning, lightweight models for high-frequency checks, or self-hosted models inside your VPC.</p>
-        </div>
-        <div class="model-strip" style="justify-content:center;">
-          <span>Claude</span><span>OpenAI</span><span>Gemini</span><span>Grok</span><span>DeepSeek</span><span>Qwen</span><span>Kimi</span><span>OpenRouter</span><span>vLLM / Ollama Private Models</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Developers -->
-    <section id="developers" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">OPEN SOURCE &amp; ARCHITECTURE</span>
-          <h2>For engineering teams: AGPL-3.0 transparent, 10-minute POC</h2>
-          <p>Auditable codebase supporting Docker self-hosting, prebuilt Managed Cloud images, and air-gapped offline bundles. Your Skills, external MCPs, and outputs are 100% yours and exempt from AGPL—see <a href="./pricing.html" style="color:var(--mint)">Enterprise &amp; licensing</a>.</p>
-        </div>
-        <div class="dev-grid">
-          <article class="dev-card"><h3>🦾 Local Coding Agents</h3><p>Drives <code>Codex</code>, <code>Claude Code</code>, <code>Antigravity CLI</code>, and <code>DeepSeek Harness</code> with resumable sessions and approval cards.</p></article>
-          <article class="dev-card"><h3>🔌 Standard MCP &amp; Connectors</h3><p>Attach stdio/HTTP MCP servers per bot; one-click OAuth for Notion, Linear, Jira, Sentry, Stripe, or private internal APIs.</p></article>
-          <article class="dev-card"><h3>💻 Isolated Sandbox Computers</h3><p>Per-team Docker containers (Ubuntu + Chromium + Python/Node) with live noVNC view and instant human takeover.</p></article>
-          <article class="dev-card"><h3>⏰ Event &amp; Condition Triggers</h3><p>Cron, webhooks, email, GitHub events, plus low-cost read-only condition triggers that only wake LLMs on real changes.</p></article>
-          <article class="dev-card"><h3>🛡️ Multi-Team Isolation &amp; Audit</h3><p>Strict tenant isolation for data, sandboxes, and token quotas with complete audit logging for compliance.</p></article>
-          <article class="dev-card"><h3>📦 Air-Gapped &amp; White-Label</h3><p>Offline image export bundles, offline Ed25519 license verification, and config-driven white-labeling with zero core forks.</p></article>
-        </div>
-        <div class="terminal">
-          <div class="terminal-bar">
-            <div class="qs-tabs" role="tablist">
-              <button class="qs-tab active" data-qs="deploy" type="button" role="tab" aria-selected="true">Server deploy</button>
-              <button class="qs-tab" data-qs="dev" type="button" role="tab" aria-selected="false">Local dev</button>
-              <button class="qs-tab" data-qs="mock" type="button" role="tab" aria-selected="false">Free mock LLM</button>
-              <button class="qs-tab" data-qs="desktop" type="button" role="tab" aria-selected="false">Desktop build</button>
+        <!-- Interactive macOS App Window -->
+        <div class="ob-window-wrap">
+          <div class="ob-window-glow" aria-hidden="true"></div>
+          <div class="ob-window">
+            <div class="ob-window-bar">
+              <div class="ob-traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="ob-window-tabs" role="tablist" aria-label="Live product previews">
+                <button type="button" class="ob-win-tab active" role="tab" aria-selected="true"
+                  data-src="../assets/app/en/done.jpg"
+                  data-alt="Multi-agent group collaboration and live task board"
+                  data-caption="Multi-agent crew: one prompt splits supplier research, comparison tables, and recommendations across 3 specialist bots with full board tracking.">Crew &amp; Board</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
+                  data-src="../assets/app/en/mail-card.jpg"
+                  data-alt="Human-in-the-loop approval card for outgoing email"
+                  data-caption="Guardrails: outgoing emails, payments, and form submits pause for one-click approval in web, Slack, Lark, or mobile.">Approval Cards</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
+                  data-src="../assets/screens/connectors-dark.png"
+                  data-alt="Standard MCP connectors and enterprise integrations"
+                  data-caption="MCP &amp; Connectors: one-click OAuth for Notion, Jira, Sentry, Stripe, plus private ERP and internal database connectors.">MCP Connectors</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
+                  data-src="../assets/screens/models-dark.png"
+                  data-alt="Multi-model routing and local coding agent engines"
+                  data-caption="Model sovereignty: assign different LLMs or local Codex / Claude Code per bot with zero token markup.">Model Routing</button>
+              </div>
+              <span class="ob-window-badge">LIVE WORKSPACE</span>
             </div>
-            <button id="qs-copy" class="btn btn-sm btn-ghost" type="button">📋 Copy</button>
+            <div class="ob-window-stage">
+              <img id="hero-win-img" src="../assets/app/en/done.jpg" width="2000" height="1250" alt="Multi-agent group collaboration and live task board" />
+            </div>
+            <div class="ob-window-caption">
+              <span id="hero-win-caption">Multi-agent crew: one prompt splits supplier research, comparison tables, and recommendations across 3 specialist bots with full board tracking.</span>
+            </div>
           </div>
-          <pre class="terminal-pre"><code id="qs-code"></code></pre>
         </div>
       </div>
     </section>
 
-    <!-- Pricing teaser -->
-    <section id="pricing" class="section">
+    <!-- 2. AGENT CONSTELLATION NETWORK -->
+    <section class="ob-network" id="network">
       <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">OPEN SOURCE &amp; ENTERPRISE</span>
-          <h2>Evaluate free. Scale on Managed Cloud or On-Prem.</h2>
-          <p>Dual-licensed under AGPL-3.0 + Commercial License. No AI credit markups or feature gates—start with open source, or let our engineers handle hosting, on-prem rollout, and vertical workflows.</p>
+        <div class="ob-sec-head center">
+          <span class="ob-kicker">MULTI-AGENT CONSTELLATION</span>
+          <h2>Your AI coworkers operate as one team</h2>
+          <p>Each specialist runs its own LLM, tools, and approval rules—turning repetitive departmental work into an auditable 24/7 pipeline.</p>
         </div>
-        <div class="price-teaser">
-          <div class="pt-card free">
-            <h3>Open Source (AGPL-3.0)</h3>
-            <div class="pt-price">$0</div>
-            <ul>
-              <li>Full core platform, unlimited bots and tasks</li>
-              <li>Free for personal use and unmodified internal POCs</li>
-              <li>Bring your own AI accounts or private local models</li>
-            </ul>
-            <a href="#download" class="btn btn-primary">Download / Self-host</a>
+
+        <div class="ob-orbit-stage">
+          <svg class="ob-orbit-svg" viewBox="0 0 1040 440" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+            <circle cx="520" cy="220" r="115" fill="none" stroke="rgba(255,255,255,0.07)" stroke-dasharray="4 6" />
+            <circle cx="520" cy="220" r="205" fill="none" stroke="rgba(76,245,199,0.12)" stroke-dasharray="5 7" />
+            <circle cx="520" cy="220" r="320" fill="none" stroke="rgba(255,255,255,0.05)" stroke-dasharray="3 8" />
+            <g stroke="rgba(76,245,199,0.22)" stroke-width="1.2" stroke-dasharray="4 5">
+              <line x1="520" y1="220" x2="220" y2="105" />
+              <line x1="520" y1="220" x2="820" y2="105" />
+              <line x1="520" y1="220" x2="170" y2="235" />
+              <line x1="520" y1="220" x2="870" y2="235" />
+              <line x1="520" y1="220" x2="265" y2="355" />
+              <line x1="520" y1="220" x2="775" y2="355" />
+            </g>
+          </svg>
+
+          <div class="ob-orbit-center"><img src="../assets/logo.png" alt="Niuma Bot Hub" /></div>
+
+          <div class="ob-node" style="left:21%;top:24%;">
+            <span class="ob-node-ico" style="background:#61e2b7;">🛒</span>
+            <div class="ob-node-txt"><strong>Storefront Monitor</strong><small>DeepSeek · Condition trigger</small></div>
           </div>
-          <div class="pt-card">
-            <h3>Managed Cloud</h3>
-            <div class="pt-price">Zero Ops<small>24/7 dedicated instance</small></div>
-            <ul>
-              <li>Single-tenant isolated cloud instance &amp; Cloud Computer</li>
-              <li>Commercial usage included, daily backups &amp; upgrades</li>
-              <li>Bring your own model APIs; launch your team in a day</li>
-            </ul>
-            <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Request cloud instance</a>
+          <div class="ob-node" style="left:79%;top:24%;">
+            <span class="ob-node-ico" style="background:#cbb2ff;">🏢</span>
+            <div class="ob-node-txt"><strong>Legacy ERP AI-RPA</strong><small>Claude · Visual browser</small></div>
           </div>
-          <div class="pt-card">
-            <h3>Enterprise On-Prem</h3>
-            <div class="pt-price">Custom<small>On-prem · Workflows · SLA</small></div>
-            <ul>
-              <li>Commercial dual license: AGPL waiver, closed-source &amp; white-label</li>
-              <li>Air-gapped offline rollout, SSO &amp; enterprise directory sync</li>
-              <li>2–4 week vertical workflow delivery (MCP + Skills) &amp; annual SLA</li>
-            </ul>
-            <a href="./pricing.html" class="btn btn-ghost">Explore enterprise plans</a>
+          <div class="ob-node" style="left:16%;top:54%;">
+            <span class="ob-node-ico" style="background:#7ec4ff;">⚙️</span>
+            <div class="ob-node-txt"><strong>Incident Triage</strong><small>Codex · Sentry / PRs</small></div>
+          </div>
+          <div class="ob-node" style="left:84%;top:54%;">
+            <span class="ob-node-ico" style="background:#f2c96d;">🔎</span>
+            <div class="ob-node-txt"><strong>Vendor Sourcing</strong><small>Qwen · Canvas board</small></div>
+          </div>
+          <div class="ob-node" style="left:26%;top:81%;">
+            <span class="ob-node-ico" style="background:#ffad96;">✉️</span>
+            <div class="ob-node-txt"><strong>Inbox &amp; Tickets</strong><small>Dedicated email · Approval</small></div>
+          </div>
+          <div class="ob-node" style="left:74%;top:81%;">
+            <span class="ob-node-ico" style="background:#8be0c5;">📱</span>
+            <div class="ob-node-txt"><strong>Mobile Automation</strong><small>ADB / iOS · Human takeover</small></div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- FAQ -->
-    <section id="faq" class="section">
-      <div class="wrap faq-wrap">
-        <div class="section-head" style="margin-bottom:0;">
-          <span class="section-kicker">FAQ</span>
-          <h2>Enterprise evaluation FAQ</h2>
-          <p>Architecture or procurement questions? Email <a href="mailto:jasonai888888@gmail.com" style="color:var(--mint)">jasonai888888@gmail.com</a>.</p>
+    <!-- 3. ASYMMETRIC BENTO FEATURE GRID -->
+    <section class="ob-sec" id="features">
+      <div class="wrap">
+        <div class="ob-sec-head">
+          <span class="ob-kicker">WHAT NIUMA BOT DOES</span>
+          <h2>Built for real production workflows, not chat demos</h2>
+          <p>Multi-agent handoffs, encrypted credential vaults, sandboxed browsers, and real device control in one self-hostable runtime.</p>
         </div>
-        <div class="faq-list">
+
+        <div class="ob-bento">
+          <article class="bento-card span-7">
+            <h3>Agents work as a coordinated crew</h3>
+            <p>Up to 6 specialist bots collaborate in one room. Give the coordinator a goal—it delegates in parallel, tracks progress on a shared board, and compiles interactive Canvas reports.</p>
+            <div class="bento-chat">
+              <div class="bc-row">
+                <span class="bc-av" style="background:#61e2b7;">C</span>
+                <div class="bc-bub">
+                  <strong>Ops Coordinator</strong> · Dispatched 3 parallel subtasks across specialists
+                  <div class="bc-tags"><span>Research · Check quotes</span><span>Data · Build table</span><span>Writer · Sourcing memo</span></div>
+                </div>
+              </div>
+              <div class="bc-row">
+                <span class="bc-av" style="background:#7ec4ff;">D</span>
+                <div class="bc-bub">Comparison ready: A $38.50 / B $41.00 / C $36.80 · lead times 15 / 7 / 20 days.</div>
+              </div>
+              <div class="bc-row">
+                <span class="bc-av" style="background:#f2c96d;">W</span>
+                <div class="bc-bub">Recommend <strong>Vendor B</strong>: 7-day delivery &amp; 500-unit MOQ minimize stockout risk.</div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-5">
+            <h3>Use the AI plans &amp; local agents you already pay for</h3>
+            <p>Zero token markup. Mix cloud APIs, private vLLM/Ollama models, and local Codex / Claude Code CLIs per bot.</p>
+            <div class="ob-marquee-wrap" aria-hidden="true">
+              <div class="ob-marquee">
+                <span class="ob-m-pill">Claude Code</span><span class="ob-m-pill">Codex</span><span class="ob-m-pill">DeepSeek</span><span class="ob-m-pill">OpenAI</span><span class="ob-m-pill">Qwen</span><span class="ob-m-pill">Kimi</span>
+                <span class="ob-m-pill">Claude Code</span><span class="ob-m-pill">Codex</span><span class="ob-m-pill">DeepSeek</span><span class="ob-m-pill">OpenAI</span><span class="ob-m-pill">Qwen</span><span class="ob-m-pill">Kimi</span>
+              </div>
+              <div class="ob-marquee rev">
+                <span class="ob-m-pill">Private vLLM</span><span class="ob-m-pill">Ollama</span><span class="ob-m-pill">Gemini</span><span class="ob-m-pill">Antigravity CLI</span><span class="ob-m-pill">Grok</span><span class="ob-m-pill">OpenRouter</span>
+                <span class="ob-m-pill">Private vLLM</span><span class="ob-m-pill">Ollama</span><span class="ob-m-pill">Gemini</span><span class="ob-m-pill">Antigravity CLI</span><span class="ob-m-pill">Grok</span><span class="ob-m-pill">OpenRouter</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card accent-mint span-5">
+            <h3>Stored on your machine or inside your VPC</h3>
+            <p>Conversations, workspace files, browser cookies, and encrypted credentials stay strictly within your perimeter.</p>
+            <div class="local-folder-card">
+              <div class="local-folder-head"><span>ON YOUR INFRASTRUCTURE</span><span>AES-256-GCM</span></div>
+              <div class="local-folder-grid">
+                <div class="local-folder-item">🔐 Secret Vault</div>
+                <div class="local-folder-item">📁 Isolated Workspaces</div>
+                <div class="local-folder-item">↩️ Delete Snapshots</div>
+                <div class="local-folder-item">📜 Full Audit Logs</div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-7">
+            <h3>Four runtime guardrails for production safety</h3>
+            <p>Outgoing emails, payments, and form submits pause for human approval in Slack, Lark, or mobile; untrusted web reads trigger automated prompt-injection policy review.</p>
+            <div class="bento-approval">
+              <div class="ba-head"><span>🛡️ Approval Required · Send External Email</span><span>Slack / Mobile Sync</span></div>
+              <div class="ba-body"><strong>To:</strong> partner@vendor.com · <strong>Subject:</strong> Q4 Restock PO Confirmation (38 line items reconciled, awaiting sign-off)</div>
+              <div class="ba-actions">
+                <span class="ba-allow">✓ Allow</span>
+                <span class="ba-deny">Request changes</span>
+                <span class="ba-deny">Deny</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-6">
+            <h3>Condition triggers: zero token burn while idle</h3>
+            <p>Poll Sentry, GitHub, storefronts, or internal APIs via read-only tools—waking the LLM only when real anomalies match your conditions.</p>
+            <div class="bento-flow">
+              <div class="bf-trigger"><span>⚡ Condition Trigger · Every 15 min</span><span>0 Tokens Idle</span></div>
+              <div class="bf-branches">
+                <div class="bf-node"><strong>Storefront Bot</strong>Detects &gt;5% competitor price drop, drafts action</div>
+                <div class="bf-node"><strong>Slack / Lark Alert</strong>Pushes interactive approval card to ops lead</div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-6">
+            <h3>Real sandboxed browsers &amp; phone automation</h3>
+            <p>Per-team Docker Cloud Computers (Chromium + live noVNC takeover), recorded skills for legacy portals, and ADB / iOS mobile automation.</p>
+            <div class="bento-flow">
+              <div class="bf-branches" style="border-top:0;padding-top:0;">
+                <div class="bf-node"><strong>💻 Cloud Computer + Recorder</strong>Visual element labels &amp; blind credential autofill</div>
+                <div class="bf-node"><strong>📱 Android &amp; iOS Control</strong>Hands control back automatically for SMS/2FA</div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. OPTICAL GLASS LENS $0 CENTERPIECE -->
+    <section class="ob-zero" id="open-source">
+      <div class="wrap">
+        <div class="ob-zero-eyebrow">OPEN SOURCE CORE · GNU AGPL-3.0</div>
+        <div class="ob-zero-stage">
+          <div class="ob-zero-num">$0</div>
+          <div class="ob-glass-lens" aria-hidden="true"></div>
+        </div>
+        <div class="ob-zero-checks">
+          <span>Full core platform open source</span>
+          <span>Free for personal use &amp; unmodified internal POCs</span>
+          <span>Your Skills, external MCPs &amp; outputs stay 100% yours</span>
+        </div>
+        <div class="ob-hero-ctas" style="margin-bottom:0;">
+          <a href="#download" class="pill-btn lg pill-white">Download / Self-host</a>
+          <a href="./pricing.html" class="pill-btn lg pill-glass">Enterprise &amp; licensing →</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. STICKY 2-COLUMN ENTERPRISE TEAMS SHOWCASE -->
+    <section class="ob-sec" id="teams">
+      <div class="wrap ob-teams-grid">
+        <div class="ob-teams-sticky">
+          <span class="ob-kicker">NIUMA BOT FOR TEAMS &amp; ENTERPRISE</span>
+          <h2>Niuma Bot for Teams</h2>
+          <p class="ob-teams-lead">AI coworkers deployed cleanly across your company.</p>
+          <p class="ob-teams-desc">Evaluate free with open source in 10 minutes. Partner with the builders when you need single-tenant Managed Cloud, air-gapped on-prem rollout, white-label OEM, or turnkey vertical workflows.</p>
+          <div class="ob-teams-ctas">
+            <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn pill-white">Book a 1:1 demo</a>
+            <a href="./pricing.html" class="pill-btn pill-glass">Compare editions →</a>
+          </div>
+
+          <div class="ob-rail" aria-label="Enterprise offerings">
+            <button type="button" class="ob-rail-item active" data-step="01" data-tone="mint"><span class="num">01</span><span>Dedicated Managed Cloud</span></button>
+            <button type="button" class="ob-rail-item" data-step="02" data-tone="violet"><span class="num">02</span><span>Enterprise On-Prem &amp; White-Label</span></button>
+            <button type="button" class="ob-rail-item" data-step="03" data-tone="amber"><span class="num">03</span><span>Custom Vertical Workflows</span></button>
+            <button type="button" class="ob-rail-item" data-step="04" data-tone="sky"><span class="num">04</span><span>Annual SLA &amp; Maintenance</span></button>
+          </div>
+        </div>
+
+        <div class="ob-teams-stack">
+          <article class="team-pastel mint" data-step="01">
+            <div class="tp-top"><span class="tp-eyebrow">MANAGED CLOUD</span><span class="tp-count">01 / 04</span></div>
+            <h3>Dedicated Managed Cloud: single-tenant, 24/7 zero ops</h3>
+            <p>Isolated VM and Cloud Computer sandbox per customer—scheduled jobs run while laptops sleep, with automatic HTTPS, daily encrypted backups, upgrades, and commercial usage rights included.</p>
+            <ul class="tp-bullets"><li>Single-tenant VM</li><li>Commercial rights</li><li>Daily S3/OSS backups</li><li>Zero LLM markup</li></ul>
+          </article>
+
+          <article class="team-pastel violet" data-step="02">
+            <div class="tp-top"><span class="tp-eyebrow">ON-PREM &amp; WHITE-LABEL</span><span class="tp-count">02 / 04</span></div>
+            <h3>Enterprise On-Prem: air-gapped bundles &amp; white-label OEM</h3>
+            <p>Commercial dual license waives AGPL-3.0 copyleft for proprietary modifications. Ships with 7-image offline bundles, offline Ed25519 license verification, and config-driven white-labeling.</p>
+            <ul class="tp-bullets"><li>Air-gapped offline tar</li><li>AGPL legal waiver</li><li>Config white-label</li><li>Private VPC models</li></ul>
+          </article>
+
+          <article class="team-pastel amber" data-step="03">
+            <div class="tp-top"><span class="tp-eyebrow">CUSTOM WORKFLOWS</span><span class="tp-count">03 / 04</span></div>
+            <h3>Custom workflows: ship production ROI in 2–4 weeks</h3>
+            <p>We keep the core platform clean and package your ERP/CRM/OA connectors as modular MCP servers, vertical Skills, and approval policies so you never lose upstream upgrades.</p>
+            <ul class="tp-bullets"><li>Private MCP connectors</li><li>Vertical skill packs</li><li>Zero core forks</li><li>2–4 week delivery</li></ul>
+          </article>
+
+          <article class="team-pastel sky" data-step="04">
+            <div class="tp-top"><span class="tp-eyebrow">ANNUAL SLA</span><span class="tp-count">04 / 04</span></div>
+            <h3>Annual SLA: ongoing upgrades &amp; engine compatibility</h3>
+            <p>Models, CLIs, and business portals evolve fast. Get security patches, upstream compatibility updates, direct engineering channels, and quarterly ops reviews.</p>
+            <ul class="tp-bullets"><li>Dedicated engineers</li><li>Model/CLI upkeep</li><li>Security patches</li><li>Enterprise invoicing</li></ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. DEVELOPERS QUICK-START -->
+    <section class="ob-sec" id="developers" style="padding-top:40px;">
+      <div class="wrap">
+        <div class="ob-sec-head">
+          <span class="ob-kicker">FOR ENGINEERING TEAMS</span>
+          <h2>Launch an internal POC in 10 minutes</h2>
+          <p>Docker Compose self-hosting, prebuilt single-tenant cloud provisioning, and air-gapped offline bundles included in <code>deploy/</code>.</p>
+        </div>
+
+        <div class="ob-terminal">
+          <div class="ob-terminal-bar">
+            <div class="ob-qs-tabs" role="tablist">
+              <button class="qs-tab active" data-qs="deploy" type="button" role="tab" aria-selected="true">Server deploy</button>
+              <button class="qs-tab" data-qs="cloud" type="button" role="tab" aria-selected="false">Managed Cloud</button>
+              <button class="qs-tab" data-qs="offline" type="button" role="tab" aria-selected="false">Air-gapped offline</button>
+              <button class="qs-tab" data-qs="dev" type="button" role="tab" aria-selected="false">Local dev</button>
+            </div>
+            <button id="qs-copy" class="pill-btn sm pill-glass" type="button">📋 Copy</button>
+          </div>
+          <pre class="ob-terminal-pre"><code id="qs-code"></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. SPLIT 2-COLUMN FAQ -->
+    <section class="ob-sec" id="faq">
+      <div class="wrap ob-faq-grid">
+        <div>
+          <span class="ob-kicker">FAQ</span>
+          <h2 style="margin:0 0 12px;font-size:clamp(32px,4vw,46px);font-weight:800;letter-spacing:-0.035em;">Questions</h2>
+          <p style="margin:0 0 18px;font-size:15px;color:var(--ob-text-muted);line-height:1.65;">Architecture, security, AGPL-3.0 boundaries, and enterprise delivery.</p>
+          <a href="mailto:jasonai888888@gmail.com" style="color:var(--ob-mint);font-weight:600;font-size:14.5px;">Ask us something else: jasonai888888@gmail.com →</a>
+        </div>
+
+        <div class="ob-faq-list">
           <div class="faq-item open">
             <button class="faq-q" type="button" aria-expanded="true"><span>How is this different from generic AI agents or legacy RPA?</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">Legacy RPA breaks whenever UI selectors shift, while cloud chat agents can’t touch internal portals or mobile apps. Niuma Bot unifies <strong>sandboxed browsers, real phone control, encrypted vaults, human approval cards, and zero-markup private deployment</strong> for real operational reliability.</div>
+            <div class="faq-a">Legacy RPA breaks on minor UI shifts, while cloud chat agents can’t reach internal portals or mobile apps. Niuma Bot unifies <strong>sandboxed browsers, real phone automation, AES-256 secret vaults, human approval cards, and zero-markup private deployment</strong>.</div>
           </div>
           <div class="faq-item">
             <button class="faq-q" type="button" aria-expanded="false"><span>How are credentials and company data protected?</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">All data stays on your own infrastructure or a single-tenant Managed Cloud instance. Credentials are stored with AES-256-GCM encryption, injected server-side, and redacted from outputs so LLMs never see plaintext secrets. On-Prem deployments support 100% air-gapped local LLMs.</div>
+            <div class="faq-a">All data stays on your own server or single-tenant Managed Cloud instance. Credentials are encrypted with AES-256-GCM, injected server-side, and redacted from outputs so models never see plaintext passwords. On-Prem supports air-gapped local LLMs.</div>
           </div>
           <div class="faq-item">
             <button class="faq-q" type="button" aria-expanded="false"><span>How do you prevent rogue emails, deletions, or prompt injection?</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">External side effects (email, payments, form submits) pause for explicit approval cards by default; deletes snapshot first for one-click rollback; and reading untrusted web or email content triggers an automatic second-pass policy check.</div>
+            <div class="faq-a">Outgoing emails, payments, and form submits pause for human approval by default; deletions snapshot first for instant undo; and reading untrusted web/email content triggers an automated second-pass policy check.</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>When does a company need a commercial license?</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">Personal use and unmodified internal evaluation are free under AGPL-3.0, and your Skills, external MCPs, and outputs are never subject to copyleft. Commercial plans cover Managed Cloud, closed-source modifications, white-label OEM, air-gapped rollout, custom workflows, and SLA support—see <a href="./pricing.html" style="color:var(--mint)">Enterprise &amp; licensing</a>.</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>When is a commercial license required?</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">Personal use and unmodified internal POCs are free under AGPL-3.0, and your Skills, external MCPs, and outputs are exempt from copyleft. Commercial plans cover Managed Cloud, closed-source changes, white-label OEM, air-gapped delivery, custom workflows, and SLA support—see <a href="./pricing.html" style="color:var(--ob-mint)">Enterprise &amp; licensing</a>.</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>Can it connect to our internal ERP, CRM, or databases?</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">Yes—via standard MCP servers and webhooks for API-backed systems, or visual browser automation and recorded skills for legacy portals without APIs. Our engineers deliver turnkey vertical integrations in 2–4 weeks without forking the core platform.</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>Can it integrate with our internal ERP, CRM, or databases?</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">Yes—via standard MCP servers and webhooks for APIs, or visual browsers and recorded skills for legacy portals without APIs. Our team delivers turnkey vertical integrations in 2–4 weeks without forking core.</div>
           </div>
           <div class="faq-item">
-            <button class="faq-q" type="button" aria-expanded="false"><span>Do employee laptops need to stay awake for 24/7 jobs?</span><span class="faq-icon">▾</span></button>
-            <div class="faq-a">No. Desktop builds are great for solo evaluation; for 24/7 team operations, run <a href="./pricing.html" style="color:var(--mint)">Dedicated Managed Cloud</a> or deploy via Docker / air-gapped bundles onto your own servers.</div>
+            <button class="faq-q" type="button" aria-expanded="false"><span>Do laptops need to stay awake for 24/7 jobs?</span><span class="faq-icon">▾</span></button>
+            <div class="faq-a">No. Desktop apps are ideal for solo evaluation; for 24/7 team operations, use <a href="./pricing.html" style="color:var(--ob-mint)">Dedicated Managed Cloud</a> or deploy via Docker / air-gapped bundles onto your own servers.</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Download & Deploy -->
-    <section id="download" class="section">
+    <!-- 8. SOLID PASTEL 3x2 DEPLOY & DOWNLOAD MATRIX -->
+    <section class="ob-sec" id="download">
       <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">DEPLOY &amp; DOWNLOAD</span>
-          <h2>Choose how to start</h2>
-          <p>Use Server Deploy or Managed Cloud for team production; install the desktop app for quick solo evaluation.</p>
+        <div class="ob-sec-head">
+          <span class="ob-kicker">DEPLOY &amp; DOWNLOAD</span>
+          <h2>Download &amp; deploy Niuma Bot</h2>
+          <p>Run Server Deploy, Managed Cloud, or air-gapped bundles for production teams; grab desktop installers for quick solo trials.</p>
         </div>
-        <div class="platform-grid">
-          <div class="plat-card"><div class="plat-card-head"><span>🖥️ Server / On-Prem</span><small>Recommended for teams</small></div><p>Docker Compose self-host, prebuilt cloud images, and air-gapped offline bundles. See <a href="#developers" style="color:var(--mint)">Open source</a>.</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>☁️ Managed Cloud</span><small>Zero ops · 24/7</small></div><p>Single-tenant isolated instance with automated backups and commercial rights. <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" style="color:var(--mint)">Request instance</a>.</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>💻 Desktop App</span><small>macOS / Windows / Linux</small></div><p>Bundled database and server out of the box—ideal for solo trials and local coding agents. <a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer" style="color:var(--mint)">Download on GitHub Releases</a>.</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>📱 iPhone / Android</span><small>Native Apps</small></div><p>Connect to your team server for approvals, deliverables, and push notifications.</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>🧩 Chrome Extension</span><small>Browser</small></div><p>Reuse signed-in intranet sessions with explicit per-site permissions.</p></div>
-          <div class="plat-card"><div class="plat-card-head"><span>💬 Slack / Lark / Email</span><small>Team Channels</small></div><p>No extra client required—assign jobs and approve directly in your existing tools.</p></div>
+
+        <div class="ob-dl-grid">
+          <article class="dl-pastel mint">
+            <div class="dl-top"><span class="dl-ico">🖥️</span><span class="dl-chip">RECOMMENDED</span></div>
+            <h3>Server / On-Prem</h3>
+            <p>Docker Compose self-host, prebuilt cloud images, and 7-image air-gapped bundles.</p>
+            <div class="dl-links"><a href="#developers">Deploy commands</a><a href="https://github.com/LPJXLOVE/niuma-bot/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">Deploy docs →</a></div>
+          </article>
+
+          <article class="dl-pastel violet">
+            <div class="dl-top"><span class="dl-ico">☁️</span><span class="dl-chip">MANAGED</span></div>
+            <h3>Managed Cloud</h3>
+            <p>Single-tenant isolated cloud instance with daily encrypted backups and commercial rights.</p>
+            <div class="dl-links"><a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer">Request instance →</a><a href="./pricing.html">Compare plans</a></div>
+          </article>
+
+          <article class="dl-pastel amber">
+            <div class="dl-top"><span class="dl-ico">🍎</span><span class="dl-chip">AVAILABLE</span></div>
+            <h3>macOS</h3>
+            <p>Bundled local database and server out of the box for Apple Silicon &amp; Intel Macs.</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">Download on GitHub Releases →</a></div>
+          </article>
+
+          <article class="dl-pastel sky">
+            <div class="dl-top"><span class="dl-ico">🪟</span><span class="dl-chip">AVAILABLE</span></div>
+            <h3>Windows</h3>
+            <p>Windows 10 / 11 standalone installer with system tray and global quick chat.</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">Download on GitHub Releases →</a></div>
+          </article>
+
+          <article class="dl-pastel coral">
+            <div class="dl-top"><span class="dl-ico">🐧</span><span class="dl-chip">AVAILABLE</span></div>
+            <h3>Linux</h3>
+            <p>x64 and arm64 AppImage builds with bundled Postgres, Redis, and web UI.</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">Download on GitHub Releases →</a></div>
+          </article>
+
+          <article class="dl-pastel sage">
+            <div class="dl-top"><span class="dl-ico">💬</span><span class="dl-chip">OMNICHANNEL</span></div>
+            <h3>Slack / Lark / Mobile</h3>
+            <p>Native iOS &amp; Android apps, Chrome extension, plus Slack, Lark, Telegram &amp; email channels.</p>
+            <div class="dl-links"><a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer">View repository →</a></div>
+          </article>
         </div>
       </div>
     </section>
 
-    <section class="closing-cta">
+    <!-- 9. CLOSING CTA -->
+    <section class="ob-closing">
       <div class="wrap">
-        <img class="closing-logo" src="../assets/logo.png" alt="" />
-        <h2>Pick one high-friction workflow. Ship it in 2 weeks.</h2>
+        <img class="ob-closing-logo" src="../assets/logo.png" alt="Niuma Bot" />
+        <h2>Pick one high-friction workflow.<br />Ship it in 2 weeks.</h2>
         <p>Start with an unmodified AGPL-3.0 POC on your own server, or book a 1:1 architecture and workflow walkthrough with the builders.</p>
-        <div class="hero-cta-row" style="margin-bottom:0;justify-content:center;">
-          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="btn btn-lg btn-primary">Book a 1:1 enterprise demo</a>
-          <a href="./pricing.html" class="btn btn-lg btn-ghost">Enterprise &amp; licensing</a>
+        <div class="ob-hero-ctas" style="margin-bottom:0;">
+          <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer" class="pill-btn lg pill-white">Book a 1:1 enterprise demo</a>
+          <a href="./pricing.html" class="pill-btn lg pill-glass">Enterprise &amp; licensing</a>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap footer-row">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <img src="../assets/logo.png" alt="" style="width:22px;height:22px;border-radius:6px;" />
-        <span>© 2026 Niuma Bot · Dual-licensed under AGPL-3.0 &amp; Commercial License</span>
+  <!-- 10. STRUCTURED FOOTER -->
+  <footer class="ob-footer">
+    <div class="wrap">
+      <div class="ob-footer-grid">
+        <div class="ob-footer-brand">
+          <a href="#top" class="brand"><img src="../assets/logo.png" alt="" /><span>Niuma Bot</span></a>
+          <p>Production-ready open-source AI coworkers. AGPL-3.0 core with Managed Cloud, air-gapped on-prem, white-label OEM, and vertical workflow delivery.</p>
+          <a href="mailto:jasonai888888@gmail.com" style="color:var(--ob-mint);font-size:13.5px;font-weight:600;">jasonai888888@gmail.com</a>
+        </div>
+
+        <div class="ob-footer-col">
+          <h4>PRODUCT</h4>
+          <ul>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#teams">For Teams</a></li>
+            <li><a href="./pricing.html">Enterprise &amp; Licensing</a></li>
+            <li><a href="#download">Download &amp; Deploy</a></li>
+          </ul>
+        </div>
+
+        <div class="ob-footer-col">
+          <h4>RESOURCES</h4>
+          <ul>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot/releases" target="_blank" rel="noopener noreferrer">Desktop Releases</a></li>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot/blob/main/deploy/README.md" target="_blank" rel="noopener noreferrer">Server &amp; Offline Deploy Guide</a></li>
+            <li><a href="https://github.com/LPJXLOVE/niuma-bot/blob/main/COMMERCIAL-LICENSE.md" target="_blank" rel="noopener noreferrer">Commercial License</a></li>
+          </ul>
+        </div>
+
+        <div class="ob-footer-col">
+          <h4>ENTERPRISE</h4>
+          <ul>
+            <li><a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light" target="_blank" rel="noopener noreferrer">Book a 1:1 Demo</a></li>
+            <li><a href="mailto:jasonai888888@gmail.com">Contact Sales</a></li>
+            <li><a href="../index.html">中文版</a></li>
+          </ul>
+        </div>
       </div>
-      <div class="footer-links">
-        <a href="#use-cases">Use cases</a>
-        <a href="#developers">Open source</a>
-        <a href="./pricing.html">Enterprise</a>
-        <a href="#download">Deploy</a>
-        <a href="../index.html">中文</a>
+
+      <div class="ob-footer-bottom">
+        <span>© 2026 Niuma Bot · Dual-licensed under GNU AGPL-3.0 &amp; Commercial License</span>
+        <span class="ob-live-pill"><span class="ob-live-dot"></span><span>Open Source · Managed Cloud · Air-Gapped On-Prem</span></span>
       </div>
     </div>
   </footer>
 
-  <script src="../site.js?v=2"></script>
+  <script src="../site.js?v=3"></script>
 </body>
 </html>
