@@ -254,6 +254,8 @@ export const toolLabel = (n: string, locale: Locale = getLocale()) => {
 export interface BotOverview {
   id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; engine: Engine; busy: boolean; waiting: boolean; unread: number;
   lastConversationId: string | null; lastActivityAt: string; preview: string;
+  /** 没有单聊消息、只在群里协作时的群名，用来显示「在群聊「X」协作」 */
+  groupTitle?: string | null;
 }
 
 /** 通知侧栏刷新（发送消息、任务结束、修改 Bot 后调用） */

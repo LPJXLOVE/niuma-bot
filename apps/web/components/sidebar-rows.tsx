@@ -183,7 +183,7 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
                 </span>
               )}
               <span className="truncate">
-                {b.waiting ? t('sidebar.waitingApproval') : b.busy ? t('sidebar.working') : b.preview || (botReady(b) ? t('sidebar.noMessages') : t('sidebar.noModelWarning'))}
+                {b.waiting ? t('sidebar.waitingApproval') : b.busy ? t('sidebar.working') : b.preview || (b.groupTitle ? t('sidebar.inGroup', { title: b.groupTitle }) : null) || (botReady(b) ? t('sidebar.noMessages') : t('sidebar.noModelWarning'))}
               </span>
             </span>
             {b.unread > 0 && !active && (

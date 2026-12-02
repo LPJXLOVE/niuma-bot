@@ -181,7 +181,9 @@ export async function botRoutes(app: FastifyInstance) {
         unread: r.unread,
         lastConversationId: r.conv_id,
         lastActivityAt: r.conv_updated_at ?? r.group_updated_at ?? r.created_at,
-        preview: directPreview || (r.group_title ? `在群聊「${r.group_title}」协作` : ''),
+        preview: directPreview,
+        // 只在群里协作、没有单聊时，前端用这个群名拼本地化的说明（不在服务端写死中文）
+        groupTitle: directPreview ? null : (r.group_title ?? null),
       };
     });
   });

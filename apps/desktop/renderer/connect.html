@@ -76,6 +76,10 @@
       height: 42px;
       border-radius: 11px;
     }
+    .header .back {
+      margin-left: auto;
+      align-self: flex-start;
+    }
     .header h1 {
       margin: 0;
       font-size: 19px;
@@ -305,6 +309,7 @@
         <h1>Niuma Bot 桌面端</h1>
         <p>连接你们团队的 Niuma Bot 服务器</p>
       </div>
+      <button type="button" id="backBtn" class="sm back" hidden title="返回聊天（Esc）">← 返回聊天</button>
     </div>
 
     <div class="tabs">
@@ -1082,6 +1087,18 @@
       }
 
       const state = await api.getState();
+      // 从聊天页打开的设置：可以返回原来的对话（按钮或 Esc；输入框里按 Esc 不算）
+      if (state.canGoBack) {
+        const backBtn = document.getElementById('backBtn');
+        backBtn.hidden = false;
+        backBtn.addEventListener('click', () => { void api.back(); });
+        document.addEventListener('keydown', (e) => {
+          if (e.key !== 'Escape' || e.defaultPrevented) return;
+          const t = e.target;
+          if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+          void api.back();
+        });
+      }
       const { config, platform, version, lastError, localStates, localLogs, nodeStatus, nodeActivities: initActivities } = state;
       versionText.textContent = `Niuma Bot Desktop v${version}`;
       urlInput.value = config.serverUrl || '';

@@ -207,14 +207,36 @@ async function resolveApiBase(): Promise<string | null> {
   return null;
 }
 
+/**
+ * 设置页会替换掉主窗口里的聊天页：记下打开设置前所在的聊天页地址，设置页的「返回聊天」回到原来那个对话。
+ * 在设置页里切标签（再次调用 openConnectPage）时保留；从启动页、欢迎页或加载失败进来时没有可返回的页面。
+ */
+let settingsReturnUrl: string | null = null;
+
 function openConnectPage(errorMsg?: string | null, tab: 'connect' | 'local' | 'node' | 'settings' = 'connect', extraQuery: Record<string, string> = {}) {
   lastLoadError = errorMsg ?? null;
   if (!mainWindow || mainWindow.isDestroyed()) {
+    settingsReturnUrl = null;
     createMainWindow(true, tab);
     return;
   }
+  const current = mainWindow.webContents.getURL();
+  if (errorMsg) settingsReturnUrl = null;
+  else if (/^https?:/i.test(current)) settingsReturnUrl = current;
+  else if (!current.includes('connect.html')) settingsReturnUrl = null;
   showWindow(true);
   void mainWindow.loadFile(CONNECT_HTML, { query: { tab, ...extraQuery } });
+}
+
+/** 设置页能返回的聊天页：只认当前连着的那个服务器（设置里换了或删了服务器，就回到当前服务器的首页） */
+function settingsBackTarget(): string | null {
+  if (!config.serverUrl) return null;
+  try {
+    if (settingsReturnUrl && new URL(settingsReturnUrl).origin === new URL(config.serverUrl).origin) return settingsReturnUrl;
+  } catch {
+    // 地址格式不对：回首页
+  }
+  return config.serverUrl;
 }
 
 /** 邀请链接（niumabot://connect?url=…）：只把地址填进连接页并检测，必须由用户确认后才连接 */
@@ -755,7 +777,17 @@ function registerIpc() {
       localLogs: localServices.getLogs('all'),
       nodeStatus: nodeClient.getStatus(),
       nodeActivities: nodeClient.getActivities(),
+      canGoBack: settingsReturnUrl !== null && settingsBackTarget() !== null,
     };
+  });
+
+  ipcMain.handle('connect:back', (event) => {
+    if (!isFileSender(event)) throw new Error('Forbidden');
+    const target = settingsReturnUrl !== null ? settingsBackTarget() : null;
+    if (!target || !mainWindow || mainWindow.isDestroyed()) return { ok: false };
+    lastLoadError = null;
+    void mainWindow.loadURL(target);
+    return { ok: true };
   });
 
   ipcMain.handle('connect:test-server', async (event, rawUrl: string) => {

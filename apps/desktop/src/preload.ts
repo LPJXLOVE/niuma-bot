@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('openbotDesktop', desktopApi);
 if (window.location.protocol === 'file:') {
   contextBridge.exposeInMainWorld('openbotConnect', {
     getState: () => ipcRenderer.invoke('connect:get-state'),
+    back: () => ipcRenderer.invoke('connect:back'),
     testServer: (url: string) => ipcRenderer.invoke('connect:test-server', url),
     connectServer: (url: string, name?: string) => ipcRenderer.invoke('connect:connect-server', url, name),
     removeServer: (url: string) => ipcRenderer.invoke('connect:remove-server', url),

@@ -161,7 +161,7 @@ export function QuickChat({ bots, groups }: { bots: BotOverview[] | null; groups
           key: `b:${b.id}`,
           section: botSection,
           title: b.name,
-          sub: b.preview || undefined,
+          sub: b.preview || (b.groupTitle ? t('sidebar.inGroup', { title: b.groupTitle }) : undefined),
           href: `/b/${b.id}`,
           avatar: { id: b.id, emoji: b.avatar },
         });
