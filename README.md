@@ -10,7 +10,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0%20%2B%20Commercial-0fb981?style=flat-square" alt="License: AGPL-3.0 + Commercial" /></a>
     <img src="https://img.shields.io/badge/Node.js-%E2%89%A522-339933?style=flat-square" alt="Node.js >= 22" />
     <img src="https://img.shields.io/badge/Deploy-Docker%20%7C%20Cloud%20%7C%20Air--Gapped-2496ED?style=flat-square" alt="Deploy: Docker | Cloud | Air-Gapped" />
-    <img src="https://img.shields.io/badge/Channels-Feishu%20%7C%20Slack%20%7C%20Telegram%20%7C%20Email-6366f1?style=flat-square" alt="Channels" />
+    <img src="https://img.shields.io/badge/Channels-Feishu%20%7C%20WeCom%20%7C%20Slack%20%7C%20Telegram%20%7C%20Email-6366f1?style=flat-square" alt="Channels" />
   </p>
   <p>
     <a href="#快速部署"><strong>快速部署</strong></a> ·
@@ -32,16 +32,20 @@
 
 ## 为什么选择 Niuma Bot
 
-市面上多数 AI Agent 工具停留在「聊天演示」，传统 RPA 则一遇页面改版就报错。Niuma Bot 专为**真实业务生产闭环**设计：
+多数 AI Agent 停留在「聊天演示」，传统 RPA 一遇页面改版或风控弹窗就中断。Niuma Bot 专为**真实业务生产闭环**设计：
 
-- **真能操作现实世界软件**：内置独立 Docker 云电脑（Ubuntu + Chromium + noVNC 实时接管）、支持 Android（ADB）与 iPhone（WDA）真机控制、支持「录制操作自动生成技能」，没有 API 的老旧 ERP/电商后台也能跑通。
-- **敢放进企业跑的 4 道安全护栏**：
-  1. **高风险操作强制审批**：发邮件、付款、提交表单、跨目录写入默认弹审批卡片（飞书 / Slack / 手机一键拍板）；
-  2. **AES-256-GCM 凭据保险箱**：账号密码加密存储、服务端代填、输出自动脱敏 `***`，模型永远看不到明文；
-  3. **删除前自动快照 + 全量审计**：工作区删除前备份可一键回滚，所有工具调用、审批决策和凭据使用留痕；
-  4. **防提示词注入二次审核**：读取过外部网页、邮件或连接器数据后，敏感放行动作自动触发模型复查。
-- **模型自主可控、零差价**：不绑定单一厂商、不倒卖 Token 积分。支持每个 Bot 独立配置 DeepSeek、通义千问、Kimi、智谱、Claude、OpenAI、Gemini、Grok、内网 Ollama / vLLM，也可直接驱动本机已登录的 **Codex / Claude Code / Antigravity CLI / DeepSeek Harness**。
-- **开箱对接企业办公入口与多端交付**：飞书/Lark、Slack、Telegram、专属邮箱、iMessage、桌面端（macOS/Windows/Linux）、iOS/Android 原生 App、Chrome 扩展；支持**预构建单租户云托管**与**纯内网离线私有化**。
+| 对比维度 | 普通聊天型 AI Agent | 传统 RPA | **Niuma Bot** |
+|---|---|---|---|
+| **操作无 API 系统 / 手机 App** | 只能对话或调已有 API | 仅桌面规则脚本，难控真机 | **独立云电脑浏览器 + Android / iOS 真机操控 + 录制生成技能** |
+| **多账号防关联与内网出口** | 不支持 | 需额外采购指纹浏览器 | **按浏览器身份隔离 Cookie + 独立 HTTP/SOCKS5 代理与出口 IP 检测** |
+| **遇到改版 / 滑块 / 验证码** | 盲试或直接失败 | 直接报错中断 | **视觉自愈 + 一键呼叫人工接管（noVNC / 云手机画面），完成后断点续跑** |
+| **高危操作防资损与审计** | 容易误执行、难追责 | 无语义风控 | **飞书/企微/Slack 卡片审批 + AES-256-GCM 凭据代填 + 删除前快照 + 全量审计** |
+| **模型成本与数据归属** | 绑定厂商 / 加价卖积分 | 商业授权昂贵 | **自带任意国产/海外/私有模型零差价 + 条件触发无异常不烧 Token + 支持纯内网离线** |
+
+核心差异点：
+- **真干活、能兜底**：80% 确定性工具/脚本 + 20% AI 决策；需要人工扫码、过滑块或确认改价时，直接在飞书 / 企业微信 / Slack 弹出卡片，**执行归它，拍板归你**。
+- **原生融入国内与海外办公流**：支持 **飞书 / Lark、企业微信、Slack、Telegram、专属邮箱、iMessage**，配齐 macOS / Windows / Linux 桌面端、iOS / Android App 与 Chrome 扩展，不逼员工换工具。
+- **不绑定模型、不锁死部署**：支持每个 Bot 独立配置 DeepSeek、通义千问、Kimi、智谱、Claude、OpenAI、Gemini、Ollama / vLLM，也可直接驱动本机 **Codex / Claude Code / Antigravity CLI / DeepSeek Harness**；支持自托管、单租户云托管与纯内网离线私有化。
 
 ---
 
@@ -49,7 +53,7 @@
 
 | 场景 | 解决什么痛点 | 用到的核心能力 |
 |---|---|---|
-| **🛒 电商与社媒运营** | 多平台店铺价格/库存/差评人工巡检慢、移动端后台无接口 | 云电脑浏览器 + 手机真机控制 + 条件触发（无异常不烧 Token）+ 飞书日报 |
+| **🛒 电商与社媒运营** | 多平台店铺价格/库存/差评人工巡检慢、多店易关联、移动端后台无接口 | 云电脑浏览器（多身份 + 独立代理 IP）+ 真机控制 + 条件触发 + 飞书/企微日报 |
 | **🏢 跨老旧系统 AI-RPA** | 传统 RPA 维护贵、老旧 ERP/财务/报关系统无开放 API | 录制生成技能 + 视觉标注浏览器 + 凭据保险箱 + 提交前人工审批卡 |
 | **⚙️ 研发与运维值守** | Sentry 告警与 CI 失败排查慢、重复回归测试占研发人力 | GitHub / Sentry 条件触发 + 本机编码 Agent 桥接 + 审计日志 |
 | **🔎 供应链寻源与客服** | 多方比价整理耗时、邮件/工单回复怕出错 | 多 Bot 群聊并行分工 + Canvas 交互看板 + Bot 专属邮箱草稿审批 |
