@@ -12,7 +12,7 @@
   <meta property="og:image" content="../assets/og.png" />
   <link rel="icon" type="image/png" href="../assets/icon-192.png" />
   <link rel="stylesheet" href="../styles.css?v=5" />
-  <link rel="stylesheet" href="../site.css?v=3" />
+  <link rel="stylesheet" href="../site.css?v=4" />
 </head>
 <body class="home-page">
   <header class="site-header">
@@ -79,8 +79,11 @@
           <div class="ob-window">
             <div class="ob-window-bar">
               <div class="ob-traffic" aria-hidden="true"><i></i><i></i><i></i></div>
-              <div class="ob-window-tabs" role="tablist" aria-label="Live product previews">
+              <div class="ob-window-tabs" role="tablist" aria-label="Live product previews and workflow film">
                 <button type="button" class="ob-win-tab active" role="tab" aria-selected="true"
+                  data-mode="video"
+                  data-caption="18-second workflow film: 0-token condition trigger → parallel browser &amp; ERP agents → human approval click → instant delivery &amp; audit log.">▶ 18s Film</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
                   data-src="../assets/app/en/done.jpg"
                   data-alt="Multi-agent group collaboration and live task board"
                   data-caption="Multi-agent crew: one prompt splits supplier research, comparison tables, and recommendations across 3 specialist bots with full board tracking.">Crew &amp; Board</button>
@@ -100,10 +103,15 @@
               <span class="ob-window-badge">LIVE WORKSPACE</span>
             </div>
             <div class="ob-window-stage">
-              <img id="hero-win-img" src="../assets/app/en/done.jpg" width="2000" height="1250" alt="Multi-agent group collaboration and live task board" />
+              <video id="hero-win-video" src="../assets/niuma-bot-workflow.mp4" poster="../assets/workflow-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="Niuma Bot 18-second production workflow demo"></video>
+              <div id="hero-vid-controls" class="ob-video-controls">
+                <button id="hero-vid-replay" type="button" class="ob-vid-btn">↺ Replay</button>
+                <button id="hero-vid-mute" type="button" class="ob-vid-btn">🔇 Sound off</button>
+              </div>
+              <img id="hero-win-img" src="../assets/app/en/done.jpg" width="2000" height="1250" alt="Multi-agent group collaboration and live task board" hidden />
             </div>
             <div class="ob-window-caption">
-              <span id="hero-win-caption">Multi-agent crew: one prompt splits supplier research, comparison tables, and recommendations across 3 specialist bots with full board tracking.</span>
+              <span id="hero-win-caption">18-second workflow film: 0-token condition trigger → parallel browser &amp; ERP agents → human approval click → instant delivery &amp; audit log.</span>
             </div>
           </div>
         </div>
@@ -517,6 +525,6 @@
     </div>
   </footer>
 
-  <script src="../site.js?v=3"></script>
+  <script src="../site.js?v=4"></script>
 </body>
 </html>

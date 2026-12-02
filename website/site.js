@@ -13,10 +13,34 @@
   });
   navPills?.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => navPills.classList.remove('mobile-open')));
 
-  // 2. Interactive Hero App Window tabs
+  // 2. Interactive Hero App Window tabs (video + real product screenshots)
   const winImg = document.getElementById('hero-win-img');
+  const winVideo = document.getElementById('hero-win-video');
+  const winVidControls = document.getElementById('hero-vid-controls');
+  const muteBtn = document.getElementById('hero-vid-mute');
+  const replayBtn = document.getElementById('hero-vid-replay');
   const winCap = document.getElementById('hero-win-caption');
   const winTabs = document.querySelectorAll('.ob-win-tab');
+
+  const syncMuteLabel = () => {
+    if (!muteBtn || !winVideo) return;
+    muteBtn.textContent = winVideo.muted
+      ? (isEN ? '🔇 Sound off' : '🔇 开启音效')
+      : (isEN ? '🔊 Sound on' : '🔊 静音');
+  };
+  muteBtn?.addEventListener('click', () => {
+    if (!winVideo) return;
+    winVideo.muted = !winVideo.muted;
+    if (winVideo.paused) void winVideo.play().catch(() => {});
+    syncMuteLabel();
+  });
+  replayBtn?.addEventListener('click', () => {
+    if (!winVideo) return;
+    winVideo.currentTime = 0;
+    void winVideo.play().catch(() => {});
+  });
+  syncMuteLabel();
+
   winTabs.forEach((btn) => {
     btn.addEventListener('click', () => {
       winTabs.forEach((b) => {
@@ -24,13 +48,27 @@
         b.classList.toggle('active', on);
         b.setAttribute('aria-selected', String(on));
       });
-      if (winImg && btn.dataset.src) {
-        winImg.style.opacity = '0.25';
-        setTimeout(() => {
-          winImg.setAttribute('src', btn.dataset.src || '');
-          if (btn.dataset.alt) winImg.setAttribute('alt', btn.dataset.alt);
-          winImg.style.opacity = '1';
-        }, 120);
+      const isVideo = btn.dataset.mode === 'video';
+      if (winVideo && winImg) {
+        if (isVideo) {
+          winImg.hidden = true;
+          winVideo.hidden = false;
+          if (winVidControls) winVidControls.hidden = false;
+          void winVideo.play().catch(() => {});
+        } else {
+          winVideo.pause();
+          winVideo.hidden = true;
+          if (winVidControls) winVidControls.hidden = true;
+          winImg.hidden = false;
+          if (btn.dataset.src) {
+            winImg.style.opacity = '0.25';
+            setTimeout(() => {
+              winImg.setAttribute('src', btn.dataset.src || '');
+              if (btn.dataset.alt) winImg.setAttribute('alt', btn.dataset.alt);
+              winImg.style.opacity = '1';
+            }, 120);
+          }
+        }
       }
       if (winCap && btn.dataset.caption) {
         winCap.textContent = btn.dataset.caption;

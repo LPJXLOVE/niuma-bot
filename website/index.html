@@ -12,7 +12,7 @@
   <meta property="og:image" content="./assets/og.png" />
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
   <link rel="stylesheet" href="./styles.css?v=5" />
-  <link rel="stylesheet" href="./site.css?v=3" />
+  <link rel="stylesheet" href="./site.css?v=4" />
 </head>
 <body class="home-page">
   <header class="site-header">
@@ -59,7 +59,7 @@
 
         <p class="ob-hero-sub">
           在一个持久工作区里运行 <strong>DeepSeek、Claude、Codex、OpenAI 与内网本地模型</strong>。<br />
-          AI 数字员工自动分工、操作浏览器与真机手机、高风险动作弹卡片审批——<strong>执行归它，拍板归你。</strong>
+          AI 数字员工自动分工、操作浏览器与手机、关键动作先审批——<strong>执行归它，拍板归你。</strong>
         </p>
 
         <div class="ob-hero-ctas">
@@ -79,8 +79,11 @@
           <div class="ob-window">
             <div class="ob-window-bar">
               <div class="ob-traffic" aria-hidden="true"><i></i><i></i><i></i></div>
-              <div class="ob-window-tabs" role="tablist" aria-label="真实界面预览">
+              <div class="ob-window-tabs" role="tablist" aria-label="真实界面与工作流演示">
                 <button type="button" class="ob-win-tab active" role="tab" aria-selected="true"
+                  data-mode="video"
+                  data-caption="18 秒动态演示：0 Token 条件触发 → 多 Bot 并行核价测算 → 高风险动作弹卡片审批 → 飞书闭环交付与审计留痕。">▶ 18s 动态演示</button>
+                <button type="button" class="ob-win-tab" role="tab" aria-selected="false"
                   data-src="./assets/app/zh/done.jpg"
                   data-alt="多 Agent 群聊协作与实时任务看板"
                   data-caption="群聊协作：一句需求自动拆解分派给 3 个专业 Bot 并行查价、制表、出结论，右侧看板全程可追溯。">群聊协作看板</button>
@@ -100,10 +103,15 @@
               <span class="ob-window-badge">LIVE WORKSPACE</span>
             </div>
             <div class="ob-window-stage">
-              <img id="hero-win-img" src="./assets/app/zh/done.jpg" width="2000" height="1250" alt="多 Agent 群聊协作与实时任务看板" />
+              <video id="hero-win-video" src="./assets/niuma-bot-workflow.mp4" poster="./assets/workflow-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="Niuma Bot 18 秒生产工作流动态演示"></video>
+              <div id="hero-vid-controls" class="ob-video-controls">
+                <button id="hero-vid-replay" type="button" class="ob-vid-btn">↺ 重播</button>
+                <button id="hero-vid-mute" type="button" class="ob-vid-btn">🔇 开启音效</button>
+              </div>
+              <img id="hero-win-img" src="./assets/app/zh/done.jpg" width="2000" height="1250" alt="多 Agent 群聊协作与实时任务看板" hidden />
             </div>
             <div class="ob-window-caption">
-              <span id="hero-win-caption">群聊协作：一句需求自动拆解分派给 3 个专业 Bot 并行查价、制表、出结论，右侧看板全程可追溯。</span>
+              <span id="hero-win-caption">18 秒动态演示：0 Token 条件触发 → 多 Bot 并行核价测算 → 高风险动作弹卡片审批 → 飞书闭环交付与审计留痕。</span>
             </div>
           </div>
         </div>
@@ -523,6 +531,6 @@
     </div>
   </footer>
 
-  <script src="./site.js?v=3"></script>
+  <script src="./site.js?v=4"></script>
 </body>
 </html>
