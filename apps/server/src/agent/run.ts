@@ -849,6 +849,8 @@ export async function executeRun(runId: string) {
       await telegramRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[telegram]', e));
       const { feishuRunEnded } = await import('../lib/feishu/service.js');
       await feishuRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[feishu]', e));
+      const { wecomRunEnded } = await import('../lib/wecom/service.js');
+      await wecomRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[wecom]', e));
       const { imessageRunEnded } = await import('../lib/imessage.js');
       await imessageRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[imessage]', e));
       const { slackRunEnded } = await import('../lib/slack/service.js');

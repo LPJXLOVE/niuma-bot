@@ -605,6 +605,33 @@ export const feishuConversations = pgTable('feishu_conversations', {
   replyTo: text('reply_to'),
 });
 
+/** 企业微信：成员（UserID）与 Niuma Bot 账号的绑定 */
+export const wecomLinks = pgTable(
+  'wecom_links',
+  {
+    id: id(),
+    teamId: teamId(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    wecomUserId: text('wecom_user_id').notNull(),
+    name: text('name'),
+    /** 当前对话的 Bot 和对话 */
+    activeBotId: text('active_bot_id'),
+    activeConversationId: text('active_conversation_id'),
+    notify: boolean('notify').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wecom_team_user_idx').on(t.teamId, t.wecomUserId)],
+);
+
+/** 从企业微信发起的对话：结果发回哪个成员 */
+export const wecomConversations = pgTable('wecom_conversations', {
+  conversationId: text('conversation_id')
+    .primaryKey()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  teamId: teamId(),
+  wecomUserId: text('wecom_user_id').notNull(),
+});
+
 /**
  * 成果：Bot 发布的网页报告（page）和产出的文件（file）。
  * 网页内容存在库里（每次发布一个新版本）；文件只记录位置，内容仍在云电脑 / Agent 工作目录。

@@ -16,6 +16,7 @@ import { chatRoutes } from './routes/chat.js';
 import { insightRoutes } from './routes/insights.js';
 import { telegramRoutes } from './routes/telegram.js';
 import { feishuRoutes } from './routes/feishu.js';
+import { wecomRoutes } from './routes/wecom.js';
 import { chromeImportRoutes } from './routes/chrome-import.js';
 import { slackRoutes } from './routes/slack.js';
 import { connectorRoutes } from './routes/connectors.js';
@@ -52,7 +53,7 @@ const PUBLIC = ['/api/health', '/api/branding', '/api/auth/state', '/api/auth/se
 /** 鉴权：登录会话（Cookie）或 ADMIN_TOKEN（给脚本 / 自动化用） */
 app.addHook('onRequest', async (req, reply) => {
   const path = req.url.split('?')[0];
-  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/') || path.startsWith('/api/hooks/') || path.startsWith('/api/feishu/events/') || path === '/api/connectors/callback' || path === '/api/quick') return;
+  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/') || path.startsWith('/api/hooks/') || path.startsWith('/api/feishu/events/') || path.startsWith('/api/wecom/callback/') || path === '/api/connectors/callback' || path === '/api/quick') return;
   const user = await userFromSession(req.cookies[SESSION_COOKIE]);
   if (user) {
     (req as any).user = user;
@@ -95,6 +96,7 @@ await app.register(webSearchRoutes);
 await app.register(insightRoutes);
 await app.register(telegramRoutes);
 await app.register(feishuRoutes);
+await app.register(wecomRoutes);
 await app.register(chromeImportRoutes);
 await app.register(slackRoutes);
 await app.register(connectorRoutes);

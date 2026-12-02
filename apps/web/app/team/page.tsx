@@ -9,6 +9,7 @@ import { BrowserExtensionSettings } from '@/components/browser-extension-setting
 import { MailboxSettings } from '@/components/mailbox-settings';
 import { TelegramSettings } from '@/components/telegram-settings';
 import { FeishuSettings } from '@/components/feishu-settings';
+import { WecomSettings } from '@/components/wecom-settings';
 import { SlackSettings } from '@/components/slack-settings';
 import { ImessageSettings } from '@/components/imessage-settings';
 import { DigestSettings } from '@/components/digest-settings';
@@ -253,10 +254,11 @@ export default function TeamPage() {
 
 // ---------------- 消息渠道：统一的一行一个，点开设置 ----------------
 
-type ChannelId = 'feishu' | 'slack' | 'telegram' | 'imessage';
+type ChannelId = 'feishu' | 'wecom' | 'slack' | 'telegram' | 'imessage';
 interface ChannelStatus { state: 'on' | 'off' | 'warn'; text: string }
 const CHANNELS: { id: ChannelId; nameKey?: keyof typeof pagesMessages & string; name?: string; descKey: keyof typeof pagesMessages & string; color: string }[] = [
   { id: 'feishu', nameKey: 'team.channel.feishu.name', descKey: 'team.channel.feishu.desc', color: '#3370ff' },
+  { id: 'wecom', nameKey: 'team.channel.wecom.name', descKey: 'team.channel.wecom.desc', color: '#2E7CF6' },
   { id: 'slack', name: 'Slack', descKey: 'team.channel.slack.desc', color: '#611f69' },
   { id: 'telegram', name: 'Telegram', descKey: 'team.channel.telegram.desc', color: '#229ed9' },
   { id: 'imessage', name: 'iMessage', descKey: 'team.channel.imessage.desc', color: '#34c759' },
@@ -270,6 +272,11 @@ async function channelStatus(id: ChannelId, t: TranslateFn): Promise<ChannelStat
       const s = await api<any>('/api/feishu');
       if (!s.configured) return { state: 'off', text: t('team.channel.disconnected') };
       return s.lastError || s.connection?.error ? { state: 'warn', text: t('team.channel.needsAttention') } : { state: 'on', text: s.connection?.connected === false ? t('team.channel.connecting') : t('team.channel.connected') };
+    }
+    if (id === 'wecom') {
+      const s = await api<any>('/api/wecom');
+      if (!s.configured) return { state: 'off', text: t('team.channel.disconnected') };
+      return s.lastError ? { state: 'warn', text: t('team.channel.needsAttention') } : { state: 'on', text: s.appName || t('team.channel.connected') };
     }
     if (id === 'slack') {
       const s = await api<any>('/api/slack');
@@ -324,6 +331,7 @@ function Channels({ isAdmin }: { isAdmin: boolean }) {
             {isOpen && (
               <div className="border-t border-line bg-bg/40 px-4 py-4">
                 {c.id === 'feishu' && <FeishuSettings isAdmin={isAdmin} embedded />}
+                {c.id === 'wecom' && <WecomSettings isAdmin={isAdmin} embedded />}
                 {c.id === 'slack' && <SlackSettings isAdmin={isAdmin} embedded />}
                 {c.id === 'telegram' && <TelegramSettings isAdmin={isAdmin} embedded />}
                 {c.id === 'imessage' && <ImessageSettings isAdmin={isAdmin} embedded />}

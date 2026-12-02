@@ -58,6 +58,10 @@ export async function notify(n: { botId: string; conversationId?: string | null;
   await feishuNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
     console.error('[feishu]', e),
   );
+  const { wecomNotify } = await import('./wecom/service.js');
+  await wecomNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
+    console.error('[wecom]', e),
+  );
 
   const { pushToTeam } = await import('./push.js');
   const path =
