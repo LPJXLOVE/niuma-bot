@@ -17,24 +17,31 @@ import { routineQueue } from '../queue/index.js';
 import { redis } from './redis.js';
 import { alertRoutine } from './routine-alerts.js';
 import { isRetryableTrigger } from './trigger-errors.js';
-import { fireRoutine } from './routines.js';
+import { fireRoutine, releaseDelivery } from './routines.js';
 
 export const WEBHOOK_RETRY_MS = Number(process.env.WEBHOOK_RETRY_MS ?? 15_000);
 export const WEBHOOK_RETRY_ATTEMPTS = Number(process.env.WEBHOOK_RETRY_ATTEMPTS ?? 240);
 export const MAX_QUEUED_PER_ROUTINE = 100;
 const counterKey = (routineId: string) => `webhook-queue:${routineId}`;
 
-export interface WebhookJob { routineId: string; extra?: string }
+export interface WebhookJob { routineId: string; extra?: string; dedupKey?: string }
+
+async function decrClamped(key: string) {
+  try {
+    const n = await redis.decr(key);
+    if (n < 0) await redis.set(key, '0', 'EX', 2 * 3600);
+  } catch {}
+}
 
 /** 排进队列。队列满了返回 false（调用方照旧把错误回给发送方） */
-export async function enqueueWebhook(routineId: string, extra: string | undefined): Promise<boolean> {
+export async function enqueueWebhook(routineId: string, extra: string | undefined, dedupKey?: string): Promise<boolean> {
   const n = await redis.incr(counterKey(routineId));
   await redis.expire(counterKey(routineId), 2 * 3600);
   if (n > MAX_QUEUED_PER_ROUTINE) {
-    await redis.decr(counterKey(routineId));
+    await decrClamped(counterKey(routineId));
     return false;
   }
-  await routineQueue.add('webhook', { routineId, extra } satisfies WebhookJob as any, {
+  await routineQueue.add('webhook', { routineId, extra, ...(dedupKey ? { dedupKey } : {}) } satisfies WebhookJob as any, {
     attempts: WEBHOOK_RETRY_ATTEMPTS,
     backoff: { type: 'fixed', delay: WEBHOOK_RETRY_MS },
     removeOnComplete: true,
@@ -45,10 +52,13 @@ export async function enqueueWebhook(routineId: string, extra: string | undefine
 
 /** worker 处理一个排队的 Webhook。抛错 = 让 BullMQ 稍后再试 */
 export async function processWebhookJob(job: Job<WebhookJob>) {
-  const { routineId, extra } = job.data;
-  const finish = () => redis.decr(counterKey(routineId)).catch(() => {});
+  const { routineId, extra, dedupKey } = job.data;
+  const finish = () => decrClamped(counterKey(routineId));
   const [r] = await db.select().from(schema.routines).where(eq(schema.routines.id, routineId));
-  if (!r || !r.enabled || r.triggerType !== 'webhook') return finish(); // 任务已删除、暂停，或不再是 Webhook 触发：不再处理
+  if (!r || !r.enabled || r.triggerType !== 'webhook') {
+    if (dedupKey) await releaseDelivery({ key: dedupKey }).catch(() => {});
+    return finish(); // 任务已删除、暂停，或不再是 Webhook 触发：不再处理
+  }
   try {
     await fireRoutine(r, { source: 'webhook', extra });
   } catch (e: any) {
@@ -56,6 +66,8 @@ export async function processWebhookJob(job: Job<WebhookJob>) {
     const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     if (retryable && !lastAttempt) throw e;
     await finish();
+    // 排队最终放弃时释放去重键，让发送方后续手动重试同一 Idempotency-Key 时不会被误判为 duplicate 吞掉
+    if (dedupKey) await releaseDelivery({ key: dedupKey }).catch(() => {});
     await alertRoutine(r, 'webhook-drop', `Webhook 收到的一个事件没能运行${retryable ? '（排队等了很久，对话一直在忙或次数一直已满）' : ''}：${e?.message ?? e}`);
     return;
   }

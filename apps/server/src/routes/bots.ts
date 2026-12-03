@@ -16,7 +16,10 @@ import { adaptGrokBot } from '../lib/grok-bot-import.js';
 import { fetchGrokSharePreview, parseGrokShareLink } from '../lib/grok-share-link.js';
 import { readLocalGrokBots, requireLocalRosterAccess } from '../lib/grok-local-roster.js';
 import { eventSourceSchema, eventSourceStatus, pollEventSource, previewEventSource } from '../lib/event-source.js';
-import { createRoutine, deleteRoutine, fireRoutine, listBotRoutines, rotateWebhookKey, routineBody, routineHistory, routinePatch, serializeRoutine, serializeRoutineWithOpts, updateRoutine, webhookKeyOf } from '../lib/routines.js';
+import { createRoutine, deleteRoutine, fireRoutine, getRoutineWebhookFilter, listBotRoutines, rotateWebhookKey, routineBody, routineHistory, routinePatch, serializeRoutine, serializeRoutineWithOpts, updateRoutine, webhookKeyOf, webhookPublicBaseUrl } from '../lib/routines.js';
+import { getWebhookDelivery, listWebhookDeliveries, recordWebhookDelivery } from '../lib/webhook-deliveries.js';
+import { formatWebhookPayload, matchesWebhookFilter, pickEventHeaders } from '../lib/webhook-rules.js';
+import { enqueueWebhook } from '../lib/webhook-queue.js';
 import { botOf, childOf, providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { setRoutineGrants } from '../lib/routine-grants.js';
 import { describeGrant, GRANT_KINDS } from '../lib/task-grants.js';
@@ -698,16 +701,84 @@ export async function botRoutes(app: FastifyInstance) {
     await childOf(req, schema.routines, req.params.rid, '定时任务');
     return routineHistory(req.params.rid);
   });
-  /** Webhook 的地址和密钥（只有团队成员能看） */
+  /** Webhook 的地址、公网基址、密钥和前置过滤配置（只有团队成员能看） */
   app.get<{ Params: { rid: string } }>('/api/routines/:rid/webhook', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
     if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
-    return { path: `/api/webhooks/routines/${r.id}`, key: webhookKeyOf(r) ?? (await rotateWebhookKey(r)) };
+    return {
+      path: `/api/webhooks/routines/${r.id}`,
+      publicUrl: webhookPublicBaseUrl(),
+      key: webhookKeyOf(r) ?? (await rotateWebhookKey(r)),
+      filter: await getRoutineWebhookFilter(r.id),
+    };
   });
   app.post<{ Params: { rid: string } }>('/api/routines/:rid/webhook/rotate', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
     if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
-    return { path: `/api/webhooks/routines/${r.id}`, key: await rotateWebhookKey(r) };
+    return {
+      path: `/api/webhooks/routines/${r.id}`,
+      publicUrl: webhookPublicBaseUrl(),
+      key: await rotateWebhookKey(r),
+      filter: await getRoutineWebhookFilter(r.id),
+    };
+  });
+  /** 最近 20 条 Webhook 投递日志（含过滤、去重、排队、失败记录） */
+  app.get<{ Params: { rid: string } }>('/api/routines/:rid/webhook/deliveries', async (req) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
+    return listWebhookDeliveries(r.id);
+  });
+  /** 模拟发送带自定义 Payload 的 Webhook（用于页面内调试过滤规则和提示词） */
+  app.post<{ Params: { rid: string }; Body: { body?: unknown; headers?: Record<string, string>; bypassFilter?: boolean } }>('/api/routines/:rid/webhook/test', async (req, reply) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
+    const rawBody = req.body?.body === undefined || req.body?.body === null
+      ? ''
+      : typeof req.body.body === 'string'
+        ? req.body.body
+        : JSON.stringify(req.body.body, null, 2);
+    const headers: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(req.body?.headers ?? {})) headers[k.toLowerCase()] = v;
+    const safeHeaders = pickEventHeaders(headers);
+    if (!req.body?.bypassFilter) {
+      const match = matchesWebhookFilter(await getRoutineWebhookFilter(r.id), headers, rawBody);
+      if (!match.matched) {
+        await recordWebhookDelivery(r.id, { status: 200, outcome: 'ignored', reason: `测试未命中过滤：${match.reason}`, headers: safeHeaders, rawBody });
+        return { ok: true, ignored: true, reason: match.reason };
+      }
+    }
+    const extra = formatWebhookPayload(headers, rawBody);
+    try {
+      const res = await fireRoutine(r, { source: 'webhook', extra });
+      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, reason: '手动模拟测试', headers: safeHeaders, rawBody });
+      return { ok: true, runId: res.runId };
+    } catch (e: any) {
+      if (e.statusCode === 409 && (await enqueueWebhook(r.id, extra).catch(() => false))) {
+        await recordWebhookDelivery(r.id, { status: 202, outcome: 'queued', reason: '手动模拟测试（对话忙，已排队）', headers: safeHeaders, rawBody });
+        return reply.code(202).send({ ok: true, queued: true });
+      }
+      throw e;
+    }
+  });
+  /** 一键重放某条历史 Webhook 投递 */
+  app.post<{ Params: { rid: string; did: string } }>('/api/routines/:rid/webhook/deliveries/:did/replay', async (req, reply) => {
+    const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
+    if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
+    const d = await getWebhookDelivery(r.id, req.params.did);
+    if (!d) throw Object.assign(new Error('这条投递记录不存在或已过期'), { statusCode: 404 });
+    const rawBody = d.replayBody ?? d.bodyPreview ?? '';
+    const extra = formatWebhookPayload(d.headers, rawBody);
+    try {
+      const res = await fireRoutine(r, { source: 'webhook', extra });
+      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, reason: `重放 ${d.id}`, headers: d.headers, rawBody });
+      return { ok: true, runId: res.runId };
+    } catch (e: any) {
+      if (e.statusCode === 409 && (await enqueueWebhook(r.id, extra).catch(() => false))) {
+        await recordWebhookDelivery(r.id, { status: 202, outcome: 'queued', reason: `重放 ${d.id}（对话忙，已排队）`, headers: d.headers, rawBody });
+        return reply.code(202).send({ ok: true, queued: true });
+      }
+      throw e;
+    }
   });
 
   // ---------- 复制 Bot：设置、技能、定时任务和头像，不含对话和记忆 ----------

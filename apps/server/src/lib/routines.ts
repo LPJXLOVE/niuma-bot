@@ -15,12 +15,28 @@ import { decrypt, encrypt } from './crypto.js';
 import { removeRoutineSchedule, startRun, syncRoutine } from '../queue/index.js';
 import { eventSourceSchema } from './event-source-rules.js';
 import { deleteSetting, getSetting, setSetting } from './settings.js';
+import { normalizeWebhookFilter, webhookFilterSchema, type WebhookFilter } from './webhook-rules.js';
+import { clearWebhookDeliveries } from './webhook-deliveries.js';
 
 const NEW_TOPIC_KEY = (routineId: string) => `routine-new-topic:${routineId}`;
 export const getRoutineNewTopic = async (routineId: string) => Boolean(await getSetting<boolean>(NEW_TOPIC_KEY(routineId)));
 export async function setRoutineNewTopic(routineId: string, enabled: boolean) {
   if (enabled) await setSetting(NEW_TOPIC_KEY(routineId), true);
   else await deleteSetting(NEW_TOPIC_KEY(routineId));
+}
+
+const WEBHOOK_FILTER_KEY = (routineId: string) => `routine-webhook-filter:${routineId}`;
+export const getRoutineWebhookFilter = async (routineId: string): Promise<WebhookFilter | null> =>
+  normalizeWebhookFilter(await getSetting<WebhookFilter>(WEBHOOK_FILTER_KEY(routineId)));
+export async function setRoutineWebhookFilter(routineId: string, filter: WebhookFilter | null | undefined) {
+  const norm = normalizeWebhookFilter(filter);
+  if (norm) await setSetting(WEBHOOK_FILTER_KEY(routineId), norm);
+  else await deleteSetting(WEBHOOK_FILTER_KEY(routineId));
+}
+
+export function webhookPublicBaseUrl(): string | null {
+  const raw = (process.env.WEBHOOK_PUBLIC_URL || process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  return raw || null;
 }
 
 export type Routine = typeof schema.routines.$inferSelect;
@@ -46,6 +62,8 @@ export const routineBody = z.object({
   enabled: z.boolean().default(true),
   /** 定时任务：每次触发自动新开独立会话/期次（群聊新开子话题，单聊新开独立对话，不污染历史上下文） */
   newTopic: z.boolean().optional(),
+  /** Webhook 前置事件过滤（不命中直接返回 ignored，不唤醒模型） */
+  webhookFilter: webhookFilterSchema.nullish(),
 });
 export type RoutineInput = z.infer<typeof routineBody>;
 /** 修改用：不能带默认值，否则只改 enabled 时也会把触发方式重置成 cron */
@@ -61,6 +79,7 @@ export const routinePatch = z.object({
   prompt: z.string().trim().min(1),
   enabled: z.boolean(),
   newTopic: z.boolean(),
+  webhookFilter: webhookFilterSchema.nullish(),
 }).partial();
 
 export { checkCron, nextRuns };
@@ -102,7 +121,7 @@ async function checkGithubSecret(botId: string, name?: string) {
 }
 
 export async function createRoutine(botId: string, raw: RoutineInput): Promise<Routine> {
-  const { newTopic, ...restRaw } = raw;
+  const { newTopic, webhookFilter, ...restRaw } = raw;
   const input = { ...restRaw, runAt: restRaw.triggerType === 'once' ? toDate(restRaw.runAt, restRaw.timezone) : null };
   validate(input);
   if (input.triggerType === 'github') await checkGithubSecret(botId, input.githubFilter?.secret);
@@ -118,10 +137,12 @@ export async function createRoutine(botId: string, raw: RoutineInput): Promise<R
     .values({ id: newId('rtn'), botId, ...input, cron: input.triggerType === 'cron' ? input.cron.trim() : '', eventSource: input.triggerType === 'event_source' ? input.eventSource : null, webhookKey: input.triggerType === 'webhook' ? encrypt(newWebhookKey()) : null })
     .returning();
   if (newTopic) await setRoutineNewTopic(r.id, true);
+  if (input.triggerType === 'webhook' && webhookFilter) await setRoutineWebhookFilter(r.id, webhookFilter);
   try {
     await syncRoutine(r);
   } catch (e: any) {
     await deleteSetting(NEW_TOPIC_KEY(r.id)).catch(() => {});
+    await deleteSetting(WEBHOOK_FILTER_KEY(r.id)).catch(() => {});
     await db.delete(schema.routines).where(eq(schema.routines.id, r.id));
     throw bad(`定时任务保存失败：${e.message}`);
   }
@@ -129,9 +150,9 @@ export async function createRoutine(botId: string, raw: RoutineInput): Promise<R
 }
 
 export async function updateRoutine(r: Routine, raw: Partial<RoutineInput>): Promise<Routine> {
-  const { newTopic, ...restRaw } = raw;
+  const { newTopic, webhookFilter, ...restRaw } = raw;
   const tz = restRaw.timezone ?? r.timezone;
-  const patch = { ...restRaw, ...(restRaw.runAt !== undefined ? { runAt: toDate(restRaw.runAt, tz) } : {}) } as Omit<Partial<RoutineInput>, 'runAt' | 'newTopic'> & { runAt?: Date | null };
+  const patch = { ...restRaw, ...(restRaw.runAt !== undefined ? { runAt: toDate(restRaw.runAt, tz) } : {}) } as Omit<Partial<RoutineInput>, 'runAt' | 'newTopic' | 'webhookFilter'> & { runAt?: Date | null };
   const next = { ...r, ...patch };
   // 已经执行过（自动关闭）的一次性提醒，只改别的字段时不再检查时间
   if (!(next.triggerType === 'once' && restRaw.runAt === undefined && !restRaw.enabled)) validate(next);
@@ -145,6 +166,7 @@ export async function updateRoutine(r: Routine, raw: Partial<RoutineInput>): Pro
   if (r.grants?.length && ((patch.prompt !== undefined && patch.prompt !== r.prompt) || (patch.triggerType !== undefined && patch.triggerType !== r.triggerType))) set.grants = null;
   const [u] = Object.keys(set).length ? await db.update(schema.routines).set(set).where(eq(schema.routines.id, r.id)).returning() : [r];
   if (newTopic !== undefined) await setRoutineNewTopic(r.id, newTopic);
+  if (webhookFilter !== undefined) await setRoutineWebhookFilter(r.id, next.triggerType === 'webhook' ? webhookFilter : null);
   await syncRoutine(u);
   // 条件触发改了设置：重新建立基线
   if (esChanged || restRaw.enabled === true) await (await import('./event-source.js')).resetEventState(r.id);
@@ -154,6 +176,8 @@ export async function updateRoutine(r: Routine, raw: Partial<RoutineInput>): Pro
 export async function deleteRoutine(id: string) {
   await removeRoutineSchedule(id);
   await deleteSetting(NEW_TOPIC_KEY(id)).catch(() => {});
+  await deleteSetting(WEBHOOK_FILTER_KEY(id)).catch(() => {});
+  await clearWebhookDeliveries(id).catch(() => {});
   await (await import('./event-source.js')).resetEventState(id).catch(() => {});
   await db.delete(schema.routines).where(eq(schema.routines.id, id));
 }
@@ -210,10 +234,11 @@ async function takeQuota(r: Routine, teamId: string) {
   }
 }
 
-export function serializeRoutine(r: Routine, newTopic?: boolean) {
+export function serializeRoutine(r: Routine, newTopic?: boolean, webhookFilter?: WebhookFilter | null) {
   return {
     ...r,
     ...(newTopic !== undefined ? { newTopic } : {}),
+    ...(webhookFilter !== undefined ? { webhookFilter } : {}),
     webhookKey: undefined,
     webhookPath: r.triggerType === 'webhook' ? `/api/webhooks/routines/${r.id}` : null,
     nextRunAt: r.enabled
@@ -223,7 +248,11 @@ export function serializeRoutine(r: Routine, newTopic?: boolean) {
 }
 
 export async function serializeRoutineWithOpts(r: Routine) {
-  return serializeRoutine(r, await getRoutineNewTopic(r.id));
+  const [newTopic, webhookFilter] = await Promise.all([
+    getRoutineNewTopic(r.id),
+    r.triggerType === 'webhook' ? getRoutineWebhookFilter(r.id) : Promise.resolve(null),
+  ]);
+  return serializeRoutine(r, newTopic, webhookFilter);
 }
 
 /** 查询单个 Bot 自己的定时任务（排除绑定到群聊的定时任务） */

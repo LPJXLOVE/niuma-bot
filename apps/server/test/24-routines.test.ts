@@ -3,7 +3,9 @@ import { before, describe, it } from 'node:test';
 import { decide } from '../src/lib/policy.js';
 import { checkCron, nextRuns } from '../src/lib/cron.js';
 import { Redis } from 'ioredis';
+import { createHmac } from 'node:crypto';
 import { deliveryKey } from '../src/lib/webhook-dedup-rules.js';
+import { extractWebhookKey, formatWebhookPayload, matchesWebhookFilter, pickEventHeaders, verifyWebhookHmac } from '../src/lib/webhook-rules.js';
 import { isRetryableTrigger, retryable } from '../src/lib/trigger-errors.js';
 import { API } from './env.js';
 import { Client, chat, lastToolOutput, mockBot, newTeam, sleep, waitRun } from './helpers.js';
@@ -54,6 +56,44 @@ describe('Webhook 去重键', () => {
     assert.notEqual(c1?.key, deliveryKey('r1', {}, '{"a":2}')?.key);
     assert.ok(c1!.ttl <= 60, '没有编号时窗口很短，避免吞掉真正重复发生的同类事件');
     assert.equal(deliveryKey('r1', {}, '  '), null, '空内容不去重（外部定时 ping）');
+  });
+
+  it('Webhook 鉴权提取、HMAC-SHA256 验签、安全 Header 透传与截断提示', () => {
+    assert.equal(extractWebhookKey({ authorization: 'Bearer obk_1' }), 'obk_1');
+    assert.equal(extractWebhookKey({ 'x-webhook-secret': 'obk_2' }), 'obk_2');
+    assert.equal(extractWebhookKey({ 'x-api-key': 'obk_3' }), 'obk_3');
+    assert.equal(extractWebhookKey({}, { key: 'obk_4' }), 'obk_4');
+    assert.equal(extractWebhookKey({}, { token: 'obk_5' }), 'obk_5');
+
+    const raw = '{"event":"order.paid"}';
+    const sig = createHmac('sha256', 'obk_sec').update(raw).digest('hex');
+    assert.equal(verifyWebhookHmac('obk_sec', { 'x-hub-signature-256': `sha256=${sig}` }, raw), true);
+    assert.equal(verifyWebhookHmac('obk_sec', { 'linear-signature': sig }, raw), true);
+    assert.equal(verifyWebhookHmac('obk_sec', { 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) }, raw), false);
+
+    const picked = pickEventHeaders({
+      authorization: 'Bearer secret',
+      cookie: 'sid=1',
+      'x-webhook-secret': 'secret',
+      'x-github-event': 'push',
+      'content-type': 'application/json',
+    });
+    assert.deepEqual(picked, { 'x-github-event': 'push', 'content-type': 'application/json' });
+
+    const payload = formatWebhookPayload({ 'x-github-event': 'issues' }, 'x'.repeat(50), 20)!;
+    assert.match(payload, /x-github-event=issues/);
+    assert.match(payload, /已截断，原始长度 50 字符/);
+  });
+
+  it('Webhook 前置事件过滤：JSON 点路径、Header、关键词匹配', () => {
+    assert.equal(matchesWebhookFilter(null, {}, '{}').matched, true);
+    assert.equal(matchesWebhookFilter({ path: 'data.status', equals: 'paid,completed' }, {}, '{"data":{"status":"paid"}}').matched, true);
+    assert.equal(matchesWebhookFilter({ path: 'data.status', equals: 'paid,completed' }, {}, '{"data":{"status":"pending"}}').matched, false);
+    assert.equal(matchesWebhookFilter({ path: 'event' }, {}, 'not-json').matched, false);
+    assert.equal(matchesWebhookFilter({ header: 'x-github-event=push,release' }, { 'x-github-event': 'release' }, '{}').matched, true);
+    assert.equal(matchesWebhookFilter({ header: 'x-github-event=push' }, { 'x-github-event': 'ping' }, '{}').matched, false);
+    assert.equal(matchesWebhookFilter({ contains: 'CRITICAL' }, {}, '{"msg":"critical alert"}').matched, true);
+    assert.equal(matchesWebhookFilter({ contains: 'CRITICAL' }, {}, '{"msg":"ok"}').matched, false);
   });
 });
 
