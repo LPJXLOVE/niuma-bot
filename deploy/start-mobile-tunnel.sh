@@ -126,6 +126,25 @@ wait_ready 'Cloudflare connector' "$!" http://127.0.0.1:3090/ready 60
 rm -f -- "$temp_dir/tunnel.token"
 printf 'Tunnel connected. Open https://%s on your phone. Keep this terminal open.\n' "$hostname"
 
+# Non-blocking public webhook self-check so Access/Tunnel misconfiguration surfaces immediately.
+webhook_status=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST \
+  -H 'Content-Type: application/json' -d '{}' \
+  "https://${hostname}/api/webhooks/routines/test" 2>/dev/null || echo '000')
+case "$webhook_status" in
+  401)
+    printf 'Public webhooks (/api/webhooks/*) are reachable.\n'
+    ;;
+  302)
+    printf 'Note: Public webhooks returned HTTP 302 (blocked by Cloudflare Access). To enable webhooks, run:\n  bash deploy/setup-cloudflare-webhooks.sh %s\n' "$hostname" >&2
+    ;;
+  403)
+    printf 'Note: Public webhooks returned HTTP 403 (likely blocked by Tunnel "Protect with Access"). Run:\n  bash deploy/setup-cloudflare-webhooks.sh %s\n' "$hostname" >&2
+    ;;
+  *)
+    printf 'Note: Public webhook check returned HTTP %s. Verify with:\n  bash deploy/setup-cloudflare-webhooks.sh %s --verify-only\n' "$webhook_status" "$hostname" >&2
+    ;;
+esac
+
 while true; do
   for pid in "${pids[@]}"; do
     kill -0 "$pid" 2>/dev/null || fail "A mobile access process exited. See the logs above."

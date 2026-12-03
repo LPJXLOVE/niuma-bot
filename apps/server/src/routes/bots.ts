@@ -699,12 +699,12 @@ export async function botRoutes(app: FastifyInstance) {
   app.get<{ Params: { rid: string } }>('/api/routines/:rid/webhook', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
     if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
-    return { path: `/api/hooks/routines/${r.id}`, key: webhookKeyOf(r) ?? (await rotateWebhookKey(r)) };
+    return { path: `/api/webhooks/routines/${r.id}`, key: webhookKeyOf(r) ?? (await rotateWebhookKey(r)) };
   });
   app.post<{ Params: { rid: string } }>('/api/routines/:rid/webhook/rotate', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
     if (r.triggerType !== 'webhook') throw Object.assign(new Error('这个定时任务不是 Webhook 触发'), { statusCode: 400 });
-    return { path: `/api/hooks/routines/${r.id}`, key: await rotateWebhookKey(r) };
+    return { path: `/api/webhooks/routines/${r.id}`, key: await rotateWebhookKey(r) };
   });
 
   // ---------- 复制 Bot：设置、技能、定时任务和头像，不含对话和记忆 ----------

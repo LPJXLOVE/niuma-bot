@@ -215,7 +215,7 @@ export function serializeRoutine(r: Routine, newTopic?: boolean) {
     ...r,
     ...(newTopic !== undefined ? { newTopic } : {}),
     webhookKey: undefined,
-    webhookPath: r.triggerType === 'webhook' ? `/api/hooks/routines/${r.id}` : null,
+    webhookPath: r.triggerType === 'webhook' ? `/api/webhooks/routines/${r.id}` : null,
     nextRunAt: r.enabled
       ? (r.triggerType === 'cron' ? (nextRuns(r.cron, r.timezone, 1)[0] ?? null) : r.triggerType === 'once' ? (r.runAt?.toISOString() ?? null) : null)
       : null,

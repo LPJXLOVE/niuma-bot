@@ -40,7 +40,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 
 ### 从手机访问 Mac 上的 Niuma Bot
 
-本机 API 和 Worker 保持运行。先在 Cloudflare Access 建立匹配整个子域名的自托管应用，并把允许策略设为指定邮箱。为正式 Tunnel 添加该子域名，源站填 `http://127.0.0.1:3080`，路由启用 Protect with Access。
+本机 API 和 Worker 保持运行。先在 Cloudflare Access 建立匹配整个子域名的自托管应用，并把允许策略设为指定邮箱。为正式 Tunnel 添加该子域名，源站填 `http://127.0.0.1:3080`（因本机 Caddy 仅监听 `127.0.0.1`，外网无法绕过 Cloudflare 边缘直连，Tunnel 路由**无需**再启用 `Protect with Access`）。
 
 在 Mac 终端进入项目目录。将命令中的域名替换成已配置的完整子域名：
 
@@ -50,9 +50,34 @@ bash deploy/start-mobile-tunnel.sh openbot.example.com
 
 首次运行会从官方 GitHub Release 下载缺少的 Caddy 和 `cloudflared`，校验 SHA-256 后放到项目的 `data/mobile-tunnel/bin/`。看到提示时，把 Tunnel 控制台 macOS 页的安装命令或其中的连接令牌粘贴到终端。终端输入会隐藏，令牌不会进入命令历史。
 
-脚本会构建生产网页，启动本机代理，然后在网页和 API 检查均通过后连接隧道。看到 `Tunnel connected` 后，用手机流量验证 Access 登录、Niuma Bot 登录和聊天实时更新，再添加到主屏幕。
+脚本会构建生产网页，启动本机代理，然后在网页和 API 检查均通过后连接隧道，并自动检查公网 `/api/webhooks/*` 是否已放行。看到 `Tunnel connected` 后，用手机流量验证 Access 登录、Niuma Bot 登录和聊天实时更新，再添加到主屏幕。
 
 保持 Mac 唤醒及启动终端打开。按 Ctrl+C 会同时停止本次启动的生产网页、代理和连接器。已有的 API、Worker 和开发网页继续运行。
+
+#### 开启公网 Webhook 回调（Routine / 企业微信 / 飞书）
+
+所有外部机器回调（定时任务 Webhook、企业微信回调、飞书事件回调及未来新增渠道）已统一收敛到 **`/api/webhooks/*`** 前缀下（后端自身已做 Bearer Key 或平台签名校验，并向后兼容旧路径 `/api/hooks/*`、`/api/wecom/callback/*`、`/api/feishu/events/*`）。
+
+因此 Cloudflare 侧只需放行 **`/api/webhooks/*`** 这 **1 条路径**：
+
+**方式一：控制台手动配置（最简 1 步）**
+
+- 在 **Cloudflare One → Access → Applications** 中新建 Self-hosted 应用（如 `OpenBot Webhooks Bypass`），Public Hostname 填 `openbot.example.com/api/webhooks/*`，策略选 Action = `Bypass`、Include = `Everyone`。
+- （仅当你之前为 Tunnel 路由开启了 `Protect with Access` 时，需要关闭它，或在 Tunnel 的 Published application routes 中将 `^/api/webhooks/.*` 排在主站路由之上并关闭 `Protect with Access`。）
+
+**方式二：一键脚本配置与自检**
+
+在 Cloudflare 控制台创建一个带最小权限（`Account → Access: Apps and Policies → Edit`、`Account → Cloudflare Tunnel → Edit`）的 API Token，在项目根目录执行（会自动从 `data/mobile-tunnel/token` 解析 Account ID 和 Tunnel ID）：
+
+```bash
+bash deploy/setup-cloudflare-webhooks.sh openbot.example.com
+```
+
+平时排查 Webhook 连通性可直接运行只读检测（无需 API Token）：
+
+```bash
+bash deploy/setup-cloudflare-webhooks.sh openbot.example.com --verify-only
+```
 
 ### 服务器部署维护
 

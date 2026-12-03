@@ -51,7 +51,7 @@ export async function feishuRoutes(app: FastifyInstance) {
       defaultBotId: cfg?.defaultBotId ?? null,
       notify: cfg?.notify ?? true,
       hasEncryptKey: !!cfg?.encryptKeyEnc,
-      eventPath: `/api/feishu/events/${teamId}`,
+      eventPath: `/api/webhooks/feishu/${teamId}`,
       chatLink: cfg ? botChatLink(cfg.domain, cfg.appId) : null,
       lastError: cfg?.lastError ?? null,
       connection: cfg?.mode === 'ws' ? (state ?? null) : null,
@@ -157,9 +157,10 @@ export async function feishuRoutes(app: FastifyInstance) {
 
   /**
    * 事件回调地址（公开，不需要登录）：飞书开发者后台「事件与回调」里填这个地址。
+   * 规范路径：/api/webhooks/feishu/:teamId（兼容旧路径 /api/feishu/events/:teamId）
    * 校验 Verification Token；设置了 Encrypt Key 时校验签名并解密。
    */
-  app.post<{ Params: { teamId: string } }>('/api/feishu/events/:teamId', async (req, reply) => {
+  const handleFeishuEvents = async (req: any, reply: any) => {
     const cfg = await getFsConfig(req.params.teamId).catch(() => null);
     if (!cfg || cfg.mode !== 'webhook') return reply.code(404).send({ error: 'not found' });
     let body: any = req.body ?? {};
@@ -188,5 +189,7 @@ export async function feishuRoutes(app: FastifyInstance) {
       void handleFeishuMessage(teamId, cfg, body.event).catch((e) => console.error('[feishu] handle message failed', e?.message ?? e));
     }
     return {};
-  });
+  };
+  app.post<{ Params: { teamId: string } }>('/api/webhooks/feishu/:teamId', handleFeishuEvents);
+  app.post<{ Params: { teamId: string } }>('/api/feishu/events/:teamId', handleFeishuEvents);
 }

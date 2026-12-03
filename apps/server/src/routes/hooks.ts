@@ -10,13 +10,13 @@ import { enqueueWebhook } from '../lib/webhook-queue.js';
 const QUEUED = 'queued';
 
 /**
- * 定时任务的 Webhook 触发：外部系统 POST 到 /api/hooks/routines/<id>，带上 Authorization: Bearer <key>。
+ * 定时任务的 Webhook 触发：外部系统 POST 到 /api/webhooks/routines/<id>（兼容旧路径 /api/hooks/routines/<id>），带上 Authorization: Bearer <key>。
  * 200 表示任务已经开始（不代表已完成）；202 表示上一次运行还没结束，这个事件已经收下并排队，稍后自动处理；其他状态码表示没有开始。
  * 重复投递（相同的 Idempotency-Key / X-GitHub-Delivery 等编号；没有编号时 30 秒内相同的非空内容）返回 200 和 duplicate: true，不再执行。
  * 请求体（JSON 或文字）会附在任务说明后面交给 Bot，并标明是外部数据。
  */
 export async function hookRoutes(app: FastifyInstance) {
-  app.post<{ Params: { id: string } }>('/api/hooks/routines/:id', async (req, reply) => {
+  const handleRoutineWebhook = async (req: any, reply: any) => {
     const given = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     const [r] = await db.select().from(schema.routines).where(eq(schema.routines.id, req.params.id));
     // 不存在和密钥错误返回一样的结果，不暴露哪些 id 存在
@@ -47,5 +47,8 @@ export async function hookRoutes(app: FastifyInstance) {
       if (e.statusCode === 429) await alertRoutine(r, 'webhook-limit', `Webhook 被拒绝：${e.message}`);
       return reply.code(e.statusCode ?? 500).send({ error: e.message });
     }
-  });
+  };
+
+  app.post<{ Params: { id: string } }>('/api/webhooks/routines/:id', handleRoutineWebhook);
+  app.post<{ Params: { id: string } }>('/api/hooks/routines/:id', handleRoutineWebhook);
 }

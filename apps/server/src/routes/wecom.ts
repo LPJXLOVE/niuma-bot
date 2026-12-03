@@ -71,7 +71,7 @@ export async function wecomRoutes(app: FastifyInstance) {
       notify: cfg?.notify ?? true,
       hasToken: !!cfg?.tokenEnc,
       hasEncodingAesKey: !!cfg?.encodingAesKeyEnc,
-      callbackPath: `/api/wecom/callback/${teamId}`,
+      callbackPath: `/api/webhooks/wecom/${teamId}`,
       lastError: cfg?.lastError ?? null,
       links: links.map((l) => ({ ...l, mine: l.userId === userId })),
     };
@@ -187,55 +187,67 @@ export async function wecomRoutes(app: FastifyInstance) {
   /**
    * 企业微信回调 URL 验证（GET，公开）：
    * 校验 msg_signature，解密 echostr，原样返回明文。
+   * 规范路径：/api/webhooks/wecom/:teamId（兼容旧路径 /api/wecom/callback/:teamId）
    */
+  const handleWecomVerify = async (req: any, reply: any) => {
+    const cfg = await getWecomConfig(req.params.teamId).catch(() => null);
+    if (!cfg) return reply.code(404).send('not found');
+    const sig = String(req.query.msg_signature ?? '');
+    const ts = String(req.query.timestamp ?? '');
+    const nonce = String(req.query.nonce ?? '');
+    const echostr = String(req.query.echostr ?? '');
+    if (!sig || !ts || !nonce || !echostr) return reply.code(400).send('missing params');
+    const expected = msgSignature(cfg.token, ts, nonce, echostr);
+    if (!same(sig, expected)) return reply.code(401).send('bad signature');
+    try {
+      const { message } = decryptMessage(cfg.encodingAesKey, echostr, cfg.corpId);
+      return reply.type('text/plain; charset=utf-8').send(message);
+    } catch (e: any) {
+      return reply.code(400).send(`decrypt failed: ${e?.message ?? e}`);
+    }
+  };
+  app.get<{ Params: { teamId: string }; Querystring: { msg_signature?: string; timestamp?: string; nonce?: string; echostr?: string } }>(
+    '/api/webhooks/wecom/:teamId',
+    handleWecomVerify,
+  );
   app.get<{ Params: { teamId: string }; Querystring: { msg_signature?: string; timestamp?: string; nonce?: string; echostr?: string } }>(
     '/api/wecom/callback/:teamId',
-    async (req, reply) => {
-      const cfg = await getWecomConfig(req.params.teamId).catch(() => null);
-      if (!cfg) return reply.code(404).send('not found');
-      const sig = String(req.query.msg_signature ?? '');
-      const ts = String(req.query.timestamp ?? '');
-      const nonce = String(req.query.nonce ?? '');
-      const echostr = String(req.query.echostr ?? '');
-      if (!sig || !ts || !nonce || !echostr) return reply.code(400).send('missing params');
-      const expected = msgSignature(cfg.token, ts, nonce, echostr);
-      if (!same(sig, expected)) return reply.code(401).send('bad signature');
-      try {
-        const { message } = decryptMessage(cfg.encodingAesKey, echostr, cfg.corpId);
-        return reply.type('text/plain; charset=utf-8').send(message);
-      } catch (e: any) {
-        return reply.code(400).send(`decrypt failed: ${e?.message ?? e}`);
-      }
-    },
+    handleWecomVerify,
   );
 
   /**
    * 企业微信接收消息与事件回调（POST，公开）：
    * 解析外层加密 XML → 校验签名 → AES-256-CBC 解密 → 异步处理并立即返回 success。
+   * 规范路径：/api/webhooks/wecom/:teamId（兼容旧路径 /api/wecom/callback/:teamId）
    */
+  const handleWecomEvent = async (req: any, reply: any) => {
+    const cfg = await getWecomConfig(req.params.teamId).catch(() => null);
+    if (!cfg) return reply.code(404).send('not found');
+    const sig = String(req.query.msg_signature ?? '');
+    const ts = String(req.query.timestamp ?? '');
+    const nonce = String(req.query.nonce ?? '');
+    const rawXml = typeof req.body === 'string' ? req.body : '';
+    const outer = parseXml(rawXml);
+    const encrypt = outer.Encrypt;
+    if (!sig || !ts || !nonce || !encrypt) return reply.code(400).send('missing encrypt');
+    const expected = msgSignature(cfg.token, ts, nonce, encrypt);
+    if (!same(sig, expected)) return reply.code(401).send('bad signature');
+    let plainXml: string;
+    try {
+      plainXml = decryptMessage(cfg.encodingAesKey, encrypt, cfg.corpId).message;
+    } catch (e: any) {
+      return reply.code(400).send(`decrypt failed: ${e?.message ?? e}`);
+    }
+    // 企业微信要求 5 秒内响应：立即返回 success，后台异步执行
+    void handleWecomXml(req.params.teamId, cfg, plainXml).catch((e) => console.error('[wecom] handle message failed', e?.message ?? e));
+    return reply.type('text/plain; charset=utf-8').send('success');
+  };
+  app.post<{ Params: { teamId: string }; Querystring: { msg_signature?: string; timestamp?: string; nonce?: string } }>(
+    '/api/webhooks/wecom/:teamId',
+    handleWecomEvent,
+  );
   app.post<{ Params: { teamId: string }; Querystring: { msg_signature?: string; timestamp?: string; nonce?: string } }>(
     '/api/wecom/callback/:teamId',
-    async (req, reply) => {
-      const cfg = await getWecomConfig(req.params.teamId).catch(() => null);
-      if (!cfg) return reply.code(404).send('not found');
-      const sig = String(req.query.msg_signature ?? '');
-      const ts = String(req.query.timestamp ?? '');
-      const nonce = String(req.query.nonce ?? '');
-      const rawXml = typeof req.body === 'string' ? req.body : '';
-      const outer = parseXml(rawXml);
-      const encrypt = outer.Encrypt;
-      if (!sig || !ts || !nonce || !encrypt) return reply.code(400).send('missing encrypt');
-      const expected = msgSignature(cfg.token, ts, nonce, encrypt);
-      if (!same(sig, expected)) return reply.code(401).send('bad signature');
-      let plainXml: string;
-      try {
-        plainXml = decryptMessage(cfg.encodingAesKey, encrypt, cfg.corpId).message;
-      } catch (e: any) {
-        return reply.code(400).send(`decrypt failed: ${e?.message ?? e}`);
-      }
-      // 企业微信要求 5 秒内响应：立即返回 success，后台异步执行
-      void handleWecomXml(req.params.teamId, cfg, plainXml).catch((e) => console.error('[wecom] handle message failed', e?.message ?? e));
-      return reply.type('text/plain; charset=utf-8').send('success');
-    },
+    handleWecomEvent,
   );
 }

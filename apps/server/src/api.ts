@@ -53,7 +53,7 @@ const PUBLIC = ['/api/health', '/api/branding', '/api/auth/state', '/api/auth/se
 /** 鉴权：登录会话（Cookie）或 ADMIN_TOKEN（给脚本 / 自动化用） */
 app.addHook('onRequest', async (req, reply) => {
   const path = req.url.split('?')[0];
-  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/') || path.startsWith('/api/hooks/') || path.startsWith('/api/feishu/events/') || path.startsWith('/api/wecom/callback/') || path === '/api/connectors/callback' || path === '/api/quick') return;
+  if (PUBLIC.includes(path) || path.startsWith('/api/internal/') || path.startsWith('/api/share/') || path.startsWith('/api/webhooks/') || path.startsWith('/api/hooks/') || path.startsWith('/api/feishu/events/') || path.startsWith('/api/wecom/callback/') || path === '/api/connectors/callback' || path === '/api/quick') return;
   const user = await userFromSession(req.cookies[SESSION_COOKIE]);
   if (user) {
     (req as any).user = user;

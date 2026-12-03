@@ -97,7 +97,7 @@ describe('定时任务：接口、Webhook、运行记录', () => {
   it('Webhook：密钥正确才运行，请求内容交给 Bot，运行记录可查', async () => {
     const rt = await c.ok('POST', `/api/bots/${bot}/routines`, { name: '告警处理', triggerType: 'webhook', prompt: '看一下告警内容' });
     assert.equal(rt.webhookKey, undefined, '列表里不返回密钥');
-    assert.equal(rt.webhookPath, `/api/hooks/routines/${rt.id}`);
+    assert.equal(rt.webhookPath, `/api/webhooks/routines/${rt.id}`);
     const { key, path } = await c.ok('GET', `/api/routines/${rt.id}/webhook`);
     assert.match(key, /^obk_/);
     assert.equal((await other.req('GET', `/api/routines/${rt.id}/webhook`)).status, 404, '别的团队看不到');
@@ -105,7 +105,8 @@ describe('定时任务：接口、Webhook、运行记录', () => {
     const hook = (auth: string, body: unknown) => fetch(API + path, { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await hook('Bearer wrong', {})).status, 401);
     assert.equal((await hook('', {})).status, 401);
-    assert.equal((await fetch(`${API}/api/hooks/routines/rtn_nope`, { method: 'POST', headers: { authorization: `Bearer ${key}` } })).status, 401);
+    assert.equal((await fetch(`${API}/api/webhooks/routines/rtn_nope`, { method: 'POST', headers: { authorization: `Bearer ${key}` } })).status, 401);
+    assert.equal((await fetch(`${API}/api/hooks/routines/rtn_nope`, { method: 'POST', headers: { authorization: `Bearer ${key}` } })).status, 401, '兼容旧路径');
 
     const ok = await hook(`Bearer ${key}`, { alert: 'CPU 98%', host: 'web-1' });
     assert.equal(ok.status, 200);

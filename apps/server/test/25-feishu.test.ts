@@ -52,7 +52,7 @@ describe('飞书双向对话（事件回调方式）', () => {
       const ts = String(Math.floor(Date.now() / 1000));
       Object.assign(headers, { 'x-lark-request-timestamp': ts, 'x-lark-request-nonce': 'n1', 'x-lark-signature': signature(ts, 'n1', opts.encryptKey, body) });
     }
-    return fetch(`${API}/api/feishu/events/${teamId}`, { method: 'POST', headers, body });
+    return fetch(`${API}/api/webhooks/feishu/${teamId}`, { method: 'POST', headers, body });
   };
   const say = (text: string, o: { chat?: string; openId?: string; group?: boolean; mention?: boolean; type?: string; content?: any } = {}) => {
     const mentions = o.mention ? [{ key: '@_user_1', id: { open_id: 'ou_bot' }, name: 'Niuma Bot 测试' }] : [];
@@ -90,23 +90,25 @@ describe('飞书双向对话（事件回调方式）', () => {
     assert.equal(ok.botName, 'Niuma Bot 测试');
     const st = await c.ok('GET', '/api/feishu');
     assert.equal(st.configured, true);
-    assert.equal(st.eventPath, `/api/feishu/events/${teamId}`);
+    assert.equal(st.eventPath, `/api/webhooks/feishu/${teamId}`);
     assert.match(st.chatLink, /applink\.feishu\.cn\/client\/bot\/open\?appId=cli_test/);
     assert.doesNotMatch(JSON.stringify(st), /secret-ok|verify-token/);
   });
 
   it('回调地址校验：token 对才返回 challenge；加密事件校验签名后解密', async () => {
-    const verify = (token: string) => fetch(`${API}/api/feishu/events/${teamId}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'url_verification', challenge: 'abc', token }) });
+    const verify = (token: string) => fetch(`${API}/api/webhooks/feishu/${teamId}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'url_verification', challenge: 'abc', token }) });
     assert.deepEqual(await (await verify(VT)).json(), { challenge: 'abc' });
+    // 兼容旧路径 /api/feishu/events/:teamId
+    assert.deepEqual(await (await fetch(`${API}/api/feishu/events/${teamId}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'url_verification', challenge: 'legacy', token: VT }) })).json(), { challenge: 'legacy' });
     assert.equal((await verify('wrong')).status, 401);
     assert.equal((await event('im.message.receive_v1', {}, { token: 'wrong' })).status, 401);
-    assert.equal((await fetch(`${API}/api/feishu/events/team_nope`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 404);
+    assert.equal((await fetch(`${API}/api/webhooks/feishu/team_nope`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 404);
 
     await c.ok('PUT', '/api/feishu', { encryptKey: 'enc-key-1' });
     assert.equal((await event('im.message.receive_v1', { sender: {}, message: {} }, { encryptKey: 'enc-key-1' })).status, 200);
     // 签名对不上
     const payload = JSON.stringify({ encrypt: encryptEvent('enc-key-1', { schema: '2.0', header: { token: VT, event_type: 'x' } }) });
-    const forged = await fetch(`${API}/api/feishu/events/${teamId}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lark-request-timestamp': '1', 'x-lark-request-nonce': 'n', 'x-lark-signature': 'f'.repeat(64) }, body: payload });
+    const forged = await fetch(`${API}/api/webhooks/feishu/${teamId}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lark-request-timestamp': '1', 'x-lark-request-nonce': 'n', 'x-lark-signature': 'f'.repeat(64) }, body: payload });
     assert.equal(forged.status, 401);
     await c.ok('PUT', '/api/feishu', { encryptKey: '' });
   });
