@@ -58,6 +58,7 @@ interface InboxDelivery {
   path: string | null;
   mediaType: string | null;
   size: number | null;
+  description?: string | null;
   updatedAt: string;
   botId: string;
   botName: string;
@@ -281,10 +282,18 @@ const dirOfWorkspace = (p?: string | null) => {
   return idx > 0 ? clean.slice(0, idx) : '/workspace';
 };
 
+const fmtBytes = (n?: number | null) => {
+  if (!n || n <= 0) return null;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+};
+
 function DeliveryThumb({ d }: { d: InboxDelivery }) {
+  const metaSummary = [d.description?.trim(), fmtBytes(d.size)].filter(Boolean).join(' · ') || undefined;
   if (d.kind === 'page') {
     return (
-      <Link href={`/pages/${d.id}`} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-bg/60 px-2.5 py-1.5 text-xs transition hover:bg-hover">
+      <Link href={`/pages/${d.id}`} title={metaSummary} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-bg/60 px-2.5 py-1.5 text-xs transition hover:bg-hover">
         <span>🌐</span>
         <span className="max-w-48 truncate font-medium">{d.title}</span>
       </Link>
@@ -300,6 +309,7 @@ function DeliveryThumb({ d }: { d: InboxDelivery }) {
         src={src}
         name={d.title}
         downloadSrc={dl}
+        summary={metaSummary}
         compact
         showFooter
         imgClassName="block h-24 w-auto object-cover"
@@ -309,7 +319,7 @@ function DeliveryThumb({ d }: { d: InboxDelivery }) {
   if (k === 'video') {
     return (
       <div className="max-w-[260px]">
-        <VideoCard src={src} name={d.title} downloadSrc={dl} compact maxHeightClass="max-h-36" />
+        <VideoCard src={src} name={d.title} downloadSrc={dl} summary={metaSummary} compact maxHeightClass="max-h-36" />
       </div>
     );
   }
@@ -342,13 +352,21 @@ function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
     .sort((a, b) => deliveryPriority(a) - deliveryPriority(b));
   const process = g.items.filter((d) => isInboxProcessItem(d));
 
-  // 默认最多展示 4 个主交付物；若全是过程文件则先展示 2 个避免空卡
-  const defaultShown = primary.length > 0 ? primary.slice(0, 4) : process.slice(0, 2);
+  // 默认最多展示 4 个主交付物；多视频/多图同时有文本报告或网页时预留 1 个位置，避免报告被挤进折叠区
+  const defaultShown = (() => {
+    if (primary.length === 0) return process.slice(0, 2);
+    if (primary.length <= 4) return primary;
+    const top4 = primary.slice(0, 4);
+    const hasDocInTop4 = top4.some((d) => !isMediaDelivery(d));
+    const firstDoc = !hasDocInTop4 ? primary.slice(4).find((d) => !isMediaDelivery(d)) : undefined;
+    return firstDoc ? [...primary.slice(0, 3), firstDoc] : top4;
+  })();
   const shown = expanded ? [...primary, ...process] : defaultShown;
   const hiddenCount = g.items.length - defaultShown.length;
   const mediaItems = shown.filter(isMediaDelivery);
   const docItems = shown.filter((d) => !isMediaDelivery(d));
-  const firstDir = g.items.map((d) => dirOfWorkspace(d.path)).find(Boolean) ?? null;
+  const candidateDirs = [...primary, ...process].map((d) => dirOfWorkspace(d.path)).filter((x): x is string => !!x);
+  const firstDir = candidateDirs.find((dir) => dir !== '/workspace/screenshots') ?? candidateDirs[0] ?? null;
   const isGroup = g.conversationKind === 'group';
 
   return (

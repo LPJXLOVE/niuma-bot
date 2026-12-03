@@ -94,9 +94,16 @@ export async function notificationRoutes(app: FastifyInstance) {
         .from(schema.artifacts)
         .innerJoin(schema.bots, eq(schema.bots.id, schema.artifacts.botId))
         .innerJoin(schema.conversations, eq(schema.conversations.id, schema.artifacts.conversationId))
-        .where(and(eq(schema.artifacts.teamId, teamId), isNotNull(schema.artifacts.conversationId)))
+        .where(
+          and(
+            eq(schema.artifacts.teamId, teamId),
+            isNotNull(schema.artifacts.conversationId),
+            // 过程调试截图留在资料库，不占「近期交付」的全局名额，避免单次对话刷屏挤掉全团队其他交付物
+            sql`not (coalesce(${schema.artifacts.path}, '') like '/workspace/screenshots/%' or (${schema.artifacts.kind} = 'file' and ${schema.artifacts.title} ~* '^(shot|frame)[-_]?[0-9]+\\.(png|jpe?g|webp)$'))`,
+          ),
+        )
         .orderBy(desc(schema.artifacts.updatedAt))
-        .limit(24),
+        .limit(120),
       listFactories(teamId).catch(() => []),
       listFactoryRuns(teamId, undefined, 30).catch(() => []),
       db
@@ -192,25 +199,38 @@ export async function notificationRoutes(app: FastifyInstance) {
         .filter((x) => x.art.sourcePath && x.art.path?.startsWith('/workspace/'))
         .map((x) => `${x.art.conversationId}:${x.art.botId}:${x.art.sourcePath}`),
     );
-    const deliveries = recentArtifacts
-      .filter((x) => !(x.art.path && syncedSources.has(`${x.art.conversationId}:${x.art.botId}:${x.art.path}`)))
-      .slice(0, 16)
-      .map((x) => ({
+    // 按会话/群聊分桶取最近 6 组、每组最多 8 个交付物，防止单个高产对话把其他 Bot 的近期交付全挤掉
+    const perGroupCount = new Map<string, number>();
+    const deliveries: {
+      id: string; kind: string; title: string; description: string | null; path: string | null; mediaType: string | null;
+      size: number | null; updatedAt: Date; botId: string; botName: string; botAvatar: string;
+      conversationId: string; conversationTitle: string; conversationKind: string; rootGroupId: string | null;
+    }[] = [];
+    for (const x of recentArtifacts) {
+      if (x.art.path && syncedSources.has(`${x.art.conversationId}:${x.art.botId}:${x.art.path}`)) continue;
+      const gKey = x.conversationKind === 'group' ? `group:${x.art.conversationId}` : `${x.art.conversationId}:${x.art.botId}`;
+      const seen = perGroupCount.get(gKey) ?? 0;
+      if (seen === 0 && perGroupCount.size >= 6) continue;
+      if (seen >= 8) continue;
+      perGroupCount.set(gKey, seen + 1);
+      deliveries.push({
         id: x.art.id,
         kind: x.art.kind,
         title: x.art.title,
+        description: x.art.description || null,
         path: x.art.path,
         mediaType: x.art.mediaType,
         size: x.art.size,
         updatedAt: x.art.updatedAt,
-        botId: x.art.botId,
+        botId: x.art.botId!,
         botName: x.botName,
         botAvatar: x.botAvatar,
         conversationId: x.art.conversationId!,
         conversationTitle: x.conversationTitle,
         conversationKind: x.conversationKind,
         rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.art.conversationId) : null,
-      }));
+      });
+    }
 
     const now = Date.now();
     const pendingForms = pendingApprovals
