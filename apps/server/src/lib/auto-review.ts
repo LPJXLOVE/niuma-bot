@@ -13,13 +13,14 @@ import { db, schema } from '../db/index.js';
 import { redis } from './redis.js';
 import { intentOf, parseReview } from './auto-review-rules.js';
 import { redactSecrets } from './memory.js';
-export { bringsExternalContent, intentOf, needsReview, parseReview } from './auto-review-rules.js';
+export { bringsExternalContent, bringsPrivateData, intentOf, needsReview, parseReview } from './auto-review-rules.js';
 
 type Bot = typeof schema.bots.$inferSelect;
 
-// ---------------- 有没有接触过外部内容 ----------------
+// ---------------- 有没有接触过外部内容 / 私密数据 ----------------
 
 const taintKey = (runId: string) => `taint:${runId}`;
+const privateDataKey = (runId: string) => `priv:${runId}`;
 
 /** 同一个 Bot 的其他运行也要知道「有运行读过外部内容」：记忆文件目录是这个 Bot 共用的（见 memory-files.ts） */
 export const botTaintKey = (botId: string) => `memsync:taint:${botId}`;
@@ -29,6 +30,12 @@ export async function markTainted(runId: string, source: string, botId?: string)
 }
 export async function taintedBy(runId: string): Promise<string | null> {
   return redis.get(taintKey(runId));
+}
+export async function markPrivateData(runId: string, source: string) {
+  await redis.set(privateDataKey(runId), source, 'EX', 6 * 3600);
+}
+export async function privateDataBy(runId: string): Promise<string | null> {
+  return redis.get(privateDataKey(runId));
 }
 
 // ---------------- 用户本人说过的话 ----------------

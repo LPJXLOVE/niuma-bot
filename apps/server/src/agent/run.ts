@@ -39,7 +39,7 @@ import { buildDelegationFailureSummary } from '../lib/delegation.js';
 import { webSearchTools } from './tools/web-search.js';
 import { localNodeTools } from './tools/local-node.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
-import { markTainted } from '../lib/auto-review.js';
+import { markPrivateData, markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { createProgressGuard, stallStep } from './progress.js';
@@ -311,7 +311,10 @@ export async function executeRun(runId: string) {
       const last = [...history].reverse().find((m) => m.role === 'user');
       const c = (last?.content as any)?.content;
       const t = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p: any) => p.text ?? '').join('') : '';
-      if (run.trigger === 'email') await markTainted(runId, '邮件', bot.id);
+      if (run.trigger === 'email') {
+        await markTainted(runId, '邮件', bot.id);
+        await markPrivateData(runId, '邮件');
+      }
       else if (run.trigger === 'routine' && t.includes('\n\n---\n')) await markTainted(runId, t.includes('（收到邮件）') ? '邮件' : t.includes('（GitHub 事件）') ? 'GitHub' : t.includes('（条件触发）') ? '连接器数据' : 'Webhook', bot.id);
     }
 
@@ -829,6 +832,9 @@ export async function executeRun(runId: string) {
     // Bot 在云电脑里改过的记忆文件：校验后回写数据库（在结束通知之前，下一次运行立刻能用上）
     if (bot) await syncMemoryAtRunEnd(bot, userId, runId).catch((e) => console.error('[memory-files]', e?.message ?? e));
     await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
+    // 运行已经结束：自动收敛该次运行残留的待审批项，避免僵尸记录一直挂在数据库里
+    await db.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() })
+      .where(and(eq(schema.approvals.runId, runId), eq(schema.approvals.status, 'pending')));
     await publish(conversationId, { type: 'run-end', runId, status, error });
     import('../lib/delegation.js').then((m) => m.promoteDeliveries(conversationId)).catch((e) => console.error('[deliver]', e));
     // 流水线的一步：这一步做完了就走下一步

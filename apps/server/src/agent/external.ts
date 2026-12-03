@@ -21,7 +21,7 @@ import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { defaultAgentCwd, isolatedAgentGitCeiling } from '../lib/paths.js';
 import { toolTitle } from './tool-names.js';
-import { bringsExternalContent, markTainted, taintedBy } from '../lib/auto-review.js';
+import { bringsExternalContent, bringsPrivateData, markPrivateData, markTainted, taintedBy } from '../lib/auto-review.js';
 import { cleanMemory, looksSensitive, renderMemories, trustFor, type MemoryRow } from '../lib/memory.js';
 import { connectorHeaders, connectorsForBot } from '../lib/connectors.js';
 import { sanitizeMcpName } from '../lib/mcp-keys.js';
@@ -499,6 +499,7 @@ export async function runExternalAgent(
               await emit({ type: 'tool-call', runId, toolCallId: it.id, toolName: call.name, input: call.input });
               streamedText = false;
               if (bringsExternalContent(call.name, call.input)) await markTainted(runId, toolTitle(call.name), bot.id).catch(() => {});
+              if (bringsPrivateData(call.name, call.input)) await markPrivateData(runId, toolTitle(call.name)).catch(() => {});
             }
             else if (done && callInputs.get(it.id) !== JSON.stringify(call.input)) {
               // 结束时参数才完整（比如网页搜索的搜索词）：更新记录，界面上同一行也跟着更新
@@ -669,6 +670,7 @@ export async function runExternalAgent(
                 await emit({ type: 'tool-call', runId, toolCallId: callId, toolName: call.name, input: call.input });
                 streamedText = false;
                 if (bringsExternalContent(call.name, call.input)) await markTainted(runId, toolTitle(call.name), bot.id).catch(() => {});
+              if (bringsPrivateData(call.name, call.input)) await markPrivateData(runId, toolTitle(call.name)).catch(() => {});
               } else if (done && callInputs.get(callId) !== JSON.stringify(call.input)) {
                 callInputs.set(callId, JSON.stringify(call.input));
                 t.updateCall(callId, call.input);
@@ -791,6 +793,7 @@ export async function runExternalAgent(
               const name = displayName(p.name);
               toolNames.set(p.id, name);
               if (bringsExternalContent(name, p.input)) await markTainted(runId, toolTitle(name), bot.id).catch(() => {});
+              if (bringsPrivateData(name, p.input)) await markPrivateData(runId, toolTitle(name)).catch(() => {});
               t.toolCall(p.id, name, p.input);
               await emit({ type: 'tool-call', runId, toolCallId: p.id, toolName: name, input: p.input });
             }

@@ -14,7 +14,7 @@ import { newId } from '../lib/id.js';
 import { UNDO_TTL_SECONDS, undoKey } from '../lib/undo.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { toolTitle } from './tool-names.js';
-import { autoReview, bringsExternalContent, markTainted, needsReview, taintedBy } from '../lib/auto-review.js';
+import { autoReview, bringsExternalContent, bringsPrivateData, markPrivateData, markTainted, needsReview, privateDataBy, taintedBy } from '../lib/auto-review.js';
 import { classifyAction, cleanInstructions } from '../lib/rule-classifier.js';
 import type { McpToolAccess } from '../lib/mcp-approval.js';
 
@@ -164,7 +164,10 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           }
         }
         // 读过外部内容之后，按风险猜出来的放行要复查：这一步是不是用户本人要的
-        if (needsReview(name, input, decision, { egressEnforced })) {
+        const hasPrivateData = decision.basis === 'safe' && ['browser_navigate', 'web_fetch', 'WebFetch'].includes(name)
+          ? !!(await privateDataBy(ctx.runId).catch(() => null))
+          : undefined;
+        if (needsReview(name, input, decision, { egressEnforced, hasPrivateData })) {
           const source = await taintedBy(ctx.runId);
           if (source) {
             const ref = (input as any)?.ref;
@@ -223,6 +226,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           const result = scrub(raw, needles);
           learn(result);
           if (bringsExternalContent(name, input)) await markTainted(ctx.runId, toolTitle(name), ctx.bot.id).catch(() => {});
+          if (bringsPrivateData(name, input) || readsDotenv(name, input)) await markPrivateData(ctx.runId, toolTitle(name)).catch(() => {});
           await record(result && typeof result === 'object' && 'error' in (result as any) ? 'error' : 'ok', input, undefined, decision, undo);
           // 放在结果最前面：界面上显示「撤销」按钮（工具结果过长被截断时也不丢）
           if (undo && result && typeof result === 'object') return { undo: { ...undo, message: '删除前已备份，用户可以在界面上撤销（保留 7 天）' }, ...(result as object) };

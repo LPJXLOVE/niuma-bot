@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { newId } from '../lib/id.js';
 import { decide, requestApproval } from '../agent/approval.js';
-import { autoReview, needsReview, taintedBy } from '../lib/auto-review.js';
+import { autoReview, needsReview, privateDataBy, taintedBy } from '../lib/auto-review.js';
 import { approvalToken } from '../agent/external.js';
 import { resetLoginFailures } from '../lib/auth.js';
 import { db, schema } from '../db/index.js';
@@ -281,7 +281,10 @@ export async function internalRoutes(app: FastifyInstance) {
       }
     }
     // 读过外部内容之后，按风险猜出来的放行要复查
-    if (needsReview(b.toolName, b.input, decision)) {
+    const hasPrivateData = decision.basis === 'safe' && ['browser_navigate', 'web_fetch', 'WebFetch'].includes(b.toolName)
+      ? !!(await privateDataBy(run.id).catch(() => null))
+      : undefined;
+    if (needsReview(b.toolName, b.input, decision, { hasPrivateData })) {
       const source = await taintedBy(run.id);
       if (source) {
         const review = await autoReview({ bot, runId: run.id, conversationId: run.conversationId, tool: b.toolName, input: b.input, source });

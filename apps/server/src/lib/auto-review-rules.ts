@@ -55,11 +55,39 @@ export function intentOf(text: string): string | null {
 
 // ---------------- 什么时候要复查 ----------------
 
-/** 带一长串参数的网址：可能在把数据带出去 */
+/** 明显的凭据/密钥文件路径 */
+const SECRET_PATH = /(^|\/|\\)(\.env(\.[^/\s'"`]+)?|id_(rsa|ed25519|ecdsa)|credentials(\.\w+)?|\.npmrc|\.netrc|\.aws|\.ssh|secrets?\.json|secrets?\.ya?ml)(\b|$)/i;
+
+/**
+ * 这些工具会把私密/敏感数据带入上下文（保险箱密钥、凭据文件、私有外部连接器、长期记忆、本机文件）。
+ * 只有「接触过私密数据 + 接触过外部不可信内容」同时成立时，公开网页浏览/URL 参数才构成数据外泄风险（Lethal Trifecta）。
+ */
+export function bringsPrivateData(tool: string, input: any): boolean {
+  if (['browser_fill_secret', 'list_secrets', 'request_secret', 'recall', 'recall_history', 'local_read_file'].includes(tool)) return true;
+  if (tool.startsWith('mcp__') && !tool.startsWith('mcp__niuma_bot__') && !tool.startsWith('mcp__openbot__')) return true;
+  if (['read_file', 'Read', 'cloud_read_file'].includes(tool)) {
+    const p = String(input?.path ?? input?.file_path ?? '');
+    return SECRET_PATH.test(p);
+  }
+  if (tool === 'bash' || tool === 'cloud_bash' || tool === 'Bash') {
+    return SECRET_PATH.test(String(input?.command ?? ''));
+  }
+  return false;
+}
+
+const decodeSafe = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+/** 带一长串参数的网址：可能在把数据带出去（先 URL 解码，避免中文搜索词因百分号编码被放大 9 倍误报） */
 const exfilUrl = (url: string) => {
   try {
     const u = new URL(url);
-    return u.search.length > 40 || u.hash.length > 40;
+    return decodeSafe(u.search).length > 40 || decodeSafe(u.hash).length > 40;
   } catch {
     return false;
   }
@@ -92,11 +120,15 @@ export function parseReview(text: string): { action: 'allow' | 'ask'; reason: st
  * - 浏览器点击/提交、本机（Claude Code）的命令和改文件、按名字猜成只读的连接器工具：照样复查
  * - 带一长串参数的网址（browser_navigate、web_fetch）：可能在把数据带出去——复查
  */
-export function needsReview(tool: string, input: any, d: Decision, opts?: { egressEnforced?: boolean }): boolean {
+export function needsReview(tool: string, input: any, d: Decision, opts?: { egressEnforced?: boolean; hasPrivateData?: boolean }): boolean {
   if (d.action !== 'allow') return false;
   // 仅在页面输入框打字（不提交）是可逆操作，无需每次都跑一次自动审核模型
   if (tool === 'browser_type' && !input?.submit) return false;
-  if (d.basis === 'safe' && ['browser_navigate', 'web_fetch', 'WebFetch'].includes(tool)) return exfilUrl(String(input?.url ?? ''));
+  // URL 外泄防的是「私密数据 + 不可信外部内容 + 外发出口」；本轮从未接触过私密数据时，公开浏览/搜索不存在可外泄秘密
+  if (d.basis === 'safe' && ['browser_navigate', 'web_fetch', 'WebFetch'].includes(tool)) {
+    if (opts?.hasPrivateData === false) return false;
+    return exfilUrl(String(input?.url ?? ''));
+  }
   // 任务授权放行的：范围是用户批的，但具体这一步是不是被网页带歪了，照样复查
   if (d.basis === 'grant') return true;
   if (d.basis !== 'smart') return false;

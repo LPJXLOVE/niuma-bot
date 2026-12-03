@@ -118,7 +118,8 @@ function allowRuleFor(rules: ApprovalRule[], tool: string, arg: string, segs: Se
 const READONLY_CMDS = new Set([
   'ls', 'cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'rg', 'wc', 'echo', 'printf', 'pwd', 'date', 'whoami', 'uname', 'id', 'hostname',
   'which', 'type', 'file', 'stat', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'tr', 'jq', 'diff', 'cmp', 'md5sum', 'sha256sum', 'basename',
-  'dirname', 'realpath', 'readlink', 'true', 'false', 'test', 'sleep', 'seq', 'nl', 'column', 'awk', 'sed', 'xxd', 'od', 'strings', 'free', 'uptime', 'ps',
+  'dirname', 'realpath', 'readlink', 'true', 'false', 'test', '[', 'sleep', 'seq', 'nl', 'column', 'awk', 'sed', 'xxd', 'od', 'strings', 'free', 'uptime', 'ps',
+  'ffprobe', 'fc-list',
 ]);
 const SAFE_GIT = new Set(['status', 'log', 'diff', 'show', 'branch', 'remote', 'blame', 'ls-files', 'rev-parse', 'describe', 'tag']);
 /**
