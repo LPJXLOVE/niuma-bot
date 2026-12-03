@@ -28,6 +28,7 @@ import { purgeSkill } from '../lib/skills.js';
 import { toolTitle } from '../agent/tool-names.js';
 import { BUILTIN_TEMPLATES, exportBot, importTemplate, templateSchema } from '../lib/templates.js';
 import { sanitizeAgentModelForEngine } from '../lib/bot-health.js';
+import { assertMayLoosen, clampForMember, looseningChanges, NEW_BOT_BASELINE, type GuardedBotFields } from '../lib/bot-guard.js';
 
 const mcpServer = z.union([
   z.object({ name: z.string().min(1), type: z.literal('stdio'), command: z.string().min(1), args: z.array(z.string()).optional(), env: z.record(z.string(), z.string()).optional(), disabled: z.boolean().optional() }),
@@ -273,8 +274,9 @@ export async function botRoutes(app: FastifyInstance) {
 
   app.post('/api/bots', async (req) => {
     const b = botBody.parse(req.body);
-    const { teamId } = tenant(req);
+    const { teamId, teamRole } = tenant(req);
     guardStdio(req, [], b.mcpServers as McpServerConfig[] | undefined);
+    assertMayLoosen(teamRole, NEW_BOT_BASELINE, b as GuardedBotFields);
     if (b.providerId) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
@@ -383,6 +385,13 @@ export async function botRoutes(app: FastifyInstance) {
       }
     }
     if (b.providerId) await providerOf(req, b.providerId);
+    // 普通成员导入的模板（可能来自网上的分享链接）：放宽安全边界的设置先关掉
+    const role = tenant(req).teamRole;
+    if (role !== 'owner' && role !== 'admin') {
+      const c = clampForMember(t as GuardedBotFields);
+      t = c.value as typeof t;
+      migrationNotes = [...migrationNotes, ...c.notes];
+    }
     const count = await db.$count(schema.bots, eq(schema.bots.teamId, teamId));
     const r = await importTemplate(teamId, t, b);
     if (count === 0) await clearOtherPrimary(r.botId, teamId);
@@ -395,6 +404,9 @@ export async function botRoutes(app: FastifyInstance) {
     const current = await botOf(req, req.params.id);
     const b = botBody.partial().parse(req.body);
     guardStdio(req, current.mcpServers, b.mcpServers as McpServerConfig[] | undefined);
+    assertMayLoosen(tenant(req).teamRole, current as GuardedBotFields, b as GuardedBotFields);
+    // 放宽安全边界的改动（管理员做的）记进审计日志
+    const loosened = looseningChanges(current as GuardedBotFields, b as GuardedBotFields);
     const nextEngine = b.engine ?? current.engine;
     if (b.providerId && (nextEngine === 'model' || b.providerId !== current.providerId)) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate && (b.agentConfig.cloudDelegate.providerId !== current.agentConfig.cloudDelegate?.providerId || b.agentConfig.cloudDelegate.modelId !== current.agentConfig.cloudDelegate?.modelId)) {
@@ -419,6 +431,7 @@ export async function botRoutes(app: FastifyInstance) {
     if (Object.keys(rest).length) await db.update(schema.bots).set(rest as any).where(eq(schema.bots.id, req.params.id));
     if (isPrimary) await clearOtherPrimary(req.params.id, tenant(req).teamId);
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, req.params.id));
+    if (loosened.length) await auditReq(req, { action: 'bot.loosen', target: { type: 'bot', id: bot.id }, summary: `放宽 Bot「${bot.name}」的安全设置：${loosened.join('、')}`, detail: { changes: loosened } });
     return bot;
   });
 

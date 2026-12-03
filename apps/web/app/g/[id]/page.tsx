@@ -242,8 +242,9 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   }
 
   async function decide(a: Approval, decision: 'approve' | 'deny' | 'always') {
-    await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } }).catch((e) => setError(e.message));
-    dismissApproval(a.id);
+    // 没有权限处理（不是发起人、普通成员点了始终允许）时留着卡片，让有权限的人处理
+    const ok = await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } }).then(() => true, (e) => (setError(e.message), false));
+    if (ok) dismissApproval(a.id);
   }
 
   if (error && !d) return (

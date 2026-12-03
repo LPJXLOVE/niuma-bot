@@ -332,7 +332,12 @@ async function handleWecomCardEvent(teamId: string, cfg: WecomLoaded, ev: Record
       }
       return;
     }
-    await decideApproval(row.a, decision as Decision, { type: 'user', id: link.userId, name: `${link.email}（企业微信）` }, teamId);
+    try {
+      await decideApproval(row.a, decision as Decision, { type: 'user', id: link.userId, name: `${link.email}（企业微信）` }, teamId);
+    } catch (e: any) {
+      if (e?.statusCode === 403) return say(cfg, fromUser, `⚠️ ${e.message}`);
+      throw e;
+    }
     if (responseCode) {
       await updateTemplateCardButton(cfg.creds, {
         userIds: [fromUser],

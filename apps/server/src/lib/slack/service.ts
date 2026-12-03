@@ -209,7 +209,12 @@ export async function handleSlackAction(teamId: string, cfg: SlackLoaded, p: any
       .where(and(eq(schema.approvals.id, String(a.value)), eq(schema.bots.teamId, teamId)));
     if (!row) return reply('审批不存在');
     if (row.a.status !== 'pending') return reply('这个审批已经处理过了');
-    await decideApproval(row.a, arg as Decision, { type: 'user', id: link.userId, name: `${link.email}（Slack）` }, teamId);
+    try {
+      await decideApproval(row.a, arg as Decision, { type: 'user', id: link.userId, name: `${link.email}（Slack）` }, teamId);
+    } catch (e: any) {
+      if (e?.statusCode === 403) return reply(e.message);
+      throw e;
+    }
   }
 }
 

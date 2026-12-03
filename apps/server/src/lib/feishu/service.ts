@@ -272,7 +272,12 @@ export async function handleFeishuCardAction(teamId: string, cfg: FsLoaded, ev: 
       .where(and(eq(schema.approvals.id, String(v.id)), eq(schema.bots.teamId, teamId)));
     if (!row) return toast('error', '审批不存在');
     if (row.a.status !== 'pending') return toast('info', '这个审批已经处理过了');
-    await decideApproval(row.a, v.d as Decision, { type: 'user', id: link.userId, name: `${link.email}（飞书）` }, teamId);
+    try {
+      await decideApproval(row.a, v.d as Decision, { type: 'user', id: link.userId, name: `${link.email}（飞书）` }, teamId);
+    } catch (e: any) {
+      if (e?.statusCode === 403) return toast('error', e.message);
+      throw e;
+    }
     return toast('success', v.d === 'deny' ? '已拒绝' : '已允许');
   }
   return toast('error', '未知操作');

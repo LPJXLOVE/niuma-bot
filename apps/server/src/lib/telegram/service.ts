@@ -197,7 +197,12 @@ async function handleCallback(teamId: string, token: string, cq: any) {
       .where(and(eq(schema.approvals.id, id), eq(schema.bots.teamId, teamId)));
     if (!row) return answer('审批不存在');
     if (row.a.status !== 'pending') return answer('这个审批已经处理过了');
-    await decideApproval(row.a, decision as Decision, { type: 'user', id: link.userId, name: `${link.email}（Telegram）` }, teamId);
+    try {
+      await decideApproval(row.a, decision as Decision, { type: 'user', id: link.userId, name: `${link.email}（Telegram）` }, teamId);
+    } catch (e: any) {
+      if (e?.statusCode === 403) return answer(e.message);
+      throw e;
+    }
     return answer(decision === 'deny' ? '已拒绝' : '已允许');
   }
   return answer('未知操作');

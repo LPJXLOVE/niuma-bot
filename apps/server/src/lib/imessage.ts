@@ -177,7 +177,12 @@ async function handleIncoming(teams: string[], m: Incoming) {
     if (a) {
       const yes = /^(允许|同意|批准|ok|yes)$/i.test(text);
       const [u] = await db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId));
-      await decideApproval(a, yes ? 'approve' : 'deny', { type: 'user', id: userId, name: `${u?.email ?? ''}（iMessage）` }, teamId);
+      try {
+        await decideApproval(a, yes ? 'approve' : 'deny', { type: 'user', id: userId, name: `${u?.email ?? ''}（iMessage）` }, teamId);
+      } catch (e: any) {
+        if (e?.statusCode === 403) return sendImessage(m.handle, `⚠️ ${e.message}`);
+        throw e;
+      }
       return sendImessage(m.handle, yes ? '✅ 已允许' : '❌ 已拒绝');
     }
   }
