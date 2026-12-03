@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { constants as fsc } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { dataDir, defaultAgentCwd } from './paths.js';
@@ -14,41 +15,65 @@ const exec = promisify(execFile);
  * 不经过 Niuma Bot 的审批（见记忆 T1），逐条备份会漏掉大部分删除；ffmpeg -y、Python 脚本覆盖文件也不是「删除」。
  * 快照不管是谁、怎么改的，都能恢复。
  *
- * - 只给默认暂存工作目录（data/agents/<botId>）的本机 Bot 做：和「工作目录内全部放行」配套
+ * - 默认暂存工作目录（data/agents/<botId>）和自己设置的工作目录（比如真实项目）都做。
+ *   自己设置的目录里，Claude Code 的 rm / mv 照样不经审批（T1），有了快照至少能撤销；
+ *   根目录、主目录不做，文件超过 SNAPSHOT_LIMITS.maxFiles 不做，和快照目录不在同一块磁盘时退回普通复制（受大小上限限制）
  * - 放在工作目录外（data/agent-snapshots/<botId>/<runId>），Bot 看不到也改不了
  * - 用系统的写时复制克隆：macOS 是 cp -c（clonefile），Linux 是 cp --reflink=always。瞬间完成、不占空间（文件被改或删之后才占）。
  *   注意：Node 的 COPYFILE_FICLONE 在 macOS 上不会克隆，是完整复制（实测 300 MB 的文件占了 286 MB），所以不用它做快照。
  *   都不支持的磁盘退回普通复制，超过上限就不做
- * - 跳过 node_modules、.git：能重新生成 / 有自己的历史
+ * - 跳过 node_modules、.git、虚拟环境和构建缓存（见 SKIP）：能重新生成 / 有自己的历史
  * - 每个 Bot 保留最近 5 次、最多 3 天
  */
 
 export const snapshotsRoot = () => path.join(dataDir, 'agent-snapshots');
-const SKIP = new Set(['node_modules', '.git']);
-export const SNAPSHOT_LIMITS = { keep: 5, maxAgeMs: 3 * 24 * 3600_000, maxCopyBytes: 1024 ** 3, maxListed: 500 };
+/** 不进快照的目录：能重新生成，或者有自己的历史（.git）。真实项目里常见的依赖、构建缓存也在这里 */
+const SKIP = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', '.next', '.nuxt', '.turbo', '.gradle', '.cache', '.pnpm-store', 'DerivedData']);
+/** maxFiles：自己设置的工作目录（可能指向很大的项目，甚至主目录）超过这么多文件就不做快照，免得每次运行前卡很久 */
+export const SNAPSHOT_LIMITS = { keep: 5, maxAgeMs: 3 * 24 * 3600_000, maxCopyBytes: 1024 ** 3, maxListed: 500, maxFiles: 50_000 };
 
 type BotLike = { id: string; agentConfig?: { cwd?: string } | null };
 const runDir = (botId: string, runId: string) => path.join(snapshotsRoot(), botId, runId);
 const metaFile = (botId: string, runId: string) => path.join(snapshotsRoot(), botId, `${runId}.json`);
 const safeId = (id: string) => /^[A-Za-z0-9_-]{1,80}$/.test(id);
 
-export interface SnapshotMeta { runId: string; createdAt: number; method: 'clone' | 'copy'; files: number; bytes: number }
+/** src：做快照时的工作目录（之后 Bot 换了工作目录，对比和恢复仍然对着当时那个目录；旧快照没有这一项，是默认暂存目录） */
+export interface SnapshotMeta { runId: string; createdAt: number; method: 'clone' | 'copy'; files: number; bytes: number; src?: string }
 
-/** 这个 Bot 用的是默认暂存工作目录吗（只有这种才做快照） */
+/** 这个 Bot 用的是默认暂存工作目录吗（审批策略按它区分：暂存目录里的命令全部放行，见 lib/policy.ts） */
 export function usesScratchWorkdir(bot: BotLike): boolean {
   const custom = bot.agentConfig?.cwd?.trim();
   return !custom || path.resolve(custom) === path.resolve(defaultAgentCwd(bot.id));
 }
 
-/** 遍历目录树（跳过 node_modules、.git），返回相对路径和类型 */
-async function walk(root: string): Promise<{ rel: string; kind: 'file' | 'dir' | 'link'; size: number; mtimeMs: number }[]> {
-  const out: { rel: string; kind: 'file' | 'dir' | 'link'; size: number; mtimeMs: number }[] = [];
+/** 这个 Bot 实际的本机工作目录 */
+export const workdirOf = (bot: BotLike) => path.resolve(usesScratchWorkdir(bot) ? defaultAgentCwd(bot.id) : bot.agentConfig!.cwd!.trim());
+
+/** 不给它做快照的目录：根目录、主目录和它的上级（太大，而且不像是一个项目） */
+function tooBroad(dir: string): boolean {
+  const d = path.resolve(dir);
+  const home = path.resolve(os.homedir());
+  return d === path.parse(d).root || d === home || home.startsWith(`${d}${path.sep}`);
+}
+
+type Entry = { rel: string; kind: 'file' | 'dir' | 'link'; size: number; mtimeMs: number };
+class TooManyFiles extends Error {}
+
+/**
+ * 遍历目录树（跳过 SKIP 里的目录和 avoid 这个路径——工作目录包含 Niuma Bot 的数据目录时，不能把快照自己也收进去），
+ * 返回相对路径和类型。超过 maxFiles 抛 TooManyFiles
+ */
+export async function walk(root: string, opts: { avoid?: string; maxFiles?: number } = {}): Promise<Entry[]> {
+  const out: Entry[] = [];
+  const avoid = opts.avoid ? path.resolve(opts.avoid) : null;
   const visit = async (rel: string) => {
     let entries: import('node:fs').Dirent[];
     try { entries = await fs.readdir(path.join(root, rel), { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       if (e.isDirectory() && SKIP.has(e.name)) continue;
       const r = rel ? path.join(rel, e.name) : e.name;
+      if (avoid && path.resolve(root, r) === avoid) continue;
+      if (opts.maxFiles && out.length >= opts.maxFiles) throw new TooManyFiles();
       const st = await fs.lstat(path.join(root, r)).catch(() => null);
       if (!st) continue;
       if (st.isSymbolicLink()) out.push({ rel: r, kind: 'link', size: 0, mtimeMs: st.mtimeMs });
@@ -74,7 +99,7 @@ async function copyEntry(src: string, dst: string, kind: 'file' | 'link', mtimeM
 }
 
 /** 这块磁盘上能用的克隆参数（macOS：cp -c；Linux：cp --reflink=always）；不支持返回 null */
-async function cloneArgs(dir: string): Promise<string[] | null> {
+export async function cloneArgs(dir: string): Promise<string[] | null> {
   const a = path.join(dir, `.clone-probe-${process.pid}`);
   const b = `${a}-copy`;
   const args = process.platform === 'darwin' ? ['-c', '-p'] : ['--reflink=always', '-p'];
@@ -118,21 +143,58 @@ async function realInside(dir: string, root: string): Promise<boolean> {
   return false;
 }
 
-/** 运行开始前给工作目录做快照。不做（不是暂存目录、太大、出错）时返回原因，不影响运行 */
+/**
+ * 按条目整体克隆（一次 cp 一个条目，比逐个文件快得多）。
+ * 某个条目包含 avoid（快照目录）时，进到它里面逐个克隆，跳过 avoid 本身
+ */
+export async function cloneTree(src: string, dst: string, clone: string[], avoid: string) {
+  await fs.mkdir(dst, { recursive: true });
+  for (const name of await fs.readdir(src).catch(() => [] as string[])) {
+    if (SKIP.has(name)) continue;
+    const from = path.join(src, name);
+    if (from === avoid) continue;
+    if (avoid.startsWith(`${from}${path.sep}`)) {
+      await cloneTree(from, path.join(dst, name), clone, avoid);
+      continue;
+    }
+    await exec('cp', [...clone, '-R', from, `${dst}${path.sep}`], { timeout: 120_000 });
+  }
+}
+
+/** 两个路径在不在同一块磁盘上（克隆只能在同一块磁盘里做） */
+async function sameDevice(a: string, b: string) {
+  const [x, y] = await Promise.all([fs.stat(a).catch(() => null), fs.stat(b).catch(() => null)]);
+  return !!x && !!y && x.dev === y.dev;
+}
+
+/**
+ * 运行开始前给工作目录做快照。默认暂存目录和自己设置的目录（比如真实项目）都做。
+ * 不做（目录太大、太宽、出错）时返回原因，不影响运行
+ */
 export async function takeSnapshot(bot: BotLike, runId: string): Promise<{ ok: true; meta: SnapshotMeta } | { ok: false; reason: string }> {
   if (!safeId(bot.id) || !safeId(runId)) return { ok: false, reason: '编号不合法' };
-  if (!usesScratchWorkdir(bot)) return { ok: false, reason: '工作目录指向自己设置的路径，不做快照' };
-  const src = defaultAgentCwd(bot.id);
-  const entries = await walk(src);
+  const src = workdirOf(bot);
+  if (tooBroad(src)) return { ok: false, reason: `工作目录 ${src} 是根目录或主目录，太大，不做快照` };
+  if (!(await fs.stat(src).catch(() => null))?.isDirectory()) return { ok: false, reason: `工作目录 ${src} 不存在` };
+  const avoid = path.resolve(snapshotsRoot());
+  let entries: Entry[];
+  try {
+    entries = await walk(src, { avoid, maxFiles: SNAPSHOT_LIMITS.maxFiles });
+  } catch (e) {
+    if (e instanceof TooManyFiles) return { ok: false, reason: `工作目录里的文件超过 ${SNAPSHOT_LIMITS.maxFiles} 个，不做快照` };
+    throw e;
+  }
   const dst = runDir(bot.id, runId);
   await fs.mkdir(dst, { recursive: true });
-  const clone = await cloneArgs(dst);
+  const clone = (await sameDevice(src, dst)) ? await cloneArgs(dst) : null;
   const bytes = entries.reduce((n, e) => n + e.size, 0);
   if (clone) {
-    // 按顶层条目整体克隆（一次 cp 一个条目，比逐个文件快得多），再删掉嵌在里面的 node_modules、.git
-    for (const name of await fs.readdir(src).catch(() => [] as string[])) {
-      if (SKIP.has(name)) continue;
-      await exec('cp', [...clone, '-R', path.join(src, name), `${dst}${path.sep}`], { timeout: 120_000 });
+    try {
+      await cloneTree(src, dst, clone, avoid);
+    } catch (e: any) {
+      // 半截的快照没有元数据，清理不到：这里删掉
+      await fs.rm(dst, { recursive: true, force: true });
+      return { ok: false, reason: `克隆工作目录失败：${String(e?.message ?? e).slice(0, 200)}` };
     }
     await removeSkipped(dst);
   } else {
@@ -145,7 +207,7 @@ export async function takeSnapshot(bot: BotLike, runId: string): Promise<{ ok: t
       else await copyEntry(path.join(src, e.rel), path.join(dst, e.rel), e.kind, e.mtimeMs).catch(() => {});
     }
   }
-  const meta: SnapshotMeta = { runId, createdAt: Date.now(), method: clone ? 'clone' : 'copy', files: entries.filter((e) => e.kind !== 'dir').length, bytes };
+  const meta: SnapshotMeta = { runId, createdAt: Date.now(), method: clone ? 'clone' : 'copy', files: entries.filter((e) => e.kind !== 'dir').length, bytes, src };
   await fs.writeFile(metaFile(bot.id, runId), JSON.stringify(meta));
   await prune(bot.id).catch(() => {});
   return { ok: true, meta };
@@ -177,7 +239,7 @@ export async function snapshotRuns(botId: string): Promise<string[]> {
   return (await listMetas(botId)).map((m) => m.runId);
 }
 
-export interface WorkdirChanges { available: boolean; createdAt?: number; deleted: string[]; modified: string[]; truncated: boolean }
+export interface WorkdirChanges { available: boolean; createdAt?: number; workdir?: string; deleted: string[]; modified: string[]; truncated: boolean }
 
 /** 和快照比：工作目录里哪些文件被删了、被改了（新建的不算，恢复时也不动它们） */
 export async function workdirChanges(bot: BotLike, runId: string): Promise<WorkdirChanges> {
@@ -186,7 +248,7 @@ export async function workdirChanges(bot: BotLike, runId: string): Promise<Workd
   const meta = (await listMetas(bot.id)).find((m) => m.runId === runId);
   if (!meta) return none;
   const snap = runDir(bot.id, runId);
-  const cur = defaultAgentCwd(bot.id);
+  const cur = meta.src ?? defaultAgentCwd(bot.id);
   const deleted: string[] = [];
   const modified: string[] = [];
   for (const e of await walk(snap)) {
@@ -199,7 +261,7 @@ export async function workdirChanges(bot: BotLike, runId: string): Promise<Workd
     } else if (!st.isFile() || st.size !== e.size || Math.abs(st.mtimeMs - e.mtimeMs) > 1) modified.push(e.rel);
   }
   const max = SNAPSHOT_LIMITS.maxListed;
-  return { available: true, createdAt: meta.createdAt, deleted: deleted.slice(0, max), modified: modified.slice(0, max), truncated: deleted.length > max || modified.length > max };
+  return { available: true, createdAt: meta.createdAt, workdir: cur, deleted: deleted.slice(0, max), modified: modified.slice(0, max), truncated: deleted.length > max || modified.length > max };
 }
 
 /**
@@ -212,7 +274,7 @@ export async function restoreFromSnapshot(bot: BotLike, runId: string, paths?: s
   const candidates = new Set([...changes.deleted, ...changes.modified]);
   const wanted = paths ?? [...candidates];
   const snap = runDir(bot.id, runId);
-  const cur = path.resolve(defaultAgentCwd(bot.id));
+  const cur = path.resolve(changes.workdir ?? defaultAgentCwd(bot.id));
   const restored: string[] = [];
   const skipped: string[] = [];
   for (const rel of wanted) {

@@ -76,3 +76,33 @@ describe('读 .env 之后抹掉里面的密钥', () => {
     assert.deepEqual(found.sort(), ['postgres://demo:pw-1234@db:5432/app', 'sk-abc123456', 'whsec_demo_7f3a9c2e1b8d4f60'].sort());
   });
 });
+
+describe('没有设置适用网站的凭据：全自动下也要人确认才填', () => {
+  let c: Client, bot: string;
+  before(async () => {
+    ({ c } = await newTeam('凭据无网站测试'));
+    bot = (await mockBot(c, { approvalMode: 'auto' })).id;
+    await c.ok('POST', '/api/secrets', { name: 'DEMO_LOGIN', kind: 'login', username: 'bob@example.com', password: 'no-domain-pw' });
+  });
+
+  it('弹审批卡片，说明没设网站；拒绝就不填，批准后填入', async () => {
+    const r = await chat(c, bot, '打开登录页');
+    await waitRun(c, r.conversationId);
+    await chat(c, bot, '填密码 2', r.conversationId);
+    const d = await waitRun(c, r.conversationId, 'approval');
+    const a = d.pendingApprovals[0];
+    assert.equal(a.toolName, 'browser_fill_secret');
+    assert.match(a.reason, /没有设置适用网站/);
+    await c.ok('POST', `/api/approvals/${a.id}`, { decision: 'deny' });
+    assert.equal(lastToolOutput(await waitRun(c, r.conversationId)).denied, true);
+
+    await chat(c, bot, '填密码 2', r.conversationId);
+    const d2 = await waitRun(c, r.conversationId, 'approval');
+    // 「始终允许」也只算这一次：下一次照样问
+    await c.ok('POST', `/api/approvals/${d2.pendingApprovals[0].id}`, { decision: 'always' });
+    const done = await waitRun(c, r.conversationId);
+    assert.notEqual(lastToolOutput(done).denied, true);
+    await chat(c, bot, '填密码 2', r.conversationId);
+    assert.equal((await waitRun(c, r.conversationId, 'approval')).pendingApprovals[0].toolName, 'browser_fill_secret');
+  });
+});

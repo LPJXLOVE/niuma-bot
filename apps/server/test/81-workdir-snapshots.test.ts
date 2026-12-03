@@ -98,13 +98,70 @@ describe('本机工作目录快照：删掉、改掉的都能恢复', () => {
     assert.equal(read(root, 'x/inside.txt'), 'new work');
   });
 
-  it('跳过 node_modules、.git；工作目录指向自定义路径的 Bot 不做快照', async () => {
+  it('跳过 node_modules、.git、虚拟环境', async () => {
     const id = `bot_snap_s_${Date.now()}`;
-    workdir(id, { 'a.txt': 'a', 'node_modules/p/i.js': 'x', '.git/HEAD': 'ref' });
+    workdir(id, { 'a.txt': 'a', 'node_modules/p/i.js': 'x', '.git/HEAD': 'ref', 'sub/.venv/lib/x.py': 'x' });
     const r = await snaps.takeSnapshot({ id, agentConfig: {} }, 'run_1');
     assert.equal(r.ok && r.meta.files, 1);
-    const custom = await snaps.takeSnapshot({ id, agentConfig: { cwd: '/Users/someone/project' } }, 'run_2');
-    assert.equal(custom.ok, false);
+  });
+
+  it('自己设置的工作目录（真实项目）也做快照；Bot 之后换了工作目录，恢复仍然对着当时那个目录', async () => {
+    const id = `bot_snap_u_${Date.now()}`;
+    workdir(id, {});
+    const proj = fs.mkdtempSync(path.join(snaps.snapshotsRoot(), '..', 'ob-proj-'));
+    fs.mkdirSync(path.join(proj, 'src'));
+    fs.writeFileSync(path.join(proj, 'src', 'main.ts'), 'code');
+    const r = await snaps.takeSnapshot({ id, agentConfig: { cwd: proj } }, 'run_1');
+    assert.equal(r.ok && r.meta.src, path.resolve(proj));
+    fs.rmSync(path.join(proj, 'src'), { recursive: true });
+    // 换成默认工作目录之后再看：仍然比对、恢复到项目目录
+    const c = await snaps.workdirChanges({ id, agentConfig: {} }, 'run_1');
+    assert.deepEqual(c.deleted, [path.join('src', 'main.ts')]);
+    await snaps.restoreFromSnapshot({ id, agentConfig: {} }, 'run_1');
+    assert.equal(read(proj, 'src/main.ts'), 'code');
+    fs.rmSync(proj, { recursive: true, force: true });
+  });
+
+  it('根目录、主目录、不存在的目录、文件太多的目录不做快照', async () => {
+    const id = `bot_snap_b_${Date.now()}`;
+    workdir(id, {});
+    const os = await import('node:os');
+    for (const cwd of ['/', os.homedir(), path.dirname(os.homedir()), '/nonexistent/ob-project']) {
+      const r = await snaps.takeSnapshot({ id, agentConfig: { cwd } }, 'run_1');
+      assert.equal(r.ok, false, cwd);
+    }
+    const proj = fs.mkdtempSync(path.join(snaps.snapshotsRoot(), '..', 'ob-many-'));
+    const max = snaps.SNAPSHOT_LIMITS.maxFiles;
+    snaps.SNAPSHOT_LIMITS.maxFiles = 3;
+    try {
+      for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(proj, `f${i}`), 'x');
+      const r = await snaps.takeSnapshot({ id, agentConfig: { cwd: proj } }, 'run_2');
+      assert.equal(r.ok, false);
+      assert.match(!r.ok ? r.reason : '', /超过 3 个/);
+    } finally {
+      snaps.SNAPSHOT_LIMITS.maxFiles = max;
+      fs.rmSync(proj, { recursive: true, force: true });
+    }
+  });
+
+  it('工作目录包含快照目录（比如把 Niuma Bot 的仓库当工作目录）：快照不会把自己收进去', async () => {
+    const proj = fs.mkdtempSync(path.join(snaps.snapshotsRoot(), '..', 'ob-nest-'));
+    const avoid = path.join(proj, 'data', 'agent-snapshots');
+    fs.mkdirSync(path.join(avoid, 'bot_x'), { recursive: true });
+    fs.writeFileSync(path.join(avoid, 'bot_x', 'old.txt'), 'snapshot');
+    fs.writeFileSync(path.join(proj, 'data', 'keep.txt'), 'k');
+    fs.writeFileSync(path.join(proj, 'README.md'), 'r');
+    const rels = (await snaps.walk(proj, { avoid })).map((e) => e.rel).sort();
+    assert.deepEqual(rels, ['README.md', 'data', path.join('data', 'keep.txt')]);
+    const clone = await snaps.cloneArgs(proj);
+    if (clone) {
+      const dst = path.join(proj, '..', `${path.basename(proj)}-dst`);
+      await snaps.cloneTree(proj, dst, clone, avoid);
+      assert.equal(fs.existsSync(path.join(dst, 'data', 'keep.txt')), true);
+      assert.equal(fs.existsSync(path.join(dst, 'data', 'agent-snapshots')), false);
+      fs.rmSync(dst, { recursive: true, force: true });
+    }
+    fs.rmSync(proj, { recursive: true, force: true });
   });
 
   it('每个 Bot 只留最近 5 次；超过 3 天的也清掉', async () => {

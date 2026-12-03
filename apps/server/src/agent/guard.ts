@@ -1,5 +1,5 @@
 import type { ToolSet } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { registerFile } from '../lib/artifacts.js';
 import { audit } from '../lib/audit.js';
@@ -49,6 +49,16 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
   let pageUrl: string | undefined;
   const pageKey = `run:page:${ctx.runId}`;
   const currentPage = async () => pageUrl ?? ((await redis.get(pageKey).catch(() => null)) || undefined);
+  /** 浏览器现在实际停在哪个网站（现取一次快照，不用缓存：填凭据前后要对得上） */
+  const currentHost = async (): Promise<string | null> => {
+    const { browserCall } = await import('./tools/browser-backend.js');
+    const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => null);
+    try {
+      return snap?.url ? new URL(snap.url).hostname || null : null;
+    } catch {
+      return null;
+    }
+  };
   const learn = (r: any) => {
     if (typeof r?.url === 'string' && typeof r?.interactiveElements === 'string') {
       pageUrl = r.url;
@@ -192,6 +202,25 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
             decision = { action: 'ask', reason: `命令可能删除文件（删除前没能备份：${String(e?.message ?? e).slice(0, 120)}）`, basis: 'smart' };
           }
         }
+        // 填凭据：没设适用网站的凭据，不管审批模式、始终允许、任务授权，每次都要人确认，卡片上写明要填进哪个网站；
+        // 批准之后再看一眼页面，换了网站就不填（防止批准和填入之间被跳转到别的页面）
+        let fillCheck: { host: string | null } | null = null;
+        if (name === 'browser_fill_secret' && decision.action !== 'deny') {
+          const secretName = String((input as any)?.name ?? '');
+          const [row] = await db.select({ domain: schema.secrets.domain }).from(schema.secrets).where(and(eq(schema.secrets.teamId, ctx.bot.teamId), eq(schema.secrets.name, secretName)));
+          if (row && !row.domain?.trim()) {
+            const fillHost = await currentHost();
+            fillCheck = { host: fillHost };
+            decision = {
+              action: 'ask',
+              reason: `要把凭据 ${secretName} 填进 ${fillHost ?? '当前页面（没能读到网址）'}。这个凭据没有设置适用网站，每次填入都要你确认；在保险箱里给它填上适用网站后，就只能在那个网站自动使用`,
+              basis: 'rule',
+            };
+          } else if (decision.action === 'ask') {
+            const host = await currentHost();
+            if (host) decision = { ...decision, reason: `${decision.reason}（当前页面：${host}）` };
+          }
+        }
         if (decision.action === 'deny') {
           await record('denied', input);
           return { denied: true, message: decision.reason };
@@ -211,6 +240,14 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
             await record('denied', input);
             if (name === 'request_human_takeover') return { done: false, message: status === 'expired' ? '用户长时间没有接管，已超时。' : '用户取消了接管。请换个方案或告诉用户需要什么。' };
             return { denied: true, message: status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作，未执行。请换个方案或询问用户。' };
+          }
+          if (fillCheck) {
+            const now = await currentHost();
+            if (now !== fillCheck.host) {
+              const was = fillCheck.host ?? '未知页面';
+              await record('denied', input, `批准时的页面是 ${was}，现在是 ${now ?? '未知页面'}`);
+              return { denied: true, message: `页面已经从 ${was} 换成了 ${now ?? '未知页面'}，和你批准时不一样，凭据没有填入。` };
+            }
           }
         }
         try {
