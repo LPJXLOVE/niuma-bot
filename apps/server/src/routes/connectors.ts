@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { z } from 'zod';
 import { mcpToolKey } from '../lib/mcp-keys.js';
 import { auditReq } from '../lib/audit.js';
-import { addConnector, CATALOG, connectorTransport, finishOAuth, listConnectors, publicConnector, removeConnector, startOAuth, testConnector } from '../lib/connectors.js';
+import { addConnector, CATALOG, connectorTransport, deleteGoogleOAuthApp, finishOAuth, listConnectors, publicConnector, publicGoogleOAuthApp, removeConnector, saveGoogleOAuthApp, startOAuth, testConnector } from '../lib/connectors.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 
 /** 授权完成后跳回的地址：用浏览器访问 API 时的地址（经过网页代理时看 x-forwarded-*） */
@@ -24,7 +24,24 @@ const esc = (s: string) => s.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt
 export async function connectorRoutes(app: FastifyInstance) {
   app.get('/api/connectors', async (req) => {
     const { teamId } = tenant(req);
-    return { catalog: CATALOG, connectors: (await listConnectors(teamId)).map(publicConnector) };
+    const [connectors, googleApp] = await Promise.all([listConnectors(teamId), publicGoogleOAuthApp(teamId)]);
+    return { catalog: CATALOG, connectors: connectors.map(publicConnector), oauthApps: { google: googleApp } };
+  });
+
+  /** 保存团队预注册的 Google OAuth 凭据（Gmail / Drive / Calendar / Docs / Sheets / Slides 共用） */
+  app.put('/api/connectors/oauth-apps/google', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const b = z.object({ clientId: z.string().trim().min(1), clientSecret: z.string().trim().min(1) }).parse(req.body);
+    await saveGoogleOAuthApp(teamId, b.clientId, b.clientSecret);
+    await auditReq(req, { action: 'connector.oauth-app.save', summary: '配置 Google OAuth 应用凭据', detail: { provider: 'google', clientId: b.clientId } });
+    return publicGoogleOAuthApp(teamId);
+  });
+
+  app.delete('/api/connectors/oauth-apps/google', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    await deleteGoogleOAuthApp(teamId);
+    await auditReq(req, { action: 'connector.oauth-app.remove', summary: '清除团队 Google OAuth 应用凭据', detail: { provider: 'google' } });
+    return publicGoogleOAuthApp(teamId);
   });
 
   app.post('/api/connectors', async (req, reply) => {

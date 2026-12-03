@@ -4,8 +4,36 @@ import { after, before, describe, it } from 'node:test';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import { buildGoogleAuthUrl, CATALOG } from '../src/lib/connectors.js';
 import { API } from './env.js';
 import { addMember, chat, Client, mockBot, newTeam, waitRun } from './helpers.js';
+
+describe('连接器目录：Google Workspace 预注册 OAuth', () => {
+  it('包含 6 个 Google Workspace 远程 MCP，且授权地址带 PKCE 与离线刷新参数', () => {
+    const ids = ['google-gmail', 'google-drive', 'google-calendar', 'google-docs', 'google-sheets', 'google-slides'];
+    for (const id of ids) {
+      const item = CATALOG.find((x) => x.id === id);
+      assert.ok(item, `missing ${id}`);
+      assert.equal(item.oauthProvider, 'google');
+      assert.ok(item.oauthScopes && item.oauthScopes.length > 0, `missing scopes for ${id}`);
+      assert.match(item.url, /^https:\/\/[a-z]+mcp\.googleapis\.com\/mcp\/v1$/);
+    }
+    const authUrl = new URL(buildGoogleAuthUrl({
+      clientId: 'cid.apps.googleusercontent.com',
+      redirectUrl: 'https://bot.example.com/api/connectors/callback',
+      scopes: ['https://www.googleapis.com/auth/drive'],
+      state: 'st123',
+      codeChallenge: 'chal456',
+    }));
+    assert.equal(authUrl.origin, 'https://accounts.google.com');
+    assert.equal(authUrl.searchParams.get('client_id'), 'cid.apps.googleusercontent.com');
+    assert.equal(authUrl.searchParams.get('access_type'), 'offline');
+    assert.equal(authUrl.searchParams.get('prompt'), 'consent');
+    assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(authUrl.searchParams.get('code_challenge'), 'chal456');
+    assert.equal(authUrl.searchParams.get('state'), 'st123');
+  });
+});
 
 /** 假的「需要 OAuth 的远程 MCP 服务」：受保护资源元数据、授权服务器元数据、动态注册、授权、换令牌 */
 const PORT = 11992;

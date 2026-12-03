@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
 
-interface CatalogItem { id: string; name: string; url: string; auth: 'oauth' | 'token' | 'none'; description: string; category: string; color: string; tokenHint?: string }
+interface CatalogItem { id: string; name: string; url: string; auth: 'oauth' | 'token' | 'none'; oauthProvider?: 'google'; description: string; category: string; color: string; tokenHint?: string }
 interface Connector { id: string; name: string; url: string; catalogId: string | null; auth: 'oauth' | 'token' | 'none'; secret?: string; status: 'pending' | 'connected' | 'error'; error?: string | null }
 
 const STATUS_DOT: Record<Connector['status'], string> = {
