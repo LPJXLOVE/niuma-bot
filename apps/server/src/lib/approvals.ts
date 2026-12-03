@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { toolTitle } from '../agent/tool-names.js';
 import { audit, type Actor } from './audit.js';
@@ -12,7 +12,52 @@ import { publishTeam } from './notify.js';
 type Approval = typeof schema.approvals.$inferSelect;
 export type Decision = 'approve' | 'deny' | 'always';
 
-/** 处理一个审批决定（网页和 Telegram 共用） */
+/**
+ * 这次审批是谁要的：审批所在对话里说过话的成员，加上委派链往上各层对话、群聊子线程所属群聊里说过话的成员。
+ * 定时任务、邮件、Webhook 触发的没有人说过话，返回空集合（只有管理员能批）。
+ */
+export async function approvalRequesters(a: Pick<Approval, 'runId' | 'conversationId'>): Promise<Set<string>> {
+  const convs = new Set<string>([a.conversationId]);
+  let runId: string | null = a.runId;
+  for (let i = 0; runId && i < 10; i++) {
+    const [r]: { conversationId: string; parentRunId: string | null; parentConversationId: string | null }[] = await db
+      .select({ conversationId: schema.runs.conversationId, parentRunId: schema.runs.parentRunId, parentConversationId: schema.runs.parentConversationId })
+      .from(schema.runs)
+      .where(eq(schema.runs.id, runId));
+    if (!r) break;
+    convs.add(r.conversationId);
+    if (r.parentConversationId) convs.add(r.parentConversationId);
+    runId = r.parentRunId;
+  }
+  const parents = await db
+    .select({ p: schema.conversations.parentConversationId })
+    .from(schema.conversations)
+    .where(inArray(schema.conversations.id, [...convs]));
+  for (const { p } of parents) if (p) convs.add(p);
+  const rows = await db
+    .selectDistinct({ u: schema.messages.authorUserId })
+    .from(schema.messages)
+    .where(and(inArray(schema.messages.conversationId, [...convs]), eq(schema.messages.role, 'user'), isNotNull(schema.messages.authorUserId)));
+  return new Set(rows.map((r) => r.u!).filter(Boolean));
+}
+
+/**
+ * 谁能做这个审批决定（不能就抛 403）：
+ * - 「始终允许」会永久放宽 Bot 的规则：只有团队管理员（和改 Bot 安全设置同一个门槛，见 lib/bot-guard.ts）
+ * - 允许 / 拒绝：要这个任务的人（在对话里说过话的成员），或团队管理员
+ * ADMIN_TOKEN（actor 是 system）按所有者算。
+ */
+export async function assertMayDecide(a: Approval, decision: Decision, actor: Actor, teamId: string) {
+  if (actor.type === 'system') return;
+  if (actor.type !== 'user' || !actor.id) throw Object.assign(new Error('只有团队成员可以处理审批'), { statusCode: 403 });
+  const [m] = await db.select({ role: schema.memberships.role }).from(schema.memberships).where(and(eq(schema.memberships.teamId, teamId), eq(schema.memberships.userId, actor.id)));
+  if (!m) throw Object.assign(new Error('只有团队成员可以处理审批'), { statusCode: 403 });
+  if (m.role === 'owner' || m.role === 'admin') return;
+  if (decision === 'always') throw Object.assign(new Error('「始终允许」会永久放宽这个 Bot 的规则，只有团队管理员可以选；你可以只允许这一次'), { statusCode: 403 });
+  if (!(await approvalRequesters(a)).has(actor.id)) throw Object.assign(new Error('这个任务不是你发起的：只有发起任务的人或团队管理员可以处理这条审批'), { statusCode: 403 });
+}
+
+/** 处理一个审批决定（网页和各个聊天渠道共用） */
 export async function decideApproval(a: Approval, decision: Decision, actor: Actor, teamId: string) {
   if (a.toolName === USER_FORM_TOOL) throw Object.assign(new Error('请在对话中填写表单'), { statusCode: 400 });
   if (a.status !== 'pending') throw Object.assign(new Error(`该审批已经是 ${a.status} 状态`), { statusCode: 409 });
@@ -20,6 +65,7 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
   if (decision === 'always' && a.toolName === 'request_human_takeover') decision = 'approve';
   // 任务级授权本身就是一次性的范围（24 小时）：「始终允许」也只算这一次，绝不能把申请授权的工具设成始终允许
   if (decision === 'always' && a.toolName === 'request_task_permissions') decision = 'approve';
+  await assertMayDecide(a, decision, actor, teamId);
   const status = decision === 'deny' ? 'denied' : 'approved';
   if (decision === 'always') {
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, a.botId));
