@@ -5,13 +5,12 @@ import { Dialog } from '@/components/dialog';
 import { BrandIcon } from '@/components/brand-icons';
 import { PageHeader } from '@/components/shell';
 import { PlugIcon, SearchIcon } from '@/components/icons';
-import { API_URL, api, type AuthState } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface CatalogItem { id: string; name: string; url: string; auth: 'oauth' | 'token' | 'none'; oauthProvider?: 'google'; description: string; category: string; color: string; tokenHint?: string }
 interface Connector { id: string; name: string; url: string; catalogId: string | null; auth: 'oauth' | 'token' | 'none'; secret?: string; status: 'pending' | 'connected' | 'error'; error?: string | null }
-interface GoogleOAuthApp { configured: boolean; clientId?: string }
 
 const STATUS_DOT: Record<Connector['status'], string> = {
   connected: 'bg-ok',
@@ -53,42 +52,13 @@ export default function ConnectorsPage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const formId = useId();
-  const googleFormId = useId();
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [googleApp, setGoogleApp] = useState<GoogleOAuthApp>();
-  const [googleForm, setGoogleForm] = useState<{ clientId: string; clientSecret: string } | null>(null);
   // 正在填写的：目录里需要令牌的应用，或自定义
   const [form, setForm] = useState<{ catalog?: CatalogItem; name: string; url: string; auth: Connector['auth']; secret: string } | null>(null);
-  const load = useCallback(() => api<{ catalog: CatalogItem[]; connectors: Connector[]; oauthApps?: { google: GoogleOAuthApp } }>('/api/connectors').then((r) => {
-    setCatalog(r.catalog);
-    setList(r.connectors);
-    setGoogleApp(r.oauthApps?.google);
-  }), []);
+  const load = useCallback(() => api<{ catalog: CatalogItem[]; connectors: Connector[] }>('/api/connectors').then((r) => { setCatalog(r.catalog); setList(r.connectors); }), []);
   useEffect(() => {
     load().catch((e) => setMsg({ ok: false, text: e.message }));
-    api<AuthState>('/api/auth/state').then((s) => setIsAdmin(s.team?.role === 'owner' || s.team?.role === 'admin')).catch(() => {});
     api<{ name: string; kind: string }[]>('/api/secrets').then((l) => setTokens(l.filter((x) => x.kind === 'token').map((x) => x.name))).catch(() => {});
   }, [load]);
-
-  function openGoogleForm() {
-    setFormError(null);
-    setGoogleForm({ clientId: googleApp?.clientId ?? '', clientSecret: '' });
-  }
-
-  async function saveGoogleApp() {
-    if (!googleForm || busy || !googleForm.clientId.trim() || !googleForm.clientSecret.trim()) return;
-    setBusy('google');
-    setFormError(null);
-    try {
-      setGoogleApp(await api<GoogleOAuthApp>('/api/connectors/oauth-apps/google', { method: 'PUT', body: googleForm }));
-      setGoogleForm(null);
-      setMsg({ ok: true, text: t('connectors.googleSaved') });
-    } catch (e) {
-      setFormError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
 
   async function add(body: object, key: string) {
     setBusy(key);
@@ -113,11 +83,7 @@ export default function ConnectorsPage() {
     setFormError(null);
     setForm(catalog ? { catalog, name: catalog.name, url: catalog.url, auth: 'token', secret: '' } : { name: '', url: '', auth: 'oauth', secret: '' });
   }
-  function connect(x: CatalogItem) {
-    if (x.oauthProvider === 'google' && isAdmin && googleApp && !googleApp.configured) return openGoogleForm();
-    if (x.auth === 'token') return openForm(x);
-    return add({ catalogId: x.id }, x.id);
-  }
+  const connect = (x: CatalogItem) => (x.auth === 'token' ? openForm(x) : add({ catalogId: x.id }, x.id));
 
   const added = useMemo(() => new Map(list.filter((c) => c.catalogId).map((c) => [c.catalogId!, c])), [list]);
   const groups = useMemo(() => {
@@ -204,17 +170,6 @@ export default function ConnectorsPage() {
             </label>
           </div>
           {msg && <div className={`rounded-lg px-3 py-2 text-sm ${msg.ok ? 'bg-accent-soft text-accent' : 'bg-err/10 text-err'}`}>{msg.text}</div>}
-          {isAdmin && googleApp && (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-4">
-              <div>
-                <h2 className="text-sm font-semibold">{t('connectors.googleCredentials')}</h2>
-                <p className="text-xs text-muted">{t(googleApp.configured ? 'connectors.googleConfigured' : 'connectors.googleUnconfigured')}</p>
-              </div>
-              <button type="button" className="btn" disabled={busy !== null} onClick={openGoogleForm}>
-                {t(googleApp.configured ? 'connectors.googleUpdate' : 'connectors.googleConfigure')}
-              </button>
-            </section>
-          )}
 
           {list.length > 0 && (
             <section className="space-y-2">
@@ -281,36 +236,6 @@ export default function ConnectorsPage() {
         </div>
       </div>
       {formDialog}
-      {googleForm && (
-        <Dialog
-          title={t('connectors.googleCredentials')}
-          description={t('connectors.googleSetup')}
-          busy={busy === 'google'}
-          onClose={() => setGoogleForm(null)}
-          footer={<>
-            <button type="button" className="btn" disabled={busy === 'google'} onClick={() => setGoogleForm(null)}>{tc('cancel')}</button>
-            <button type="submit" form={googleFormId} className="btn-primary" disabled={busy !== null || !googleForm.clientId.trim() || !googleForm.clientSecret.trim()}>{tc('save')}</button>
-          </>}
-        >
-          <form id={googleFormId} onSubmit={(event) => { event.preventDefault(); void saveGoogleApp(); }}>
-            <fieldset className="space-y-4" disabled={busy === 'google'}>
-              <label className="block">
-                <span className="label">{t('connectors.googleRedirect')}</span>
-                <input className="input" readOnly value={new URL('/api/connectors/callback', new URL(API_URL || window.location.origin, window.location.origin)).href} onFocus={(e) => e.currentTarget.select()} />
-              </label>
-              <label className="block">
-                <span className="label">Client ID</span>
-                <input className="input" required data-dialog-focus value={googleForm.clientId} onChange={(e) => setGoogleForm({ ...googleForm, clientId: e.target.value })} />
-              </label>
-              <label className="block">
-                <span className="label">Client Secret</span>
-                <input className="input" type="password" autoComplete="off" required value={googleForm.clientSecret} onChange={(e) => setGoogleForm({ ...googleForm, clientSecret: e.target.value })} />
-              </label>
-              {formError && <p role="alert" className="text-sm text-err">{formError}</p>}
-            </fieldset>
-          </form>
-        </Dialog>
-      )}
     </div>
   );
 }
