@@ -715,16 +715,27 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
     return key in botSettingsMessages ? m(key) : status;
   };
 
+  const hasFilter = r.triggerType === 'webhook' && Boolean(r.webhookFilter && Object.values(r.webhookFilter).some((v) => Boolean(v?.trim())));
+  const tabBtn = (active: boolean) =>
+    `rounded-md px-2 py-0.5 text-[11px] transition ${active ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover hover:text-fg'}`;
+
   return (
     <div className={`p-3.5 ${r.enabled ? '' : 'opacity-65'}`}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-sm font-medium">{r.name}</span>
-            {r.newTopic && <span className="rounded-full bg-accent-soft px-1.5 py-0.2 text-[10px] font-medium text-accent">{groupId ? m('routines.newTopicBadgeGroup') : m('routines.newTopicBadgeBot')}</span>}
-            <span className="text-xs text-muted">{triggerText(r, locale, m)}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-medium text-fg">{r.name}</span>
+            <span className="rounded-md bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{triggerText(r, locale, m)}</span>
+            {r.newTopic && <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">{groupId ? m('routines.newTopicBadgeGroup') : m('routines.newTopicBadgeBot')}</span>}
+            {hasFilter && <span className="rounded-md bg-hover px-1.5 py-0.5 text-[10px] font-medium text-fg/75">{m('routines.webhookFilteredBadge')}</span>}
           </div>
-          {r.prompt.trim() !== r.name.trim() && <div className="mt-0.5 line-clamp-2 text-xs text-muted">{r.prompt}</div>}
+          {r.prompt.trim() !== r.name.trim() && <div className="mt-1 line-clamp-2 text-xs text-muted">{r.prompt}</div>}
+          <div className="mt-1 text-[11px] text-muted/80">
+            {r.enabled
+              ? (r.nextRunAt ? m('routines.nextAt', { time: fmt(r.nextRunAt, r.triggerType === 'cron' ? r.timezone : undefined, locale) }) : r.triggerType === 'once' ? m('routines.executed') : m('routines.waitingTrigger'))
+              : r.triggerType === 'once' && r.lastRunAt ? m('routines.executed') : m('routines.paused')}
+            {r.lastRunAt && m('routines.lastAt', { time: fmt(r.lastRunAt, r.triggerType === 'cron' ? r.timezone : undefined, locale) })}
+          </div>
         </div>
         <Switch
           checked={r.enabled}
@@ -735,20 +746,16 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
           }}
         />
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
-        <span>
-          {r.enabled
-            ? (r.nextRunAt ? m('routines.nextAt', { time: fmt(r.nextRunAt, r.triggerType === 'cron' ? r.timezone : undefined, locale) }) : r.triggerType === 'once' ? m('routines.executed') : m('routines.waitingTrigger'))
-            : r.triggerType === 'once' && r.lastRunAt ? m('routines.executed') : m('routines.paused')}
-          {r.lastRunAt && m('routines.lastAt', { time: fmt(r.lastRunAt, r.triggerType === 'cron' ? r.timezone : undefined, locale) })}
-        </span>
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line/50 pt-2">
         {r.triggerType === 'webhook' ? (
-          <button className={`hover:text-fg ${panel === 'webhook' ? 'text-fg font-medium' : ''}`} onClick={() => openWebhookTab('setup')}>
+          <button type="button" className={tabBtn(panel === 'webhook')} onClick={() => openWebhookTab('setup')}>
             {panel === 'webhook' ? m('routines.hideWebhook') : 'Webhook'}
           </button>
         ) : (
           <button
-            className={`hover:text-fg ${panel === 'runs' ? 'text-fg font-medium' : ''}`}
+            type="button"
+            className={tabBtn(panel === 'runs')}
             onClick={() => {
               if (panel === 'runs') setPanel(null);
               else { setPanel('runs'); void api<RoutineRun[]>(`/api/routines/${r.id}/runs`).then(setRuns); }
@@ -758,91 +765,127 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
           </button>
         )}
         <button
-          className={`hover:text-fg ${panel === 'grants' ? 'text-fg font-medium' : ''}`}
+          type="button"
+          className={tabBtn(panel === 'grants')}
           aria-expanded={panel === 'grants'}
           onClick={() => setPanel((p) => (p === 'grants' ? null : 'grants'))}
         >
           {panel === 'grants' ? m('routines.hideGrants') : m('routines.showGrants', { count: r.grants?.length ? m('routines.grantsCount', { count: r.grants.length }) : '' })}
         </button>
-        <span className="ml-auto flex gap-2.5">
+        <span className="ml-auto flex items-center gap-1 text-[11px] text-muted">
           {r.triggerType === 'webhook' ? (
-            <button className="hover:text-fg" onClick={() => openWebhookTab('test')}>
+            <button type="button" className={tabBtn(panel === 'webhook' && webhookTab === 'test')} onClick={() => openWebhookTab('test')}>
               {m('routines.webhookTestBtn')}
             </button>
           ) : (
             <button
-              className="hover:text-fg"
+              type="button"
+              className={tabBtn(false)}
               title={m('routines.runNowTitle')}
               onClick={() => api(`/api/routines/${r.id}/run`, { method: 'POST' }).then(() => { flash(true, m('routines.runNowStarted', { name: r.name, where: groupId ? m('routines.whereGroup') : m('routines.whereChat') })); onRun?.(); }).catch((x) => flash(false, x.message)).finally(onChanged)}
             >
               {m('routines.runNowBtn')}
             </button>
           )}
-          <button className="hover:text-fg" onClick={onEdit}>{t('edit')}</button>
-          <button className="hover:text-err" onClick={onRemove}>{t('delete')}</button>
+          <button type="button" className={tabBtn(false)} onClick={onEdit}>{t('edit')}</button>
+          <button type="button" className="rounded-md px-2 py-0.5 text-[11px] text-muted transition hover:bg-err/10 hover:text-err" onClick={onRemove}>{t('delete')}</button>
         </span>
       </div>
+
       {r.triggerType === 'event_source' && <EventStatus r={r} flash={flash} onChanged={onChanged} />}
       {panel === 'grants' && <GrantsPanel r={r} flash={flash} onChanged={onChanged} />}
       {panel === 'webhook' && r.triggerType === 'webhook' && (
-        <div className="mt-2 space-y-2.5 rounded-xl border border-line bg-bg/70 p-2.5 text-xs text-muted">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Segmented
-              value={webhookTab}
-              onChange={(tab) => {
-                setWebhookTab(tab);
-                if (tab === 'setup' && !hook) void loadHook();
-                if (tab === 'deliveries') void loadDeliveries();
-              }}
-              options={[
-                { value: 'setup', label: m('routines.webhookTabSetup') },
-                { value: 'test', label: m('routines.webhookTabTest') },
-                { value: 'deliveries', label: m('routines.webhookTabDeliveries') },
-              ]}
-            />
+        <div className="mt-2.5 overflow-hidden rounded-xl border border-line bg-bg/50 text-xs text-muted">
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3">
+            <div className="flex items-center gap-4">
+              {([
+                ['setup', m('routines.webhookTabSetup')],
+                ['test', m('routines.webhookTabTest')],
+                ['deliveries', m('routines.webhookTabDeliveries')],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setWebhookTab(id);
+                    if (id === 'setup' && !hook) void loadHook();
+                    if (id === 'deliveries') void loadDeliveries();
+                  }}
+                  className={`-mb-px border-b-2 py-2 text-xs transition ${webhookTab === id ? 'border-accent font-medium text-fg' : 'border-transparent text-muted hover:text-fg'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             {webhookTab === 'setup' && hook && (
-              <div className="flex items-center gap-1.5">
-                <button className="btn py-0.5 text-xs" onClick={() => copy('curl', curlCmd)}>{copied === 'curl' ? t('copied') : m('routines.webhookCopyCurl')}</button>
-                <button className="btn py-0.5 text-xs" onClick={async () => { if (confirm(m('routines.webhookRotateConfirm'))) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>{m('routines.webhookRotateBtn')}</button>
+              <div className="flex items-center gap-2.5 text-[11px]">
+                <button type="button" className="text-muted transition hover:text-fg" onClick={() => copy('curl', curlCmd)}>{copied === 'curl' ? t('copied') : m('routines.webhookCopyCurl')}</button>
+                <button type="button" className="text-muted transition hover:text-fg" onClick={async () => { if (confirm(m('routines.webhookRotateConfirm'))) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>{m('routines.webhookRotateBtn')}</button>
               </div>
             )}
             {webhookTab === 'deliveries' && (
-              <button type="button" className="text-[11px] hover:text-fg" onClick={() => void loadDeliveries()}>{m('routines.deliveriesRefresh')}</button>
+              <button type="button" className="text-[11px] text-muted transition hover:text-fg" onClick={() => void loadDeliveries()}>{m('routines.deliveriesRefresh')}</button>
             )}
           </div>
 
           {webhookTab === 'setup' && hook && (
-            <div className="space-y-2 rounded-lg bg-code p-2.5">
-              {isLocalOnly && (
-                <div className="rounded-lg bg-warn-soft px-2.5 py-1.5 text-[11px] text-warn">
-                  {m('routines.webhookLocalWarn')}
+            <div className="space-y-2.5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('header')}
+                    className={`transition ${authMode === 'header' ? 'font-medium text-fg' : 'text-muted hover:text-fg'}`}
+                  >
+                    {m('routines.webhookModeHeader')}
+                  </button>
+                  <span className="text-line">/</span>
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('query')}
+                    className={`transition ${authMode === 'query' ? 'font-medium text-fg' : 'text-muted hover:text-fg'}`}
+                  >
+                    {m('routines.webhookModeQuery')}
+                  </button>
                 </div>
-              )}
-              <Segmented
-                value={authMode}
-                onChange={setAuthMode}
-                options={[
-                  { value: 'header', label: m('routines.webhookModeHeader') },
-                  { value: 'query', label: m('routines.webhookModeQuery') },
-                ]}
-              />
+                {isLocalOnly && <span className="text-warn">{m('routines.webhookLocalWarn')}</span>}
+              </div>
+
               {authMode === 'header' ? (
-                <>
-                  <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookUrlLabel')}</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? t('copied') : t('copy')}</button></div>
-                  <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookHeaderLabel')}</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn py-0.5 text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? t('copied') : t('copy')}</button></div>
-                  <p className="text-[11px]">{m('routines.webhookAuthHint')}</p>
-                </>
+                <div className="space-y-2">
+                  <div className="flex items-start gap-2 rounded-lg bg-code px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] uppercase tracking-wide text-muted">{m('routines.webhookUrlLabel')} · POST</div>
+                      <code className="mt-0.5 block select-all break-all font-mono text-[11px] text-fg">{url}</code>
+                    </div>
+                    <button type="button" className="shrink-0 text-[11px] font-medium text-accent hover:underline" onClick={() => copy('url', url)}>{copied === 'url' ? t('copied') : t('copy')}</button>
+                  </div>
+                  <div className="flex items-start gap-2 rounded-lg bg-code px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] uppercase tracking-wide text-muted">{m('routines.webhookHeaderLabel')}</div>
+                      <code className="mt-0.5 block select-all break-all font-mono text-[11px] text-fg">Authorization: Bearer {hook.key}</code>
+                    </div>
+                    <button type="button" className="shrink-0 text-[11px] font-medium text-accent hover:underline" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? t('copied') : t('copy')}</button>
+                  </div>
+                  <p className="text-[11px] text-muted">{m('routines.webhookAuthHint')}</p>
+                </div>
               ) : (
-                <>
-                  <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookUrlLabel')}</span><code className="min-w-0 flex-1 truncate">POST {urlWithKey}</code><button className="btn py-0.5 text-xs" onClick={() => copy('urlKey', urlWithKey)}>{copied === 'urlKey' ? t('copied') : t('copy')}</button></div>
-                  <p className="text-[11px]">{m('routines.webhookQueryWarn')}</p>
-                </>
+                <div className="space-y-2">
+                  <div className="flex items-start gap-2 rounded-lg bg-code px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] uppercase tracking-wide text-muted">{m('routines.webhookUrlLabel')} · POST</div>
+                      <code className="mt-0.5 block select-all break-all font-mono text-[11px] text-fg">{urlWithKey}</code>
+                    </div>
+                    <button type="button" className="shrink-0 text-[11px] font-medium text-accent hover:underline" onClick={() => copy('urlKey', urlWithKey)}>{copied === 'urlKey' ? t('copied') : t('copy')}</button>
+                  </div>
+                  <p className="text-[11px] text-muted">{m('routines.webhookQueryWarn')}</p>
+                </div>
               )}
             </div>
           )}
 
           {webhookTab === 'test' && (
-            <div className="space-y-1.5">
+            <div className="space-y-2 p-3">
               <input
                 className="input font-mono text-[11px]"
                 value={testHeaders}
@@ -855,7 +898,7 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
                 onChange={(x) => setTestPayload(x.target.value)}
                 placeholder='{"event":"order.paid","amount":99}'
               />
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex items-center justify-end">
                 <button
                   type="button"
                   className="btn-primary py-1 text-xs"
@@ -887,15 +930,15 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
           )}
 
           {webhookTab === 'deliveries' && (
-            <div className="divide-y divide-line rounded-lg border border-line bg-bg/50">
-              {deliveries.length === 0 && <div className="p-2.5 text-[11px]">{m('routines.deliveriesEmpty')}</div>}
+            <div className="divide-y divide-line/70">
+              {deliveries.length === 0 && <div className="p-3 text-[11px]">{m('routines.deliveriesEmpty')}</div>}
               {deliveries.map((d) => {
                 const targetConvId = d.conversationId || r.conversationId;
                 const isExpanded = expandedDeliveryId === d.id;
                 const headerEntries = Object.entries(d.headers ?? {});
                 const canExpand = d.bodyPreview.length > 120 || d.bodyPreview.includes('\n') || headerEntries.length > 0;
                 return (
-                  <div key={d.id} className="space-y-1 p-2.5 text-[11px]">
+                  <div key={d.id} className="space-y-1.5 p-3 text-[11px]">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`font-medium ${DELIVERY_OUTCOME_CLS[d.outcome] ?? 'text-muted'}`}>{deliveryOutcomeLabel(d.outcome)} ({d.status})</span>
                       <span>{fmt(d.at, undefined, locale)}</span>
@@ -943,7 +986,7 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
                       </div>
                     )}
                     {d.bodyPreview && (
-                      <pre className={`${isExpanded ? 'max-h-72 overflow-y-auto' : 'max-h-14 overflow-hidden'} whitespace-pre-wrap break-all rounded bg-code/80 px-2 py-1 font-mono text-[10px] text-fg/80`}>
+                      <pre className={`${isExpanded ? 'max-h-72 overflow-y-auto' : 'max-h-14 overflow-hidden'} whitespace-pre-wrap break-all rounded bg-code px-2 py-1 font-mono text-[10px] text-fg/80`}>
                         {d.bodyPreview}{d.bodyLength > d.bodyPreview.length ? '…' : ''}
                       </pre>
                     )}
