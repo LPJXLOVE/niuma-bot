@@ -14,6 +14,7 @@ import { audit } from '../../lib/audit.js';
 import { createBot, UnmatchedModelError } from '../../lib/create-bot.js';
 import { publishTeam } from '../../lib/notify.js';
 import { eventSourceSchema } from '../../lib/event-source-rules.js';
+import { webhookFilterSchema } from '../../lib/webhook-rules.js';
 import { listFiles, readSkillFile, skillDir } from '../../lib/skill-files.js';
 import { recordHistory } from '../../lib/skills.js';
 import { lintMessage, lintSkill } from '../../lib/skill-lint.js';
@@ -1553,20 +1554,21 @@ export function routineTools(ctx: RunContext): ToolSet {
         '创建定时任务或一次性提醒，到时间自动执行（用户不在线也会执行；在群聊里调用时会绑定到当前群聊，到点在群里触发协作，可在 prompt 中用 @成员名 指定先由谁发言）。\n' +
         '- 一次性（trigger=once）：用户说“明天 10 点提醒我…”“下周一跟进一下…”，或者你需要过一段时间回来检查某件事时用。at 写本地时间 "YYYY-MM-DD HH:mm"（先用 get_current_time 确认今天的日期），到时会回到当前这个对话里执行，能看到前面的上下文。\n' +
         '- 按时间重复（trigger=cron）：标准 5 位 cron（分 时 日 月 周），例如每个工作日 9 点 "0 9 * * 1-5"；间隔不能少于 5 分钟。创建前先和用户确认时间、时区、要做什么、数据从哪里来、产出什么、哪些操作要先征求同意。\n' +
-        '- Webhook（trigger=webhook）：外部系统调用专属地址时执行（地址和密钥在设置或群聊「定时任务」面板查看）。\n' +
+        '- Webhook（trigger=webhook）：外部系统调用专属地址时执行（地址和密钥在设置或群聊「定时任务」面板查看）。可选传 webhook_filter（前置过滤：path+equals 匹配 JSON 字段、header 如 "x-github-event=push"、contains 匹配关键词），不命中的请求直接忽略不耗模型额度。\n' +
         '- 条件触发（trigger=event_source）：每隔一段时间自动调用连接器里的只读工具查数据，只有出现符合条件的新内容才叫醒你；没有就什么都不发生（不花模型额度）。用户说“盯着 Sentry 有没有新的严重报错”“有人给我指派 Linear 任务就告诉我”这类话时用。步骤：先 list_pollable_tools 看有哪些连接器和只读工具（拿到 connectorId 和工具名），再 preview_event_source 试查一次确认字段名和条件对得上，和用户确认后再创建。event_source 里写：everyMinutes（≥5）、connectorId、tool、args、fireOn（new：新出现的符合条件的；changed：新的或内容变了）、filter（字段条件，全部满足才算）、可选 classify（条件说不清时让模型判断）、cooldownMinutes。prompt 写成“出现符合条件的新内容时你要做什么”，触发时会把符合条件的数据一并交给你。\n' +
         'prompt 写成到时候给执行者的完整任务说明（提醒类就写清楚要提醒用户什么）。',
       inputSchema: z.object({
         name: z.string().min(1).max(80),
         trigger: z.enum(['once', 'cron', 'webhook', 'event_source']).default('cron'),
         event_source: eventSourceSchema.optional().describe('条件触发（trigger=event_source）的设置'),
+        webhook_filter: webhookFilterSchema.optional().describe('Webhook 前置事件过滤（可选：path/equals 匹配 JSON 字段、header 条件、contains 关键词）'),
         at: z.string().optional().describe('一次性的执行时间，本地时间 "YYYY-MM-DD HH:mm"'),
         cron: z.string().optional(),
         timezone: z.string().optional().describe('IANA 时区，默认 Asia/Shanghai'),
         prompt: z.string().min(1),
         newTopic: z.boolean().optional().describe('每次触发是否自动新开独立会话（群聊新开期次话题，单聊新开独立对话；不传则复用原对话）'),
       }),
-      execute: async ({ name, trigger, event_source, at, cron, timezone, prompt, newTopic }) => {
+      execute: async ({ name, trigger, event_source, webhook_filter, at, cron, timezone, prompt, newTopic }) => {
         const { createRoutine, describeRoutine, routineBody } = await R();
         try {
           if (trigger === 'event_source') await assertConnectorAllowed(event_source?.connectorId);
@@ -1575,7 +1577,7 @@ export function routineTools(ctx: RunContext): ToolSet {
           const convId = g ? g.id : trigger === 'once' ? ctx.conversationId : null;
           const r = await createRoutine(
             ownerBotId,
-            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: convId, timezone: timezone || 'Asia/Shanghai', prompt, ...(newTopic !== undefined ? { newTopic } : {}) }),
+            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, webhookFilter: trigger === 'webhook' ? (webhook_filter ?? null) : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: convId, timezone: timezone || 'Asia/Shanghai', prompt, ...(newTopic !== undefined ? { newTopic } : {}) }),
           );
           await audit({ teamId: ctx.bot.teamId, actor: who, action: g ? 'group.routine.create' : 'routine.create', target: { type: 'routine', id: r.id }, summary: `${g ? '为群聊' : ''}创建${trigger === 'once' ? '一次性提醒' : '定时任务'}「${name}」`, detail: { runId: ctx.runId, ...(g ? { groupId: g.id } : {}) } });
           return {
@@ -1607,11 +1609,12 @@ export function routineTools(ctx: RunContext): ToolSet {
         prompt: z.string().optional(),
         enabled: z.boolean().optional(),
         event_source: eventSourceSchema.optional().describe('改条件触发的设置（整体替换；改了之后会重新记下现状）'),
+        webhook_filter: webhookFilterSchema.nullish().describe('改 Webhook 前置过滤（传 null 清除过滤）'),
       }),
-      execute: async ({ id, event_source, ...rest }) => {
+      execute: async ({ id, event_source, webhook_filter, ...rest }) => {
         const r = await mine(id);
         if (!r) return { error: '没有这个定时任务，请先用 list_routines 查看' };
-        const patch = { ...rest, ...(event_source ? { eventSource: event_source } : {}) };
+        const patch = { ...rest, ...(event_source ? { eventSource: event_source } : {}), ...(webhook_filter !== undefined ? { webhookFilter: webhook_filter } : {}) };
         if (event_source) { try { await assertConnectorAllowed(event_source.connectorId); } catch (e: any) { return { error: e.message }; } }
         const { describeRoutine, updateRoutine } = await R();
         try {
