@@ -750,8 +750,8 @@ export async function botRoutes(app: FastifyInstance) {
     const extra = formatWebhookPayload(headers, rawBody);
     try {
       const res = await fireRoutine(r, { source: 'webhook', extra });
-      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, reason: '手动模拟测试', headers: safeHeaders, rawBody });
-      return { ok: true, runId: res.runId };
+      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, conversationId: res.conversationId, reason: '手动模拟测试', headers: safeHeaders, rawBody });
+      return { ok: true, runId: res.runId, conversationId: res.conversationId };
     } catch (e: any) {
       if (e.statusCode === 409 && (await enqueueWebhook(r.id, extra).catch(() => false))) {
         await recordWebhookDelivery(r.id, { status: 202, outcome: 'queued', reason: '手动模拟测试（对话忙，已排队）', headers: safeHeaders, rawBody });
@@ -770,8 +770,8 @@ export async function botRoutes(app: FastifyInstance) {
     const extra = formatWebhookPayload(d.headers, rawBody);
     try {
       const res = await fireRoutine(r, { source: 'webhook', extra });
-      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, reason: `重放 ${d.id}`, headers: d.headers, rawBody });
-      return { ok: true, runId: res.runId };
+      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, conversationId: res.conversationId, reason: `重放 ${d.id}`, headers: d.headers, rawBody });
+      return { ok: true, runId: res.runId, conversationId: res.conversationId };
     } catch (e: any) {
       if (e.statusCode === 409 && (await enqueueWebhook(r.id, extra).catch(() => false))) {
         await recordWebhookDelivery(r.id, { status: 202, outcome: 'queued', reason: `重放 ${d.id}（对话忙，已排队）`, headers: d.headers, rawBody });

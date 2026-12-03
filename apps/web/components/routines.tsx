@@ -200,7 +200,7 @@ const GH_EVENT_KEYS: GithubEvent[] = ['pull_request', 'issues', 'comment', 'revi
 type Trigger = Routine['triggerType'];
 type Draft = Partial<Routine>;
 
-function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGroup }: { draft: Draft; mailboxReady: boolean | null; onCancel: () => void; onSaved: () => void; createUrl: string; isGroup?: boolean }) {
+function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGroup }: { draft: Draft; mailboxReady: boolean | null; onCancel: () => void; onSaved: (created?: Routine) => void; createUrl: string; isGroup?: boolean }) {
   const { t } = useI18n();
   const m = useMessages(botSettingsMessages);
   const [e, setE] = useState<Draft>(draft);
@@ -237,8 +237,8 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
         enabled: e.enabled ?? true,
         ...(trigger !== 'email' && trigger !== 'github' ? { newTopic: !!e.newTopic } : {}),
       };
-      await api(e.id ? `/api/routines/${e.id}` : createUrl, { method: e.id ? 'PATCH' : 'POST', body });
-      onSaved();
+      const res = await api<Routine>(e.id ? `/api/routines/${e.id}` : createUrl, { method: e.id ? 'PATCH' : 'POST', body });
+      onSaved(e.id ? undefined : res);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -475,6 +475,7 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
   const confirmDelete = useDeleteConfirmation();
   const [list, setList] = useState<Routine[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
+  const [autoExpandWebhookId, setAutoExpandWebhookId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [mailboxReady, setMailboxReady] = useState<boolean | null>(null);
   const isGroup = !!groupId;
@@ -486,8 +487,9 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
     setNotice({ ok, text });
     setTimeout(() => setNotice(null), 4000);
   };
-  const saved = () => {
+  const saved = (created?: Routine) => {
     setEditing(null);
+    if (created?.triggerType === 'webhook') setAutoExpandWebhookId(created.id);
     load();
   };
   const editDraft: Draft | null = editing === 'new'
@@ -512,6 +514,7 @@ export function RoutinesTab({ botId, groupId, onRun }: { botId?: string; groupId
               key={r.id}
               r={r}
               groupId={groupId}
+              autoExpandWebhook={r.id === autoExpandWebhookId}
               flash={flash}
               onRun={onRun}
               onChanged={load}
@@ -625,6 +628,7 @@ interface WebhookDeliveryItem {
   status: number;
   outcome: 'triggered' | 'queued' | 'duplicate' | 'ignored' | 'rejected' | 'error';
   runId?: string;
+  conversationId?: string;
   reason?: string;
   headers: Record<string, string>;
   bodyPreview: string;
@@ -640,19 +644,60 @@ const DELIVERY_OUTCOME_CLS: Record<WebhookDeliveryItem['outcome'], string> = {
   error: 'text-err',
 };
 
-function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: { r: Routine; groupId?: string; flash: (ok: boolean, text: string) => void; onRun?: () => void; onChanged: () => void; onEdit: () => void; onRemove: () => void }) {
+function parseHeaderLines(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of raw.split(/[\n,]+/)) {
+    const s = part.trim();
+    if (!s) continue;
+    const sep = s.includes('=') ? '=' : s.includes(':') ? ':' : '';
+    if (!sep) continue;
+    const idx = s.indexOf(sep);
+    const k = s.slice(0, idx).trim();
+    const v = s.slice(idx + 1).trim();
+    if (k && v) out[k] = v;
+  }
+  return out;
+}
+
+function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, onEdit, onRemove }: { r: Routine; groupId?: string; autoExpandWebhook?: boolean; flash: (ok: boolean, text: string) => void; onRun?: () => void; onChanged: () => void; onEdit: () => void; onRemove: () => void }) {
   const { locale, t } = useI18n();
   const m = useMessages(botSettingsMessages);
-  const [runs, setRuns] = useState<RoutineRun[] | null>(null);
+  const [panel, setPanel] = useState<null | 'runs' | 'grants' | 'webhook'>(null);
+  const [webhookTab, setWebhookTab] = useState<'setup' | 'test' | 'deliveries'>('setup');
+  const [runs, setRuns] = useState<RoutineRun[]>([]);
   const [hook, setHook] = useState<{ path: string; publicUrl?: string | null; key: string } | null>(null);
   const [authMode, setAuthMode] = useState<'header' | 'query'>('header');
-  const [deliveries, setDeliveries] = useState<WebhookDeliveryItem[] | null>(null);
-  const [showTest, setShowTest] = useState(false);
+  const [deliveries, setDeliveries] = useState<WebhookDeliveryItem[]>([]);
+  const [expandedDeliveryId, setExpandedDeliveryId] = useState<string | null>(null);
+  const [testHeaders, setTestHeaders] = useState('');
   const [testPayload, setTestPayload] = useState('{\n  "event": "test",\n  "message": "hello"\n}');
   const [testing, setTesting] = useState(false);
   const [replayingId, setReplayingId] = useState<string | null>(null);
-  const [showGrants, setShowGrants] = useState(false);
   const [copied, setCopied] = useState('');
+
+  const loadHook = useCallback(() => api<{ path: string; publicUrl?: string | null; key: string }>(`/api/routines/${r.id}/webhook`).then(setHook).catch(() => {}), [r.id]);
+  const loadDeliveries = useCallback(() => api<WebhookDeliveryItem[]>(`/api/routines/${r.id}/webhook/deliveries`).then(setDeliveries).catch(() => {}), [r.id]);
+
+  // 新建 Webhook 保存后自动展开接入配置，让用户直接复制地址
+  useEffect(() => {
+    if (autoExpandWebhook && r.triggerType === 'webhook') {
+      setPanel('webhook');
+      setWebhookTab('setup');
+      void loadHook();
+    }
+  }, [autoExpandWebhook, r.triggerType, loadHook]);
+
+  const openWebhookTab = (tab: 'setup' | 'test' | 'deliveries') => {
+    if (panel === 'webhook' && webhookTab === tab) {
+      setPanel(null);
+      return;
+    }
+    setPanel('webhook');
+    setWebhookTab(tab);
+    if (tab === 'setup' && !hook) void loadHook();
+    if (tab === 'deliveries') void loadDeliveries();
+  };
+
   const base = hook?.publicUrl || API_URL || (typeof window !== 'undefined' ? window.location.origin : '');
   const url = hook ? `${base}${hook.path}` : '';
   const urlWithKey = hook ? `${url}?key=${encodeURIComponent(hook.key)}` : '';
@@ -663,7 +708,6 @@ function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: 
       : `curl -X POST '${url}' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Authorization: Bearer ${hook.key}' \\\n  -d '{"event":"test","message":"hello"}'`
     : '';
   const copy = (label: string, text: string) => navigator.clipboard.writeText(text).then(() => { setCopied(label); setTimeout(() => setCopied(''), 1500); });
-  const loadDeliveries = () => api<WebhookDeliveryItem[]>(`/api/routines/${r.id}/webhook/deliveries`).then(setDeliveries).catch(() => {});
   const deliveryOutcomeLabel = (o: WebhookDeliveryItem['outcome']) => m(`routines.deliveryOutcome.${o}` as keyof typeof botSettingsMessages & string);
 
   const runStatusLabel = (status: string) => {
@@ -698,25 +742,31 @@ function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: 
             : r.triggerType === 'once' && r.lastRunAt ? m('routines.executed') : m('routines.paused')}
           {r.lastRunAt && m('routines.lastAt', { time: fmt(r.lastRunAt, r.triggerType === 'cron' ? r.timezone : undefined, locale) })}
         </span>
-        <button className="hover:text-fg" onClick={() => (runs ? setRuns(null) : api<RoutineRun[]>(`/api/routines/${r.id}/runs`).then(setRuns))}>
-          {runs ? m('routines.hideRuns') : m('routines.showRuns')}
-        </button>
-        <button className="hover:text-fg" aria-expanded={showGrants} onClick={() => setShowGrants((v) => !v)}>
-          {showGrants ? m('routines.hideGrants') : m('routines.showGrants', { count: r.grants?.length ? m('routines.grantsCount', { count: r.grants.length }) : '' })}
-        </button>
-        {r.triggerType === 'webhook' && (
-          <>
-            <button className="hover:text-fg" onClick={() => (hook ? setHook(null) : api<{ path: string; publicUrl?: string | null; key: string }>(`/api/routines/${r.id}/webhook`).then(setHook))}>
-              {hook ? m('routines.hideWebhook') : 'Webhook'}
-            </button>
-            <button className="hover:text-fg" onClick={() => (deliveries ? setDeliveries(null) : void loadDeliveries())}>
-              {deliveries ? m('routines.hideDeliveries') : m('routines.showDeliveries')}
-            </button>
-          </>
+        {r.triggerType === 'webhook' ? (
+          <button className={`hover:text-fg ${panel === 'webhook' ? 'text-fg font-medium' : ''}`} onClick={() => openWebhookTab('setup')}>
+            {panel === 'webhook' ? m('routines.hideWebhook') : 'Webhook'}
+          </button>
+        ) : (
+          <button
+            className={`hover:text-fg ${panel === 'runs' ? 'text-fg font-medium' : ''}`}
+            onClick={() => {
+              if (panel === 'runs') setPanel(null);
+              else { setPanel('runs'); void api<RoutineRun[]>(`/api/routines/${r.id}/runs`).then(setRuns); }
+            }}
+          >
+            {panel === 'runs' ? m('routines.hideRuns') : m('routines.showRuns')}
+          </button>
         )}
+        <button
+          className={`hover:text-fg ${panel === 'grants' ? 'text-fg font-medium' : ''}`}
+          aria-expanded={panel === 'grants'}
+          onClick={() => setPanel((p) => (p === 'grants' ? null : 'grants'))}
+        >
+          {panel === 'grants' ? m('routines.hideGrants') : m('routines.showGrants', { count: r.grants?.length ? m('routines.grantsCount', { count: r.grants.length }) : '' })}
+        </button>
         <span className="ml-auto flex gap-2.5">
           {r.triggerType === 'webhook' ? (
-            <button className="hover:text-fg" onClick={() => setShowTest((v) => !v)}>
+            <button className="hover:text-fg" onClick={() => openWebhookTab('test')}>
               {m('routines.webhookTestBtn')}
             </button>
           ) : (
@@ -733,130 +783,178 @@ function RoutineItem({ r, groupId, flash, onRun, onChanged, onEdit, onRemove }: 
         </span>
       </div>
       {r.triggerType === 'event_source' && <EventStatus r={r} flash={flash} onChanged={onChanged} />}
-      {showGrants && <GrantsPanel r={r} flash={flash} onChanged={onChanged} />}
-      {hook && (
-        <div className="mt-2 space-y-2 rounded-xl bg-code p-2.5 text-xs text-muted">
-          {isLocalOnly && (
-            <div className="rounded-lg bg-warn-soft px-2.5 py-1.5 text-[11px] text-warn">
-              {m('routines.webhookLocalWarn')}
-            </div>
-          )}
+      {panel === 'grants' && <GrantsPanel r={r} flash={flash} onChanged={onChanged} />}
+      {panel === 'webhook' && r.triggerType === 'webhook' && (
+        <div className="mt-2 space-y-2.5 rounded-xl border border-line bg-bg/70 p-2.5 text-xs text-muted">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Segmented
-              value={authMode}
-              onChange={setAuthMode}
+              value={webhookTab}
+              onChange={(tab) => {
+                setWebhookTab(tab);
+                if (tab === 'setup' && !hook) void loadHook();
+                if (tab === 'deliveries') void loadDeliveries();
+              }}
               options={[
-                { value: 'header', label: m('routines.webhookModeHeader') },
-                { value: 'query', label: m('routines.webhookModeQuery') },
+                { value: 'setup', label: m('routines.webhookTabSetup') },
+                { value: 'test', label: m('routines.webhookTabTest') },
+                { value: 'deliveries', label: m('routines.webhookTabDeliveries') },
               ]}
             />
-            <div className="flex items-center gap-1.5">
-              <button className="btn py-0.5 text-xs" onClick={() => copy('curl', curlCmd)}>{copied === 'curl' ? t('copied') : m('routines.webhookCopyCurl')}</button>
-              <button className="btn py-0.5 text-xs" onClick={async () => { if (confirm(m('routines.webhookRotateConfirm'))) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>{m('routines.webhookRotateBtn')}</button>
-            </div>
+            {webhookTab === 'setup' && hook && (
+              <div className="flex items-center gap-1.5">
+                <button className="btn py-0.5 text-xs" onClick={() => copy('curl', curlCmd)}>{copied === 'curl' ? t('copied') : m('routines.webhookCopyCurl')}</button>
+                <button className="btn py-0.5 text-xs" onClick={async () => { if (confirm(m('routines.webhookRotateConfirm'))) setHook(await api(`/api/routines/${r.id}/webhook/rotate`, { method: 'POST' })); }}>{m('routines.webhookRotateBtn')}</button>
+              </div>
+            )}
+            {webhookTab === 'deliveries' && (
+              <button type="button" className="text-[11px] hover:text-fg" onClick={() => void loadDeliveries()}>{m('routines.deliveriesRefresh')}</button>
+            )}
           </div>
-          {authMode === 'header' ? (
-            <>
-              <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookUrlLabel')}</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? t('copied') : t('copy')}</button></div>
-              <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookHeaderLabel')}</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn py-0.5 text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? t('copied') : t('copy')}</button></div>
-              <p className="text-[11px]">{m('routines.webhookAuthHint')}</p>
-            </>
-          ) : (
-            <>
-              <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookUrlLabel')}</span><code className="min-w-0 flex-1 truncate">POST {urlWithKey}</code><button className="btn py-0.5 text-xs" onClick={() => copy('urlKey', urlWithKey)}>{copied === 'urlKey' ? t('copied') : t('copy')}</button></div>
-              <p className="text-[11px]">{m('routines.webhookQueryWarn')}</p>
-            </>
+
+          {webhookTab === 'setup' && hook && (
+            <div className="space-y-2 rounded-lg bg-code p-2.5">
+              {isLocalOnly && (
+                <div className="rounded-lg bg-warn-soft px-2.5 py-1.5 text-[11px] text-warn">
+                  {m('routines.webhookLocalWarn')}
+                </div>
+              )}
+              <Segmented
+                value={authMode}
+                onChange={setAuthMode}
+                options={[
+                  { value: 'header', label: m('routines.webhookModeHeader') },
+                  { value: 'query', label: m('routines.webhookModeQuery') },
+                ]}
+              />
+              {authMode === 'header' ? (
+                <>
+                  <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookUrlLabel')}</span><code className="min-w-0 flex-1 truncate">POST {url}</code><button className="btn py-0.5 text-xs" onClick={() => copy('url', url)}>{copied === 'url' ? t('copied') : t('copy')}</button></div>
+                  <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookHeaderLabel')}</span><code className="min-w-0 flex-1 truncate">Authorization: Bearer {hook.key}</code><button className="btn py-0.5 text-xs" onClick={() => copy('key', `Authorization: Bearer ${hook.key}`)}>{copied === 'key' ? t('copied') : t('copy')}</button></div>
+                  <p className="text-[11px]">{m('routines.webhookAuthHint')}</p>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2"><span className="w-14 shrink-0">{m('routines.webhookUrlLabel')}</span><code className="min-w-0 flex-1 truncate">POST {urlWithKey}</code><button className="btn py-0.5 text-xs" onClick={() => copy('urlKey', urlWithKey)}>{copied === 'urlKey' ? t('copied') : t('copy')}</button></div>
+                  <p className="text-[11px]">{m('routines.webhookQueryWarn')}</p>
+                </>
+              )}
+            </div>
+          )}
+
+          {webhookTab === 'test' && (
+            <div className="space-y-1.5">
+              <input
+                className="input font-mono text-[11px]"
+                value={testHeaders}
+                onChange={(x) => setTestHeaders(x.target.value)}
+                placeholder={m('routines.webhookTestHeadersPlaceholder')}
+              />
+              <textarea
+                className="input min-h-20 font-mono text-[11px]"
+                value={testPayload}
+                onChange={(x) => setTestPayload(x.target.value)}
+                placeholder='{"event":"order.paid","amount":99}'
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  className="btn-primary py-1 text-xs"
+                  disabled={testing}
+                  onClick={async () => {
+                    setTesting(true);
+                    try {
+                      let parsed: unknown = testPayload;
+                      try { parsed = JSON.parse(testPayload); } catch {}
+                      const headers = parseHeaderLines(testHeaders);
+                      const res = await api<{ ok: boolean; runId?: string; conversationId?: string; queued?: boolean; ignored?: boolean; reason?: string }>(`/api/routines/${r.id}/webhook/test`, { method: 'POST', body: { body: parsed, ...(Object.keys(headers).length ? { headers } : {}) } });
+                      if (res.ignored) flash(true, m('routines.webhookTestIgnored', { reason: res.reason ?? '' }));
+                      else if (res.queued) flash(true, m('routines.webhookTestQueued'));
+                      else { flash(true, m('routines.webhookTestTriggered')); onRun?.(); }
+                      onChanged();
+                      await loadDeliveries();
+                      setWebhookTab('deliveries');
+                    } catch (e: any) {
+                      flash(false, e?.message ?? m('routines.webhookTestFailed'));
+                    } finally {
+                      setTesting(false);
+                    }
+                  }}
+                >
+                  {testing ? m('routines.webhookTestSending') : m('routines.webhookTestSend')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {webhookTab === 'deliveries' && (
+            <div className="divide-y divide-line rounded-lg border border-line bg-bg/50">
+              {deliveries.length === 0 && <div className="p-2.5 text-[11px]">{m('routines.deliveriesEmpty')}</div>}
+              {deliveries.map((d) => {
+                const targetConvId = d.conversationId || r.conversationId;
+                const isExpanded = expandedDeliveryId === d.id;
+                const headerEntries = Object.entries(d.headers ?? {});
+                const canExpand = d.bodyPreview.length > 120 || d.bodyPreview.includes('\n') || headerEntries.length > 0;
+                return (
+                  <div key={d.id} className="space-y-1 p-2.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`font-medium ${DELIVERY_OUTCOME_CLS[d.outcome] ?? 'text-muted'}`}>{deliveryOutcomeLabel(d.outcome)} ({d.status})</span>
+                      <span>{fmt(d.at, undefined, locale)}</span>
+                      {d.reason && <span className="min-w-0 flex-1 truncate">{d.reason}</span>}
+                      <span className="ml-auto flex items-center gap-2.5">
+                        {canExpand && (
+                          <button type="button" className="hover:text-fg" onClick={() => setExpandedDeliveryId(isExpanded ? null : d.id)}>
+                            {isExpanded ? m('routines.deliveryCollapse') : m('routines.deliveryExpand')}
+                          </button>
+                        )}
+                        {d.runId && targetConvId && (
+                          <Link href={groupId ? groupTopicHref(groupId, targetConvId) : `/b/${r.botId}?c=${targetConvId}`} className="text-accent hover:underline">
+                            {m('routines.deliveryViewChat')}
+                          </Link>
+                        )}
+                        {d.outcome !== 'rejected' && (
+                          <button
+                            type="button"
+                            className="text-accent hover:underline disabled:opacity-50"
+                            disabled={replayingId === d.id}
+                            onClick={async () => {
+                              setReplayingId(d.id);
+                              try {
+                                const res = await api<{ ok: boolean; queued?: boolean }>(`/api/routines/${r.id}/webhook/deliveries/${d.id}/replay`, { method: 'POST' });
+                                flash(true, res.queued ? m('routines.deliveryReplayQueued') : m('routines.deliveryReplayed'));
+                                onRun?.();
+                                void loadDeliveries();
+                              } catch (e: any) {
+                                flash(false, e?.message ?? m('routines.deliveryReplayFailed'));
+                              } finally {
+                                setReplayingId(null);
+                              }
+                            }}
+                          >
+                            {replayingId === d.id ? m('routines.deliveryReplaying') : m('routines.deliveryReplay')}
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                    {isExpanded && headerEntries.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {headerEntries.map(([k, v]) => (
+                          <span key={k} className="rounded bg-code px-1.5 py-0.5 font-mono text-[10px] text-fg/80">{k}: {v}</span>
+                        ))}
+                      </div>
+                    )}
+                    {d.bodyPreview && (
+                      <pre className={`${isExpanded ? 'max-h-72 overflow-y-auto' : 'max-h-14 overflow-hidden'} whitespace-pre-wrap break-all rounded bg-code/80 px-2 py-1 font-mono text-[10px] text-fg/80`}>
+                        {d.bodyPreview}{d.bodyLength > d.bodyPreview.length ? '…' : ''}
+                      </pre>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
-      {showTest && r.triggerType === 'webhook' && (
-        <div className="mt-2 space-y-1.5 rounded-xl border border-line bg-bg/70 p-2.5 text-xs">
-          <textarea
-            className="input min-h-20 font-mono text-[11px]"
-            value={testPayload}
-            onChange={(x) => setTestPayload(x.target.value)}
-            placeholder='{"event":"order.paid","amount":99}'
-          />
-          <div className="flex items-center justify-end gap-2">
-            <button type="button" className="btn py-1 text-xs" onClick={() => setShowTest(false)}>{t('cancel')}</button>
-            <button
-              type="button"
-              className="btn-primary py-1 text-xs"
-              disabled={testing}
-              onClick={async () => {
-                setTesting(true);
-                try {
-                  let parsed: unknown = testPayload;
-                  try { parsed = JSON.parse(testPayload); } catch {}
-                  const res = await api<{ ok: boolean; runId?: string; queued?: boolean; ignored?: boolean; reason?: string }>(`/api/routines/${r.id}/webhook/test`, { method: 'POST', body: { body: parsed } });
-                  if (res.ignored) flash(true, m('routines.webhookTestIgnored', { reason: res.reason ?? '' }));
-                  else if (res.queued) flash(true, m('routines.webhookTestQueued'));
-                  else { flash(true, m('routines.webhookTestTriggered')); onRun?.(); }
-                  onChanged();
-                  if (deliveries) void loadDeliveries();
-                } catch (e: any) {
-                  flash(false, e?.message ?? m('routines.webhookTestFailed'));
-                } finally {
-                  setTesting(false);
-                }
-              }}
-            >
-              {testing ? m('routines.webhookTestSending') : m('routines.webhookTestSend')}
-            </button>
-          </div>
-        </div>
-      )}
-      {deliveries && (
-        <div className="mt-2 divide-y divide-line rounded-xl border border-line bg-bg/70 text-xs text-muted">
-          <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px]">
-            <span className="font-medium text-fg">{m('routines.deliveriesTitle')}</span>
-            <button type="button" className="hover:text-fg" onClick={() => void loadDeliveries()}>{m('routines.deliveriesRefresh')}</button>
-          </div>
-          {deliveries.length === 0 && <div className="p-2.5 text-[11px]">{m('routines.deliveriesEmpty')}</div>}
-          {deliveries.map((d) => (
-            <div key={d.id} className="space-y-1 p-2.5 text-[11px]">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`font-medium ${DELIVERY_OUTCOME_CLS[d.outcome] ?? 'text-muted'}`}>{deliveryOutcomeLabel(d.outcome)} ({d.status})</span>
-                <span>{fmt(d.at, undefined, locale)}</span>
-                {d.reason && <span className="min-w-0 flex-1 truncate">{d.reason}</span>}
-                <span className="ml-auto flex items-center gap-2.5">
-                  {d.runId && r.conversationId && (
-                    <Link href={groupId ? groupTopicHref(groupId, r.conversationId) : `/b/${r.botId}?c=${r.conversationId}`} className="text-accent hover:underline">
-                      {m('routines.deliveryViewChat')}
-                    </Link>
-                  )}
-                  {d.outcome !== 'rejected' && (
-                    <button
-                      type="button"
-                      className="text-accent hover:underline disabled:opacity-50"
-                      disabled={replayingId === d.id}
-                      onClick={async () => {
-                        setReplayingId(d.id);
-                        try {
-                          const res = await api<{ ok: boolean; queued?: boolean }>(`/api/routines/${r.id}/webhook/deliveries/${d.id}/replay`, { method: 'POST' });
-                          flash(true, res.queued ? m('routines.deliveryReplayQueued') : m('routines.deliveryReplayed'));
-                          onRun?.();
-                          void loadDeliveries();
-                        } catch (e: any) {
-                          flash(false, e?.message ?? m('routines.deliveryReplayFailed'));
-                        } finally {
-                          setReplayingId(null);
-                        }
-                      }}
-                    >
-                      {replayingId === d.id ? m('routines.deliveryReplaying') : m('routines.deliveryReplay')}
-                    </button>
-                  )}
-                </span>
-              </div>
-              {d.bodyPreview && (
-                <pre className="max-h-16 overflow-hidden whitespace-pre-wrap break-all rounded bg-code/80 px-2 py-1 font-mono text-[10px] text-fg/80">{d.bodyPreview}{d.bodyLength > d.bodyPreview.length ? '…' : ''}</pre>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {runs && (
+      {panel === 'runs' && (
         <div className="mt-2 divide-y divide-line rounded-xl border border-line text-xs text-muted">
           {runs.length === 0 && <div className="p-2.5">{m('routines.noRuns')}</div>}
           {runs.map((x) => {

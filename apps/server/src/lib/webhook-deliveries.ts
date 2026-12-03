@@ -10,6 +10,7 @@ export interface WebhookDeliveryRecord {
   status: number;
   outcome: WebhookDeliveryOutcome;
   runId?: string;
+  conversationId?: string;
   reason?: string;
   headers: Record<string, string>;
   bodyPreview: string;
@@ -34,9 +35,10 @@ export async function recordWebhookDelivery(
     status: entry.status,
     outcome: entry.outcome,
     ...(entry.runId ? { runId: entry.runId } : {}),
+    ...(entry.conversationId ? { conversationId: entry.conversationId } : {}),
     ...(entry.reason ? { reason: entry.reason.slice(0, 240) } : {}),
     headers: entry.headers,
-    bodyPreview: raw.slice(0, 400),
+    bodyPreview: raw.slice(0, 2000),
     bodyLength: raw.length,
     ...(raw && entry.outcome !== 'rejected' ? { replayBody: raw.slice(0, 16_000) } : {}),
   };

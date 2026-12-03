@@ -105,7 +105,7 @@ export async function hookRoutes(app: FastifyInstance) {
     try {
       const res = await fireRoutine(r, { source: 'webhook', extra });
       if (dk) await finishDelivery(dk, res.runId);
-      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, headers: safeHeaders, rawBody: body });
+      await recordWebhookDelivery(r.id, { status: 200, outcome: 'triggered', runId: res.runId, conversationId: res.conversationId, headers: safeHeaders, rawBody: body });
       return { ok: true, runId: res.runId };
     } catch (e: any) {
       // 上一次运行还没结束（对话是忙的）：收下来排队，稍后处理。GitHub 这类发送方不会重试，直接回 409 这个事件就丢了
