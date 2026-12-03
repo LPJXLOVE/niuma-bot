@@ -307,6 +307,14 @@ export const pagesMessages = {
   'connectors.deleteTitle': { 'zh-CN': '删除连接器「{name}」？', en: 'Delete connector "{name}"?' },
   'connectors.notFound': { 'zh-CN': '没有找到「{q}」，可以用下面的自定义连接', en: 'No results for "{q}". Try adding a custom MCP server below.' },
   'connectors.customCardDesc': { 'zh-CN': '任何支持远程 MCP 的服务都能接入', en: 'Connect any service that supports remote MCP' },
+  'connectors.googleCredentials': { 'zh-CN': 'Google OAuth 凭据', en: 'Google OAuth credentials' },
+  'connectors.googleConfigured': { 'zh-CN': '凭据已配置，可分别授权所需的 Google 服务。', en: 'Credentials are configured. Authorize each Google service you need.' },
+  'connectors.googleUnconfigured': { 'zh-CN': '连接 Google 服务前，请先配置团队的 OAuth 应用。', en: 'Configure your team’s OAuth app before connecting Google services.' },
+  'connectors.googleConfigure': { 'zh-CN': '配置凭据', en: 'Configure credentials' },
+  'connectors.googleUpdate': { 'zh-CN': '更新凭据', en: 'Update credentials' },
+  'connectors.googleSaved': { 'zh-CN': 'Google OAuth 凭据已保存。请选择需要授权的服务。', en: 'Google OAuth credentials saved. Select a service to authorize.' },
+  'connectors.googleSetup': { 'zh-CN': '在 Google Cloud 创建 Web 应用 OAuth 客户端，勾选用于 AI 代理，并登记下方的回调地址。', en: 'Create a Web application OAuth client in Google Cloud, enable it for an AI-powered agent, and register the callback URL below.' },
+  'connectors.googleRedirect': { 'zh-CN': '授权回调地址', en: 'Authorized redirect URI' },
 
   // ── Vault (app/vault/page.tsx) ────────────────────────────────────────
   'vault.title': { 'zh-CN': '凭据保险箱', en: 'Credentials Vault' },

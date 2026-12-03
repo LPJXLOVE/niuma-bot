@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Privacy Policy / 隐私政策 — Niuma Bot Chrome Extension</title>
-  <meta name="description" content="Niuma Bot Chrome 扩展隐私政策与数据安全说明 / Niuma Bot Chrome Extension Privacy Policy." />
+  <title>Privacy Policy / 隐私政策 — Niuma Bot</title>
+  <meta name="description" content="Niuma Bot Google Workspace 连接器与 Chrome 扩展隐私政策 / Privacy policy for Niuma Bot’s Google Workspace connectors and Chrome extension." />
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
   <style>
     :root {
@@ -112,6 +112,17 @@
     </header>
 
     <section id="zh">
+      <h1 id="google-workspace-zh">Google Workspace 连接器隐私政策</h1>
+      <p class="meta">更新日期：2026 年 12 月 3 日 · 适用对象：Niuma Bot 的 Google Workspace 连接器</p>
+      <div class="card">
+        <h2>访问的数据和用途</h2>
+        <p>管理员可为团队连接 Gmail、Google Drive、Docs、Sheets、Slides 或 Calendar。Google 的授权页面显示各服务请求的权限。授权后，Bot 可在团队允许的工具和用户所发起的任务范围内，读取或操作邮件、云端文件、文档、表格、演示文稿或日历事件。连接器用于在 Niuma Bot 中完成这些工作任务。</p>
+        <h2>数据处理和存储</h2>
+        <p>您的 Niuma Bot 部署实例会在数据库中加密保存 Google OAuth 客户端密钥和令牌。执行任务时，实例会通过 HTTPS 向 Google 发送工具请求。任务所需的返回内容可能会进入团队会话、运行记录及 Bot 所配置的模型服务。管理员应选择符合 Google 有限使用要求的模型服务，确保其不会用这些内容训练通用模型，并将连接器工具开放给获准使用相应数据的 Bot。</p>
+        <p>Niuma Bot 根据 <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Google Workspace 用户数据与开发者政策</a>的有限使用要求处理 Google Workspace 数据。该数据用于提供用户请求的功能，不用于广告、出售数据或训练通用模型。</p>
+        <h2>断开连接和删除数据</h2>
+        <p>团队管理员可在 Niuma Bot 的「连接器」页面删除连接，以移除该实例保存的连接令牌。Google 账号所有者也可以在 <a href="https://myaccount.google.com/connections">Google 账号连接管理</a>页面撤销授权。之前写入会话、运行记录或备份的内容依据部署实例的保留设置处理。如需删除这些内容或咨询隐私问题，请联系您的部署管理员或 <a href="mailto:jasonai888888@gmail.com">Niuma Bot 联系邮箱</a>。</p>
+      </div>
       <h1>Niuma Bot Chrome 扩展隐私政策</h1>
       <p class="meta">生效日期：2026 年 12 月 2 日 · 适用对象：Niuma Bot Chrome 浏览器扩展</p>
 
@@ -152,6 +163,17 @@
     </section>
 
     <section id="en">
+      <h1 id="google-workspace-en">Google Workspace Connector Privacy Policy</h1>
+      <p class="meta">Updated December 3, 2026 · Applies to Niuma Bot’s Google Workspace connectors</p>
+      <div class="card">
+        <h2>Data accessed and why</h2>
+        <p>Team administrators can connect Gmail, Google Drive, Docs, Sheets, Slides, or Calendar. Google shows the requested permissions for each service during authorization. Once authorized, a bot can read or act on email, Drive files, documents, spreadsheets, presentations, or calendar events within the tools available to the team and the tasks users initiate in Niuma Bot.</p>
+        <h2>Data processing and storage</h2>
+        <p>Your Niuma Bot instance encrypts Google OAuth client secrets and tokens in its database. It sends tool requests to Google over HTTPS. Results needed for a task may appear in team conversations or run records and may be passed to the model provider configured for the bot. Administrators must choose providers that meet Google’s Limited Use requirements, ensure they do not use this data to train generalized models, and grant connector access to bots authorized to use the relevant data.</p>
+        <p>Niuma Bot handles Google Workspace data in accordance with the Limited Use requirements of the <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Google Workspace User Data and Developer Policy</a>. This data is used for user-requested features. Niuma Bot does not use it for advertising, sell it, or use it to train generalized models.</p>
+        <h2>Disconnecting and deleting data</h2>
+        <p>A team administrator can remove a connector in Niuma Bot settings to delete its stored connection tokens from the instance. The Google account owner can also revoke access in <a href="https://myaccount.google.com/connections">Google Account connections</a>. Content already written to conversations, run records, or backups follows the instance’s retention settings. For deletion requests or privacy questions, contact your deployment administrator or <a href="mailto:jasonai888888@gmail.com">Niuma Bot</a>.</p>
+      </div>
       <h1>Niuma Bot Chrome Extension Privacy Policy</h1>
       <p class="meta">Effective Date: December 2, 2026 · Applies to: Niuma Bot Chrome Extension</p>
 
