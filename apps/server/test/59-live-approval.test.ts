@@ -55,13 +55,14 @@ describe('审批配置实时生效', () => {
     assert.equal((await pendingFor(run)).length, 0, '没有产生审批');
   });
 
+  // 删除命令现在是「先备份、可撤销」直接放行（见 policy.ts），这里用提权命令测「仍然会问」
   it('智能模式下危险的命令仍然会问（只是不再对什么都问）', async () => {
     const run = 'run_live_b';
-    const pending = guardTools(await ctxFor(run, await snapshot()), tools(), []).bash.execute({ command: 'rm -rf /workspace/x' }, {} as any);
+    const pending = guardTools(await ctxFor(run, await snapshot()), tools(), []).bash.execute({ command: 'sudo apt-get install -y curl' }, {} as any);
     let apr: any;
     for (let i = 0; i < 40 && !apr; i++) { apr = (await pendingFor(run))[0]; if (!apr) await sleep(150); }
-    assert.ok(apr, '删除命令要审批');
-    assert.match(apr.reason, /删除/);
+    assert.ok(apr, '提权命令要审批');
+    assert.match(apr.reason, /提升权限/);
     await c.ok('POST', `/api/approvals/${apr.id}`, { decision: 'deny' });
     assert.equal((await pending).denied, true);
   });

@@ -325,9 +325,9 @@ function BotChatPage({ botId }: { botId: string }) {
     }
   }
 
-  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always') {
+  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always', opts: { selected?: string[] } = {}) {
     try {
-      await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } });
+      await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision, ...opts } });
       dismissApproval(a.id);
     } catch (e: any) {
       setError(e.message);
@@ -678,7 +678,7 @@ function BotChatPage({ botId }: { botId: string }) {
                 </div>
               </div>
             ) : (
-            <ApprovalCard key={a.id} a={a} who={bot?.name ?? 'Bot'} onDecide={(d) => decide(a, d)} />
+            <ApprovalCard key={a.id} a={a} who={bot?.name ?? 'Bot'} onDecide={(d, o) => decide(a, d, o)} />
             ),
           )}
           {(!!runId || submitting) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && activeSecretRequests.length === 0 && !pendingUser?.error && <RunLine info={runInfo} />}

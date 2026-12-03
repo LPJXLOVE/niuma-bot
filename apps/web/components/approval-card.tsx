@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { toolLabel, type Approval } from '@/lib/api';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
+import { ChangeSetPicker } from '@/components/change-set';
 import { describeCron } from './routines';
 
 /** 审批卡片：按工具把“要做什么”写成人能一眼看懂的样子；原始参数折叠起来 */
@@ -247,21 +248,28 @@ function ProposedRule({ rule, replaces }: { rule: string; replaces?: string | nu
   );
 }
 
-export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; onDecide: (d: 'approve' | 'deny' | 'always') => void }) {
+export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; onDecide: (d: 'approve' | 'deny' | 'always', opts?: { selected?: string[] }) => void }) {
   const { locale } = useI18n();
   const tc = useMessages(chatMessages);
   const [raw, setRaw] = useState(false);
+  // 改动单：默认全部勾选，可以去掉个别条目；每张单子单独审，没有「始终允许」
+  const isChangeSet = a.toolName === 'propose_changes';
+  const allIds: string[] = isChangeSet && Array.isArray((a.input as any)?.items) ? (a.input as any).items.map((i: any) => String(i.id)) : [];
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(allIds));
+  const noAlways = a.toolName === 'request_task_permissions' || isChangeSet;
   return (
     <div className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-warn/30 bg-warn-soft p-3.5">
       <div className="font-medium">{tc('approval.wantsTo', { who, action: toolLabel(a.toolName, locale) })}</div>
-      {a.reason && <div className="mt-0.5 text-xs text-warn">{a.reason}</div>}
-      <div className="mt-2.5">{approvalBody(a.toolName, a.input, locale)}</div>
+      {a.reason && !isChangeSet && <div className="mt-0.5 text-xs text-warn">{a.reason}</div>}
+      <div className="mt-2.5">{isChangeSet ? <ChangeSetPicker input={a.input} selected={selected} onChange={setSelected} /> : approvalBody(a.toolName, a.input, locale)}</div>
       {a.proposedRule && <ProposedRule rule={a.proposedRule} replaces={a.proposedReplaces} />}
       <button className="mt-2 text-xs text-muted hover:text-fg" onClick={() => setRaw(!raw)}>{raw ? tc('approval.hideRaw') : tc('approval.showRaw')}</button>
       {raw && <pre className="mt-1 max-h-40 overflow-auto rounded-xl bg-panel/70 p-2.5 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(a.input, null, 2)}</pre>}
       <div className="mt-3 flex flex-wrap gap-2 max-md:[&>button]:min-h-11">
-        <button className="btn-primary" onClick={() => onDecide('approve')}>{tc('approval.allow')}</button>
-        {a.toolName !== 'request_task_permissions' && <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? tc('approval.alwaysAllowRule') : tc('approval.alwaysAllow')}</button>}
+        {isChangeSet
+          ? <button className="btn-primary disabled:opacity-50" disabled={!selected.size} title={selected.size ? undefined : tc('changeSet.noneSelected')} onClick={() => onDecide('approve', { selected: allIds.filter((id) => selected.has(id)) })}>{tc('changeSet.approveSelected', { n: selected.size })}</button>
+          : <button className="btn-primary" onClick={() => onDecide('approve')}>{tc('approval.allow')}</button>}
+        {!noAlways && <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? tc('approval.alwaysAllowRule') : tc('approval.alwaysAllow')}</button>}
         <button className="btn-danger" onClick={() => onDecide('deny')}>{tc('approval.deny')}</button>
       </div>
     </div>

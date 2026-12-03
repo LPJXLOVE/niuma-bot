@@ -258,6 +258,47 @@ export const runs = pgTable(
   ],
 );
 
+/** 改动单里的一条：对象、字段、改前、改后；selected 是审批时有没有勾上，result 是执行后 Bot 回报的结果 */
+export interface ChangeItem {
+  id: string;
+  target: string;
+  field: string;
+  before: string;
+  after: string;
+  note?: string;
+  selected: boolean;
+  result?: 'done' | 'failed' | 'skipped';
+  error?: string;
+}
+export type ChangeScope = { kind: 'site_actions' | 'connector_write'; where: string };
+
+/**
+ * 改动单：批量修改业务数据前，Bot 把要改的逐条列出来（改前 → 改后），用户审一次（可以去掉个别条目），批准后按单执行并逐条回报。
+ * 回滚单（rollbackOf）由已完成的条目按改前的值反向生成。见 lib/change-sets.ts
+ */
+export const changeSets = pgTable(
+  'change_sets',
+  {
+    id: id(),
+    teamId: teamId(),
+    botId: text('bot_id').notNull(),
+    conversationId: text('conversation_id').notNull(),
+    /** 提出这张单子的运行（回滚单是执行它的那次运行） */
+    runId: text('run_id').notNull(),
+    approvalId: text('approval_id'),
+    title: text('title').notNull(),
+    scope: jsonb('scope').$type<ChangeScope>().notNull(),
+    items: jsonb('items').$type<ChangeItem[]>().notNull(),
+    /** pending：等审批；approved：执行中；done：选中的条目都回报了；denied / expired：没批 */
+    status: text('status', { enum: ['pending', 'approved', 'denied', 'expired', 'done'] }).notNull().default('pending'),
+    rollbackOf: text('rollback_of'),
+    decidedBy: text('decided_by'),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [index('change_sets_conv_idx').on(t.conversationId)],
+);
+
 export const approvals = pgTable('approvals', {
   id: id(),
   runId: text('run_id').notNull(),

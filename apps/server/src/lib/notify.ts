@@ -25,7 +25,7 @@ export type GlobalEvent =
 export const publishTeam = (teamId: string, e: GlobalEvent) => redis.publish(teamChannel(teamId), JSON.stringify(e));
 
 /** 生成一条通知：写入收件箱、实时推给页面、转发到外部渠道 */
-export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion' | 'stalled'; title: string; body?: string; approvalId?: string }) {
+export async function notify(n: { botId: string; conversationId?: string | null; runId?: string | null; kind: 'done' | 'failed' | 'approval' | 'takeover' | 'suggestion' | 'stalled'; title: string; body?: string; approvalId?: string; noAlways?: boolean }) {
   const [bot] = await db.select({ name: schema.bots.name, avatar: schema.bots.avatar, teamId: schema.bots.teamId, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.id, n.botId));
   if (!bot) return;
   // 静音的 Bot：完成、建议类不通知；要你处理的（审批、接管、失败）照常
@@ -47,19 +47,19 @@ export async function notify(n: { botId: string; conversationId?: string | null;
     notification: { ...row, botName: bot.name, botAvatar: bot.avatar, conversationKind, rootGroupId },
   });
   const { telegramNotify } = await import('./telegram/service.js');
-  await telegramNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
+  await telegramNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways }).catch((e) =>
     console.error('[telegram]', e),
   );
   const { imessageNotify } = await import('./imessage.js');
   await imessageNotify({ kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null });
   const { slackNotify } = await import('./slack/service.js');
-  await slackNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) => console.error('[slack] notify', e?.message ?? e));
+  await slackNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways }).catch((e) => console.error('[slack] notify', e?.message ?? e));
   const { feishuNotify } = await import('./feishu/service.js');
-  await feishuNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
+  await feishuNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways }).catch((e) =>
     console.error('[feishu]', e),
   );
   const { wecomNotify } = await import('./wecom/service.js');
-  await wecomNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId }).catch((e) =>
+  await wecomNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways }).catch((e) =>
     console.error('[wecom]', e),
   );
 

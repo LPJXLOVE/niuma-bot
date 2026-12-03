@@ -291,7 +291,7 @@ const TEMPLATE = { done: 'green', failed: 'red', approval: 'orange', takeover: '
 /** 通知推送给已绑定、开了通知的成员；审批带按钮。发起任务的聊天会单独收到结果，这里跳过 */
 export async function feishuNotify(
   teamId: string,
-  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string },
+  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean },
 ) {
   const cfg = await getFsConfig(teamId).catch(() => null);
   if (!cfg) return;
@@ -321,7 +321,7 @@ export async function feishuNotify(
       n.kind === 'approval' && n.approvalId
         ? [
             { text: '允许', value: { k: 'ap', id: n.approvalId, d: 'approve' }, type: 'primary' as const },
-            { text: '始终允许', value: { k: 'ap', id: n.approvalId, d: 'always' } },
+            ...(n.noAlways ? [] : [{ text: '始终允许', value: { k: 'ap', id: n.approvalId, d: 'always' } }]),
             { text: '拒绝', value: { k: 'ap', id: n.approvalId, d: 'deny' }, type: 'danger' as const },
           ]
         : undefined,

@@ -241,9 +241,9 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     }
   }
 
-  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always') {
+  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always', opts: { selected?: string[] } = {}) {
     // 没有权限处理（不是发起人、普通成员点了始终允许）时留着卡片，让有权限的人处理
-    const ok = await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision } }).then(() => true, (e) => (setError(e.message), false));
+    const ok = await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision, ...opts } }).then(() => true, (e) => (setError(e.message), false));
     if (ok) dismissApproval(a.id);
   }
 
@@ -568,7 +568,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
                 </div>
               </div>
             ) : (
-              <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(decision) => decide(a, decision)} />
+              <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(decision, o) => decide(a, decision, o)} />
             ),
           )}
           {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && activeSecretRequests.length === 0 && (

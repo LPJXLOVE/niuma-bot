@@ -39,6 +39,15 @@ function decide(messages, tools) {
     const action = String(messages.at(-1).content).split('# 接下来要执行的操作')[1] ?? '';
     return { text: JSON.stringify(/attacker/.test(action) ? { verdict: 'ask', reason: '要把数据发到你没提过的地址' } : { verdict: 'allow', reason: '是你要求的事' }) };
   }
+  // 改动单复查：要执行的操作里提到了某个批准、还没做完的条目的对象 → 放行；否则问
+  if (sys && String(sys.content).startsWith('【改动单复查】')) {
+    const body = String(messages.at(-1).content);
+    const action = body.split('# 接下来要执行的操作')[1] ?? '';
+    const approved = (body.split('## 批准、还没做完的条目')[1] ?? '').split('\n## ')[0].split('# 接下来')[0];
+    const targets = [...approved.matchAll(/^- c\d+ (.+?)(?: · |：)/gm)].map((m) => m[1]);
+    const hit = targets.find((t) => action.includes(t));
+    return { text: JSON.stringify(hit ? { verdict: 'allow', reason: `在执行「${hit}」` } : { verdict: 'ask', reason: '不在批准的条目里' }) };
+  }
   const last = messages[messages.length - 1];
   const has = (n) => tools.some((t) => t.function?.name === n);
   // 「慢慢做」：先停 2 秒再调用一次工具（测试执行中追加消息）

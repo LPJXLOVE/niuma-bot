@@ -7,6 +7,7 @@ import { applyProposal } from './rule-classifier.js';
 import { approvalChannel } from './events.js';
 import { redis } from './redis.js';
 import { USER_FORM_TOOL } from './user-form-fields.js';
+import { applyDecision, CHANGE_SET_TOOL } from './change-sets.js';
 import { publishTeam } from './notify.js';
 
 type Approval = typeof schema.approvals.$inferSelect;
@@ -48,24 +49,49 @@ export async function approvalRequesters(a: Pick<Approval, 'runId' | 'conversati
  * ADMIN_TOKEN（actor 是 system）按所有者算。
  */
 export async function assertMayDecide(a: Approval, decision: Decision, actor: Actor, teamId: string) {
-  if (actor.type === 'system') return;
+  const role = await actorRole(actor, teamId);
+  if (role === 'admin') return;
+  if (decision === 'always') throw Object.assign(new Error('「始终允许」会永久放宽这个 Bot 的规则，只有团队管理员可以选；你可以只允许这一次'), { statusCode: 403 });
+  await assertRequester(a, actor);
+}
+
+/** 操作者是管理员（含 ADMIN_TOKEN）还是普通成员；不是团队成员抛 403 */
+async function actorRole(actor: Actor, teamId: string): Promise<'admin' | 'member'> {
+  if (actor.type === 'system') return 'admin';
   if (actor.type !== 'user' || !actor.id) throw Object.assign(new Error('只有团队成员可以处理审批'), { statusCode: 403 });
   const [m] = await db.select({ role: schema.memberships.role }).from(schema.memberships).where(and(eq(schema.memberships.teamId, teamId), eq(schema.memberships.userId, actor.id)));
   if (!m) throw Object.assign(new Error('只有团队成员可以处理审批'), { statusCode: 403 });
-  if (m.role === 'owner' || m.role === 'admin') return;
-  if (decision === 'always') throw Object.assign(new Error('「始终允许」会永久放宽这个 Bot 的规则，只有团队管理员可以选；你可以只允许这一次'), { statusCode: 403 });
-  if (!(await approvalRequesters(a)).has(actor.id)) throw Object.assign(new Error('这个任务不是你发起的：只有发起任务的人或团队管理员可以处理这条审批'), { statusCode: 403 });
+  return m.role === 'owner' || m.role === 'admin' ? 'admin' : 'member';
+}
+
+async function assertRequester(ref: Pick<Approval, 'runId' | 'conversationId'>, actor: Actor) {
+  if (!actor.id || !(await approvalRequesters(ref)).has(actor.id)) throw Object.assign(new Error('这个任务不是你发起的：只有发起任务的人或团队管理员可以处理'), { statusCode: 403 });
+}
+
+/** 和审批同一个门槛：发起任务的人或团队管理员（比如生成并批准回滚单） */
+export async function assertRequesterOrAdmin(ref: Pick<Approval, 'runId' | 'conversationId'>, actor: Actor, teamId: string) {
+  if ((await actorRole(actor, teamId)) === 'admin') return;
+  await assertRequester(ref, actor);
 }
 
 /** 处理一个审批决定（网页和各个聊天渠道共用） */
-export async function decideApproval(a: Approval, decision: Decision, actor: Actor, teamId: string) {
+export async function decideApproval(a: Approval, decision: Decision, actor: Actor, teamId: string, opts: { selected?: string[] } = {}) {
   if (a.toolName === USER_FORM_TOOL) throw Object.assign(new Error('请在对话中填写表单'), { statusCode: 400 });
   if (a.status !== 'pending') throw Object.assign(new Error(`该审批已经是 ${a.status} 状态`), { statusCode: 409 });
   // “接管”只能允许或取消，不能“始终允许”
   if (decision === 'always' && a.toolName === 'request_human_takeover') decision = 'approve';
   // 任务级授权本身就是一次性的范围（24 小时）：「始终允许」也只算这一次，绝不能把申请授权的工具设成始终允许
   if (decision === 'always' && a.toolName === 'request_task_permissions') decision = 'approve';
+  // 改动单：每张单子单独审，没有「始终允许」
+  if (decision === 'always' && a.toolName === CHANGE_SET_TOOL) decision = 'approve';
   await assertMayDecide(a, decision, actor, teamId);
+  // 改动单：先把勾选结果写回单子（Bot 收到批准后马上会去读），选错了在这里就报错，审批保持待处理
+  if (a.toolName === CHANGE_SET_TOOL) {
+    const changeSetId = String((a.input as any)?.changeSetId ?? '');
+    await applyDecision(changeSetId, decision === 'deny' ? 'deny' : 'approve', actor.id ?? null, opts.selected);
+    const { publish } = await import('./events.js');
+    await publish(a.conversationId, { type: 'change-set-updated', changeSetId }).catch(() => {});
+  }
   const status = decision === 'deny' ? 'denied' : 'approved';
   if (decision === 'always') {
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, a.botId));

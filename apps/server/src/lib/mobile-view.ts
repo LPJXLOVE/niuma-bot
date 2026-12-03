@@ -98,6 +98,13 @@ export function approvalSummary(toolName: string, rawInput: unknown): string | n
       }
       return lines.length ? lines.join('\n') : null;
     }
+    case 'propose_changes': {
+      const items = Array.isArray(i.items) ? i.items : [];
+      const lines = [typeof i.title === 'string' ? `${i.title}（${items.length} 条）` : `${items.length} 条改动`];
+      for (const it of items.slice(0, 5)) lines.push(`• ${it?.target ?? ''}${it?.field ? ` · ${it.field}` : ''}：${it?.before || '（空）'} → ${it?.after ?? ''}`);
+      if (items.length > 5) lines.push(`…还有 ${items.length - 5} 条`);
+      return lines.join('\n');
+    }
     default:
       if (typeof i.description === 'string' && i.description) return i.description;
       if (typeof i.path === 'string' && i.path) return i.path;

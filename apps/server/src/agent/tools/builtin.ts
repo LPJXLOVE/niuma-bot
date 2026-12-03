@@ -155,6 +155,80 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         return { granted: ok.map(describeGrant), ...(bad.length ? { rejected: bad } : {}), message: '已获批准：这个对话里 24 小时内，范围内的步骤不再逐一询问。删除、付款这类撤不回的操作照样会问。' };
       },
     }),
+    propose_changes: tool({
+      description:
+        '批量修改业务数据（改价、改库存、改状态、批量回复/上下架等，通常 3 条以上）之前：先把现在的值读出来，再用这个工具把要改的逐条列出来（对象、字段、改前、改后、理由），提交一张改动单给用户审一次。' +
+        '用户可能去掉其中几条：只改批准的那些。批准后在 scope 范围里的操作不再逐条询问，但每一步都会对照批准的清单复查，不在单子里的照样问；删除、付款这类撤不回的操作照样会问。' +
+        '每改完一条（或一批）调用 report_changes 回报结果，失败的写明原因。只改一两处不需要改动单。',
+      inputSchema: z.object({
+        title: z.string().min(1).max(120).describe('这张单子要做成什么，例如「双十一前把 37 件商品调到活动价」'),
+        scope: z.object({
+          kind: z.enum(['site_actions', 'connector_write']).describe('site_actions：在网站上改；connector_write：通过连接器改'),
+          where: z.string().min(1).max(120).describe('网站写域名（如 myseller.taobao.com），连接器写名字（如 Shopify）'),
+        }),
+        items: z
+          .array(z.object({
+            target: z.string().min(1).max(200).describe('改哪个对象，例如商品名 + 编号'),
+            field: z.string().max(100).optional().describe('改哪个字段，例如「售价」「库存」'),
+            before: z.string().max(500).optional().describe('现在的值（先读出来，不要猜）'),
+            after: z.string().min(1).max(500).describe('改成什么'),
+            note: z.string().max(300).optional().describe('为什么这么改'),
+          }))
+          .min(1)
+          .max(200),
+      }),
+      execute: async ({ title, scope, items }) => {
+        const cs = await import('../../lib/change-sets.js');
+        const where = cs.normalizeScope(scope);
+        if (!where) return { error: '范围不可用：网站写具体的域名，连接器写名字，不接受 *' };
+        const list = cs.normalizeItems(items);
+        if (!list.length) return { error: '没有有效的条目：每条至少要写对象和改后的值' };
+        const row = await cs.createChangeSet({ teamId: ctx.bot.teamId, botId: ctx.bot.id, conversationId: ctx.conversationId, runId: ctx.runId, title, scope: where, items: list });
+        const { requestApproval } = await import('../approval.js');
+        const { cancelKey } = await import('../../queue/index.js');
+        const status = await requestApproval(ctx, cs.CHANGE_SET_TOOL, { changeSetId: row.id, title: row.title, scope: where, items: list }, cs.describeChangeSet(row));
+        if (await redis.get(cancelKey(ctx.runId))) {
+          ctx.abort?.();
+          throw new Error('任务已被用户停止');
+        }
+        if (status === 'expired') await cs.markExpired(row.id);
+        const after = await cs.getChangeSet(row.id);
+        if (status !== 'approved' || after?.status !== 'approved') {
+          return { changeSetId: row.id, denied: true, message: status === 'expired' ? '改动单审批超时，没有执行任何修改。' : '用户拒绝了这张改动单，没有执行任何修改。请询问用户要怎么调整。' };
+        }
+        const { addGrants } = await import('../../lib/task-grants.js');
+        await addGrants(ctx.conversationId, [{ kind: where.kind, where: where.where, detail: row.title, changeSetId: row.id }]);
+        const approved = after.items.filter((i) => i.selected);
+        const excluded = after.items.filter((i) => !i.selected).map((i) => i.id);
+        return {
+          changeSetId: row.id,
+          approved: approved.map((i) => ({ id: i.id, target: i.target, field: i.field, after: i.after })),
+          ...(excluded.length ? { excluded } : {}),
+          message: `已批准 ${approved.length} 条${excluded.length ? `，用户去掉了 ${excluded.join('、')}，这些不要改` : ''}。请按单执行，每改完一条（或一批）调用 report_changes（changeSetId=${row.id}）回报结果。`,
+        };
+      },
+    }),
+    report_changes: tool({
+      description: '按改动单执行时回报结果：每条写 done（改好了）、failed（没改成，写原因）或 skipped（没做，写原因）。所有批准的条目都回报之后，这张单子就完成了，范围授权随之失效。',
+      inputSchema: z.object({
+        changeSetId: z.string().min(1),
+        results: z.array(z.object({ id: z.string().min(1), status: z.enum(['done', 'failed', 'skipped']), error: z.string().max(300).optional() })).min(1).max(200),
+      }),
+      execute: async ({ changeSetId, results }) => {
+        const cs = await import('../../lib/change-sets.js');
+        const row = await cs.getChangeSet(changeSetId, ctx.bot.teamId);
+        if (!row || row.conversationId !== ctx.conversationId) return { error: '这个对话里没有这张改动单' };
+        if (row.status !== 'approved') return { error: row.status === 'done' ? '这张改动单已经完成了' : '这张改动单没有被批准，不能回报' };
+        const r = await cs.reportResults(row, results);
+        const { publish } = await import('../../lib/events.js');
+        await publish(ctx.conversationId, { type: 'change-set-updated', changeSetId }).catch(() => {});
+        return {
+          ...r,
+          message: r.status === 'done' ? `改动单完成：成功 ${r.done} 条，失败 ${r.failed} 条，跳过 ${r.skipped} 条。把结果简要告诉用户。` : `还剩 ${r.remaining.length} 条没回报：${r.remaining.join('、')}`,
+          ...(r.unknown.length ? { note: `这些编号不在批准的条目里，没有记录：${r.unknown.join('、')}` } : {}),
+        };
+      },
+    }),
     request_network_access: tool({
       description:
         '请用户允许云电脑里的命令访问某些网站（域名级）。一次列出这个任务需要的全部域名，并说明要拿来做什么；用户批准后整个对话里都能访问。' +

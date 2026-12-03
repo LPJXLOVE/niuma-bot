@@ -56,8 +56,10 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
           ? '需要你接管手机'
           : '需要你接管云电脑'
         : `等待你批准：${toolTitle(toolName)}`,
-    body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : `${reason ? `${reason}\n` : ''}${JSON.stringify(input).slice(0, 300)}`,
+    // 改动单的说明里已经有逐条预览，不再附上原始参数
+    body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : toolName === 'propose_changes' ? `${reason ?? ''}\n\n「允许」会批准全部条目；要去掉个别条目，请在 Niuma Bot 网页上打开这条审批。` : `${reason ? `${reason}\n` : ''}${JSON.stringify(input).slice(0, 300)}`,
     approvalId,
+    noAlways: toolName === 'propose_changes' || toolName === 'request_task_permissions',
   }).catch((e) => console.error('[notify]', e));
 
   const r = createRedis();

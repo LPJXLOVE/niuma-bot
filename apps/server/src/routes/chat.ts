@@ -642,9 +642,10 @@ export async function chatRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { id: string } }>('/api/approvals/:id', async (req) => {
-    const { decision } = z.object({ decision: z.enum(['approve', 'deny', 'always']) }).parse(req.body);
+    // selected：改动单批准时勾上的条目编号（不传就是全部）
+    const { decision, selected } = z.object({ decision: z.enum(['approve', 'deny', 'always']), selected: z.array(z.string().max(20)).max(200).optional() }).parse(req.body);
     const a = await approvalOf(req, req.params.id);
-    const status = await decideApproval(a, decision, actorOf(req), tenant(req).teamId);
+    const status = await decideApproval(a, decision, actorOf(req), tenant(req).teamId, { selected });
     return { ok: true, status };
   });
 
@@ -730,6 +731,41 @@ export async function chatRoutes(app: FastifyInstance) {
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (!bot) return reply.code(404).send({ error: '只有本机 Bot 有工作目录快照' });
     return workdirChanges(bot, run.id);
+  });
+
+  // ---------- 改动单（见 lib/change-sets.ts） ----------
+  app.get<{ Params: { id: string } }>('/api/change-sets/:id', async (req, reply) => {
+    const { getChangeSet } = await import('../lib/change-sets.js');
+    const cs = await getChangeSet(req.params.id, tenant(req).teamId);
+    if (!cs) return reply.code(404).send({ error: '改动单不存在' });
+    const rollbacks = await db.select({ id: schema.changeSets.id, status: schema.changeSets.status }).from(schema.changeSets).where(eq(schema.changeSets.rollbackOf, cs.id));
+    return { ...cs, rollbacks };
+  });
+
+  /**
+   * 按改前的值生成回滚单并开始执行：用户在确认框里看过要改回的条目，点确认就算审过这一次。
+   * 门槛和审批一样（发起任务的人或团队管理员）；同一张单子只能有一张还没做完的回滚单
+   */
+  app.post<{ Params: { id: string } }>('/api/change-sets/:id/rollback', async (req, reply) => {
+    const { teamId } = tenant(req);
+    const cs = await import('../lib/change-sets.js');
+    const original = await cs.getChangeSet(req.params.id, teamId);
+    if (!original) return reply.code(404).send({ error: '改动单不存在' });
+    const { assertRequesterOrAdmin } = await import('../lib/approvals.js');
+    await assertRequesterOrAdmin({ runId: original.runId, conversationId: original.conversationId }, actorOf(req), teamId);
+    const items = cs.rollbackItems(original);
+    if (!items.length) return reply.code(400).send({ error: '这张改动单还没有做成功的条目，没有可以回滚的' });
+    const open = await db.select({ id: schema.changeSets.id }).from(schema.changeSets).where(and(eq(schema.changeSets.rollbackOf, original.id), inArray(schema.changeSets.status, ['pending', 'approved'])));
+    if (open.length) return reply.code(409).send({ error: '这张改动单的回滚单还在执行' });
+    const actor = actorOf(req);
+    const rb = await cs.createChangeSet({ teamId, botId: original.botId, conversationId: original.conversationId, runId: original.runId, title: `回滚：${original.title}`, scope: original.scope, items, status: 'approved', rollbackOf: original.id, decidedBy: actor.id ?? undefined });
+    const { addGrants } = await import('../lib/task-grants.js');
+    await addGrants(original.conversationId, [{ kind: rb.scope.kind, where: rb.scope.where, detail: rb.title, changeSetId: rb.id }]);
+    const r = await startRun({ botId: original.botId, conversationId: original.conversationId, text: cs.rollbackInstruction(rb, original), trigger: 'user', authorUserId: actor.id ?? null, title: `↩️ ${rb.title}`.slice(0, 40) });
+    await db.update(schema.changeSets).set({ runId: r.runId }).where(eq(schema.changeSets.id, rb.id));
+    await auditReq(req, { action: 'changeset.rollback', target: { type: 'conversation', id: original.conversationId }, summary: `按改前的值回滚改动单「${original.title}」的 ${items.length} 条`, detail: { changeSetId: original.id, rollbackId: rb.id, runId: r.runId } });
+    await publish(original.conversationId, { type: 'change-set-updated', changeSetId: original.id });
+    return { rollbackId: rb.id, runId: r.runId, items: items.length };
   });
 
   /** 把被删、被改的文件恢复成这次运行之前的样子（新建的文件不动） */

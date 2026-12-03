@@ -7,6 +7,7 @@ import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { BotContext, BotFile, MediaGallery, useBotId } from './media';
 import { PageCard } from './page-card';
+import { ChangeSetCard } from './change-set';
 import { CanvasChip } from './canvas-panel';
 import { CheckIcon, ChevronIcon, CopyIcon, GroupChatIcon, XIcon } from './icons';
 import { Tooltip } from './tooltip';
@@ -29,7 +30,7 @@ export function summarize(name: string, input: any, locale: Locale = getLocale()
   if (name === 'remember') return input.content;
   if (name === 'Skill') return input.skill ?? input.name ?? '';
   if (name === 'use_skill' || name === 'save_skill' || name === 'install_skill' || name === 'create_routine' || name === 'create_bot') return input.name;
-  if (name === 'publish_page' || name === 'canvas_write' || name === 'create_group') return input.title;
+  if (name === 'publish_page' || name === 'canvas_write' || name === 'create_group' || name === 'propose_changes') return input.title;
   if (name === 'canvas_edit') return translate(chatMessages, 'tool.canvasEdits', { n: input.edits?.length ?? 0 }, locale);
   if (name === 'ask_bot') return input.question;
   return '';
@@ -286,6 +287,11 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       {name === 'publish_page' && (output as any)?.pageId && (
         <div className="mt-1 mb-1 ml-6">
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
+        </div>
+      )}
+      {name === 'propose_changes' && (output as any)?.changeSetId && (
+        <div className="mt-1 mb-1 ml-6">
+          <ChangeSetCard id={(output as any).changeSetId} />
         </div>
       )}
       {(name === 'canvas_write' || name === 'canvas_edit') && (output as any)?.pageId && (

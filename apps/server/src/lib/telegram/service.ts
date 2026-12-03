@@ -215,7 +215,7 @@ const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '�
 /** 通知推送到团队里已连接的聊天；审批类附带按钮。发起任务的那个聊天会单独收到结果，这里跳过 */
 export async function telegramNotify(
   teamId: string,
-  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string },
+  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean },
 ) {
   const cfg = await getTgConfig(teamId).catch(() => null);
   if (!cfg) return;
@@ -233,7 +233,7 @@ export async function telegramNotify(
     const text = `${ICON[n.kind]} ${n.botName}：${n.title}${n.body ? `\n\n${n.body.slice(0, 1500)}` : ''}`;
     const keyboard =
       n.kind === 'approval' && n.approvalId
-        ? { inline_keyboard: [[{ text: '允许', callback_data: `ap:${n.approvalId}:approve` }, { text: '始终允许', callback_data: `ap:${n.approvalId}:always` }, { text: '拒绝', callback_data: `ap:${n.approvalId}:deny` }]] }
+        ? { inline_keyboard: [[{ text: '允许', callback_data: `ap:${n.approvalId}:approve` }, ...(n.noAlways ? [] : [{ text: '始终允许', callback_data: `ap:${n.approvalId}:always` }]), { text: '拒绝', callback_data: `ap:${n.approvalId}:deny` }]] }
         : undefined;
     try {
       const m = await send(cfg.token, l.chatId, n.kind === 'takeover' ? `${text}\n\n请在 Niuma Bot 网页上打开云电脑画面完成操作。` : text, keyboard ? { reply_markup: keyboard } : {});

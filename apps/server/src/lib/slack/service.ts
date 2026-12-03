@@ -223,7 +223,7 @@ export async function handleSlackAction(teamId: string, cfg: SlackLoaded, p: any
 const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' } as const;
 
 /** 通知发给已绑定、开了通知的成员私聊；审批带按钮；从频道发起的任务，审批也发回那个消息串 */
-export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string }) {
+export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean }) {
   const cfg = await getSlackConfig(teamId).catch(() => null);
   if (!cfg) return;
   const origin = n.conversationId ? (JSON.parse((await redis.get(ORIGIN(n.conversationId))) ?? 'null') as { channel: string; threadTs: string | null } | null) : null;
@@ -241,7 +241,7 @@ export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; 
   const text = `${ICON[n.kind]} *${n.botName}：${n.title}*\n${(n.body || '').slice(0, 1500)}${n.kind === 'takeover' ? '\n请在 Niuma Bot 网页上打开云电脑画面完成操作。' : ''}`;
   const blocks =
     n.kind === 'approval' && n.approvalId
-      ? [{ type: 'actions', elements: [['approve', '允许', 'primary'], ['always', '始终允许', undefined], ['deny', '拒绝', 'danger']].map(([d, label, style]) => ({ type: 'button', text: { type: 'plain_text', text: label }, action_id: `ap:${d}`, value: n.approvalId, ...(style ? { style } : {}) })) }]
+      ? [{ type: 'actions', elements: ([['approve', '允许', 'primary'], ['always', '始终允许', undefined], ['deny', '拒绝', 'danger']] as const).filter(([d]) => !(n.noAlways && d === 'always')).map(([d, label, style]) => ({ type: 'button', text: { type: 'plain_text', text: label }, action_id: `ap:${d}`, value: n.approvalId, ...(style ? { style } : {}) })) }]
       : undefined;
   for (const t of targets) {
     try {

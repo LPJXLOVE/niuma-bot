@@ -13,6 +13,8 @@ export type RunEvent =
   | { type: 'approval-resolved'; runId: string; approvalId: string; status: string }
   | { type: 'run-end'; runId: string; status: string; error?: string }
   | { type: 'conversation-updated'; conversationId: string }
+  /** 改动单有变化（审批、回报结果、生成回滚单）：界面上的改动单卡片重新取一次 */
+  | { type: 'change-set-updated'; changeSetId: string }
   /** 追加消息有变化（新增、交给 Bot、撤回） */
   | { type: 'followups'; items: unknown[] };
 

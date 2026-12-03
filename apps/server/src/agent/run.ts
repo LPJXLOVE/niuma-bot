@@ -525,6 +525,9 @@ export async function executeRun(runId: string) {
       if (allow.has('bash')) allow.add('request_network_access');
       // 申请任务级授权本身什么也不做，只是请用户批准范围：总是可用
       allow.add('request_task_permissions');
+      // 改动单本身就是请用户审批（提单时会弹审批卡片）；回报结果只是记账：总是可用
+      allow.add('propose_changes');
+      allow.add('report_changes');
       tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__') || (n === 'cloud_task' && cloud.delegated) || (n === 'mobile_task' && mobile.delegated)));
     }
     // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到
