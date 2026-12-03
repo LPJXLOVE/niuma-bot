@@ -124,6 +124,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         }
         // 任务级授权：用户批准过这次任务的范围（request_task_permissions），按风险猜出来要问的这一步落在范围里就不再问。
         // 用户写的禁止规则优先：有禁止规则时，让分类器只对照禁止规则再看一眼。
+        let changeSetReviewed = false;
         if (decision.action === 'ask' && decision.basis === 'smart') {
           const { grantFor, describeGrant } = await import('../lib/task-grants.js');
           const { effectiveGrants } = await import('../lib/routine-grants.js');
@@ -132,9 +133,29 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
             const d = decide(bot, name, { ...(input as object), command: segment }, labels, undefined, caps);
             return d.action === 'allow' && !d.undo;
           };
-          const g = grantFor(await effectiveGrants(ctx.runId, ctx.conversationId), name, input, await currentPage(), otherOk);
-          if (g) {
+          // 来自改动单的授权：单子还在执行（approved）才算数
+          const all = await effectiveGrants(ctx.runId, ctx.conversationId);
+          const { getChangeSet } = await import('../lib/change-sets.js');
+          const sets = new Map<string, Awaited<ReturnType<typeof getChangeSet>>>();
+          for (const id of new Set(all.map((x) => x.changeSetId).filter((x): x is string => !!x))) sets.set(id, await getChangeSet(id, ctx.bot.teamId));
+          const grants = all.filter((x) => !x.changeSetId || sets.get(x.changeSetId)?.status === 'approved');
+          const page = await currentPage();
+          const g = grantFor(grants, name, input, page, otherOk);
+          const cs = g?.changeSetId ? sets.get(g.changeSetId) ?? null : null;
+          if (g && cs) {
+            // 改动单：范围对了还不够，对照批准的清单看这一步是不是在执行其中某一条
+            const ref = (input as any)?.ref;
+            const { reviewAgainstChangeSet } = await import('../lib/change-sets.js');
+            const r = await reviewAgainstChangeSet({ bot: bot as any, runId: ctx.runId, conversationId: ctx.conversationId, cs, tool: name, input, label: ref ? labels.get(String(ref)) : undefined, page });
+            decision = r.action === 'allow'
+              ? { action: 'allow', reason: `按改动单「${cs.title}」执行${r.reason ? `（${r.reason}）` : ''}`, basis: 'grant' }
+              : { action: 'ask', reason: `改动单复查：${r.reason}（改动单「${cs.title}」）`, basis: 'rule' };
+            changeSetReviewed = true;
+          } else if (g) {
             decision = { action: 'allow', reason: `在你批准的任务范围内（${describeGrant(g)}）`, basis: 'grant' };
+          }
+          // 用户写的禁止规则优先（普通授权和改动单都一样）
+          if (g && decision.action === 'allow') {
             if (cleanInstructions(bot.blockInstructions).length) {
               const ref = (input as any)?.ref;
               const cls = await classifyAction({ bot: bot as any, runId: ctx.runId, conversationId: ctx.conversationId, tool: name, input, label: ref ? labels.get(String(ref)) : undefined, baseline: 'allow', baselineReason: decision.reason, blockOnly: true }).catch(() => null);
@@ -177,7 +198,8 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         const hasPrivateData = decision.basis === 'safe' && ['browser_navigate', 'web_fetch', 'WebFetch'].includes(name)
           ? !!(await privateDataBy(ctx.runId).catch(() => null))
           : undefined;
-        if (needsReview(name, input, decision, { egressEnforced, hasPrivateData })) {
+        // 已经对照改动单复查过的（审核模型看过批准的清单，比只看用户的话更具体）：不再做一遍自动审核
+        if (!changeSetReviewed && needsReview(name, input, decision, { egressEnforced, hasPrivateData })) {
           const source = await taintedBy(ctx.runId);
           if (source) {
             const ref = (input as any)?.ref;

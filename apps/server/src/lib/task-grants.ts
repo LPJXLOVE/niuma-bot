@@ -13,7 +13,8 @@ import { parseShell, render } from './shell-parse.js';
 
 export const TASK_GRANT_TOOL = 'request_task_permissions';
 export type GrantKind = 'site_actions' | 'connector_write' | 'git_push' | 'use_credential';
-export interface TaskGrant { kind: GrantKind; where: string; detail?: string }
+/** changeSetId：这条授权来自一张改动单（见 change-sets.ts）：单子还在执行时才有效，每一步要对照清单复查 */
+export interface TaskGrant { kind: GrantKind; where: string; detail?: string; changeSetId?: string }
 
 export const GRANT_KINDS: Record<GrantKind, string> = {
   site_actions: '在网站上上传文件、填写并提交、点击发布/发送',
@@ -63,7 +64,7 @@ export async function conversationGrants(conversationId: string): Promise<TaskGr
 
 export async function addGrants(conversationId: string, grants: TaskGrant[]) {
   const merged = [...(await conversationGrants(conversationId))];
-  for (const g of grants) if (!merged.some((m) => m.kind === g.kind && m.where === g.where)) merged.push(g);
+  for (const g of grants) if (!merged.some((m) => m.kind === g.kind && m.where === g.where && m.changeSetId === g.changeSetId)) merged.push(g);
   await redis.set(key(conversationId), JSON.stringify(merged.slice(-MAX_GRANTS * 3)), 'EX', GRANT_TTL);
 }
 
@@ -120,6 +121,10 @@ function plainPushRemote(command: string, otherOk?: (segment: string) => boolean
  */
 export function grantFor(grants: TaskGrant[], tool: string, input: any, page?: string, otherOk?: (segment: string) => boolean): TaskGrant | null {
   if (!grants.length) return null;
+  // 普通授权优先（用户批的是整个范围）；只剩改动单的授权时才用它（调用方要再对照清单复查）
+  if (grants.some((g) => g.changeSetId) && grants.some((g) => !g.changeSetId)) {
+    return grantFor(grants.filter((g) => !g.changeSetId), tool, input, page, otherOk) ?? grantFor(grants.filter((g) => g.changeSetId), tool, input, page, otherOk);
+  }
   if (BROWSER_SITE_TOOLS.has(tool)) {
     const host = hostOf(page);
     return grants.find((g) => g.kind === 'site_actions' && siteCovered(host, g.where)) ?? null;

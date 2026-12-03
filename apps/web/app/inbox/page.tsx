@@ -473,9 +473,9 @@ export default function InboxPage() {
     };
   }, [load]);
 
-  async function decideApproval(id: string, decision: 'approve' | 'deny' | 'always') {
+  async function decideApproval(id: string, decision: 'approve' | 'deny' | 'always', opts: { selected?: string[] } = {}) {
     try {
-      await api(`/api/approvals/${id}`, { method: 'POST', body: { decision } });
+      await api(`/api/approvals/${id}`, { method: 'POST', body: { decision, ...opts } });
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
@@ -758,7 +758,7 @@ export default function InboxPage() {
                           {t('inbox.enterConversation')}
                         </Link>
                       </div>
-                      <ApprovalCard a={a} who={a.botName} onDecide={(d) => void decideApproval(a.id, d)} />
+                      <ApprovalCard a={a} who={a.botName} onDecide={(d, o) => void decideApproval(a.id, d, o)} />
                     </div>
                   ))}
                 </div>

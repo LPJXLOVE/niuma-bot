@@ -150,6 +150,8 @@ export const commonMessages = {
   'tool.request_human_takeover': { 'zh-CN': '请你接管', en: 'Request takeover' },
   'tool.request_network_access': { 'zh-CN': '访问网站', en: 'Request network access' },
   'tool.request_task_permissions': { 'zh-CN': '批准任务范围', en: 'Approve task scope' },
+  'tool.propose_changes': { 'zh-CN': '提交改动单', en: 'Propose changes' },
+  'tool.report_changes': { 'zh-CN': '回报改动结果', en: 'Report change results' },
   'tool.network': { 'zh-CN': '访问网站（域名）', en: 'Network access (domain)' },
   'tool.publish_page': { 'zh-CN': '发布网页', en: 'Publish page' },
   'tool.canvas_write': { 'zh-CN': '发布 Canvas', en: 'Publish Canvas' },

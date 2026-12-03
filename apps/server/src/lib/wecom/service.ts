@@ -354,7 +354,7 @@ const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '�
 
 export async function wecomNotify(
   teamId: string,
-  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string },
+  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean },
 ) {
   const cfg = await getWecomConfig(teamId).catch(() => null);
   if (!cfg) return;
@@ -391,7 +391,7 @@ export async function wecomNotify(
           subTitle: (n.body || '请确认是否允许执行此操作').replace(/[#*`]/g, '').slice(0, 150),
           buttons: [
             { text: '允许', key: `ap:approve:${n.approvalId}`, style: 1 },
-            { text: '始终允许', key: `ap:always:${n.approvalId}`, style: 2 },
+            ...(n.noAlways ? [] : [{ text: '始终允许', key: `ap:always:${n.approvalId}`, style: 2 as const }]),
             { text: '拒绝', key: `ap:deny:${n.approvalId}`, style: 3 },
           ],
         });
