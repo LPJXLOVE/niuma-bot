@@ -35,6 +35,7 @@ import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv, de
 import { isStaleSessionFailure } from '../lib/stale-session.js';
 import { INJECTION_RULE } from './prompt.js';
 import { resolveCommand } from '../lib/command.js';
+import { codexConfigArgs } from '../lib/codex-config.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export { defaultAgentCwd } from '../lib/paths.js';
@@ -453,6 +454,8 @@ export async function runExternalAgent(
     // 回答别的 Bot 的问题：只读，不改文件（不会和它手头的任务冲突）
     const sandbox = ctx.trigger === 'exchange' ? 'read-only' : (cfg.sandbox ?? 'workspace-write');
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
+    // data/codex.toml：比如放开 workspace-write 沙箱的网络。不读写用户的 ~/.codex/config.toml
+    const codexFileArgs = codexConfigArgs();
     // Niuma Bot 的工具（remember）通过 MCP 提供给 Codex
     const bridge = openbotBridge(runId, cwd, cloud, bot.engine, sandbox === 'read-only', canEditTeamMemory);
     const mcpArgs = [
@@ -469,7 +472,10 @@ export async function runExternalAgent(
     ];
     spec = {
       command: 'codex',
-      args: sessionId ? ['exec', 'resume', ...common, ...sandboxArgs, ...mcpArgs, sessionId, prompt] : ['exec', ...common, ...sandboxArgs, ...mcpArgs, prompt],
+      // OpenBot 自己的 Codex 配置（data/codex.toml）放在最前；沙箱和 niuma_bot 由 OpenBot 决定，放在后面
+      args: sessionId
+        ? ['exec', 'resume', ...common, ...codexFileArgs, ...sandboxArgs, ...mcpArgs, sessionId, prompt]
+        : ['exec', ...common, ...codexFileArgs, ...sandboxArgs, ...mcpArgs, prompt],
       onEvent: async (e) => {
         if (e.type === 'thread.started') sessionId = e.thread_id;
         else if (e.type === 'turn.completed') { completed = true; usage = e.usage ?? null; await saveUsage(); }
