@@ -70,6 +70,8 @@ export interface AgentConfig {
   notifyOnUpdates?: boolean;
   /** 这个 Bot 用哪个图片模型生成图片（服务商 + 模型）；不设置就没有 generate_image 工具 */
   imageModel?: { providerId: string; modelId: string } | null;
+  /** 主模型连续不可用（限流/5xx/断网/超时）时自动切换的备用对话模型 */
+  fallbackModel?: { providerId: string; modelId: string } | null;
   /** 通用 ACP 引擎的可执行命令（如 opencode、cursor-agent、dsh、kiro-cli 等） */
   acpCommand?: string;
   /** 通用 ACP 引擎的启动参数（如 ['acp'] 或 ['--profile', 'acp']） */

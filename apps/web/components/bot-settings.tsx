@@ -599,9 +599,31 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
             <details className="group border-t border-line pt-3">
               <summary className="flex cursor-pointer list-none items-center justify-between text-xs text-muted select-none hover:text-fg group-open:mb-3">
                 <span><span className="mr-1 inline-block transition group-open:rotate-90">›</span>{m('bot.advancedModelSummary')}</span>
-                <span className="text-[11px] text-muted/80">{[ac.imageModel?.modelId ? m('bot.imageConfiguredBadge') : null, f.temperature != null ? `T=${f.temperature}` : null, f.maxSteps > 0 ? m('bot.maxStepsBadge', { n: f.maxSteps }) : null].filter(Boolean).join(' · ') || m('bot.defaultValue')}</span>
+                <span className="text-[11px] text-muted/80">{[ac.fallbackModel?.modelId ? m('bot.fallbackConfiguredBadge') : null, ac.imageModel?.modelId ? m('bot.imageConfiguredBadge') : null, f.temperature != null ? `T=${f.temperature}` : null, f.maxSteps > 0 ? m('bot.maxStepsBadge', { n: f.maxSteps }) : null].filter(Boolean).join(' · ') || m('bot.defaultValue')}</span>
               </summary>
               <div className="space-y-3">
+                <Field label={m('bot.fallbackModelLabel')} hint={m('bot.fallbackModelHint')}>
+                  <select
+                    className="input"
+                    value={ac.fallbackModel ? `${ac.fallbackModel.providerId}::${ac.fallbackModel.modelId}` : ''}
+                    onChange={(e) => {
+                      const [providerId, ...rest] = e.target.value.split('::');
+                      setAc({ fallbackModel: e.target.value ? { providerId, modelId: rest.join('::') } : null });
+                    }}
+                  >
+                    <option value="">{m('bot.fallbackModelOff')}</option>
+                    {providers.filter((p) => (p.models ?? []).length > 0).map((p) => (
+                      <optgroup key={p.id} label={p.name}>
+                        {p.models
+                          .filter((modelId) => !(p.id === f.providerId && modelId === f.modelId))
+                          .map((modelId) => <option key={modelId} value={`${p.id}::${modelId}`}>{p.name} · {modelId}</option>)}
+                      </optgroup>
+                    ))}
+                    {ac.fallbackModel && !providers.some((p) => p.id === ac.fallbackModel!.providerId && p.models?.includes(ac.fallbackModel!.modelId)) && (
+                      <option value={`${ac.fallbackModel.providerId}::${ac.fallbackModel.modelId}`}>{m('bot.fallbackModelDeleted')}</option>
+                    )}
+                  </select>
+                </Field>
                 <Field label={m('bot.imageModelLabel')} hint={providers.some((p) => p.kind !== 'anthropic' && (p.imageModels ?? []).length) ? <>{m('bot.imageModelHintReadyPrefix')}<Link className="underline" href="/models?tab=image">{m('bot.imageModelHintReadyLink')}</Link>{m('bot.imageModelHintReadySuffix')}</> : <>{m('bot.imageModelHintEmptyPrefix')}<Link className="underline" href="/models?tab=image">{m('bot.imageModelHintReadyLink')}</Link>{m('bot.imageModelHintEmptySuffix')}</>}>
                   <select
                     className="input"

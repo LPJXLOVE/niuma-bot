@@ -18,6 +18,8 @@ export interface RunInfo {
   /** 在等用户确认什么（工具名 / 「接管云电脑」） */
   waiting?: string | null;
   waitingForInput?: boolean;
+  /** 临时状态提示（如模型网络重连、自动切换备用模型） */
+  statusText?: string;
 }
 
 type Doing = { kind: string; name?: string; input?: unknown; output?: unknown; isError?: boolean; pending?: boolean };
@@ -35,6 +37,7 @@ export function liveDoing(steps: Doing[], info: RunInfo = {}, replying = false, 
   if (info.waitingForInput) return <span className="text-warn">{tc('run.waitingInput')}</span>;
   if (info.waiting) return <span className="text-warn">{tc('run.waitingConfirm', { what: info.waiting })}</span>;
   if (info.queued) return info.queueReason ? tc('run.queuedReason', { reason: info.queueReason }) : tc('run.queued');
+  if (info.statusText) return <span className="text-warn">{info.statusText}</span>;
   // 回复正在一个字一个字出来：过程里最后一步还是上一个工具，不能说成「正在想下一步」
   if (replying && !(last?.kind === 'tool' && last.pending)) return tc('run.replying');
   if (!last) return tc('run.preparing');

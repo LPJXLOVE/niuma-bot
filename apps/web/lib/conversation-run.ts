@@ -14,6 +14,7 @@ type RunChange<T extends string> = { type: T; runId: string; botId?: string; cre
 type Event = Progress
   | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; pendingApprovals: Approval[]; events: Progress[]; followups?: Followup[] }
   | RunChange<'run-start'> | RunChange<'run-queued'>
+  | { type: 'run-status'; runId: string; status?: string | null }
   | { type: 'run-end'; runId: string }
   | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string; proposedRule?: string; proposedReplaces?: string }
   | { type: 'approval-resolved'; runId: string; approvalId: string }
@@ -74,12 +75,17 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
         if (event.type === 'run-end') return current.run?.id === event.runId ? { ...reset, followups: current.followups, synced: true } : current;
         if (event.type === 'approval-resolved') return { ...current, approvals: current.approvals.filter((a) => a.id !== event.approvalId) };
         if (!('runId' in event) || current.run?.id !== event.runId) return current;
+        if (event.type === 'run-status') {
+          return { ...current, run: current.run ? { ...current.run, statusText: event.status || undefined } as any : current.run };
+        }
         if (event.type === 'approval-request') {
           if (current.approvals.some((a) => a.id === event.approvalId)) return current;
           const { approvalId: id, runId, toolName, input, reason, proposedRule, proposedReplaces } = event;
           return { ...current, approvals: [...current.approvals, { id, runId, toolName, input, reason, proposedRule, proposedReplaces, status: 'pending' }] };
         }
-        return { ...current, live: append(current.live, event) };
+        // 收到新的正文/工具进展时清除临时重连提示
+        const nextRun = (current.run as any)?.statusText ? { ...current.run, statusText: undefined } as any : current.run;
+        return { ...current, run: nextRun, live: append(current.live, event) };
       });
       notify(id, event);
     };

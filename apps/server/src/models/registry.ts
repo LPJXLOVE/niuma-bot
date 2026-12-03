@@ -2,9 +2,10 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { decrypt } from '../lib/crypto.js';
+import { createResilientFetch, type ResilientFetchOptions } from './resilient-fetch.js';
 
 type Provider = typeof schema.providers.$inferSelect;
 
@@ -31,13 +32,19 @@ const ANTHROPIC_THINKING_BUDGET: Record<ReasoningEffort, number> = {
   max: 32768,
 };
 
-export function buildModel(p: Provider, modelId: string, reasoningEffort?: ReasoningEffort | null): LanguageModel {
+export function buildModel(
+  p: Provider,
+  modelId: string,
+  reasoningEffort?: ReasoningEffort | null,
+  fetchOpts?: ResilientFetchOptions,
+): LanguageModel {
   const apiKey = p.apiKeyEnc ? decrypt(p.apiKeyEnc) : undefined;
   const baseURL = p.baseUrl || undefined;
   const openaiEffort = reasoningEffort === 'max' ? 'high' : reasoningEffort;
+  const resilientFetch = createResilientFetch(fetchOpts);
   switch (p.kind) {
     case 'anthropic': {
-      const base = createAnthropic({ apiKey, baseURL })(modelId);
+      const base = createAnthropic({ apiKey, baseURL, fetch: resilientFetch })(modelId);
       if (!reasoningEffort) return base;
       return wrapLanguageModel({
         model: base,
@@ -51,7 +58,7 @@ export function buildModel(p: Provider, modelId: string, reasoningEffort?: Reaso
       });
     }
     case 'openai': {
-      const base = createOpenAI({ apiKey, baseURL }).responses(modelId);
+      const base = createOpenAI({ apiKey, baseURL, fetch: resilientFetch }).responses(modelId);
       if (!openaiEffort) return base;
       return wrapLanguageModel({
         model: base,
@@ -66,11 +73,7 @@ export function buildModel(p: Provider, modelId: string, reasoningEffort?: Reaso
         baseURL,
         apiKey: apiKey ?? '',
         // 未配置 Key 的本地服务不应收到宿主机的 OpenAI 凭据。
-        fetch: apiKey ? undefined : (url, init) => {
-          const headers = new Headers(init?.headers);
-          headers.delete('Authorization');
-          return fetch(url, { ...init, headers });
-        },
+        fetch: createResilientFetch({ ...fetchOpts, stripAuth: !apiKey }),
       });
       return wrapLanguageModel({
         model: provider.responses(modelId),
@@ -85,7 +88,7 @@ export function buildModel(p: Provider, modelId: string, reasoningEffort?: Reaso
     }
     case 'openai-compatible': {
       if (!baseURL) throw new Error(`服务商 ${p.name} 缺少 Base URL`);
-      const base = createOpenAICompatible({ name: p.name, baseURL, apiKey, includeUsage: true })(modelId);
+      const base = createOpenAICompatible({ name: p.name, baseURL, apiKey, includeUsage: true, fetch: resilientFetch })(modelId);
       if (!openaiEffort) return base;
       return wrapLanguageModel({
         model: base,
@@ -97,11 +100,34 @@ export function buildModel(p: Provider, modelId: string, reasoningEffort?: Reaso
   }
 }
 
-export async function getModelForBot(bot: typeof schema.bots.$inferSelect): Promise<LanguageModel> {
+export async function getModelForBot(
+  bot: typeof schema.bots.$inferSelect,
+  fetchOpts?: ResilientFetchOptions,
+): Promise<LanguageModel> {
   if (!bot.providerId || !bot.modelId) throw new Error(`Bot「${bot.name}」还没有配置模型，请在 Bot 设置里选择服务商和模型`);
   const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, bot.providerId));
   if (!p) throw new Error('Bot 绑定的模型服务商已被删除');
-  return buildModel(p, bot.modelId, bot.agentConfig?.reasoningEffort);
+  return buildModel(p, bot.modelId, bot.agentConfig?.reasoningEffort, fetchOpts);
+}
+
+/** 如果 Bot 配置了备用模型（Fallback），解析并返回备用 LanguageModel 与展示信息；未配置或与主模型相同时返回 null */
+export async function getFallbackModelForBot(
+  bot: typeof schema.bots.$inferSelect,
+  fetchOpts?: ResilientFetchOptions,
+): Promise<{ model: LanguageModel; providerName: string; modelId: string } | null> {
+  const fb = bot.agentConfig?.fallbackModel;
+  if (!fb?.providerId || !fb?.modelId) return null;
+  if (fb.providerId === bot.providerId && fb.modelId === bot.modelId) return null;
+  const [p] = await db
+    .select()
+    .from(schema.providers)
+    .where(and(eq(schema.providers.id, fb.providerId), eq(schema.providers.teamId, bot.teamId)));
+  if (!p) return null;
+  return {
+    model: buildModel(p, fb.modelId, bot.agentConfig?.reasoningEffort, fetchOpts),
+    providerName: p.name,
+    modelId: fb.modelId,
+  };
 }
 
 /**

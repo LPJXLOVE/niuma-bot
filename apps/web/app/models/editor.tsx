@@ -18,7 +18,7 @@ export const uniq = (a: string[]) => [...new Set(a.map((s) => s.trim()).filter(B
 
 /** 哪些 Bot 在用这个服务商（对话模型 / 云端委派 / 图片模型） */
 export function usersOf(p: Provider, bots: Bot[]) {
-  return bots.filter((b) => b.providerId === p.id || b.agentConfig?.cloudDelegate?.providerId === p.id || b.agentConfig?.imageModel?.providerId === p.id);
+  return bots.filter((b) => b.providerId === p.id || b.agentConfig?.cloudDelegate?.providerId === p.id || b.agentConfig?.imageModel?.providerId === p.id || b.agentConfig?.fallbackModel?.providerId === p.id);
 }
 
 /* ───────────────────────── 编辑 / 新建 ───────────────────────── */

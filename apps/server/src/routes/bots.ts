@@ -64,6 +64,7 @@ const botBody = z.object({
       oneAtATime: z.boolean().optional(),
       notifyOnUpdates: z.boolean().optional(),
       imageModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),
+      fallbackModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),
       mcpToolPolicy: z.record(z.string().max(120), z.enum(['allow', 'ask', 'block'])).refine((r) => Object.keys(r).length <= 500, '最多 500 个工具').nullish(),
       acpCommand: z.string().trim().max(300).optional(),
       acpArgs: z.array(z.string().max(300)).max(30).optional(),
@@ -274,6 +275,7 @@ export async function botRoutes(app: FastifyInstance) {
     if (b.providerId) await providerOf(req, b.providerId);
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
+    if (b.agentConfig?.fallbackModel) await providerOf(req, b.agentConfig.fallbackModel.providerId);
     const { bot } = await createBot(teamId, b);
     await auditReq(req, { action: 'bot.create', target: { type: 'bot', id: bot.id }, summary: `创建 Bot「${bot.name}」` });
     return bot;
@@ -396,6 +398,7 @@ export async function botRoutes(app: FastifyInstance) {
       await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     }
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
+    if (b.agentConfig?.fallbackModel) await providerOf(req, b.agentConfig.fallbackModel.providerId);
     const { isPrimary, ...rest } = b;
     // 切换引擎或更新模型时，自动清洗明显跨引擎残留的 agentConfig.model（例如 claude-code 残留 gpt-*）
     const engineChanged = b.engine !== undefined && b.engine !== current.engine;

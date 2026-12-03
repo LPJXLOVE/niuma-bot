@@ -4,7 +4,8 @@ import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { redis, createRedis } from '../lib/redis.js';
-import { getModelForBot } from '../models/registry.js';
+import { getFallbackModelForBot, getModelForBot } from '../models/registry.js';
+import { isFallbackWorthyError, type RetryNotice } from '../models/resilient-fetch.js';
 import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
 import { skillMatchHint } from '../lib/skill-match.js';
@@ -445,7 +446,23 @@ export async function executeRun(runId: string) {
       return;
     }
 
-    const model = await getModelForBot(activeBot!);
+    // 按任务类型分级重试：交互式对话控制等待时长，后台无人值守任务（定时/Webhook/委派/流水线）给更高容错预算
+    const isBackgroundRun = run.trigger !== 'user' && run.trigger !== 'group';
+    const sdkMaxRetries = isBackgroundRun ? 5 : 3;
+    const networkRetries = isBackgroundRun ? 3 : 2;
+    const notifyRetry = (label: string) => (info: RetryNotice) => {
+      console.warn(`[run ${runId}] ${label} retry ${info.attempt}/${info.maxAttempts}: ${info.reason}`);
+      void publish(conversationId, {
+        type: 'run-status',
+        runId,
+        status: `${info.reason}，正在重连（第 ${info.attempt}/${info.maxAttempts} 次）…`,
+      }).catch(() => {});
+    };
+
+    const model = await getModelForBot(activeBot!, {
+      maxNetworkRetries: networkRetries,
+      onRetry: notifyRetry('primary'),
+    });
     ctx.imagesInToolResults = supportsImagesInToolResults(model);
 
     // 本次消息的附件放进 Bot 工作区（有云电脑放云电脑，没有时放本机工作目录），历史里的附件引用换成真实内容
@@ -576,126 +593,152 @@ export async function executeRun(runId: string) {
       },
     });
 
-    const result = streamText({
-      experimental_steering: steering,
-      onLanguageModelCallEnd: usageRecorder({ runId }),
-      onStepEnd: (st) => {
-        completedSteps.push(st.response.messages as ModelMessage[]);
-      },
-      model,
-      // 固定的提示词在前、每次不同的背景作为第二条系统消息：让工具定义能命中服务商的提示词缓存（见 prompt.ts）
-      system: STABLE_PROMPT,
-      allowSystemInMessages: true,
-      messages: [
-        {
-          role: 'system',
-          content: buildTaskContext({
-            bot,
-            memories,
-            teamMemories,
-            userProfile,
-            queryEmbedding,
-            skills,
-            mcpErrors: mcp.errors,
-            trigger: run.trigger,
-            query: lastText,
-            extra: [
-              group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : boardText,
-              team,
-              attachmentsOffline ? `## 注意\n${CLOUD_OFFLINE}（这次发来的附件没能放进云电脑：图片你能直接看到，其他附件现在读不到。）` : '',
-              workspace.kind === 'local' ? localWorkspaceNote(workspace.root, { browser: !!cloud.local?.browser, commands: !!cloud.local?.commands }) : '',
-              cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
-              browserProfileHint ? `## 浏览器身份\n${browserProfileHint}` : '',
-              fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
-              mentionHint(lastText, connectors),
-              skillMatchHint(skills, lastText, 'model'),
-              // 没配置图片生成、用户却想要图：告诉 Bot 怎么回答，别自己用代码画一张凑数
-              !imageOn && wantsImage(lastText) ? `## 图片生成没有配置\n你还没有选图片模型，没有生成图片的工具。用户想要 AI 生成的图片时，直接告诉他：先在「模型 · 图片模型」页（/models?tab=image）登记一个图片模型（如 gpt-image-1）并给这个 Bot 启用，也可以在这个 Bot 的设置（/b/${bot.id}/settings）里选择「图片模型」。不要用代码或脚本画一张图来凑数，除非用户明确要这样做（比如要图表、简单的几何图形）。` : '',
-            ],
-          }),
-        },
-        ...modelMessages,
+    const taskSystemContent = buildTaskContext({
+      bot,
+      memories,
+      teamMemories,
+      userProfile,
+      queryEmbedding,
+      skills,
+      mcpErrors: mcp.errors,
+      trigger: run.trigger,
+      query: lastText,
+      extra: [
+        group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : boardText,
+        team,
+        attachmentsOffline ? `## 注意\n${CLOUD_OFFLINE}（这次发来的附件没能放进云电脑：图片你能直接看到，其他附件现在读不到。）` : '',
+        workspace.kind === 'local' ? localWorkspaceNote(workspace.root, { browser: !!cloud.local?.browser, commands: !!cloud.local?.commands }) : '',
+        cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
+        browserProfileHint ? `## 浏览器身份\n${browserProfileHint}` : '',
+        fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',
+        mentionHint(lastText, connectors),
+        skillMatchHint(skills, lastText, 'model'),
+        // 没配置图片生成、用户却想要图：告诉 Bot 怎么回答，别自己用代码画一张凑数
+        !imageOn && wantsImage(lastText) ? `## 图片生成没有配置\n你还没有选图片模型，没有生成图片的工具。用户想要 AI 生成的图片时，直接告诉他：先在「模型 · 图片模型」页（/models?tab=image）登记一个图片模型（如 gpt-image-1）并给这个 Bot 启用，也可以在这个 Bot 的设置（/b/${bot.id}/settings）里选择「图片模型」。不要用代码或脚本画一张图来凑数，除非用户明确要这样做（比如要图表、简单的几何图形）。` : '',
       ],
-      tools: guardTools(ctx, tools, await sensitiveStrings(bot.teamId), mcp.toolAccess),
-      prepareStep: async ({ stepNumber, messages, steps }) => {
-        const pruned = pruneOldBrowserSnapshots(messages);
-        // 进展检测；第一次卡住时，能看图的模型再请一个独立观察者看一眼当前截图（换观察者，而不是让它再看仔细点）
-        const { stall: _stall, ...stallResult } = await stallStep(progress, steps, messages, pruned, {
-          inspect: ctx.imagesInToolResults ? (img) => inspectScreen(model, img, { abortSignal: abort.signal, onLanguageModelCallEnd: usageRecorder({ runId }) }) : undefined,
-        });
-        // 到了步数上限的最后一步：不能再调用工具，必须给出最终回复。否则运行会停在半路——没有结论，却被记为「成功」
-        if (bot.maxSteps > 0 && stepNumber >= bot.maxSteps - 1) {
+    });
+    const guardedTools = guardTools(ctx, tools, await sensitiveStrings(bot.teamId), mcp.toolAccess);
+
+    const runStreamWithModel = async (activeModel: typeof model, priorMessages: ModelMessage[], modelTag: string) => {
+      const res = streamText({
+        experimental_steering: steering,
+        onLanguageModelCallEnd: usageRecorder({ runId }),
+        onStepEnd: (st) => {
+          completedSteps.push(st.response.messages as ModelMessage[]);
+        },
+        model: activeModel,
+        // 固定的提示词在前、每次不同的背景作为第二条系统消息：让工具定义能命中服务商的提示词缓存（见 prompt.ts）
+        system: STABLE_PROMPT,
+        allowSystemInMessages: true,
+        messages: [
+          { role: 'system', content: taskSystemContent },
+          ...modelMessages,
+          ...priorMessages,
+        ],
+        tools: guardedTools,
+        prepareStep: async ({ stepNumber, messages, steps }) => {
+          const pruned = pruneOldBrowserSnapshots(messages);
+          // 进展检测；第一次卡住时，能看图的模型再请一个独立观察者看一眼当前截图（换观察者，而不是让它再看仔细点）
+          const { stall: _stall, ...stallResult } = await stallStep(progress, steps, messages, pruned, {
+            inspect: ctx.imagesInToolResults ? (img) => inspectScreen(activeModel, img, { abortSignal: abort.signal, onLanguageModelCallEnd: usageRecorder({ runId }) }) : undefined,
+          });
+          // 到了步数上限的最后一步：不能再调用工具，必须给出最终回复。否则运行会停在半路——没有结论，却被记为「成功」
+          if (bot.maxSteps > 0 && stepNumber >= bot.maxSteps - 1) {
+            return {
+              activeTools: loading.activeTools() as any,
+              toolChoice: 'none' as const,
+              messages: [...pruned, { role: 'user' as const, content: `【系统提示】已经到了步数上限（${bot.maxSteps} 步），这是最后一步，不能再调用工具。请基于目前已经得到的信息，直接给出最终回复：先说结论和已完成的部分，再明确列出还没做完的事和下一步该怎么继续。不要说你还要去查。` }],
+            };
+          }
+          // 提示只在升级的那一步追加一次：返回的 messages 会延续到后面的步骤
           return {
             activeTools: loading.activeTools() as any,
-            toolChoice: 'none' as const,
-            messages: [...pruned, { role: 'user' as const, content: `【系统提示】已经到了步数上限（${bot.maxSteps} 步），这是最后一步，不能再调用工具。请基于目前已经得到的信息，直接给出最终回复：先说结论和已完成的部分，再明确列出还没做完的事和下一步该怎么继续。不要说你还要去查。` }],
+            ...stallResult,
           };
-        }
-        // 提示只在升级的那一步追加一次：返回的 messages 会延续到后面的步骤
-        return {
-          activeTools: loading.activeTools() as any,
-          ...stallResult,
-        };
-      },
-      // 0 = 不限制：让模型自己决定什么时候做完（用户随时可以停止）
-      stopWhen: stepCountIs(
-        run.trigger === 'delegate'
-          ? (bot.maxSteps > 0 ? Math.min(bot.maxSteps, Number(process.env.DELEGATE_MAX_STEPS ?? 80)) : Number(process.env.DELEGATE_MAX_STEPS ?? 80))
-          : (bot.maxSteps > 0 ? bot.maxSteps : Number.MAX_SAFE_INTEGER),
-      ),
-      // 开启显式推理强度时省略 temperature，避免 OpenAI 推理模型与 Anthropic Extended Thinking 报错
-      temperature: bot.agentConfig?.reasoningEffort ? undefined : (bot.temperature ?? undefined),
-      abortSignal: abort.signal,
-      maxRetries: 2,
-      // 同一会话、同一 Bot 的请求带上相同的缓存键，让服务商（尤其是多后端的中转站）把它们路由到同一处命中提示词缓存
-      providerOptions: { openai: { promptCacheKey: `${conversationId}:${bot.id}` } },
-    });
+        },
+        // 0 = 不限制：让模型自己决定什么时候做完（用户随时可以停止）
+        stopWhen: stepCountIs(
+          run.trigger === 'delegate'
+            ? (bot.maxSteps > 0 ? Math.min(bot.maxSteps, Number(process.env.DELEGATE_MAX_STEPS ?? 80)) : Number(process.env.DELEGATE_MAX_STEPS ?? 80))
+            : (bot.maxSteps > 0 ? bot.maxSteps : Number.MAX_SAFE_INTEGER),
+        ),
+        // 开启显式推理强度时省略 temperature，避免 OpenAI 推理模型与 Anthropic Extended Thinking 报错
+        temperature: bot.agentConfig?.reasoningEffort ? undefined : (bot.temperature ?? undefined),
+        abortSignal: abort.signal,
+        maxRetries: sdkMaxRetries,
+        // 同一会话、同一 Bot 的请求带上相同的缓存键，让服务商（尤其是多后端的中转站）把它们路由到同一处命中提示词缓存
+        providerOptions: { openai: { promptCacheKey: `${conversationId}:${bot.id}:${modelTag}` } },
+      });
 
-    steerPending();
-    for await (const part of result.fullStream) {
-      switch (part.type) {
-        case 'steering-message': {
-          const p = part as any;
-          deliveredByStep.set(p.stepNumber, [...(deliveredByStep.get(p.stepNumber) ?? []), p.id]);
-          break;
+      steerPending();
+      for await (const part of res.fullStream) {
+        switch (part.type) {
+          case 'steering-message': {
+            const p = part as any;
+            deliveredByStep.set(p.stepNumber, [...(deliveredByStep.get(p.stepNumber) ?? []), p.id]);
+            break;
+          }
+          case 'text-delta':
+            await publish(conversationId, { type: 'text-delta', runId, text: part.text });
+            break;
+          case 'reasoning-delta':
+            await publish(conversationId, { type: 'reasoning-delta', runId, text: (part as any).text });
+            break;
+          // 模型一开始生成工具参数就先告诉前端：写长文件时参数要生成一两分钟，否则这段时间只能显示「正在想下一步」。
+          // 参数生成完后的 tool-call 用同一个 id 补上 input
+          case 'tool-input-start':
+            await publish(conversationId, { type: 'tool-call', runId, toolCallId: part.id, toolName: part.toolName, input: undefined });
+            break;
+          case 'tool-call':
+            await publish(conversationId, { type: 'tool-call', runId, toolCallId: part.toolCallId, toolName: part.toolName, input: slim(part.input) });
+            break;
+          case 'tool-result':
+            await publish(conversationId, { type: 'tool-result', runId, toolCallId: part.toolCallId, toolName: part.toolName, output: slim(part.output) });
+            break;
+          case 'tool-error':
+            await publish(conversationId, {
+              type: 'tool-result',
+              runId,
+              toolCallId: part.toolCallId,
+              toolName: part.toolName,
+              output: { error: String((part as any).error?.message ?? (part as any).error) },
+              isError: true,
+            });
+            break;
+          case 'error':
+            throw (part as any).error;
         }
-        case 'text-delta':
-          await publish(conversationId, { type: 'text-delta', runId, text: part.text });
-          break;
-        case 'reasoning-delta':
-          await publish(conversationId, { type: 'reasoning-delta', runId, text: (part as any).text });
-          break;
-        // 模型一开始生成工具参数就先告诉前端：写长文件时参数要生成一两分钟，否则这段时间只能显示「正在想下一步」。
-        // 参数生成完后的 tool-call 用同一个 id 补上 input
-        case 'tool-input-start':
-          await publish(conversationId, { type: 'tool-call', runId, toolCallId: part.id, toolName: part.toolName, input: undefined });
-          break;
-        case 'tool-call':
-          await publish(conversationId, { type: 'tool-call', runId, toolCallId: part.toolCallId, toolName: part.toolName, input: slim(part.input) });
-          break;
-        case 'tool-result':
-          await publish(conversationId, { type: 'tool-result', runId, toolCallId: part.toolCallId, toolName: part.toolName, output: slim(part.output) });
-          break;
-        case 'tool-error':
-          await publish(conversationId, {
-            type: 'tool-result',
-            runId,
-            toolCallId: part.toolCallId,
-            toolName: part.toolName,
-            output: { error: String((part as any).error?.message ?? (part as any).error) },
-            isError: true,
-          });
-          break;
-        case 'error':
-          throw (part as any).error;
       }
+      return res;
+    };
+
+    let preFallbackMessages: ModelMessage[] = [];
+    let result: Awaited<ReturnType<typeof runStreamWithModel>>;
+    try {
+      result = await runStreamWithModel(model, [], 'primary');
+    } catch (primaryErr: any) {
+      if (abort.signal.aborted || !isFallbackWorthyError(primaryErr)) throw primaryErr;
+      const fb = await getFallbackModelForBot(activeBot!, {
+        maxNetworkRetries: networkRetries,
+        onRetry: notifyRetry('fallback'),
+      });
+      if (!fb) throw primaryErr;
+      console.warn(`[run ${runId}] primary model failed (${primaryErr?.message ?? primaryErr}), switching to fallback ${fb.providerName}/${fb.modelId}`);
+      await publish(conversationId, {
+        type: 'run-status',
+        runId,
+        status: `主模型暂时不可用，已自动切换至备用模型 ${fb.providerName} · ${fb.modelId}`,
+      });
+      preFallbackMessages = completedSteps.flat();
+      ctx.imagesInToolResults = supportsImagesInToolResults(fb.model);
+      result = await runStreamWithModel(fb.model, preFallbackMessages, `fallback:${fb.modelId}`);
     }
 
     // 等追加消息都有了结果（交给 Bot / 没来得及），再写记录
     followSub?.disconnect();
     await steerChain;
     await Promise.all(outcomes);
-    const responseMessages = await result.responseMessages;
+    const responseMessages = [...preFallbackMessages, ...(await result.responseMessages)];
     let seq = await nextSeq(conversationId);
     if (deliveredByStep.size) {
       // 追加消息按交给 Bot 的位置插进这一轮的记录：第 N 步之前

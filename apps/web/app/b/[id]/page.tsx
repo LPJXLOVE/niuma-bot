@@ -456,7 +456,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
   // 停止：点了之后显示「正在停止…」，10 秒还没停下就恢复按钮，可以再点
   const [stopping, setStopping] = useState(false);
-  const runInfo: RunInfo = { bot, startedAt: run?.createdAt, queued: run?.status === 'queued', queueReason: (run as any)?.reason, stopping, waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? tc('page.takeoverCloud') : toolLabel(approvals[0].toolName, locale)) : null };
+  const runInfo: RunInfo = { bot, startedAt: run?.createdAt, queued: run?.status === 'queued', queueReason: (run as any)?.reason, statusText: (run as any)?.statusText, stopping, waitingForInput: activeForms.some((form) => form.status === 'pending'), waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? tc('page.takeoverCloud') : toolLabel(approvals[0].toolName, locale)) : null };
   useEffect(() => setStopping(false), [runId]);
   async function stop() {
     if (!runId) return;
