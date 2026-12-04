@@ -55,17 +55,35 @@ export function collect({ prefix, max, stable, base }) {
       ref = prefix + String(n);
       el.setAttribute('data-ob-ref', ref);
     }
+    const tag = el.tagName.toLowerCase();
+    const type = el.getAttribute('type');
     // 密码框、一次性验证码、银行卡号这类敏感输入永远不读取内容（含用 CSS 把文字遮成圆点的伪密码框）
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     const masked = style.webkitTextSecurity && style.webkitTextSecurity !== 'none';
     const sensitive = el.type === 'password' || masked || /current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp/.test(ac);
     const value = sensitive ? (el.value ? '••••••' : '') : el.value;
-    const label = (el.getAttribute('aria-label') || el.innerText || value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || (fileInput ? [...(el.labels ?? [])].map((label) => label.innerText).join(' ') || el.parentElement?.innerText || el.id || '文件' : ''))
+    const isCheckable = type === 'checkbox' || type === 'radio';
+    const fromLabels = el.labels?.length
+      ? [...el.labels].map((l) => {
+          const c = l.cloneNode(true);
+          for (const child of c.querySelectorAll('input,select,textarea,button,option')) child.remove();
+          return c.textContent || '';
+        }).join(' ').trim()
+      : '';
+    const label = (
+      el.getAttribute('aria-label') ||
+      el.innerText ||
+      (isCheckable ? '' : value) ||
+      fromLabels ||
+      el.getAttribute('placeholder') ||
+      el.getAttribute('title') ||
+      el.getAttribute('name') ||
+      (isCheckable ? value : '') ||
+      (fileInput ? el.parentElement?.innerText || el.id || '文件' : '')
+    )
       .trim()
       .replace(/\s+/g, ' ')
       .slice(0, 80);
-    const tag = el.tagName.toLowerCase();
-    const type = el.getAttribute('type');
     let extra = '';
     if (tag === 'a' && el.href) extra = ` -> ${el.href.slice(0, 120)}`;
     if (tag === 'select') extra = ` 选项: ${[...el.options].slice(0, 15).map((o) => (o.selected ? `*${o.label}` : o.label)).join(' | ')}`;
