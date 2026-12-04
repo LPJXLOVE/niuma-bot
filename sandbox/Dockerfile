@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /opt/openbot
 COPY package.json ./
 RUN npm install --omit=dev && npm cache clean --force
-COPY daemon.mjs browser-dom.mjs egress-proxy.mjs fs-ops.mjs fs-helper.mjs start.sh entry.sh start.html ./
+COPY daemon.mjs browser-dom.mjs browser-page.mjs browser-run.mjs egress-proxy.mjs fs-ops.mjs fs-helper.mjs start.sh entry.sh start.html ./
 COPY run-as /opt/openbot/run-as
 COPY --chown=pwuser:pwuser fluxbox-init /home/pwuser/.fluxbox/init
 COPY --chown=pwuser:pwuser fluxbox-apps /home/pwuser/.fluxbox/apps

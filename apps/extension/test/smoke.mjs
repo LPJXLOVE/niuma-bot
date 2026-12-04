@@ -27,8 +27,22 @@ if (!strict) {
 }
 
 // 测试页
+const RUN_PAGE = `<title>批量</title><h1>发布表单</h1>
+  <label>标题（必填） <input id=title></label>
+  <label>分区 <select id=sel><option>甲</option><option>乙</option></select></label>
+  <label><input type=checkbox id=bacon> 培根</label>
+  <button onclick="document.getElementById('step2').hidden=false">下一步</button>
+  <div id=step2 hidden>第二步：确认信息</div>
+  <button onclick="setTimeout(()=>{const t=document.createElement('p');t.textContent='保存成功';document.body.append(t)},800)">保存</button>
+  <button onclick="setTimeout(()=>{document.getElementById('st').textContent='上传失败：网络错误'},600)">坏的上传</button>
+  <button>没反应的按钮</button>
+  <button onclick="document.title='误点了发布'">发布<span>正片</span></button>
+  <button onclick="confirm('确定删除吗？')">删除草稿</button>
+  <label>文件 <input type=file></label>
+  <p id=st>初始状态</p>`;
 const page = http.createServer((req, res) => {
   res.setHeader('content-type', 'text/html; charset=utf-8');
+  if (req.url === '/run') return res.end(RUN_PAGE);
   res.end(`<title>表单</title><h1>你好</h1><a href="/two" target="_blank">新页</a>
   <input id=q placeholder="搜索"><select id=s><option>甲</option><option>乙</option></select>
   <button id=b onclick="document.title='点了:'+document.getElementById('q').value+':'+document.getElementById('s').value">提交按钮</button>
@@ -156,6 +170,41 @@ if (wildcard) {
   check(/\/$/.test(t.url), '关闭后回到第一个标签页');
   const grp = await sw.evaluate(async () => (await chrome.tabGroups.query({})).map((g) => g.title));
   check(grp.includes('Niuma Bot'), 'Bot 的标签页在「Niuma Bot」标签组里');
+  // ---- browser_run：一串动作逐步执行并核对，引擎和云电脑共用（run.js） ----
+  {
+    const runUrl = `${url}run`;
+    ok(await call({ action: 'navigate', url: runUrl }), 'navigate run page');
+    let r = ok(await call({ action: 'run', steps: [
+      { action: 'type', target: { label: '标题' }, text: '新标题' },
+      { action: 'select', target: { label: '分区' }, value: '乙' },
+      { action: 'click', target: { text: '培根' } },
+      { action: 'click', target: { text: '下一步' }, expect: { text: '第二步' } },
+      { action: 'click', target: { text: '保存' }, expect: { text: '保存成功' } },
+    ] }), 'run');
+    check(r.run.ok && r.run.completed === 5, `browser_run：5 步全部做成并核对通过 ${JSON.stringify(r.run.failed ?? '')}`);
+    check(r.text === undefined && /下一步/.test(r.interactiveElements) && r.run.newText.includes('保存成功'), '全部通过时只回元素列表和新出现的文字');
+    const tab = ctx.pages().find((p) => p.url() === runUrl);
+    const st = await tab.evaluate(() => [document.getElementById('title').value, document.getElementById('sel').value, document.getElementById('bacon').checked]);
+    check(JSON.stringify(st) === '["新标题","乙",true]', `输入、选择、勾选在页面上真的生效：${JSON.stringify(st)}`);
+    r = ok(await call({ action: 'run', steps: [
+      { action: 'click', target: { text: '坏的上传' }, expect: { text: '上传成功', failOn: ['上传失败'] } },
+      { action: 'click', target: { text: '没反应的按钮' } },
+    ] }), 'run fail');
+    check(!r.run.ok && r.run.failed.step === 1 && /上传失败/.test(r.run.failed.reason) && typeof r.text === 'string', `出现失败文字：停在第 1 步并给完整快照（${r.run.failed?.reason}）`);
+    r = ok(await call({ action: 'run', steps: [{ action: 'click', target: { text: '没反应的按钮' } }] }), 'run noop');
+    check(!r.run.ok && /没有任何变化/.test(r.run.failed.reason), `点了没反应：当场发现（${r.run.failed?.reason}）`);
+    r = ok(await call({ action: 'run', steps: [{ action: 'click', target: { text: '正片' } }] }), 'run part');
+    check(!r.run.ok && /是「发布正片」的一部分/.test(r.run.failed.reason) && (await tab.title()) !== '误点了发布', `文字只是按钮的一部分：不点（${r.run.failed?.reason}）`);
+    r = ok(await call({ action: 'run', steps: [{ action: 'click', target: { label: '标题' }, expect: { changed: false } }] }), 'run loose click');
+    check(!r.run.ok && /找不到「标题」/.test(r.run.failed.reason), `点击时标签不按包含找（${r.run.failed?.reason}）`);
+    r = ok(await call({ action: 'run', steps: [{ action: 'upload', target: { label: '文件' }, paths: ['/tmp/a.txt'] }] }), 'run upload');
+    check(!r.run.ok && /不支持上传/.test(r.run.failed.reason), `上传：明确说扩展不支持（${r.run.failed?.reason}）`);
+    if (!nodebug) {
+      r = ok(await call({ action: 'run', steps: [{ action: 'click', target: { text: '删除草稿' }, expect: { changed: false } }, { action: 'click', target: { text: '下一步' } }] }), 'run dialog');
+      check(!r.run.ok && r.run.failed.step === 1 && /对话框.*确定删除吗/.test(r.run.failed.reason), `弹出确认框：停下，后面的步骤不执行（${r.run.failed?.reason}）`);
+    }
+    ok(await call({ action: 'navigate', url }), 'navigate back');
+  }
   const log = await sw.evaluate(() => chrome.storage.local.get('log'));
   check(!JSON.stringify(log).includes('牛马'), '操作记录里没有输入的文字');
 }

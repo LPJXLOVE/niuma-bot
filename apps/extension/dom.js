@@ -1,4 +1,19 @@
-// 自动生成，不要手改：来自 sandbox/browser-dom.mjs，用 `npm run sync -w @openbot/extension` 更新
+// 自动生成，不要手改：来自 sandbox/browser-page.mjs，用 `npm run sync -w @openbot/extension` 更新
+/**
+ * 在页面里执行的函数：给元素编号（collect），以及 browser_run 核对用的读取、按描述找元素。
+ * 云电脑（sandbox/browser-dom.mjs，Playwright）和 Chrome 扩展（apps/extension/dom.js，由 `npm run sync -w @openbot/extension` 原样复制）共用这一份。
+ * 这个文件不能 import 任何东西：扩展里没有 Node，每个函数还会被单独序列化后注入页面。
+ */
+
+/**
+ * 给页面上的可交互元素编号。
+ * 默认（云电脑）：每次重新编号，写在元素的 data-ob-ref 属性上，由 Playwright 按属性找回元素。
+ * stable（浏览器扩展）：编号稳定——同一个元素在页面存活期间始终是同一个编号，页面重新渲染、插入新元素都不会让旧编号指到别的元素；
+ * 不往页面 DOM 里写任何东西，元素存在 WeakRef 里，用 window.__obResolve(ref) 找回；页面刷新后编号作废，找不到会明确报错而不是点错。
+ * 返回的 epoch 标识「这一份编号属于哪个页面文档」，页面刷新后会变。
+ * base：这个页面文档的编号从 base+1 开始。调用方给每个新文档分配互不重叠的编号段，这样旧页面的编号在新页面里
+ * 不会恰好又指到另一个元素（计数器从 1 重新开始的话，跳转后旧编号会被静默点中新页面上的别的东西）。
+ */
 export function collect({ prefix, max, stable, base }) {
   const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable=true],[onclick]';
   const out = [];
@@ -76,3 +91,151 @@ export function collect({ prefix, max, stable, base }) {
   return { elements: out, canvases, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '', ...(stable ? { epoch: reg.epoch, fresh } : {}) };
 }
 
+// ---------------- 下面的函数都在页面里执行（Playwright 的 evaluate、扩展的 chrome.scripting.executeScript）：必须自包含，不能引用外面的变量 ----------------
+// 参数 x 可以是元素（Playwright 传入）或稳定编号（扩展传入，用 collect stable 建的 window.__obResolve 找回元素）。
+
+/** 元素（默认整页）里看得见的文字，含开放的 Shadow DOM（微前端后台的界面在里面，innerText 读不到）。 */
+export function deepText(x) {
+  const start = typeof x === 'string' ? window.__obResolve?.(x) : x ?? document.body;
+  if (!start) return typeof x === 'string' ? null : '';
+  const parts = [start.innerText ?? ''];
+  const walk = (node, depth) => {
+    for (const host of node.querySelectorAll('*')) {
+      if (!host.shadowRoot) continue;
+      for (const child of host.shadowRoot.children) if (child.tagName !== 'STYLE' && child.tagName !== 'SCRIPT') parts.push(child.innerText ?? '');
+      if (depth < 6) walk(host.shadowRoot, depth + 1);
+    }
+  };
+  walk(start, 0);
+  return parts.join('\n');
+}
+
+/** 页面状态指纹：表单状态（勾选、输入值、展开）。和网址、可见文字一起，用来判断一次操作「有没有让页面发生任何变化」 */
+export function pageState() {
+  const form = [];
+  const walk = (root, depth) => {
+    for (const el of root.querySelectorAll('input,textarea,select,[aria-checked],[aria-selected],[aria-expanded],[aria-pressed]')) {
+      form.push(`${el.tagName}|${el.type ?? ''}|${el.value ?? ''}|${el.checked ?? ''}|${el.getAttribute('aria-checked') ?? ''}|${el.getAttribute('aria-selected') ?? ''}|${el.getAttribute('aria-expanded') ?? ''}|${el.getAttribute('aria-pressed') ?? ''}`);
+    }
+    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) walk(host.shadowRoot, depth + 1);
+  };
+  walk(document, 0);
+  return form.join('\n');
+}
+
+/** 勾选框、单选框、开关（包括包着它的 label、用 ARIA 写的）当前的选中状态；不是这类元素返回 null */
+export function toggleState(x) {
+  const el = typeof x === 'string' ? window.__obResolve?.(x) : x;
+  if (!el) return null;
+  const input = el instanceof HTMLLabelElement ? el.control : el instanceof HTMLInputElement ? el : null;
+  if (input instanceof HTMLInputElement && (input.type === 'checkbox' || input.type === 'radio')) return { kind: input.type, checked: input.checked };
+  const role = el.getAttribute?.('role');
+  if (['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(role) && el.hasAttribute('aria-checked')) return { kind: role.endsWith('radio') ? 'radio' : 'checkbox', checked: el.getAttribute('aria-checked') === 'true' };
+  return null;
+}
+
+/** 输入框当前的值（不是输入框就是元素里的文字）；元素不在了返回 null */
+export function fieldValue(x) {
+  const el = typeof x === 'string' ? window.__obResolve?.(x) : x;
+  if (!el) return null;
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement ? el.value : el.innerText ?? el.textContent ?? '';
+}
+
+/** 下拉框现在选中的选项：每项的 label 和 value */
+export function selectedOptions(x) {
+  const el = typeof x === 'string' ? window.__obResolve?.(x) : x;
+  return [...(el?.selectedOptions ?? [])].flatMap((o) => [o.label, o.value]);
+}
+
+/**
+ * 用文字找到的元素，实际点下去的是哪个控件：最近的按钮、链接这类祖先（包括它自己）的名字；不在这类控件里返回 null。
+ * 完全一致的文字也可能只是按钮里的一段字（<button>发布<span>作品</span></button> 里的「作品」），点它等于点「发布作品」。
+ */
+export function controlName(x) {
+  const el = typeof x === 'string' ? window.__obResolve?.(x) : x;
+  const c = el?.closest?.('button,a[href],summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch]');
+  if (!c) return null;
+  return (c.getAttribute('aria-label') || c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 按文字、标签、占位文字找元素（Chrome 扩展用；云电脑用 Playwright 的 getByRole / getByLabel，见 browser-dom.mjs 的 resolveTarget）。
+ * 规则和云电脑一致，因为审批看的是模型写的这段文字（policy.ts 的 decideBrowserRun：text ?? label ?? placeholder）：
+ * - 只按其中一种找，优先级和审批一致；
+ * - 默认完全一致，loose（只填字不提交、上传）才允许标签、占位文字按包含找；
+ * - 找到多个时要 nth，不猜；
+ * - 用文字找到的如果只是某个按钮里的一段字，按钮全名不一致就报错，不点。
+ * 扩展：找到后登记进稳定编号表（要先跑过 collect stable），返回 { ref }，之后的动作按编号做。
+ * 云电脑（给了 mark）：在元素上写 data-ob-find=mark，返回 { marked: true }，由 Playwright 按属性找回（每个 frame 各跑一次）。
+ * 找不到返回 { __error, missing: true }；不唯一等其他问题只有 __error。
+ */
+export function findTarget({ target, loose, mark }) {
+  const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  const kind = target?.text ? 'text' : target?.label ? 'label' : target?.placeholder ? 'placeholder' : null;
+  if (!kind) return { __error: '缺少要操作的元素（ref、text、label 或 placeholder）' };
+  const what = String(target[kind]);
+  const want = norm(what);
+  const reg = window.__obRegistry;
+  if (!mark && !reg) return { __error: '页面编号还没建立，请先 browser_snapshot' };
+  const deep = (query, root = document, acc = [], depth = 0) => {
+    for (const el of root.querySelectorAll(query)) acc.push(el);
+    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) deep(query, host.shadowRoot, acc, depth + 1);
+    return acc;
+  };
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+  };
+  const byIds = (el) => norm((el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map((id) => el.getRootNode().getElementById?.(id)?.innerText ?? '').join(' '));
+  // 标签文字不算里面嵌着的输入框、下拉框（<label>分区 <select>…</select></label> 的标签是「分区」，不是「分区 甲 乙」）
+  const labelText = (l) => {
+    const c = l.cloneNode(true);
+    for (const n of c.querySelectorAll('input,select,textarea,button,option')) n.remove();
+    return c.textContent;
+  };
+  const labelsOf = (el) => [el.getAttribute('aria-label'), byIds(el), ...[...(el.labels ?? [])].map(labelText)].map(norm).filter(Boolean);
+  const nameOf = (el) => {
+    const own = norm(el.getAttribute('aria-label')) || byIds(el);
+    if (own) return own;
+    if (el.labels?.length) return norm([...el.labels].map(labelText).join(' '));
+    if (el instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(el.type)) return norm(el.value);
+    return norm(el.innerText) || norm(el.getAttribute('title'));
+  };
+  const tiers = [];
+  if (kind === 'text') {
+    const controls = deep('a[href],button,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio]');
+    tiers.push(controls.filter((el) => nameOf(el) === want));
+    // 文字完全一致的最小元素（和 Playwright 的 getByText exact 一样：子元素里还有完全一致的，取子元素）
+    const all = deep('body *').filter((el) => !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName));
+    tiers.push(all.filter((el) => norm(el.innerText) === want && ![...el.children].some((c) => norm(c.innerText) === want)));
+  } else {
+    const fields = deep('input,textarea,select,[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=spinbutton],[role=slider]');
+    const texts = (el) => (kind === 'label' ? labelsOf(el) : [norm(el.getAttribute('placeholder'))].filter(Boolean));
+    tiers.push(fields.filter((el) => texts(el).some((t) => t === want)));
+    if (loose) tiers.push(fields.filter((el) => texts(el).some((t) => t.includes(want))));
+  }
+  for (const tier of tiers) {
+    const found = tier.filter(visible);
+    if (!found.length) continue;
+    let el = found[0];
+    if (found.length > 1) {
+      if (Number.isInteger(target.nth) && target.nth >= 0 && target.nth < found.length) el = found[target.nth];
+      else return { __error: `页面上有 ${found.length} 个「${what}」，分不清是哪一个：改用快照里的 ref，或加 nth（从 0 数）` };
+    }
+    if (kind === 'text') {
+      const c = el.closest('button,a[href],summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch]');
+      const name = c ? nameOf(c) : null;
+      if (name && name !== want) return { __error: `「${what}」是「${name.slice(0, 60)}」的一部分，点它就是点「${name.slice(0, 60)}」：改用快照里的 ref，或写完整的文字` };
+    }
+    if (mark) {
+      for (const old of deep('[data-ob-find]')) if (old.getAttribute('data-ob-find') !== mark) old.removeAttribute('data-ob-find');
+      el.setAttribute('data-ob-find', mark);
+      return { marked: true };
+    }
+    let id = reg.byEl.get(el);
+    if (!id) { id = String(++reg.next); reg.byEl.set(el, id); reg.byId.set(id, new WeakRef(el)); }
+    return { ref: id };
+  }
+  return { __error: `页面上找不到「${what}」${kind !== 'text' && !loose ? '（点击、选择、回车提交时要和标签完全一致，或改用快照里的 ref）' : ''}`, missing: true };
+}

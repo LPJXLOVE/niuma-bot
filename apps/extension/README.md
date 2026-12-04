@@ -56,7 +56,11 @@
 
 ## 开发
 
-- `dom.js` 是 `sandbox/browser-dom.mjs` 的 `collect` 生成出来的（给页面元素编号，和云电脑共用同一份逻辑）。改了那边之后 `npm run sync -w @openbot/extension`。
-- `npm run check -w @openbot/extension`：检查 dom.js 是否同步、语法是否正确。
+- `dom.js`、`run.js` 是从云电脑那边原样复制来的，和云电脑共用同一份逻辑，不要手改：
+  - `dom.js` ← `sandbox/browser-page.mjs`：在页面里执行的函数（给元素编号，browser_run 按文字、标签找元素和读取页面状态）
+  - `run.js` ← `sandbox/browser-run.mjs`：browser_run 的执行引擎（逐步执行、核对期望）
+  改了那边之后 `npm run sync -w @openbot/extension`。
+- browser_run 在扩展里不支持上传和 iframe 里的元素（扩展本来就不支持）；走到上传那一步会停下并说明。
+- `npm run check -w @openbot/extension`：检查 dom.js、run.js 是否同步、语法是否正确。
 - `npm run smoke -w @openbot/extension`：在真实 Chromium 里加载扩展跑三组冒烟测试（没授权被拦 / 只有网站授权 / 加调试权限的真实输入），需要 Playwright 的 Chromium，或设置 `CHROME_EXE`。
 - 服务端的配对和节点通道测试：`apps/server/test/77-browser-extension.test.ts`。

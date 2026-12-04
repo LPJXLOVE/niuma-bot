@@ -38,7 +38,8 @@ const srv = path.join(out, 'server');
 fs.mkdirSync(path.join(srv, 'apps/server'), { recursive: true });
 for (const f of ['dist', 'drizzle', 'agent-bridge', 'assets', 'package.json']) copy(path.join(root, 'apps/server', f), path.join(srv, 'apps/server', f));
 fs.mkdirSync(path.join(srv, 'sandbox'), { recursive: true });
-copy(path.join(root, 'sandbox/daemon.mjs'), path.join(srv, 'sandbox/daemon.mjs'));
+// 本机模式直接用 node 跑 daemon.mjs：它 import 的同目录模块（browser-dom.mjs、fs-ops.mjs 等）也要带上
+for (const f of fs.readdirSync(path.join(root, 'sandbox')).filter((f) => f.endsWith('.mjs'))) copy(path.join(root, 'sandbox', f), path.join(srv, 'sandbox', f));
 // 生产依赖：用根 lockfile 在暂存目录里装一遍，保证版本和开发时一致
 fs.copyFileSync(path.join(root, 'package-lock.json'), path.join(srv, 'package-lock.json'));
 fs.writeFileSync(path.join(srv, 'package.json'), JSON.stringify({ name: 'openbot', private: true, workspaces: ['apps/server'] }));

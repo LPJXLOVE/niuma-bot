@@ -346,7 +346,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         '一次交一串浏览器动作，每步写上期望的结果：工具依次执行并核对，全部符合只返回很短的结果；遇到第一个不符合期望的步骤就停下，返回原因和完整快照。'
         + '能预见后面几步时优先用它，比一步一步调用省很多轮。'
         + '每步：action = click / type / press / select / upload / navigate / scroll / hover / wait；'
-        + 'target = { ref }（快照编号）或 { text }（按钮、链接上完整的文字，页面上必须只有一个，后面步骤里新出现的元素也能这样指定）或 { label } / { placeholder }（输入框），重名时加 nth（从 0 数）。'
+        + 'target = { ref }（快照编号）或 { text }（按钮、链接上完整的文字，页面上必须只有一个，后面步骤里新出现的元素也能这样指定）或 { label } / { placeholder }（输入框），重名时加 nth（从 0 数）；只写其中一种。点击、选择、回车提交时文字要和页面上完全一致（只填字时标签可以只写一部分），文字只是某个按钮的一部分时会报错，改用 ref 或写全。'
         + 'type 带 text（可加 submit），press 带 key，select 带 value，upload 带 paths，navigate 带 url。'
         + 'expect（期望，满足才算这步做成）：text 新出现其中任意一段；gone 这些文字全部消失；failOn 新出现其中任意一段就判失败（建议带上「失败」「错误」这类）；url 网址包含；changed 页面是否必须有变化。'
         + 'type 会自动核对输入框里的值，select 会自动核对选中的选项，点勾选框、单选框、开关会自动核对点完后的选中状态（不用写期望）；其他 click 默认要求页面有变化（点空了会立刻发现），明知不会变化时写 changed: false。'

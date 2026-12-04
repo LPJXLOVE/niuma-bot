@@ -187,6 +187,46 @@ describe('browser_run：一次执行一串动作，逐步核对期望', () => {
     assert.match(r.failed.reason, /找不到「不存在的按钮」/);
   });
 
+  it('点到的必须就是审批看过的那段文字：不按包含找、不换一种描述、不点只含这段字的大按钮', async () => {
+    await page.setContent(`<body>
+      <button aria-label="发布作品" onclick="window.hit.push('aria')">✓</button>
+      <button onclick="window.hit.push('span')">发布<span>正片</span></button>
+      <label>标题（必填） <input id="t"></label>
+      <script>window.hit = []</script></body>`);
+    const hit = () => page.evaluate(() => (window as any).hit as string[]);
+    // label 按包含会找到「发布作品」，审批只看到了「作品」
+    let r = await runSteps(page, [{ action: 'click', target: { label: '作品' }, expect: { changed: false } }], hooks());
+    assert.equal(r.ok, false);
+    assert.match(r.failed.reason, /找不到「作品」/);
+    // text 找不到，不能悄悄换成 label 去找（审批看的是 text）
+    r = await runSteps(page, [{ action: 'click', target: { text: '取消', label: '发布作品' }, expect: { changed: false } }], hooks());
+    assert.equal(r.ok, false);
+    assert.match(r.failed.reason, /找不到「取消」/);
+    // 「正片」只是「发布正片」按钮里的一段字
+    r = await runSteps(page, [{ action: 'click', target: { text: '正片' }, expect: { changed: false } }], hooks());
+    assert.equal(r.ok, false);
+    assert.match(r.failed.reason, /是「发布正片」的一部分/);
+    assert.deepEqual(await hit(), []);
+    // 只填字（不提交）仍然可以按包含找输入框
+    r = await runSteps(page, [{ action: 'type', target: { label: '标题' }, text: 'abc' }], hooks());
+    assert.equal(r.ok, true, JSON.stringify(r.failed));
+    // 写完整的文字：照常点
+    r = await runSteps(page, [{ action: 'click', target: { text: '发布作品' }, expect: { changed: false } }], hooks());
+    assert.equal(r.ok, true, JSON.stringify(r.failed));
+    assert.deepEqual(await hit(), ['aria']);
+  });
+
+  it('标签里嵌着下拉框（<label>分区 <select>）：按「分区」能选中，不被下拉框的选项文字干扰', async () => {
+    await page.setContent(`<label>分区 <select id="sel"><option>甲</option><option>乙</option></select></label>`);
+    const r = await runSteps(page, [{ action: 'select', target: { label: '分区' }, value: '乙' }], hooks());
+    assert.equal(r.ok, true, JSON.stringify(r.failed));
+    assert.equal(await page.inputValue('#sel'), '乙');
+    // 留下的临时标记不影响下一次查找
+    const r2 = await runSteps(page, [{ action: 'select', target: { label: '分区' }, value: '甲' }], hooks());
+    assert.equal(r2.ok, true, JSON.stringify(r2.failed));
+    assert.equal(await page.locator('[data-ob-find]').count(), 1);
+  });
+
   it('弹出确认框：停下交给模型，后面按「没有弹窗」写的步骤不再执行', async () => {
     const r = await runSteps(page, [
       { action: 'click', target: { text: '删除草稿' }, expect: { changed: false } },

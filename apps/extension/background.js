@@ -5,7 +5,8 @@
 //   用户在弹窗里逐个网站点「允许」，浏览器才会真正放行；没授权的网站，脚本注入会被浏览器直接拒绝。
 // - Bot 只在自己的标签页里操作（归入「Niuma Bot」标签组），不碰你正在看的其他标签页。
 // - 操作记录只保存「做了什么、哪个网站」，不保存输入的文字、页面内容。
-import { collect } from './dom.js';
+import { collect, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './dom.js';
+import { newLines, runSteps } from './run.js';
 
 const HEARTBEAT_MS = 20_000;
 const MAX_LOG = 40;
@@ -491,6 +492,113 @@ async function screenshot(tabId) {
   return { url: (await chrome.tabs.get(tabId)).url, base64: r.data };
 }
 
+// ---------------- 单步操作（单独调用和 browser_run 共用）----------------
+async function doNavigate(tabId, url) {
+  const origin = originOf(url);
+  if (!origin) throw new Error('只能打开 http 或 https 开头的网址（不支持 file://、chrome:// 等）。');
+  await ensureGranted(origin);
+  const loaded = waitLoaded(tabId, 45_000);
+  await chrome.tabs.update(tabId, { url });
+  await sleep(300);
+  await loaded;
+  await sleep(500);
+}
+async function doClick(tabId, ref, { double = false, button } = {}) {
+  badRef(ref);
+  if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(ref)]); await mouseClick(tabId, c.x, c.y, { double, button: button === 'right' ? 'right' : 'left' }); }
+  else await inPage(tabId, pClick, [String(ref)]);
+}
+async function doHover(tabId, ref) {
+  badRef(ref);
+  if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(ref)]); await mouse(tabId, { type: 'mouseMoved', x: c.x, y: c.y }); }
+  else await inPage(tabId, pHover, [String(ref)]);
+}
+async function doType(tabId, ref, text, submit) {
+  badRef(ref);
+  if (await hasDebugger()) {
+    await inPage(tabId, pFocusSelect, [String(ref)]);
+    if (text) await cdp(tabId, 'Input.insertText', { text });
+    else await pressKey(tabId, 'Backspace');
+    if (submit) await pressKey(tabId, 'Enter');
+  } else await inPage(tabId, pType, [String(ref), text, !!submit]);
+}
+async function doSelect(tabId, ref, values) {
+  badRef(ref);
+  await inPage(tabId, pSelect, [String(ref), values]);
+}
+async function doPress(tabId, key) {
+  if (await hasDebugger()) await pressKey(tabId, key);
+  else await inPage(tabId, pPress, [key]);
+}
+
+/**
+ * browser_run：一串「动作 + 期望」，引擎和云电脑共用（run.js ← sandbox/browser-run.mjs），这里是扩展的 driver。
+ * 元素句柄是 { ref, tabId }：按文字、标签找到的元素先登记成稳定编号（dom.js 的 findTarget，规则和云电脑一致），之后都按编号操作。
+ * 不支持：上传（扩展本来就不支持）、iframe 里的元素（只读主页面）。
+ */
+async function runBatch(owner, b, seq) {
+  let tabId = await currentTab(owner);
+  dialogNotes.delete(tabId); // 以前留下的弹窗记录不算这一次的
+  const cur = async () => (tabId = await currentTab(owner)); // 点开的新标签页由 onCreatedNavigationTarget 切成当前的
+  const driver = {
+    read: async () => {
+      const id = await cur();
+      const tab = await chrome.tabs.get(id);
+      const [text, form] = originOf(tab.url ?? '') ? await Promise.all([inPage(id, deepText, [null]), inPage(id, pageState)]) : ['', ''];
+      return { url: tab.url ?? '', text: text ?? '', form: form ?? '', pages: (await ownerState(owner, false)).tabs.length };
+    },
+    resolve: async (target, { loose = false } = {}) => {
+      const id = await cur();
+      if (!target || typeof target !== 'object') throw new Error('缺少要操作的元素（ref、text、label 或 placeholder）');
+      if (target.ref !== undefined && target.ref !== null && target.ref !== '') {
+        const ref = String(target.ref);
+        badRef(ref);
+        if (!(await inPage(id, (r) => !!window.__obResolve?.(r), [ref]))) throw new Error(`找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。`);
+        return { ref, tabId: id };
+      }
+      await collectStable(id); // 编号表要先建好，找到的元素登记进去
+      const r = await inPage(id, findTarget, [{ target, loose }]);
+      return { ref: r.ref, tabId: id };
+    },
+    toggle: (h) => inPage(h.tabId, toggleState, [h.ref]),
+    value: (h) => inPage(h.tabId, fieldValue, [h.ref]),
+    click: (h) => doClick(h.tabId, h.ref),
+    hover: (h) => doHover(h.tabId, h.ref),
+    type: (h, text, submit) => doType(h.tabId, h.ref, text, submit),
+    press: async (key) => doPress(await cur(), key),
+    select: async (h, values) => {
+      await doSelect(h.tabId, h.ref, values);
+      return inPage(h.tabId, selectedOptions, [h.ref]);
+    },
+    upload: async () => { throw new Error('用户的 Chrome 扩展不支持上传文件：请用户自己完成这一步，或者换用云电脑。'); },
+    navigate: async (url) => doNavigate(await cur(), url),
+    scroll: async (direction) => inPage(await cur(), pScroll, [direction === 'up' ? -700 : 700]),
+    mark: () => showIndicator(tabId), // 指示器 25 秒后自己消失：每一步都续上
+    settle: async () => { tabId = await settle(owner); },
+    dialog: () => {
+      const d = dialogNotes.get(tabId);
+      if (!d) return null;
+      dialogNotes.delete(tabId);
+      return d;
+    },
+    // 同一个 Bot 又发来新的操作，或者用户点了「停止」：后面的步骤不再执行
+    cancelled: async () => actionSeq.get(owner) !== seq || !!(await store.get('paused')).paused,
+    sleep,
+  };
+  const r = await runSteps(b.steps, driver);
+  // 全部通过：默认只给元素列表（下一批要用编号）和新出现的文字；没通过：给完整快照，模型要看清现场
+  const view = b.view ?? (r.ok ? 'elements' : 'full');
+  const end = await driver.read().catch(() => null);
+  const run = { ok: r.ok, completed: r.completed, total: b.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
+  if (view === 'none') { const t = await chrome.tabs.get(tabId); return { run, url: t.url ?? '', title: t.title ?? '' }; }
+  const snap = await snapshot(tabId);
+  if (view === 'elements') delete snap.text;
+  return { run, ...snap };
+}
+
+/** 每个 Bot 的操作序号：browser_run 执行期间这个 Bot 又发来新的操作，旧的就停下 */
+const actionSeq = new Map();
+
 const UNSUPPORTED = {
   upload: '上传文件', download: '下载文件', record_start: '录制', record_stop: '录制', record_status: '录制',
 };
@@ -499,6 +607,8 @@ async function runAction(b) {
   const owner = String(b.owner ?? 'default');
   const a = String(b.action ?? '');
   if (UNSUPPORTED[a]) throw new Error(`用户的 Chrome 扩展暂不支持「${UNSUPPORTED[a]}」。请用户自己完成这一步，或者换用云电脑。`);
+  const seq = (actionSeq.get(owner) ?? 0) + 1;
+  actionSeq.set(owner, seq);
 
   if (a === 'tabs') return tabsAction(owner, b);
   if (a === 'wake') {
@@ -511,35 +621,15 @@ async function runAction(b) {
   const tabId = await currentTab(owner);
   if (a !== 'snapshot') await showIndicator(tabId);
   switch (a) {
-    case 'navigate': {
-      const origin = originOf(b.url);
-      if (!origin) throw new Error('只能打开 http 或 https 开头的网址（不支持 file://、chrome:// 等）。');
-      await ensureGranted(origin);
-      const loaded = waitLoaded(tabId, 45_000);
-      await chrome.tabs.update(tabId, { url: b.url });
-      await sleep(300);
-      await loaded;
-      await sleep(500);
-      return snapshot(tabId);
-    }
+    case 'navigate': await doNavigate(tabId, b.url); return snapshot(tabId);
+    case 'run': return runBatch(owner, b, seq);
     case 'snapshot': return snapshot(tabId);
-    case 'click': {
-      badRef(b.ref);
-      if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(b.ref)]); await mouseClick(tabId, c.x, c.y, { double: !!b.double, button: b.button === 'right' ? 'right' : 'left' }); }
-      else await inPage(tabId, pClick, [String(b.ref)]);
-      return snapshot(await settle(owner));
-    }
+    case 'click': await doClick(tabId, b.ref, { double: !!b.double, button: b.button }); return snapshot(await settle(owner));
     case 'click_xy':
       if (await hasDebugger()) await mouseClick(tabId, Number(b.x), Number(b.y), { double: !!b.double, button: b.button === 'right' ? 'right' : 'left' });
       else await inPage(tabId, pClickXY, [Number(b.x), Number(b.y), !!b.double]);
       return snapshot(await settle(owner));
-    case 'hover': {
-      badRef(b.ref);
-      if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(b.ref)]); await mouse(tabId, { type: 'mouseMoved', x: c.x, y: c.y }); }
-      else await inPage(tabId, pHover, [String(b.ref)]);
-      await sleep(500);
-      return snapshot(tabId);
-    }
+    case 'hover': await doHover(tabId, b.ref); await sleep(500); return snapshot(tabId);
     case 'drag': {
       if (!(await hasDebugger())) throw new Error('拖拽需要用户先在 Niuma Bot 扩展里打开「完整操作」。请告诉用户，或者换一种不用拖拽的做法。');
       badRef(b.from); badRef(b.to);
@@ -549,23 +639,10 @@ async function runAction(b) {
       await sleep(500);
       return snapshot(tabId);
     }
-    case 'type': {
-      badRef(b.ref);
-      if (await hasDebugger()) {
-        await inPage(tabId, pFocusSelect, [String(b.ref)]);
-        const text = String(b.text ?? '');
-        if (text) await cdp(tabId, 'Input.insertText', { text });
-        else await pressKey(tabId, 'Backspace');
-        if (b.submit) await pressKey(tabId, 'Enter');
-      } else await inPage(tabId, pType, [String(b.ref), String(b.text ?? ''), !!b.submit]);
-      return snapshot(await settle(owner));
-    }
-    case 'select': badRef(b.ref); await inPage(tabId, pSelect, [String(b.ref), [].concat(b.values ?? b.value ?? []).map(String)]); await sleep(400); return snapshot(tabId);
+    case 'type': await doType(tabId, b.ref, String(b.text ?? ''), !!b.submit); return snapshot(await settle(owner));
+    case 'select': await doSelect(tabId, b.ref, [].concat(b.values ?? b.value ?? []).map(String)); await sleep(400); return snapshot(tabId);
     case 'scroll': await inPage(tabId, pScroll, [b.direction === 'up' ? -700 : 700]); await sleep(400); return snapshot(tabId);
-    case 'press':
-      if (await hasDebugger()) await pressKey(tabId, String(b.key ?? ''));
-      else await inPage(tabId, pPress, [String(b.key ?? '')]);
-      return snapshot(await settle(owner));
+    case 'press': await doPress(tabId, String(b.key ?? '')); return snapshot(await settle(owner));
     case 'back': await chrome.tabs.goBack(tabId); return snapshot(await settle(owner));
     case 'wait': {
       const until = [].concat(b.until ?? [], b.text ?? []).map(String).filter(Boolean);
