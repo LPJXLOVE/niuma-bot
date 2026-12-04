@@ -131,9 +131,22 @@ export function mcpPreloadGroups(tools: ToolSet, opts: { text: string; usedTools
   return out;
 }
 
+/**
+ * 分组说明列出全部工具名：模型只能凭这里判断「这件事该不该加载这个连接器」。
+ * 只列前几个时，评测里「看看我的日历这周有什么安排」两次都没想到 Notion 有日历工具（2026-12-04）。
+ * 名字很省（77 个约 600 token），远小于工具说明本身（约 6.5 万）；太多时截断。
+ */
 function mcpLabel(group: string, names: string[]): string {
-  const short = names.map((n) => n.split('__').slice(2).join('__')).slice(0, 8);
-  return `连接器「${group.slice(4)}」的 ${names.length} 个工具（${short.join('、')}${names.length > short.length ? '…' : ''}）`;
+  const short = names.map((n) => n.split('__').slice(2).join('__'));
+  let list = '';
+  for (const n of short) {
+    if (list.length + n.length > 2500) {
+      list += '…';
+      break;
+    }
+    list += (list ? '、' : '') + n;
+  }
+  return `连接器「${group.slice(4)}」的 ${names.length} 个工具：${list}`;
 }
 
 /**

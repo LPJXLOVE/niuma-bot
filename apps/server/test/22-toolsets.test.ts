@@ -86,7 +86,7 @@ describe('按任务加载工具', () => {
       const step1 = l.activeTools();
       assert.ok(!step1.some((n) => n.startsWith('mcp__Notion__')), '没提到 Notion：不发 Notion 工具');
       assert.ok(step1.includes('mcp__github__search') && step1.includes('mcp__notion__search'), '小连接器照旧');
-      assert.match((l.tools.enable_tools as any).description, /mcp:Notion：连接器「Notion」的 8 个工具（notion-op0/);
+      assert.match((l.tools.enable_tools as any).description, /mcp:Notion：连接器「Notion」的 8 个工具：notion-op0、.*notion-op7/, '列出全部工具名，模型才知道这个连接器能做什么');
       await (l.tools.enable_tools as any).execute({ groups: ['mcp:Notion'] }, {});
       assert.ok(l.activeTools().includes('mcp__Notion__notion-op3'));
     });
