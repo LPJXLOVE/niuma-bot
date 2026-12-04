@@ -25,6 +25,8 @@ import { intentOf } from './auto-review-rules.js';
 import { groundedInUser } from './reflect-ground.js';
 import { fingerprint, trashMemory } from './memory-trash.js';
 import { PREFERENCE_CUES, REFLECT_PROMPT } from './reflect-prompt.js';
+import { backfillTeamEmbeddings, computeEmbedding } from './memory-embed.js';
+import { listUserProfile, saveUserProfileItem } from './user-profile.js';
 import { scrub, sensitiveStrings } from './vault.js';
 
 type Bot = typeof schema.bots.$inferSelect;
@@ -86,7 +88,11 @@ const textOf = (c: any): string =>
 
 export interface ReflectionPlan {
   /** evidence：这条记忆依据的用户原话（逐字摘抄），用来核对出处，见 reflect-ground.ts */
-  memories: ({ op: 'add'; content: string; type?: string; title?: string; evidence?: string } | { op: 'update'; id: string; content: string; type?: string; title?: string; evidence?: string } | { op: 'delete'; id: string })[];
+  memories: (
+    | { op: 'add'; scope?: 'bot' | 'user'; content: string; type?: string; title?: string; evidence?: string }
+    | { op: 'update'; id: string; content: string; type?: string; title?: string; evidence?: string }
+    | { op: 'delete'; id: string }
+  )[];
   suggestion?: { kind: 'routine' | 'skill'; title: string; reason: string; routine?: { name: string; cron: string; prompt: string }; skill?: { name: string; description: string; content: string } } | null;
 }
 
@@ -199,6 +205,7 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
     if (transcript.length > 12_000) transcript = `……\n${transcript.slice(-12_000)}`;
 
     const memories = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'))).orderBy(desc(schema.memories.updatedAt)).limit(MAX_MEMORIES_SHOWN);
+    const userProfiles = await listUserProfile(bot.teamId).catch(() => []);
     // 最近 30 天这个 Bot 收到的请求（每个对话第一条用户消息），用来发现重复的事
     const since = new Date(Date.now() - 30 * 86_400_000);
     const recent = (await db.execute(sql`
@@ -216,6 +223,7 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
 
     const prompt = [
       `# 助理\n${bot.name}${bot.role ? `：${bot.role.slice(0, 300)}` : ''}${isGroup ? '\n（本次复盘来自群聊反馈：只提炼适用于该助理的长期做法偏好，不要记录仅属于该群的项目目录/SOP/单期细节）' : ''}`,
+      `# 已有用户画像（跨 Bot 共享）\n${userProfiles.length ? userProfiles.map((u) => `- (${u.id}) ${u.content}`).join('\n') : '（无）'}`,
       `# 已有记忆\n${memories.length ? memories.map((m) => `- (${m.id}) ${isKind(m.kind) ? `[${m.kind}] ` : ''}${m.content}`).join('\n') : '（无）'}`,
       `# 已有的定时任务和技能\n${[...routines.map((r) => `- 定时任务「${r.name}」：${r.prompt.slice(0, 80)}`), ...skills.map((s) => `- 技能「${s.name}」：${s.description}`)].join('\n') || '（无）'}`,
       `# 最近的请求（30 天内每个对话的第一句）\n${needSuggestion && requests.length >= 3 ? requests.join('\n') : '（这次不用考虑 suggestion）'}`,
@@ -250,20 +258,36 @@ async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan,
   for (const op of plan.memories.slice(0, 10)) {
     if (op.op === 'add') {
       const c = cleanMemory({ content: op.content, title: op.title, kind: op.type });
-      if (!c || looksSensitive(c.content) || existing.some((m) => norm(m.content) === norm(c.content))) continue;
+      if (!c || looksSensitive(c.content)) continue;
       const content = c.content;
+      const kind = c.kind ?? 'feedback';
+      const isUserScope = op.scope === 'user' || (!op.scope && kind === 'user');
+      if (isUserScope) {
+        const res = await saveUserProfileItem(bot.teamId, {
+          content,
+          title: c.title,
+          source: 'reflection',
+          taintedBy: taintedFor(content, op.evidence),
+        });
+        if (res.ok && !res.note?.includes('已经记过了')) applied.added.push(content);
+        continue;
+      }
+      if (existing.some((m) => norm(m.content) === norm(content))) continue;
       const id = newId('mem');
       await db.insert(schema.memories).values({
         id,
         botId: bot.id,
         content,
         title: c.title,
-        kind: c.kind,
+        kind,
         source: 'reflection',
         conversationId,
-        expiresAt: defaultExpiresAt(c.kind),
+        expiresAt: defaultExpiresAt(kind),
         ...trustFor(taintedFor(content, op.evidence)),
       });
+      void computeEmbedding(bot.teamId, `${c.title ?? ''}\n${content}`)
+        .then((vec) => (vec ? db.update(schema.memories).set({ embedding: vec }).where(eq(schema.memories.id, id)) : undefined))
+        .catch(() => {});
       existing.push({ id, botId: bot.id, content } as any);
       applied.added.push(content);
     } else if (op.op === 'update' && knownIds.includes(op.id)) {
@@ -307,6 +331,7 @@ async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan,
     }).catch(() => {});
   }
   if (plan.suggestion) applied.suggestion = await saveSuggestion(bot, plan.suggestion).catch((e) => (console.error('[reflect] suggestion', e?.message), null));
+  void backfillTeamEmbeddings(bot.teamId, 10).catch(() => {});
   return applied;
 }
 

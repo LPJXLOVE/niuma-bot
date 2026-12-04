@@ -15,6 +15,22 @@ const MAX_EPISODE_SUMMARY = 1200;
 const MAX_EXCERPTS = 3;
 const MAX_EXCERPT_LEN = 300;
 
+/** 轻量召回候选：只读近期摘要，不加载原始消息或计算向量。 */
+export async function listRecentEpisodes(botId: string, limit = 20) {
+  return db
+    .select({
+      id: schema.conversationEpisodes.id,
+      conversationId: schema.conversationEpisodes.conversationId,
+      title: schema.conversationEpisodes.title,
+      summary: schema.conversationEpisodes.summary,
+      updatedAt: schema.conversationEpisodes.updatedAt,
+    })
+    .from(schema.conversationEpisodes)
+    .where(eq(schema.conversationEpisodes.botId, botId))
+    .orderBy(desc(schema.conversationEpisodes.updatedAt))
+    .limit(limit);
+}
+
 function extractText(c: any): string {
   if (typeof c === 'string') return c;
   if (!Array.isArray(c)) return '';

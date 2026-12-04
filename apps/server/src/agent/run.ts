@@ -28,6 +28,10 @@ import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
 import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
+import { splitMemories } from '../lib/memory.js';
+import { touchMemories } from '../lib/memory-service.js';
+import { listRecentEpisodes } from '../lib/episodes.js';
+import { injectRecalledContext, selectRelevantContext } from '../lib/memory-selector.js';
 import { normalizeResources } from '../lib/collab.js';
 import { runExternalAgent } from './external.js';
 import { engineLabel } from './adapters/types.js';
@@ -473,6 +477,17 @@ export async function executeRun(runId: string) {
     });
     ctx.imagesInToolResults = supportsImagesInToolResults(model);
 
+    // 选择器与工作区/附件准备并行；动态召回只放在最后一条 user 消息，保留此前的缓存前缀。
+    const useMemorySelector = run.trigger === 'user' || run.trigger === 'group';
+    const recalledContext = useMemorySelector
+      ? listRecentEpisodes(bot.id, 20).catch(() => []).then((episodes) => selectRelevantContext({
+          bot: activeBot!,
+          query: queryForEmbed,
+          overflowMemories: splitMemories(memories, undefined, undefined).indexed,
+          episodes,
+        }))
+      : Promise.resolve(null);
+
     // 本次消息的附件放进 Bot 工作区（有云电脑放云电脑，没有时放本机工作目录），历史里的附件引用换成真实内容
     const { botWorkspace, localWorkspaceNote, CLOUD_OFFLINE } = await import('../lib/workspace.js');
     const workspace = await botWorkspace(activeBot!, userId);
@@ -494,7 +509,10 @@ export async function executeRun(runId: string) {
       if (older.length) await copyToDir(workspace.root, older, { skipExisting: true });
     }
     const { supportsPdfInput } = await import('../models/registry.js');
-    const modelMessages = await resolveForModel(fitted.messages, workspace.kind === 'local' ? { localRoot: workspace.root, nativePdf: supportsPdfInput(model) } : {});
+    const resolvedMessages = await resolveForModel(fitted.messages, workspace.kind === 'local' ? { localRoot: workspace.root, nativePdf: supportsPdfInput(model) } : {});
+    const recalled = await recalledContext;
+    const modelMessages = injectRecalledContext(resolvedMessages, recalled?.note ?? '');
+    if (recalled?.memories.length) touchMemories({ bot: recalled.memories.map((m) => m.id) });
 
     // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
     const imageOn = !!(await (await import('../lib/image-gen.js')).resolveImageTarget(bot).catch(() => null));
@@ -643,7 +661,8 @@ export async function executeRun(runId: string) {
       skills,
       mcpErrors: mcp.errors,
       trigger: run.trigger,
-      query: lastText,
+      // 交互运行的动态召回已在 user 消息里；不再让 query 改动系统背景里的记忆索引。
+      query: useMemorySelector ? undefined : lastText,
       extra: [
         group ? `${groupContext(conv!, members, bot.id)}\n\n${boardText}` : boardText,
         team,

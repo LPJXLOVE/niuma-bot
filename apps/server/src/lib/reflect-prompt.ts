@@ -5,7 +5,11 @@ export const PREFERENCE_CUES = /以后|今后|下次|每次|总是|一律|统一
 export const REFLECT_PROMPT = `【复盘】你在帮一个 AI 助理复盘刚结束的对话，决定它以后应该长期记住什么。只输出一个 JSON 对象，不要输出别的。
 
 格式：
-{"memories":[{"op":"add","type":"feedback","title":"≤40 字的标题","content":"…","evidence":"…"},{"op":"update","id":"已有记忆的 id","type":"feedback","title":"…","content":"…","evidence":"…"},{"op":"delete","id":"已有记忆的 id"}],"suggestion":null}
+{"memories":[{"op":"add","scope":"bot","type":"feedback","title":"≤40 字的标题","content":"…","evidence":"…"},{"op":"update","id":"已有记忆的 id","type":"feedback","title":"…","content":"…","evidence":"…"},{"op":"delete","id":"已有记忆的 id"}],"suggestion":null}
+
+scope 分两类（add 时必填）：
+- user：跨所有 Bot 通用的用户画像（用户身份、称呼、岗位、通用语言/语气/排版偏好、跨岗工作习惯）。这类信息写进 user，换别的 Bot 也能记住，避免重复自我介绍
+- bot：仅适用于当前助理角色的做法、项目进展（project）或外部资源（reference）
 
 evidence：这条记忆依据的用户原话，从「用户：」那几行里逐字摘抄一段（至少 6 个字，不改字、不拼接）。只能摘用户说的话，不能摘助理或队友说的。content 尽量沿用用户原话的措辞，不要大幅改写。找不到对应的用户原话就不写 evidence。
 
