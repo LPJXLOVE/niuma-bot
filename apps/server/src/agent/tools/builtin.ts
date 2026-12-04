@@ -820,7 +820,7 @@ export function memoryTools(ctx: RunContext): ToolSet {
       },
     }),
     recall_history: tool({
-      description: '检索过去对话的情景记忆（历史对话摘要、关键结论与交付物路径）。当用户提到「上次/上周/之前做的那个方案/文件」时调用，不要只靠长期记忆猜测。',
+      description: '检索过去对话的情景记忆（历史对话摘要、关键结论与交付物路径；带 query 时还会附上原文里最相关的几句 excerpts）。当用户提到「上次/上周/之前做的那个方案/文件」时调用，不要只靠长期记忆猜测。摘要只概括首尾，细节以 excerpts 原文为准；摘要和原文里都没有，才说明当时没有定过。',
       inputSchema: z.object({
         query: z.string().max(200).optional().describe('搜索关键词或主题（留空则按时间倒序列出最近对话摘要）'),
         days: z.number().int().min(1).max(365).optional().describe('回溯天数，默认 90 天'),

@@ -4,13 +4,16 @@
  * 解决工作记忆（单对话 context）与语义记忆（≤500字抽象卡片）之间的断层：
  * 当用户在新对话问「上周我们做的那份方案第三点改一下」时，Bot 可以检索历史对话摘要与产出文件路径。
  */
-import { and, asc, desc, eq, gte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
 import { redactSecrets, searchMemories, type MemoryRow } from './memory.js';
 import { computeEmbedding } from './memory-embed.js';
 
 const MAX_EPISODE_SUMMARY = 1200;
+/** 每个命中的对话最多附几句原文、每句多长 */
+const MAX_EXCERPTS = 3;
+const MAX_EXCERPT_LEN = 300;
 
 function extractText(c: any): string {
   if (typeof c === 'string') return c;
@@ -130,6 +133,37 @@ export interface EpisodeSearchResult {
   deliverables: string[];
   date: string;
   messageCount: number;
+  /** 对话原文里和查询最相关的几句（摘要只截首尾，中间定下的细节靠这里带出来） */
+  excerpts?: string[];
+}
+
+/**
+ * 从一段对话的原文里挑出和查询最相关的几句。
+ * 为什么需要：摘要只取首条、末条用户消息和末条回复，中间那轮定下的细节（「第三点每篇预算 800 元」）不在摘要里；
+ * 检索又会用关键词命中这段对话，模型只看到摘要就会笃定地说「当时没定过」。
+ * 已经在摘要里的句子不重复给。
+ */
+export function pickExcerpts(messages: { role: string; content: any }[], query: string, summary = ''): string[] {
+  const inSummary = summary.replace(/\s+/g, '');
+  const seen = new Set<string>();
+  const rows: MemoryRow[] = [];
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    const who = m.role === 'user' ? '用户' : '助理';
+    const text = extractText(m.content?.content ?? m.content);
+    for (const raw of text.split(/\n+|(?<=[。！？；;!?])/)) {
+      const line = raw.replace(/\s+/g, ' ').trim();
+      const key = line.replace(/\s+/g, '');
+      if (line.length < 6 || seen.has(key) || inSummary.includes(key)) continue;
+      seen.add(key);
+      rows.push({ id: String(rows.length), content: `${who}：${line.slice(0, MAX_EXCERPT_LEN)}` });
+    }
+  }
+  if (!rows.length || !query.trim()) return [];
+  // 按对话里的先后顺序给出，读起来连贯
+  return searchMemories(rows, query, MAX_EXCERPTS)
+    .sort((a, b) => Number(a.id) - Number(b.id))
+    .map((r) => redactSecrets(r.content));
 }
 
 /** 跨会话情景检索：供 recall_history 工具使用，支持关键词/语义混合匹配与时间范围过滤 */
@@ -173,6 +207,22 @@ export async function searchEpisodes(
     picked = filtered.slice(0, limit);
   }
 
+  // 带查询时，附上命中对话里最相关的原文
+  const excerpts = new Map<string, string[]>();
+  if (opts.query?.trim() && picked.length) {
+    const msgs = await db
+      .select({ conversationId: schema.messages.conversationId, role: schema.messages.role, content: schema.messages.content })
+      .from(schema.messages)
+      .where(inArray(schema.messages.conversationId, picked.map((ep) => ep.conversationId)))
+      .orderBy(asc(schema.messages.seq))
+      .limit(3000)
+      .catch(() => []);
+    for (const ep of picked) {
+      const found = pickExcerpts(msgs.filter((m) => m.conversationId === ep.conversationId), opts.query, ep.summary);
+      if (found.length) excerpts.set(ep.conversationId, found);
+    }
+  }
+
   return picked.map((ep) => ({
     conversationId: ep.conversationId,
     botId: ep.botId,
@@ -181,5 +231,6 @@ export async function searchEpisodes(
     deliverables: ep.deliverables,
     date: ep.lastMessageAt.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }),
     messageCount: ep.messageCount,
+    ...(excerpts.has(ep.conversationId) ? { excerpts: excerpts.get(ep.conversationId) } : {}),
   }));
 }
