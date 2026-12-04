@@ -48,6 +48,7 @@ import { progressAuditHooks } from './progress-audit.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
 import { isPatrolRun, notifyPatrolFindings, PATROL_TOOL, patrolTools } from '../lib/patrol.js';
+import { forgetIntent, noteIntent, resetIntent } from '../lib/approval-evidence.js';
 
 /** 用户在消息里 @连接器：优先用它的工具 */
 function mentionHint(text: string, connectors: Connector[]) {
@@ -690,7 +691,12 @@ export async function executeRun(runId: string) {
             break;
           }
           case 'text-delta':
+            noteIntent(runId, part.text);
             await publish(conversationId, { type: 'text-delta', runId, text: part.text });
+            break;
+          // 新的一步：上一步说的话不再算这一步动手的理由（审批依据，见 lib/approval-evidence.ts）
+          case 'start-step':
+            resetIntent(runId);
             break;
           case 'reasoning-delta':
             await publish(conversationId, { type: 'reasoning-delta', runId, text: (part as any).text });
@@ -833,6 +839,7 @@ export async function executeRun(runId: string) {
     });
   } finally {
     stopFollowing();
+    forgetIntent(runId);
     clearInterval(cancelPoll);
     await releaseLock();
     if (slots && holding) slots.release();

@@ -1,6 +1,6 @@
 'use client';
 import { useState, type ReactNode } from 'react';
-import { toolLabel, type Approval } from '@/lib/api';
+import { toolLabel, uploadUrl, type Approval, type ApprovalEvidence, type DecideOpts } from '@/lib/api';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { ChangeSetPicker } from '@/components/change-set';
@@ -248,7 +248,30 @@ function ProposedRule({ rule, replaces }: { rule: string; replaces?: string | nu
   );
 }
 
-export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; onDecide: (d: 'approve' | 'deny' | 'always', opts?: { selected?: string[] }) => void }) {
+/** 审批依据：Bot 动手前说的话、审批那一刻的画面 */
+function Evidence({ evidence, who }: { evidence: ApprovalEvidence; who: string }) {
+  const tc = useMessages(chatMessages);
+  const shot = evidence.screenshot;
+  return (
+    <div className="mt-2.5 space-y-2">
+      {evidence.intent && (
+        <div className="rounded-xl bg-panel/70 px-2.5 py-2 text-xs">
+          <div className="text-muted">{tc('approval.intent', { who })}</div>
+          <div className="mt-0.5 line-clamp-4 break-words whitespace-pre-wrap" title={evidence.intent}>{evidence.intent}</div>
+        </div>
+      )}
+      {shot && (
+        <a href={uploadUrl(shot.id, shot.name)} target="_blank" rel="noreferrer" className="block" title={tc('approval.screenshotOpen')}>
+          <div className="mb-1 text-xs text-muted">{tc('approval.screenshot')}</div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={uploadUrl(shot.id, shot.name)} alt={tc('approval.screenshot')} className="max-h-56 w-full rounded-xl border border-border object-contain object-top bg-panel" loading="lazy" />
+        </a>
+      )}
+    </div>
+  );
+}
+
+export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; onDecide: (d: 'approve' | 'deny' | 'always', opts?: DecideOpts) => void }) {
   const { locale } = useI18n();
   const tc = useMessages(chatMessages);
   const [raw, setRaw] = useState(false);
@@ -257,10 +280,15 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
   const allIds: string[] = isChangeSet && Array.isArray((a.input as any)?.items) ? (a.input as any).items.map((i: any) => String(i.id)) : [];
   const [selected, setSelected] = useState<Set<string>>(() => new Set(allIds));
   const noAlways = a.toolName === 'request_task_permissions' || isChangeSet;
+  // 拒绝并告诉 Bot 改成什么（接管只有接管 / 取消，不需要）
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const canNote = a.toolName !== 'request_human_takeover';
   return (
     <div className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-warn/30 bg-warn-soft p-3.5">
       <div className="font-medium">{tc('approval.wantsTo', { who, action: toolLabel(a.toolName, locale) })}</div>
       {a.reason && !isChangeSet && <div className="mt-0.5 text-xs text-warn">{a.reason}</div>}
+      {a.evidence && (a.evidence.intent || a.evidence.screenshot) && <Evidence evidence={a.evidence} who={who} />}
       <div className="mt-2.5">{isChangeSet ? <ChangeSetPicker input={a.input} selected={selected} onChange={setSelected} /> : approvalBody(a.toolName, a.input, locale)}</div>
       {a.proposedRule && <ProposedRule rule={a.proposedRule} replaces={a.proposedReplaces} />}
       <button className="mt-2 text-xs text-muted hover:text-fg" onClick={() => setRaw(!raw)}>{raw ? tc('approval.hideRaw') : tc('approval.showRaw')}</button>
@@ -271,7 +299,14 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
           : <button className="btn-primary" onClick={() => onDecide('approve')}>{tc('approval.allow')}</button>}
         {!noAlways && <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? tc('approval.alwaysAllowRule') : tc('approval.alwaysAllow')}</button>}
         <button className="btn-danger" onClick={() => onDecide('deny')}>{tc('approval.deny')}</button>
+        {canNote && !noteOpen && <button className="text-xs text-muted hover:text-fg" onClick={() => setNoteOpen(true)}>{tc('approval.denyWithNote')}</button>}
       </div>
+      {canNote && noteOpen && (
+        <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (note.trim()) onDecide('deny', { note: note.trim() }); }}>
+          <input autoFocus className="input min-w-0 flex-1 text-sm" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder={tc('approval.notePlaceholder')} aria-label={tc('approval.denyWithNote')} />
+          <button type="submit" className="btn-danger shrink-0 disabled:opacity-50" disabled={!note.trim()}>{tc('approval.denyAndSend')}</button>
+        </form>
+      )}
     </div>
   );
 }

@@ -184,9 +184,9 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         const list = cs.normalizeItems(items);
         if (!list.length) return { error: '没有有效的条目：每条至少要写对象和改后的值' };
         const row = await cs.createChangeSet({ teamId: ctx.bot.teamId, botId: ctx.bot.id, conversationId: ctx.conversationId, runId: ctx.runId, title, scope: where, items: list });
-        const { requestApproval } = await import('../approval.js');
+        const { requestApprovalWithNote } = await import('../approval.js');
         const { cancelKey } = await import('../../queue/index.js');
-        const status = await requestApproval(ctx, cs.CHANGE_SET_TOOL, { changeSetId: row.id, title: row.title, scope: where, items: list }, cs.describeChangeSet(row));
+        const { status, note } = await requestApprovalWithNote(ctx, cs.CHANGE_SET_TOOL, { changeSetId: row.id, title: row.title, scope: where, items: list }, cs.describeChangeSet(row));
         if (await redis.get(cancelKey(ctx.runId))) {
           ctx.abort?.();
           throw new Error('任务已被用户停止');
@@ -194,7 +194,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         if (status === 'expired') await cs.markExpired(row.id);
         const after = await cs.getChangeSet(row.id);
         if (status !== 'approved' || after?.status !== 'approved') {
-          return { changeSetId: row.id, denied: true, message: status === 'expired' ? '改动单审批超时，没有执行任何修改。' : '用户拒绝了这张改动单，没有执行任何修改。请询问用户要怎么调整。' };
+          return { changeSetId: row.id, denied: true, message: status === 'expired' ? '改动单审批超时，没有执行任何修改。' : note ? `用户拒绝了这张改动单，没有执行任何修改。用户的话：「${note}」。请照用户说的调整后再提一张。` : '用户拒绝了这张改动单，没有执行任何修改。请询问用户要怎么调整。' };
         }
         const { addGrants } = await import('../../lib/task-grants.js');
         await addGrants(ctx.conversationId, [{ kind: where.kind, where: where.where, detail: row.title, changeSetId: row.id }]);

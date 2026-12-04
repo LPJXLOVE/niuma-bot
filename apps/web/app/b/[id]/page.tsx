@@ -22,7 +22,7 @@ import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
-import { api, botReady, engineLabel, groupTopicHref, mediaUrl, MEMORY_KIND_LABEL, memoryKindLabel, refreshSidebar, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type Conversation, type ConversationDetail, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
+import { api, botReady, engineLabel, groupTopicHref, mediaUrl, MEMORY_KIND_LABEL, memoryKindLabel, refreshSidebar, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type DecideOpts, type Conversation, type ConversationDetail, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
 import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { useConversationRun } from '@/lib/conversation-run';
 import { useI18n, useMessages } from '@/lib/i18n';
@@ -325,7 +325,7 @@ function BotChatPage({ botId }: { botId: string }) {
     }
   }
 
-  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always', opts: { selected?: string[] } = {}) {
+  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always', opts: DecideOpts = {}) {
     try {
       await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision, ...opts } });
       dismissApproval(a.id);

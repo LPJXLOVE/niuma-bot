@@ -12,7 +12,7 @@ import { learnLabels, type LabelStore } from './labels.js';
 import { getSandbox, sandboxCall, sandboxCaps, sandboxEgressEnforced } from '../sandbox/index.js';
 import { newId } from '../lib/id.js';
 import { UNDO_TTL_SECONDS, undoKey } from '../lib/undo.js';
-import { decide, requestApproval, type RunContext } from './approval.js';
+import { decide, requestApprovalWithNote, type RunContext } from './approval.js';
 import { toolTitle } from './tool-names.js';
 import { autoReview, bringsExternalContent, bringsPrivateData, markPrivateData, markTainted, needsReview, privateDataBy, taintedBy } from '../lib/auto-review.js';
 import { classifyAction, cleanInstructions } from '../lib/rule-classifier.js';
@@ -270,7 +270,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           if (name === 'request_human_takeover' && (input as any)?.target !== 'mobile') {
             await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', owner: ctx.bot.id, profile: bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => {});
           }
-          const status = await requestApproval(ctx, name, input, decision.reason, proposal);
+          const { status, note } = await requestApprovalWithNote(ctx, name, input, decision.reason, proposal);
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {
             ctx.abort?.();
@@ -279,7 +279,8 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           if (status !== 'approved') {
             await record('denied', input);
             if (name === 'request_human_takeover') return { done: false, message: status === 'expired' ? '用户长时间没有接管，已超时。' : '用户取消了接管。请换个方案或告诉用户需要什么。' };
-            return { denied: true, message: status === 'expired' ? '审批超时，操作未执行' : '用户拒绝了这个操作，未执行。请换个方案或询问用户。' };
+            const { denyMessage } = await import('../lib/approval-evidence.js');
+            return { denied: true, message: status === 'expired' ? '审批超时，操作未执行' : denyMessage(note) };
           }
           if (fillCheck) {
             const now = await currentHost();

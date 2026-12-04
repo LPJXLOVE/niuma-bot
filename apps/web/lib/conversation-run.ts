@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from 'react';
 import type { LiveSeg } from '@/components/turn';
-import { eventsUrl, openEvents, type Approval, type ConversationDetail, type Followup } from './api';
+import { eventsUrl, openEvents, type Approval, type ApprovalEvidence, type ConversationDetail, type Followup } from './api';
 
 type Progress =
   | { type: 'text-delta' | 'reasoning-delta'; runId: string; text: string }
@@ -16,7 +16,7 @@ type Event = Progress
   | RunChange<'run-start'> | RunChange<'run-queued'>
   | { type: 'run-status'; runId: string; status?: string | null }
   | { type: 'run-end'; runId: string }
-  | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string; proposedRule?: string; proposedReplaces?: string }
+  | { type: 'approval-request'; runId: string; approvalId: string; toolName: string; input: unknown; reason?: string; proposedRule?: string; proposedReplaces?: string; evidence?: ApprovalEvidence }
   | { type: 'approval-resolved'; runId: string; approvalId: string }
   | { type: 'conversation-updated' }
   | { type: 'followups'; items: Followup[] };
@@ -80,8 +80,8 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
         }
         if (event.type === 'approval-request') {
           if (current.approvals.some((a) => a.id === event.approvalId)) return current;
-          const { approvalId: id, runId, toolName, input, reason, proposedRule, proposedReplaces } = event;
-          return { ...current, approvals: [...current.approvals, { id, runId, toolName, input, reason, proposedRule, proposedReplaces, status: 'pending' }] };
+          const { approvalId: id, runId, toolName, input, reason, proposedRule, proposedReplaces, evidence } = event;
+          return { ...current, approvals: [...current.approvals, { id, runId, toolName, input, reason, proposedRule, proposedReplaces, evidence, status: 'pending' }] };
         }
         // 收到新的正文/工具进展时清除临时重连提示
         const nextRun = (current.run as any)?.statusText ? { ...current.run, statusText: undefined } as any : current.run;
