@@ -14,3 +14,6 @@ apps/desktop/bundle/
 apps/desktop/.cache/
 .DS_Store
 promo-x-film/
+
+# Next 自动生成（dev / build 会写成不同路径），不纳入版本管理
+apps/web/next-env.d.ts
