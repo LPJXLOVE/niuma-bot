@@ -150,6 +150,12 @@ describe('巡视：只看不改，发现写成建议', () => {
     const [n] = await db.select().from(schema.notifications).where(eq(schema.notifications.botId, botId));
     assert.equal(n.kind, 'suggestion');
     assert.match(n.title, /巡视「差评巡检」发现 2 件事/);
+    // 「待我处理」里也有：两条都在，并算进待处理总数
+    const inbox = await c.ok('GET', '/api/inbox');
+    assert.deepEqual(inbox.findings.map((f: any) => f.title).sort(), ['3 条差评超过 24 小时没回复', '商品 A 库存只剩 2 件']);
+    assert.equal(inbox.findings[0].botName, '助理');
+    assert.equal(inbox.counts.findings, 2);
+    assert.ok(inbox.counts.total >= 2);
   });
 
   it('点「去做」新开对话、按建议执行；重复点只开一次；忽略的同一件事一段时间内不再报', async () => {
@@ -166,6 +172,8 @@ describe('巡视：只看不改，发现写成建议', () => {
     await c.ok('POST', `/api/suggestions/${stock.id}/dismiss`);
     assert.equal((await report([{ title: '商品 A 库存只剩 1 件', action: '提醒补货', key: 'stock-A' }])).recorded, 0, '忽略过的不再报');
     assert.equal((await report([{ title: '商品 B 库存只剩 1 件', action: '提醒补货', key: 'stock-B' }])).recorded, 1, '新的照常报');
+    // 处理过的（去做、不用了）从「待我处理」消失，新的出现
+    assert.deepEqual((await c.ok('GET', '/api/inbox')).findings.map((f: any) => f.title), ['商品 B 库存只剩 1 件']);
   });
 
   it('不是巡视的运行不能报告发现；关掉巡视后新的运行恢复正常', async () => {

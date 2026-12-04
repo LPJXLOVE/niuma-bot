@@ -19,7 +19,7 @@ const KIND = {
 } as const;
 
 /** 主动建议：同类的事做了好几次，建议做成定时任务或技能。可以改时间再采纳 */
-function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) => void }) {
+export function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) => void }) {
   const { t: tc } = useI18n();
   const t = useMessages(shellMessages);
   const router = useRouter();
