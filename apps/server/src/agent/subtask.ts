@@ -354,6 +354,7 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
       const [finishReason, stepsDone] = await Promise.all([result.finishReason, result.steps]);
       if (finishReason === 'tool-calls' && stepsDone.length >= maxSteps) {
         incomplete = true;
+        status = 'failed';
         error = `子任务已达到 ${maxSteps} 步上限，尚未完成`;
       }
     }
