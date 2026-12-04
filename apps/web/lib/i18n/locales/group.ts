@@ -371,6 +371,7 @@ export const groupMessages = {
   'inbox.emptyPending': { 'zh-CN': '没有待处理事项', en: 'All caught up — nothing pending' },
   'inbox.pendingForms': { 'zh-CN': '待你填写', en: 'Needs your input' },
   'inbox.pendingApprovals': { 'zh-CN': '待你批准', en: 'Needs approval' },
+  'inbox.pendingFindings': { 'zh-CN': '巡视发现', en: 'Patrol findings' },
   'inbox.pendingReviews': { 'zh-CN': '待你审阅', en: 'Needs review' },
   'inbox.pendingMemories': { 'zh-CN': '待你确认的记忆', en: 'Memories to review' },
   'inbox.approveMemory': { 'zh-CN': '信任并生效', en: 'Trust & apply' },

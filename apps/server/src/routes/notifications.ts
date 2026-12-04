@@ -18,6 +18,16 @@ export async function notificationRoutes(app: FastifyInstance) {
   app.get('/api/inbox', async (req) => {
     const { teamId } = tenant(req);
     const weekAgo = new Date(Date.now() - 7 * 86_400_000);
+    // 巡视发现：等你决定「去做」还是「不用了」（定时任务、技能这类学习建议只在通知里，不算待处理）
+    const findings = (
+      await db
+        .select({ s: schema.suggestions, botName: schema.bots.name, botAvatar: schema.bots.avatar })
+        .from(schema.suggestions)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.suggestions.botId))
+        .where(and(eq(schema.suggestions.teamId, teamId), eq(schema.suggestions.kind, 'patrol'), eq(schema.suggestions.status, 'pending')))
+        .orderBy(desc(schema.suggestions.createdAt))
+        .limit(50)
+    ).map((r) => ({ ...r.s, botName: r.botName, botAvatar: r.botAvatar }));
     const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns, activeRunRows, todayRow, connectors] = await Promise.all([
       db
         .select({
@@ -319,14 +329,16 @@ export async function notificationRoutes(app: FastifyInstance) {
           })),
         ...(await (await import('../lib/bot-health.js')).collectBotHealthAlerts(teamId).catch(() => [])),
       ],
+      findings,
       counts: {
+        findings: findings.length,
         approvals: actionApprovals.length,
         forms: pendingForms.length,
         reviews: pendingReviews.length,
         memories: pendingMemories.length,
         failedRoutines: failedRoutines.length,
         failedFactories: failedFactories.length,
-        total: actionApprovals.length + pendingForms.length + pendingReviews.length + pendingMemories.length + failedRoutines.length + failedFactories.length,
+        total: findings.length + actionApprovals.length + pendingForms.length + pendingReviews.length + pendingMemories.length + failedRoutines.length + failedFactories.length,
       },
     };
   });

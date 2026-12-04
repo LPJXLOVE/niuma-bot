@@ -1,8 +1,9 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type UserForm } from '@/lib/api';
+import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type Suggestion, type UserForm } from '@/lib/api';
 import { ApprovalCard } from '@/components/approval-card';
+import { SuggestionCard } from '@/components/inbox';
 import { Avatar } from '@/components/avatar';
 import { CheckIcon, RefreshIcon } from '@/components/icons';
 import { AudioPlayer, BotFile, ImageCard, VideoCard } from '@/components/media';
@@ -130,6 +131,8 @@ interface InboxTodayStats {
 }
 
 interface InboxData {
+  /** 巡视发现：等你决定「去做」还是「不用了」 */
+  findings?: Suggestion[];
   approvals: InboxApproval[];
   forms?: InboxForm[];
   reviews: InboxReview[];
@@ -760,6 +763,17 @@ export default function InboxPage() {
                       </div>
                       <ApprovalCard a={a} who={a.botName} onDecide={(d, o) => void decideApproval(a.id, d, o)} />
                     </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {data && (data.findings?.length ?? 0) > 0 && (
+              <section aria-label={t('inbox.pendingFindings')} className="space-y-3">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.pendingFindings')} · {data.findings!.length}</h2>
+                <div className="space-y-2">
+                  {data.findings!.map((s) => (
+                    <SuggestionCard key={s.id} s={s} onDone={() => { void load(); window.dispatchEvent(new Event('openbot:refresh')); }} />
                   ))}
                 </div>
               </section>
