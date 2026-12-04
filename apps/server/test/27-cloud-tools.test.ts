@@ -248,7 +248,7 @@ describe('云电脑操作交给另一个模型（cloud_task）', () => {
   it('提供团队工具和 cloud_task；直接用浏览器、终端工具被拒绝', async () => {
     const run = await pausedBridgeRun();
     const { tools } = await (await internal('/tools', run.runId, {})).json();
-    assert.deepEqual(tools.map((t: any) => t.name).sort(), ['ask_bot', 'cloud_task', 'create_bot', 'delegate_task', 'deliver_files', 'list_bots', 'stop_delegation', 'transfer_task', 'update_plan']);
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ['ask_bot', 'assign_browser_profile', 'cloud_task', 'create_bot', 'create_browser_profile', 'create_group', 'delegate_task', 'deliver_files', 'list_bots', 'list_browser_profiles', 'request_secret', 'stop_delegation', 'transfer_task', 'update_bot', 'update_plan']);
     assert.equal((await internal('/tools/call', run.runId, { name: 'browser_navigate', input: { url: 'https://example.com' } })).status, 404);
     assert.equal((await internal('/tools/call', run.runId, { name: 'cloud_task', input: { task: ' ' } })).status, 400);
 

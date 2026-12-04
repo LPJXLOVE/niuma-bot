@@ -4,6 +4,7 @@
  * 和模型引擎的 Bot 走同一套规则。
  */
 import { asSchema, stepCountIs, streamText, tool, type ToolSet } from 'ai';
+import { PATROL_TOOL, patrolTools } from '../lib/patrol.js';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -36,7 +37,7 @@ export const cloudToolName = (name: string) => RENAME[name] ?? name;
 export const originalToolName = (name: string) => ORIGINAL[name] ?? name;
 
 function rawTools(ctx: RunContext): ToolSet {
-  let tools: ToolSet = { ...sandboxTools(ctx), ...vaultTools(ctx), ...pageTools(ctx), ...deliveryTools(ctx) };
+  let tools: ToolSet = { ...sandboxTools(ctx), ...vaultTools(ctx), ...pageTools(ctx), ...deliveryTools(ctx), ...(ctx.patrol ? patrolTools(ctx) : {}) };
   if (ctx.bot.enabledTools) {
     const allow = new Set(ctx.bot.enabledTools);
     if (allow.has('bash')) allow.add('request_network_access');
@@ -45,6 +46,7 @@ function rawTools(ctx: RunContext): ToolSet {
     // 改动单本身就是请用户审批；回报结果只是记账：总是可用
     allow.add('propose_changes');
     allow.add('report_changes');
+    allow.add(PATROL_TOOL);
     tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n)));
   }
   return tools;
@@ -423,7 +425,8 @@ export async function runContextFor(runId: string): Promise<RunContext | null> {
   const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
   if (!bot) return null;
   // 本机 CLI 都能看图（MCP 支持图片结果）
-  return { runId, conversationId: run.conversationId, bot, userId: bot.teamId, delegationDepth: run.delegationDepth, trigger: run.trigger, imagesInToolResults: true };
+  const { isPatrolRun } = await import('../lib/patrol.js');
+  return { runId, conversationId: run.conversationId, bot, userId: bot.teamId, delegationDepth: run.delegationDepth, trigger: run.trigger, imagesInToolResults: true, patrol: await isPatrolRun(runId) };
 }
 
 /** 工具结果 → MCP content：截图单独作为图片，其余转成 JSON 文字 */

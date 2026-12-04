@@ -201,6 +201,10 @@ export async function handleSlackAction(teamId: string, cfg: SlackLoaded, p: any
     if (ts) await slack(cfg.botToken, 'chat.update', { channel, ts, text: `已切换到 *${b.name}*（新对话）`, blocks: [] }).catch(() => {});
     return;
   }
+  if (kind === 'pf' && arg === 'go') {
+    const { acceptFindingFromIm } = await import('../patrol.js');
+    return reply(await acceptFindingFromIm(teamId, String(a.value), { type: 'user', id: link.userId, name: `${link.email}（Slack）` }));
+  }
   if (kind === 'ap' && ['approve', 'deny', 'always'].includes(arg)) {
     const [row] = await db
       .select({ a: schema.approvals })
@@ -220,10 +224,11 @@ export async function handleSlackAction(teamId: string, cfg: SlackLoaded, p: any
 
 // ---------------- 通知和结果 ----------------
 
+const goLabel = (i: number, title: string) => `去做 ${i + 1}：${title.length > 16 ? `${title.slice(0, 16)}…` : title}`;
 const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' } as const;
 
 /** 通知发给已绑定、开了通知的成员私聊；审批带按钮；从频道发起的任务，审批也发回那个消息串 */
-export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean }) {
+export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean; /** 巡视发现：每条一个「去做」按钮 */ findings?: { id: string; title: string }[] }) {
   const cfg = await getSlackConfig(teamId).catch(() => null);
   if (!cfg) return;
   const origin = n.conversationId ? (JSON.parse((await redis.get(ORIGIN(n.conversationId))) ?? 'null') as { channel: string; threadTs: string | null } | null) : null;
@@ -242,6 +247,8 @@ export async function slackNotify(teamId: string, n: { kind: keyof typeof ICON; 
   const blocks =
     n.kind === 'approval' && n.approvalId
       ? [{ type: 'actions', elements: ([['approve', '允许', 'primary'], ['always', '始终允许', undefined], ['deny', '拒绝', 'danger']] as const).filter(([d]) => !(n.noAlways && d === 'always')).map(([d, label, style]) => ({ type: 'button', text: { type: 'plain_text', text: label }, action_id: `ap:${d}`, value: n.approvalId, ...(style ? { style } : {}) })) }]
+      : n.findings?.length
+      ? [{ type: 'actions', elements: n.findings.map((f, i) => ({ type: 'button', text: { type: 'plain_text', text: goLabel(i, f.title) }, action_id: `pf:go:${i}`, value: f.id })) }]
       : undefined;
   for (const t of targets) {
     try {

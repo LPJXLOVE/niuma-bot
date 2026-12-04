@@ -22,6 +22,7 @@ const KIND = {
 function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) => void }) {
   const { t: tc } = useI18n();
   const t = useMessages(shellMessages);
+  const router = useRouter();
   const [cron, setCron] = useState(s.payload.cron ?? '');
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -30,14 +31,20 @@ function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) =>
       <div className="flex items-center gap-1.5">
         <Avatar id={s.botId} emoji={s.botAvatar} size={20} />
         <span className="font-medium">{s.botName}</span>
-        <span className="text-xs text-accent">{s.kind === 'routine' ? t('inbox.suggestRoutine') : t('inbox.suggestSkill')}</span>
+        <span className="text-xs text-accent">{s.kind === 'patrol' ? t('inbox.patrolFound', { name: s.payload.routineName ?? '' }) : s.kind === 'routine' ? t('inbox.suggestRoutine') : t('inbox.suggestSkill')}</span>
       </div>
       <div className="mt-1 font-medium">{s.title}</div>
       {s.reason && <div className="text-xs text-muted">{s.reason}</div>}
       <button className="mt-1 text-xs text-muted underline" onClick={() => setOpen(!open)}>{open ? tc('collapse') : t('inbox.viewDetails')}</button>
       {open && (
         <div className="mt-1 space-y-1 rounded-lg bg-panel p-2 text-xs">
-          {s.kind === 'routine' ? (
+          {s.kind === 'patrol' ? (
+            <>
+              <div className="text-muted">{t('inbox.patrolAction')}</div>
+              <div className="whitespace-pre-wrap">{s.payload.action}</div>
+              <div className="text-muted">{t('inbox.patrolHint')}</div>
+            </>
+          ) : s.kind === 'routine' ? (
             <>
               <label className="flex items-center gap-1.5">{t('inbox.cronLabel')}<input className="input h-7 w-32 py-0 font-mono text-xs" value={cron} onChange={(e) => setCron(e.target.value)} /></label>
               <div className="whitespace-pre-wrap text-muted">{s.payload.prompt}</div>
@@ -51,10 +58,16 @@ function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: string) =>
       <div className="mt-1.5 flex gap-1.5">
         <button className="btn-primary h-7 py-0 text-xs" onClick={async () => {
           try {
+            if (s.kind === 'patrol') {
+              const r = await api<{ conversationId: string }>(`/api/suggestions/${s.id}/accept`, { method: 'POST', body: {} });
+              onDone(t('inbox.patrolStarted', { title: s.title }));
+              router.push(`/b/${s.botId}?c=${r.conversationId}`);
+              return;
+            }
             await api(`/api/suggestions/${s.id}/accept`, { method: 'POST', body: s.kind === 'routine' ? { payload: { cron } } : {} });
             onDone(s.kind === 'routine' ? t('inbox.routineCreated', { name: s.payload.name ?? '' }) : t('inbox.skillSaved', { name: s.payload.name ?? '' }));
           } catch (e: any) { setErr(e.message); }
-        }}>{t('inbox.accept')}</button>
+        }}>{s.kind === 'patrol' ? t('inbox.patrolGo') : t('inbox.accept')}</button>
         <button className="btn h-7 py-0 text-xs" onClick={async () => { await api(`/api/suggestions/${s.id}/dismiss`, { method: 'POST' }); onDone(''); }}>{t('inbox.dismiss')}</button>
       </div>
     </div>

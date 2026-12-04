@@ -351,7 +351,7 @@ export async function runExternalAgent(
   // ---------- 通用 ACP 引擎（Agent Client Protocol over stdio） ----------
   if (bot.engine === 'acp' || bot.engine === 'deepseek-harness') {
     const deepseek = bot.engine === 'deepseek-harness';
-    const readOnly = ctx.trigger === 'exchange';
+    const readOnly = (ctx.trigger === 'exchange' || !!ctx.patrol);
     const command = deepseek ? DEEPSEEK_HARNESS_COMMAND : cfg.acpCommand?.trim();
     if (!command) {
       return { messages: [], usage: null, failure: '请先在 Bot 设置中填写 ACP 启动命令（例如 opencode、cursor-agent、dsh 等）' };
@@ -452,7 +452,7 @@ export async function runExternalAgent(
       ...imagePaths.flatMap((p) => ['-i', p]),
     ];
     // 回答别的 Bot 的问题：只读，不改文件（不会和它手头的任务冲突）
-    const sandbox = ctx.trigger === 'exchange' ? 'read-only' : (cfg.sandbox ?? 'workspace-write');
+    const sandbox = (ctx.trigger === 'exchange' || !!ctx.patrol) ? 'read-only' : (cfg.sandbox ?? 'workspace-write');
     const sandboxArgs = sandbox === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['-c', `sandbox_mode="${sandbox}"`];
     // data/codex.toml：比如放开 workspace-write 沙箱的网络。不读写用户的 ~/.codex/config.toml
     const codexFileArgs = codexConfigArgs();
@@ -576,7 +576,7 @@ export async function runExternalAgent(
         ...(canEditTeamMemory ? ['save_team_memory', 'delete_team_memory'] : []),
       ].map((n) => [n, { eager: true }]),
     );
-    mcpServers.niuma_bot = { ...openbotBridge(runId, cwd, cloud, bot.engine, ctx.trigger === 'exchange', canEditTeamMemory), timeoutSeconds: 3600, tools: eagerTools };
+    mcpServers.niuma_bot = { ...openbotBridge(runId, cwd, cloud, bot.engine, (ctx.trigger === 'exchange' || !!ctx.patrol), canEditTeamMemory), timeoutSeconds: 3600, tools: eagerTools };
 
     cleanups.push(
       patchJsonFile(path.join(cwd, '.agents', 'mcp_config.json'), (cur) => ({
@@ -590,7 +590,7 @@ export async function runExternalAgent(
     for (const dir of await relatedAgentRoots(bot, conversationId, self?.parentBotId).catch(() => [])) args.push('--add-dir', dir);
 
     const hasAskOrBlock = Object.values(policy).some((v) => v === 'ask' || v === 'block') || (bot.approvalRules ?? []).some((r) => r.effect === 'ask');
-    if (ctx.trigger === 'exchange') {
+    if ((ctx.trigger === 'exchange' || !!ctx.patrol)) {
       args.push('--mode', 'plan', '--settings', JSON.stringify({ permissions: { allow: ['mcp(niuma_bot/*)', 'mcp(openbot/*)'] } }));
     } else {
       const auto = bot.approvalMode === 'auto' && !hasAskOrBlock;
@@ -747,7 +747,7 @@ export async function runExternalAgent(
     // 委派关系里其他本机 Agent 的工作目录：读得到对方交回 / 交来的文件
     const [self] = await db.select({ parentBotId: schema.runs.parentBotId }).from(schema.runs).where(eq(schema.runs.id, runId));
     for (const dir of await relatedAgentRoots(bot, conversationId, self?.parentBotId).catch(() => [])) args.push('--add-dir', dir);
-    if (ctx.trigger === 'exchange') {
+    if ((ctx.trigger === 'exchange' || !!ctx.patrol)) {
       // 回答别的 Bot 的问题：只读（plan 模式不改文件、不执行命令）
       args.push('--permission-mode', 'plan');
     } else if (bot.approvalMode === 'auto' && !Object.values(policy).includes('ask')) {

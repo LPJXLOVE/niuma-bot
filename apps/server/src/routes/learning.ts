@@ -3,7 +3,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
-import { auditReq } from '../lib/audit.js';
+import { actorOf, auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
 import { recordOutcome } from '../lib/outcomes.js';
 import { acceptSuggestion, reflectConversation, scheduleReflection } from '../lib/reflect.js';
@@ -97,6 +97,13 @@ export async function learningRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/suggestions/:id/accept', async (req) => {
     const { teamId } = tenant(req);
     const s = await suggestionOf(teamId, req.params.id);
+    // 巡视发现：「去做」新开一个对话、按平常的流程执行
+    if (s.kind === 'patrol') {
+      const { acceptFinding } = await import('../lib/patrol.js');
+      const res = await acceptFinding(s, actorOf(req));
+      await auditReq(req, { action: 'suggestion.accept', target: { type: 'suggestion', id: s.id }, summary: `处理巡视发现「${s.title}」`, detail: res });
+      return { ok: true, ...res };
+    }
     const patch = z.record(z.string(), z.string()).optional().parse((req.body as any)?.payload);
     const res = await acceptSuggestion({ ...s, payload: { ...s.payload, ...(patch ?? {}) } });
     await auditReq(req, { action: 'suggestion.accept', target: { type: 'suggestion', id: s.id }, summary: `采纳建议「${s.title}」` });

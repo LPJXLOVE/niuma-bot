@@ -95,7 +95,10 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           approvalMode: schema.bots.approvalMode, approvalRules: schema.bots.approvalRules, alwaysAllow: schema.bots.alwaysAllow,
           allowInstructions: schema.bots.allowInstructions, blockInstructions: schema.bots.blockInstructions, agentConfig: schema.bots.agentConfig,
         }).from(schema.bots).where(eq(schema.bots.id, ctx.bot.id));
-        const bot = latest ? { ...ctx.bot, ...latest } : ctx.bot;
+        const fresh = latest ? { ...ctx.bot, ...latest } : ctx.bot;
+        // 巡视：按智能模式判断，用户放宽过的规则（始终允许、允许规则）不算数
+        const patrol = ctx.patrol || (await (await import('../lib/patrol.js')).isPatrolRun(ctx.runId));
+        const bot = patrol ? (await import('../lib/patrol.js')).patrolBot(fresh) : fresh;
         if ((input as any)?.ref !== undefined) await loadLabels();
         // 云电脑的 bash：先拿到云电脑的能力——出口是否强制执行、Bot 之间是否隔离、能否删除前备份
         //（云电脑还没起来就先拉起来，命令本来也要在上面跑）
@@ -125,7 +128,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         // 任务级授权：用户批准过这次任务的范围（request_task_permissions），按风险猜出来要问的这一步落在范围里就不再问。
         // 用户写的禁止规则优先：有禁止规则时，让分类器只对照禁止规则再看一眼。
         let changeSetReviewed = false;
-        if (decision.action === 'ask' && decision.basis === 'smart') {
+        if (decision.action === 'ask' && decision.basis === 'smart' && !patrol) {
           const { grantFor, describeGrant } = await import('../lib/task-grants.js');
           const { effectiveGrants } = await import('../lib/routine-grants.js');
           // 命令里除了推送之外的子命令：按平常的规则单独看，每条都能直接放行（且不需要删除前备份）才算在范围里
@@ -246,6 +249,10 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         if (decision.action === 'deny') {
           await record('denied', input);
           return { denied: true, message: decision.reason };
+        }
+        if (decision.action === 'ask' && patrol) {
+          await record('denied', input, '巡视只读');
+          return (await import('../lib/patrol.js')).patrolRefusal(decision.reason);
         }
         if (decision.action === 'ask') {
           // 请用户接管：如果是云电脑，先把实时画面切到这个 Bot 的页面和浏览器身份

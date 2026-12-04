@@ -1641,8 +1641,9 @@ export function routineTools(ctx: RunContext): ToolSet {
         timezone: z.string().optional().describe('IANA 时区，默认 Asia/Shanghai'),
         prompt: z.string().min(1),
         newTopic: z.boolean().optional().describe('每次触发是否自动新开独立会话（群聊新开期次话题，单聊新开独立对话；不传则复用原对话）'),
+        patrol: z.boolean().optional().describe('巡视：执行时只看不改（提交、发送、修改、删除都会被系统拒绝），发现的问题写成建议给用户，用户点「去做」才处理。用户说「定期看看…有问题告诉我」「盯着…」这类只要发现、不要直接动手的事时打开'),
       }),
-      execute: async ({ name, trigger, event_source, webhook_filter, at, cron, timezone, prompt, newTopic }) => {
+      execute: async ({ name, trigger, event_source, webhook_filter, at, cron, timezone, prompt, newTopic, patrol }) => {
         const { createRoutine, describeRoutine, routineBody } = await R();
         try {
           if (trigger === 'event_source') await assertConnectorAllowed(event_source?.connectorId);
@@ -1651,7 +1652,7 @@ export function routineTools(ctx: RunContext): ToolSet {
           const convId = g ? g.id : trigger === 'once' ? ctx.conversationId : null;
           const r = await createRoutine(
             ownerBotId,
-            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, webhookFilter: trigger === 'webhook' ? (webhook_filter ?? null) : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: convId, timezone: timezone || 'Asia/Shanghai', prompt, ...(newTopic !== undefined ? { newTopic } : {}) }),
+            routineBody.parse({ name, triggerType: trigger, eventSource: trigger === 'event_source' ? event_source : null, webhookFilter: trigger === 'webhook' ? (webhook_filter ?? null) : null, cron: cron ?? '', runAt: trigger === 'once' ? (at ?? null) : null, conversationId: convId, timezone: timezone || 'Asia/Shanghai', prompt, ...(newTopic !== undefined ? { newTopic } : {}), ...(patrol ? { patrol: true } : {}) }),
           );
           await audit({ teamId: ctx.bot.teamId, actor: who, action: g ? 'group.routine.create' : 'routine.create', target: { type: 'routine', id: r.id }, summary: `${g ? '为群聊' : ''}创建${trigger === 'once' ? '一次性提醒' : '定时任务'}「${name}」`, detail: { runId: ctx.runId, ...(g ? { groupId: g.id } : {}) } });
           return {
@@ -1684,6 +1685,7 @@ export function routineTools(ctx: RunContext): ToolSet {
         enabled: z.boolean().optional(),
         event_source: eventSourceSchema.optional().describe('改条件触发的设置（整体替换；改了之后会重新记下现状）'),
         webhook_filter: webhookFilterSchema.nullish().describe('改 Webhook 前置过滤（传 null 清除过滤）'),
+        patrol: z.boolean().optional().describe('打开或关闭巡视（只看不改，发现写成建议）'),
       }),
       execute: async ({ id, event_source, webhook_filter, ...rest }) => {
         const r = await mine(id);

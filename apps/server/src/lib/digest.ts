@@ -108,7 +108,7 @@ export async function buildDigest(teamId: string, since: Date) {
   }
   if (suggestions.length) {
     lines.push('', '### 💡 建议');
-    for (const x of suggestions) lines.push(`- **${name.get(x.botId)}** 建议${x.kind === 'routine' ? '做成定时任务' : '存成技能'}：${x.title}${x.reason ? `（${clip(x.reason, 60)}）` : ''} → 在通知里采纳或忽略`);
+    for (const x of suggestions) lines.push(`- **${name.get(x.botId)}** ${x.kind === 'patrol' ? '巡视发现' : x.kind === 'routine' ? '建议做成定时任务' : '建议存成技能'}：${x.title}${x.reason ? `（${clip(x.reason, 60)}）` : ''} → 在通知里采纳或忽略`);
   }
   if (learned.length) {
     lines.push('', '### 🧠 新学到的');

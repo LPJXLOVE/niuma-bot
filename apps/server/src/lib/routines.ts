@@ -62,6 +62,8 @@ export const routineBody = z.object({
   enabled: z.boolean().default(true),
   /** 定时任务：每次触发自动新开独立会话/期次（群聊新开子话题，单聊新开独立对话，不污染历史上下文） */
   newTopic: z.boolean().optional(),
+  /** 巡视：只看不改，发现的问题写成建议（见 lib/patrol.ts） */
+  patrol: z.boolean().optional(),
   /** Webhook 前置事件过滤（不命中直接返回 ignored，不唤醒模型） */
   webhookFilter: webhookFilterSchema.nullish(),
 });
@@ -79,6 +81,7 @@ export const routinePatch = z.object({
   prompt: z.string().trim().min(1),
   enabled: z.boolean(),
   newTopic: z.boolean(),
+  patrol: z.boolean(),
   webhookFilter: webhookFilterSchema.nullish(),
 }).partial();
 
@@ -293,7 +296,8 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   const isGroup = conv?.kind === 'group';
 
   const label = { cron: r.triggerType === 'once' ? '（到了你约定的时间）' : '', test: '（测试运行）', webhook: '（Webhook 触发）', email: '（收到邮件）', github: '（GitHub 事件）', event: '（条件触发）' }[opts.source];
-  const text = `【定时任务：${r.name}】${label}\n${r.prompt}${opts.extra ? `\n\n---\n${opts.extra}` : ''}`;
+  const { PATROL_INSTRUCTION } = await import('./patrol.js');
+  const text = `【${r.patrol ? '巡视' : '定时任务'}：${r.name}】${label}\n${r.prompt}${r.patrol ? `\n\n${PATROL_INSTRUCTION}` : ''}${opts.extra ? `\n\n---\n${opts.extra}` : ''}`;
 
   if (isGroup && conv) {
     const { createGroupTopic, enqueueInbox, groupMembers, planSpeakers, rootGroupOf } = await import('./groups.js');
@@ -387,6 +391,7 @@ export function describeRoutine(r: Routine) {
     id: r.id,
     name: r.name,
     enabled: r.enabled,
+    ...(r.patrol ? { patrol: '巡视：只看不改，发现的问题写成建议给用户' } : {}),
     trigger:
       r.triggerType === 'cron'
         ? `按时间：${r.cron}（${r.timezone}）`
