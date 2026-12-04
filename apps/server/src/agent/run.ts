@@ -23,7 +23,7 @@ import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { audit } from '../lib/audit.js';
 import { maybeNotifyQuota, normalizeUsage, usageRecorder } from '../lib/usage.js';
 import { toolTitle } from './tool-names.js';
-import { initialGroups, toolsUsedIn, wantsImage, withToolLoading } from './toolsets.js';
+import { initialGroups, mcpPreloadGroups, toolsUsedIn, wantsImage, withToolLoading } from './toolsets.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
@@ -572,6 +572,8 @@ export async function executeRun(runId: string) {
     })();
     const groups = initialGroups({ text: lastText, usedTools: toolsUsedIn(history), isPrimary: bot.isPrimary, trigger: run.trigger });
     if (roster.some((member) => lastText.toLowerCase().includes(`@${member.name.toLowerCase()}`))) groups.add('team');
+    // 体积大的 MCP 连接器按需加载：这次提到了它（或 Bot 本身就是为它设的）、或对话里用过，就预先加载
+    for (const g of mcpPreloadGroups(tools, { text: `${lastText}\n${bot.name}\n${bot.role ?? ''}`, usedTools: toolsUsedIn(history) })) groups.add(g);
     // 动态只读注入当前浏览器身份：仅当绑定了非默认身份且真正启用 browser 分组时注入（平时 0 token）
     const { getBrowserProfileHint } = await import('../lib/browser-profiles.js');
     const customProfileId = bot.agentConfig?.browserProfileId;

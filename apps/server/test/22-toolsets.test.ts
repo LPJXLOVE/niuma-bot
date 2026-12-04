@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { tool } from 'ai';
 import { z } from 'zod';
-import { initialGroups, toolsUsedIn, withToolLoading } from '../src/agent/toolsets.js';
+import { initialGroups, MCP_LAZY_MIN_CHARS, mcpLazyGroups, mcpPreloadGroups, toolsUsedIn, withToolLoading } from '../src/agent/toolsets.js';
+import { jsonSchema } from 'ai';
 import { pruneOldBrowserSnapshots } from '../src/agent/context.js';
 
 const t = () => tool({ description: 'x', inputSchema: z.object({}), execute: async () => ({}) });
@@ -62,6 +63,41 @@ describe('按任务加载工具', () => {
       { role: 'assistant', content: { role: 'assistant', content: [{ type: 'tool-call', toolName: 'browser_click' }, { type: 'text', text: 'x' }] } },
     ];
     assert.deepEqual(toolsUsedIn(rows), ['browser_click']);
+  });
+
+  describe('体积大的 MCP 连接器按需加载', () => {
+    // 模拟一个大连接器（Notion：工具多、参数说明长）和一个小连接器
+    const big = (i: number) => tool({ description: `notion tool ${i}`, inputSchema: jsonSchema({ type: 'object', properties: { q: { type: 'string', description: 'x'.repeat(2000) } } }) as any, execute: async () => ({}) });
+    const tools = () => ({
+      ...all(),
+      ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`mcp__Notion__notion-op${i}`, big(i)])),
+      mcp__github__search: t(),
+    });
+
+    it('大连接器自成一个分组；小连接器（说明不到门槛）仍然始终加载', () => {
+      const groups = mcpLazyGroups(tools());
+      assert.deepEqual([...groups.keys()], ['mcp:Notion']);
+      assert.equal(groups.get('mcp:Notion')!.length, 8);
+      assert.ok(MCP_LAZY_MIN_CHARS > 1000);
+    });
+
+    it('默认不发给模型，enable_tools 里列出来；加载后下一步可用', async () => {
+      const l = withToolLoading(tools(), initialGroups({ text: '汇总数据', usedTools: [], isPrimary: false, trigger: 'user' }));
+      const step1 = l.activeTools();
+      assert.ok(!step1.some((n) => n.startsWith('mcp__Notion__')), '没提到 Notion：不发 Notion 工具');
+      assert.ok(step1.includes('mcp__github__search') && step1.includes('mcp__notion__search'), '小连接器照旧');
+      assert.match((l.tools.enable_tools as any).description, /mcp:Notion：连接器「Notion」的 8 个工具（notion-op0/);
+      await (l.tools.enable_tools as any).execute({ groups: ['mcp:Notion'] }, {});
+      assert.ok(l.activeTools().includes('mcp__Notion__notion-op3'));
+    });
+
+    it('提到连接器名字（不分大小写、@ 也算）或对话里用过它的工具：预先加载', () => {
+      const pre = (text: string, usedTools: string[] = []) => mcpPreloadGroups(tools(), { text, usedTools });
+      assert.deepEqual(pre('把会议纪要存到 notion'), ['mcp:Notion']);
+      assert.deepEqual(pre('@Notion 查一下上周的周报'), ['mcp:Notion']);
+      assert.deepEqual(pre('继续', ['mcp__Notion__notion-op2']), ['mcp:Notion']);
+      assert.deepEqual(pre('汇总数据'), []);
+    });
   });
 
   it('低频分组（pages / skills）按意图预加载', () => {

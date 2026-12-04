@@ -4,7 +4,9 @@
  *
  * - 根据这次的消息和对话里用过的工具预先加载，避免多走一步
  * - 模型需要别的工具时调用 enable_tools，从下一步开始可用
- * - 不属于任何分组的工具（MCP、群聊工具等）始终加载
+ * - 体积大的 MCP 连接器各自是一个分组（mcp:<名字>）：一个 Notion 连接器 77 个工具约 6.5 万 token，
+ *   2026-12-04 实测占空白 Bot 每次请求的 91%，而 30 天 307 步一次都没用过。小连接器照旧始终加载（不值得多走一步）
+ * - 其余不属于任何分组的工具（群聊工具等）始终加载
  */
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
@@ -59,8 +61,8 @@ const HINTS: Record<ToolGroup, RegExp> = {
 };
 
 /** 这次需要预先加载哪些分组 */
-export function initialGroups(opts: { text: string; usedTools: string[]; isPrimary: boolean; trigger: string }): Set<ToolGroup> {
-  const on = new Set<ToolGroup>();
+export function initialGroups(opts: { text: string; usedTools: string[]; isPrimary: boolean; trigger: string }): Set<string> {
+  const on = new Set<string>();
   for (const g of GROUP_NAMES) if (HINTS[g].test(opts.text)) on.add(g);
   for (const t of opts.usedTools) {
     const g = groupOf.get(t);
@@ -82,16 +84,73 @@ export function toolsUsedIn(messages: { role: string; content: any }[]): string[
   return [...out];
 }
 
+// ---------------- MCP 连接器分组 ----------------
+
+/** 一个 MCP 连接器的工具说明（说明 + 参数）超过这么多字符，才按需加载：小的始终加载，免得为它多走一步 */
+export const MCP_LAZY_MIN_CHARS = 12_000;
+
+const mcpServerOf = (name: string) => (name.startsWith('mcp__') ? name.split('__')[1] || null : null);
+
+function toolChars(t: any): number {
+  const schema = t?.inputSchema?.jsonSchema ?? t?.parameters?.jsonSchema;
+  let n = typeof t?.description === 'string' ? t.description.length : 0;
+  try {
+    n += schema && typeof schema === 'object' ? JSON.stringify(schema).length : 0;
+  } catch {}
+  return n;
+}
+
+/** 工具集里体积大、按需加载的 MCP 连接器：分组名 → 工具名 */
+export function mcpLazyGroups(tools: ToolSet): Map<string, string[]> {
+  const by = new Map<string, { names: string[]; chars: number }>();
+  for (const [name, t] of Object.entries(tools)) {
+    const server = mcpServerOf(name);
+    if (!server) continue;
+    const e = by.get(server) ?? { names: [], chars: 0 };
+    e.names.push(name);
+    e.chars += toolChars(t);
+    by.set(server, e);
+  }
+  return new Map([...by].filter(([, e]) => e.chars >= MCP_LAZY_MIN_CHARS).map(([server, e]) => [`mcp:${server}`, e.names]));
+}
+
+/**
+ * 这次要预先加载哪些 MCP 分组：用户的话（或 Bot 的名字、角色）提到了连接器名字，或对话里用过它的工具。
+ * 名字按工具名里的写法比较，不区分大小写（@Notion、notion 都算）。
+ */
+export function mcpPreloadGroups(tools: ToolSet, opts: { text: string; usedTools: string[] }): string[] {
+  const text = opts.text.toLowerCase();
+  const out: string[] = [];
+  for (const [group, names] of mcpLazyGroups(tools)) {
+    const server = group.slice(4).toLowerCase();
+    // 工具名里非字母数字都换成了 _（见 connectors.ts toolPrefix）：原名里的空格也可能是 _
+    const spellings = [server, server.replace(/_/g, ' ')].filter((x) => x.trim().length >= 3);
+    const mentioned = spellings.some((x) => text.includes(x));
+    if (mentioned || opts.usedTools.some((t) => names.includes(t))) out.push(group);
+  }
+  return out;
+}
+
+function mcpLabel(group: string, names: string[]): string {
+  const short = names.map((n) => n.split('__').slice(2).join('__')).slice(0, 8);
+  return `连接器「${group.slice(4)}」的 ${names.length} 个工具（${short.join('、')}${names.length > short.length ? '…' : ''}）`;
+}
+
 /**
  * 给工具集加上 enable_tools，并返回每一步该启用哪些工具。
  * 已经全部加载（或没有可按需加载的分组）时不加 enable_tools。
+ * enabled 里可以有内置分组名，也可以有 mcp:<名字>（见 mcpPreloadGroups）。
  */
 export function withToolLoading(
   tools: ToolSet,
-  enabled: Set<ToolGroup>,
-  hooks?: { onEnable?: (newlyEnabled: ToolGroup[]) => Promise<string | null> | string | null },
+  enabled: Set<string>,
+  hooks?: { onEnable?: (newlyEnabled: string[]) => Promise<string | null> | string | null },
 ) {
-  const available = GROUP_NAMES.filter((g) => TOOL_GROUPS[g].tools.some((t) => t in tools));
+  const mcp = mcpLazyGroups(tools);
+  const groupFor = new Map<string, string>(groupOf);
+  for (const [g, names] of mcp) for (const n of names) groupFor.set(n, g);
+  const labelOf = (g: string) => (g in TOOL_GROUPS ? TOOL_GROUPS[g as ToolGroup].label : mcpLabel(g, mcp.get(g) ?? []));
+  const available = [...GROUP_NAMES.filter((g) => TOOL_GROUPS[g].tools.some((t) => t in tools)), ...mcp.keys()];
   const lazy = () => available.filter((g) => !enabled.has(g));
   if (!lazy().length) return { tools, activeTools: () => Object.keys(tools) };
   // 只列出真正没加载的分组：列出已加载的会让模型重复加载，白白多一轮
@@ -100,8 +159,8 @@ export function withToolLoading(
   const all: ToolSet = {
     ...tools,
     enable_tools: tool({
-      description: `加载更多工具（从下一步开始可用）。还没有加载的工具组：\n${notLoaded.map((g) => `- ${g}：${TOOL_GROUPS[g].label}`).join('\n')}${loaded.length ? `\n已经加载、可以直接用的：${loaded.join('、')}（不用再加载）` : ''}\n需要用到时先调用这个工具，不要说自己做不到。`,
-      inputSchema: z.object({ groups: z.array(z.enum(notLoaded as [ToolGroup, ...ToolGroup[]])).min(1) }),
+      description: `加载更多工具（从下一步开始可用）。还没有加载的工具组：\n${notLoaded.map((g) => `- ${g}：${labelOf(g)}`).join('\n')}${loaded.length ? `\n已经加载、可以直接用的：${loaded.join('、')}（不用再加载）` : ''}\n需要用到时先调用这个工具，不要说自己做不到。`,
+      inputSchema: z.object({ groups: z.array(z.enum(notLoaded as [string, ...string[]])).min(1) }),
       execute: async ({ groups }) => {
         const before = new Set(enabled);
         for (const g of groups) enabled.add(g);
@@ -119,7 +178,7 @@ export function withToolLoading(
   const activeTools = () =>
     Object.keys(all).filter((name) => {
       if (name === 'enable_tools') return lazy().length > 0;
-      const g = groupOf.get(name);
+      const g = groupFor.get(name);
       return !g || enabled.has(g);
     });
   return { tools: all, activeTools };
