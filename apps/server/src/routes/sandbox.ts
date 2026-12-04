@@ -43,7 +43,7 @@ export async function sandboxRoutes(app: FastifyInstance) {
     const t = await getVncTarget(tenant(req).teamId);
     if (!t) return reply.code(404).send({ error: '远程画面只在 Docker 云电脑模式下可用' });
     // 屏幕尺寸和镜像里的 SCREEN_SIZE 一致，前端按这个比例显示，避免黑边
-    return { wsPath: WS_PATH, password: t.password, width: 1280, height: 860 };
+    return { wsPath: WS_PATH, password: t.password, width: 1280, height: 800 };
   });
 
   /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的）；支持按 botId 或指定 profile 切换身份窗口 */

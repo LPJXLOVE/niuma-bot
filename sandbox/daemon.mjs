@@ -262,6 +262,41 @@ const PROFILE_IDLE_MS = 15 * 60 * 1000;
 const START_URL = pathToFileURL(path.join(HERE, 'start.html')).href;
 const HEADED = process.env.HEADED === '1' && !!process.env.DISPLAY;
 const isStart = (pg) => pg.url() === 'about:blank' || pg.url() === START_URL;
+// 屏幕尺寸：和镜像里的 SCREEN_SIZE 一致（1280x800 是常见的笔记本分辨率，不常见的尺寸本身就是指纹）
+const [SCREEN_W, SCREEN_H] = String(process.env.SCREEN_SIZE || '1280x800').split('x').map(Number);
+
+// ---------------- 浏览器时区跟随出口 IP ----------------
+// 时区和出口 IP 所在地对不上（比如 UTC + 美国住宅 IP + 中文）是风控最常用的矛盾信号之一。
+// 每个出口（直连或某个代理）查一次所在时区并记在磁盘上；启动浏览器时用记下的时区，启动后在后台再核对一次，
+// 变了（换了 VPN / 代理）就更新，下次启动生效。第一次没有记录时：查到就立刻以正确时区重启这个身份。
+const TZ_CACHE = path.join(ROOT, '.browser-profiles', '.timezones.json');
+const FALLBACK_TZ = process.env.BROWSER_TZ || undefined;
+let tzCache = null;
+async function loadTzCache() {
+  if (tzCache) return tzCache;
+  try { tzCache = JSON.parse(await readFileP(TZ_CACHE, 'utf8')); } catch { tzCache = {}; }
+  return tzCache;
+}
+async function saveTz(key, tz) {
+  const c = await loadTzCache();
+  if (c[key] === tz) return;
+  c[key] = tz;
+  await mkdir(path.dirname(TZ_CACHE), { recursive: true, mode: 0o700 }).catch(() => {});
+  await writeFile(TZ_CACHE + '.tmp', JSON.stringify(c), { mode: 0o600 }).then(() => rename(TZ_CACHE + '.tmp', TZ_CACHE)).catch(() => {});
+}
+const validTz = (tz) => {
+  try { return typeof tz === 'string' && !!tz && new Intl.DateTimeFormat('en', { timeZone: tz }) && tz; } catch { return null; }
+};
+/** 经这个浏览器上下文自己的网络（同一个代理）查出口所在时区；查不到返回 null */
+async function lookupExitTz(ctx) {
+  try {
+    const res = await ctx.request.get('https://ipwho.is/', { timeout: 8_000, failOnStatusCode: false });
+    if (!res.ok()) return null;
+    return validTz((await res.json())?.timezone?.id) || null;
+  } catch {
+    return null;
+  }
+}
 
 function sanitizeProfile(id) {
   const s = String(id ?? '').trim();
@@ -363,21 +398,48 @@ async function openPage(slot) {
     await Promise.all(['SingletonLock', 'SingletonSocket', 'SingletonCookie'].map((f) => rm(path.join(dir, f), { force: true })));
     // HEADED=1 时浏览器显示在虚拟屏幕上，用户可以通过远程画面看到并接管
     const headed = HEADED;
-    slot.ctx = await chromium.launchPersistentContext(dir, {
-      headless: !headed,
-      viewport: headed ? null : { width: 1280, height: 860 },
-      ...(slot.proxy ? { proxy: slot.proxy } : {}),
-      args: [
-        '--hide-crash-restore-bubble',
-        '--lang=zh-CN',
-        '--disable-features=Translate,TranslateUI',
-        '--no-first-run',
-        '--no-default-browser-check',
-        ...(headed ? ['--start-maximized', '--window-position=0,0', '--window-size=1280,860'] : []),
-      ],
-      locale: 'zh-CN',
-      acceptDownloads: true,
-    });
+    const tzKey = slot.proxy?.server ?? 'direct';
+    const known = (await loadTzCache())[tzKey];
+    const launch = (tz) =>
+      chromium.launchPersistentContext(dir, {
+        headless: !headed,
+        viewport: headed ? null : { width: SCREEN_W, height: SCREEN_H },
+        ...(slot.proxy ? { proxy: slot.proxy } : {}),
+        // 进程级 TZ 让 Worker 里的时间也一致；timezoneId 覆盖页面里的 Date / Intl
+        ...(tz ? { timezoneId: tz, env: { ...process.env, TZ: tz } } : {}),
+        // 去掉 navigator.webdriver = true（最便宜、几乎所有风控都会查的自动化标记）
+        ignoreDefaultArgs: ['--enable-automation'],
+        args: [
+          '--hide-crash-restore-bubble',
+          '--lang=zh-CN',
+          '--disable-features=Translate,TranslateUI',
+          '--disable-blink-features=AutomationControlled',
+          // 虚拟的麦克风 / 摄像头 / 扬声器：真实电脑至少有扬声器，一个设备都没有是典型的服务器信号。
+          // 不加 --use-fake-ui-for-media-stream：网站要用摄像头、麦克风照样弹权限框，不会被自动放行
+          '--use-fake-device-for-media-stream',
+          '--no-first-run',
+          '--no-default-browser-check',
+          ...(headed ? ['--start-maximized', '--window-position=0,0', `--window-size=${SCREEN_W},${SCREEN_H}`] : []),
+        ],
+        locale: 'zh-CN',
+        acceptDownloads: true,
+      });
+    slot.ctx = await launch(known ?? FALLBACK_TZ);
+    if (!known) {
+      // 第一次用这个出口：查到时区就立刻以正确时区重启（只发生一次，之后都用记下的）
+      const tz = await lookupExitTz(slot.ctx);
+      if (tz) {
+        await saveTz(tzKey, tz);
+        if (tz !== FALLBACK_TZ) {
+          await slot.ctx.close().catch(() => {});
+          slot.ctx = await launch(tz);
+        }
+      }
+    } else {
+      // 后台核对：出口变了（换了 VPN / 代理线路）就更新记录，下次启动生效
+      const ctx = slot.ctx;
+      lookupExitTz(ctx).then((tz) => tz && tz !== known && saveTz(tzKey, tz)).catch(() => {});
+    }
     slot.ctx.on('close', () => {
       slot.ctx = null;
       slot.page = null;

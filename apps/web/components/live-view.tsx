@@ -36,7 +36,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const tc = useMessages(chatMessages);
   const screen = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 1280, height: 860 });
+  const [size, setSize] = useState({ width: 1280, height: 800 });
   const [full, setFull] = useState(false);
   const [waking, setWaking] = useState(false);
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);

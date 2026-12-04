@@ -22,7 +22,7 @@ RUN groupadd -g 2000 bots && usermod -aG bots pwuser \
  && chmod 0440 /etc/sudoers.d/openbot
 
 RUN mkdir -p /workspace && chown pwuser:bots /workspace && chmod 2775 /workspace
-ENV WORKSPACE=/workspace PORT=7070 DISPLAY=:99 SCREEN_SIZE=1280x860x24 HEADED=1 ISOLATE=1
+ENV WORKSPACE=/workspace PORT=7070 DISPLAY=:99 SCREEN_SIZE=1280x800x24 HEADED=1 ISOLATE=1
 WORKDIR /workspace
 # 7070: 守护进程 API；6080: 远程画面（WebSocket）
 EXPOSE 7070 6080
