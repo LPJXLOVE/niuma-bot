@@ -1,3 +1,4 @@
+import './unit-env.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { tool } from 'ai';
@@ -81,7 +82,7 @@ describe('按任务加载工具', () => {
       snap('https://b.com', 'B', 'B'.repeat(5000)),
       snap('https://c.com', 'C', 'C'.repeat(5000)),
     ];
-    const pruned = pruneOldBrowserSnapshots(msgs, 2);
+    const pruned = pruneOldBrowserSnapshots(msgs, 2, { batch: 1 });
     const first = JSON.parse((pruned[1].content as any)[0].output.value);
     assert.equal(first.url, 'https://a.com');
     assert.equal(first.title, 'A');
@@ -90,5 +91,60 @@ describe('按任务加载工具', () => {
     // 最近 2 次保持完整
     assert.equal(JSON.parse((pruned[2].content as any)[0].output.value).text.length, 5000);
     assert.equal(JSON.parse((pruned[3].content as any)[0].output.value).text.length, 5000);
+  });
+
+  // 折叠改动之前的内容会让提示缓存退回很早的位置（实测）：攒够一批再折，而不是每来一张新快照就折一张旧的
+  describe('分批折叠快照（少让提示缓存失效）', () => {
+    const snap = (n: number, toolName = 'browser_snapshot', body = 'x'.repeat(2000)) => ({
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId: `c${n}`, toolName, output: { type: 'text', value: JSON.stringify({ url: `https://s${n}.com`, title: `S${n}`, text: body }) } }],
+    });
+    const isFolded = (m: any) => /已折叠/.test(m.content[0].output.value);
+    const run = (count: number, toolName?: string) => {
+      // 模拟逐步运行：每步新来一张快照，上一步折叠的结果带到下一步（AI SDK 的行为）
+      let msgs: any[] = [{ role: 'user', content: '开始' }];
+      const foldSteps: number[] = [];
+      for (let i = 1; i <= count; i++) {
+        const next = pruneOldBrowserSnapshots([...msgs, snap(i, toolName)]);
+        if (next.slice(0, msgs.length).some((m, k) => m !== msgs[k])) foldSteps.push(i);
+        msgs = next;
+      }
+      return { msgs, foldSteps };
+    };
+
+    it('浏览器：没折叠的攒到 6 张才一次折到 2 张；折过的不再改动', () => {
+      const { msgs, foldSteps } = run(14);
+      assert.deepEqual(foldSteps, [6, 10, 14], '只在这几步改动了之前的内容');
+      assert.deepEqual(msgs.slice(1).map(isFolded), [...Array(12).fill(true), false, false]);
+    });
+
+    it('手机：保留 1 张，攒到 5 张才折', () => {
+      const { msgs, foldSteps } = run(9, 'mobile_snapshot');
+      assert.deepEqual(foldSteps, [5, 9]);
+      assert.deepEqual(msgs.slice(1).map(isFolded), [...Array(8).fill(true), false]);
+    });
+
+    it('普通文字页面（一张约 3.8 万字符，估算约 1.9 万 token）也要攒够一批才折', () => {
+      let msgs: any[] = [{ role: 'user', content: '开始' }];
+      const foldSteps: number[] = [];
+      for (let i = 1; i <= 10; i++) {
+        const next = pruneOldBrowserSnapshots([...msgs, snap(i, 'browser_snapshot', 'x'.repeat(37_000))]);
+        if (next.slice(0, msgs.length).some((m, k) => m !== msgs[k])) foldSteps.push(i);
+        msgs = next;
+      }
+      assert.deepEqual(foldSteps, [6, 10]);
+    });
+
+    it('没到批量但没折叠的快照太大（特别大的页面）：提前折叠', () => {
+      const big = 'x'.repeat(110_000); // 估算约 5.5 万 token
+      const msgs = [{ role: 'user', content: '开始' }, snap(1, 'browser_snapshot', big), snap(2, 'browser_snapshot', big), snap(3, 'browser_snapshot', big)];
+      const out = pruneOldBrowserSnapshots(msgs);
+      assert.deepEqual(out.slice(1).map(isFolded), [true, false, false]);
+    });
+
+    it('不需要折叠时原样返回同一个数组（不触发多余的消息替换）', () => {
+      const msgs = [{ role: 'user', content: '开始' }, snap(1), snap(2), snap(3)];
+      assert.equal(pruneOldBrowserSnapshots(msgs), msgs);
+    });
   });
 });

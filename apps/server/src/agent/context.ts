@@ -35,30 +35,64 @@ function trimOldToolOutput(m: ModelMessage): ModelMessage {
   } as ModelMessage;
 }
 
+/** 折叠后的占位文字：同时用来认出「已经折叠过」的快照（折叠结果会随消息带到后面的步骤） */
+const BROWSER_PRUNED_NOTE = '较早的页面快照已折叠；如需当前页面详情请重新调用 browser_snapshot';
+const MOBILE_PRUNED_TEXT = '较早的手机界面快照与截图已折叠以节省上下文；如需当前屏幕状态请调用 mobile_snapshot。';
+
+/** 没折叠的快照攒到「保留数 + 这么多」张才一起折叠 */
+export const SNAPSHOT_PRUNE_BATCH = 4;
+/**
+ * 没折叠的快照（同一类）估算超过这么多 token 就提前折叠：只防个别特别大的页面撑爆上下文。
+ * 不能定小：普通文字页面一张就估算约 1.9 万（维基百科，2026-12-04 实测），定成 4 万时三张就超，等于每步都折、分批失效。
+ * 15 万 ≥ 一批最多 5 张普通页面（约 9.5 万）。
+ */
+export const SNAPSHOT_LIVE_TOKEN_BUDGET = 150_000;
+
+function isPrunedSnapshot(p: any): boolean {
+  const o = p?.output;
+  if (o?.type !== 'text' || typeof o.value !== 'string') return false;
+  return o.value.includes(BROWSER_PRUNED_NOTE) || o.value === MOBILE_PRUNED_TEXT;
+}
+
 /**
  * 折叠单次多步运行中较早的 browser_snapshot 与 mobile_snapshot / mobile_screenshot 快照，
- * 浏览器只保留最近 keepLast（默认 2）次、手机只保留最近 1 次完整界面树/截图，
- * 避免长链路操作网页或手机时每一轮把几十 KB 的旧快照与图片反复塞给模型。
+ * 避免长链路操作网页或手机时每一轮把旧快照与图片反复塞给模型。浏览器至少保留最近 keepLast（默认 2）次、手机最近 1 次。
+ *
+ * 分批折叠：折叠改动了之前的内容，实测（2026-12-04，OpenAI Responses 中转）提示缓存不是从改动处往后失效，
+ * 而是退回到很早的一个固定位置——下一步几乎整段上下文按全价重算。原来每来一张新快照就折一张旧的，
+ * 一次 132 步的发布任务因此回落 46 次、约 450 万 token 没命中缓存。
+ * 改成攒够 keepLast + batch 张没折叠的再一次折到只剩 keepLast 张。真实任务（依次打开 10 个维基百科页面并各快照一次）：
+ * 缓存回落 8 次 → 2 次，未命中 23.5% → 9.3%，折合全价成本 -24%（每步 -37%）。
+ * 一张快照约 2～4 千 token（截图按图片计），多留几张都在缓存里，比反复让缓存失效便宜得多。
+ * 折叠结果会随消息带到后面的步骤（AI SDK 把 prepareStep 返回的 messages 作为下一步的输入），所以只数还没折叠的。
  */
-export function pruneOldBrowserSnapshots<T extends { role: string; content: any }>(messages: T[], keepLast = 2): T[] {
-  const browserPos: { msgIdx: number; partIdx: number }[] = [];
-  const mobilePos: { msgIdx: number; partIdx: number }[] = [];
+export function pruneOldBrowserSnapshots<T extends { role: string; content: any }>(
+  messages: T[],
+  keepLast = 2,
+  opts: { batch?: number; budgetTokens?: number } = {},
+): T[] {
+  const batch = Math.max(1, opts.batch ?? SNAPSHOT_PRUNE_BATCH);
+  const budget = opts.budgetTokens ?? SNAPSHOT_LIVE_TOKEN_BUDGET;
+  const browserPos: { msgIdx: number; partIdx: number; tokens: number }[] = [];
+  const mobilePos: { msgIdx: number; partIdx: number; tokens: number }[] = [];
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     if (m.role !== 'tool' || !Array.isArray(m.content)) continue;
     for (let j = 0; j < m.content.length; j++) {
       const p = m.content[j];
-      if (p?.type !== 'tool-result') continue;
-      if (p.toolName === 'browser_snapshot') browserPos.push({ msgIdx: i, partIdx: j });
-      else if (p.toolName === 'mobile_snapshot' || p.toolName === 'mobile_screenshot') mobilePos.push({ msgIdx: i, partIdx: j });
+      if (p?.type !== 'tool-result' || isPrunedSnapshot(p)) continue;
+      if (p.toolName === 'browser_snapshot') browserPos.push({ msgIdx: i, partIdx: j, tokens: estimateTokens(p.output) });
+      else if (p.toolName === 'mobile_snapshot' || p.toolName === 'mobile_screenshot') mobilePos.push({ msgIdx: i, partIdx: j, tokens: estimateTokens(p.output) });
     }
   }
-  const toPruneBrowser = new Set(
-    browserPos.length > keepLast ? browserPos.slice(0, browserPos.length - keepLast).map((x) => `${x.msgIdx}:${x.partIdx}`) : [],
-  );
-  const toPruneMobile = new Set(
-    mobilePos.length > 1 ? mobilePos.slice(0, mobilePos.length - 1).map((x) => `${x.msgIdx}:${x.partIdx}`) : [],
-  );
+  const pick = (live: typeof browserPos, keep: number) => {
+    if (live.length <= keep) return new Set<string>();
+    const total = live.reduce((a, x) => a + x.tokens, 0);
+    if (live.length < keep + batch && total <= budget) return new Set<string>();
+    return new Set(live.slice(0, live.length - keep).map((x) => `${x.msgIdx}:${x.partIdx}`));
+  };
+  const toPruneBrowser = pick(browserPos, keepLast);
+  const toPruneMobile = pick(mobilePos, 1);
   if (!toPruneBrowser.size && !toPruneMobile.size) return messages;
   const extractMeta = (output: any): { url?: string; title?: string } => {
     const pick = (o: any) => (o && typeof o === 'object' ? { ...(o.url ? { url: String(o.url) } : {}), ...(o.title ? { title: String(o.title) } : {}) } : {});
@@ -89,14 +123,14 @@ export function pruneOldBrowserSnapshots<T extends { role: string; content: any 
         const meta = extractMeta(p.output);
         return {
           ...p,
-          output: { type: 'text', value: JSON.stringify({ ...meta, note: '较早的页面快照已折叠；如需当前页面详情请重新调用 browser_snapshot' }) },
+          output: { type: 'text', value: JSON.stringify({ ...meta, note: BROWSER_PRUNED_NOTE }) },
         };
       }
       if (toPruneMobile.has(key)) {
         changed = true;
         return {
           ...p,
-          output: { type: 'text', value: '较早的手机界面快照与截图已折叠以节省上下文；如需当前屏幕状态请调用 mobile_snapshot。' },
+          output: { type: 'text', value: MOBILE_PRUNED_TEXT },
         };
       }
       return p;
