@@ -82,13 +82,13 @@ export function LocalAgentsTab({ isAdmin, onCount }: { isAdmin: boolean; onCount
     setLogin(null);
   }
 
-  async function checkDeepSeek(testModel: boolean) {
-    setBusy('deepseek-harness');
+  async function checkAcpAgent(id: 'deepseek-harness' | 'minimax-code', testModel: boolean) {
+    setBusy(id);
     setError(null);
     setNotice(null);
     try {
       const result = await api<{ ok: boolean; modelCheck?: 'passed' | 'failed'; error?: string }>(
-        '/api/local-agents/deepseek-harness/probe',
+        `/api/local-agents/${id}/probe`,
         { method: 'POST', body: { testModel } },
       );
       if (!result.ok) setError(t('models.local.dsHandshakeFail', { err: result.error ?? '' }));
@@ -171,12 +171,12 @@ export function LocalAgentsTab({ isAdmin, onCount }: { isAdmin: boolean; onCount
                   </div>
                 </div>
 
-                {a.id === 'deepseek-harness' && a.installed && isAdmin && (
+                {(a.id === 'deepseek-harness' || a.id === 'minimax-code') && a.installed && isAdmin && (
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <button type="button" className="btn h-8 px-2.5 text-xs" disabled={busy === a.id} onClick={() => void checkDeepSeek(false)}>
+                    <button type="button" className="btn h-8 px-2.5 text-xs" disabled={busy === a.id} onClick={() => void checkAcpAgent(a.id as 'deepseek-harness' | 'minimax-code', false)}>
                       {t('models.local.checkAcp')}
                     </button>
-                    <button type="button" className="btn h-8 px-2.5 text-xs" disabled={busy === a.id} onClick={() => void checkDeepSeek(true)}>
+                    <button type="button" className="btn h-8 px-2.5 text-xs" disabled={busy === a.id} onClick={() => void checkAcpAgent(a.id as 'deepseek-harness' | 'minimax-code', true)}>
                       {t('models.local.testDefaultModel')}
                     </button>
                   </div>

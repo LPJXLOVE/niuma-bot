@@ -5,7 +5,7 @@
  * 推理强度、沙箱级别、自定义命令、网页登录等）集中在这里声明，编排层与前端不再散落 if/else。
  */
 
-export const ALL_ENGINES = ['model', 'codex', 'claude-code', 'antigravity', 'deepseek-harness', 'acp'] as const;
+export const ALL_ENGINES = ['model', 'codex', 'claude-code', 'antigravity', 'deepseek-harness', 'minimax-code', 'acp'] as const;
 export type EngineKind = (typeof ALL_ENGINES)[number];
 export type ExternalEngineKind = Exclude<EngineKind, 'model'>;
 
@@ -111,6 +111,21 @@ export const ENGINE_CAPABILITIES: Record<EngineKind, EngineCapabilities> = {
     id: 'deepseek-harness',
     label: 'DeepSeek Harness',
     vendor: 'DeepSeek',
+    isLocal: true,
+    supportsResume: true,
+    supportsApprovalCard: true,
+    supportsReasoningEffort: true,
+    supportsSandboxMode: false,
+    supportsCloudComputer: true,
+    supportsWebLogin: false,
+    supportsCustomCommand: false,
+    supportedApprovalModes: ['ask', 'smart', 'auto'],
+    question: { via: 'bridge' },
+  },
+  'minimax-code': {
+    id: 'minimax-code',
+    label: 'MiniMax Code',
+    vendor: 'MiniMax',
     isLocal: true,
     supportsResume: true,
     supportsApprovalCard: true,

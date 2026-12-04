@@ -29,7 +29,7 @@ const TAB_KEY: Record<Tab, keyof typeof botSettingsMessages & string> = {
   定时任务: 'tab.routines',
   连接与工具: 'tab.tools',
 };
-const ENGINES: Engine[] = ['model', 'codex', 'claude-code', 'antigravity', 'deepseek-harness', 'acp'];
+const ENGINES: Engine[] = ['model', 'codex', 'claude-code', 'antigravity', 'deepseek-harness', 'minimax-code', 'acp'];
 const MEMORY_KINDS: MemoryKind[] = ['user', 'feedback', 'project', 'reference'];
 /** 旧链接里的页签名 → 现在的页签 */
 export const settingsTab = (t: string | null | undefined): Tab | undefined => {
@@ -385,7 +385,7 @@ function BasicTab({ bot, patch, saveError, onRemove, onDirtyChange, active }: { 
   const approvalOptions = [
     { value: 'smart' as const, title: m('bot.approval.smart.title'), desc: f.engine === 'deepseek-harness' ? m('bot.approval.smart.descHarness') : m('bot.approval.smart.desc') },
     { value: 'ask' as const, title: m('bot.approval.ask.title'), desc: f.engine === 'deepseek-harness' ? m('bot.approval.ask.descHarness') : m('bot.approval.ask.desc') },
-    { value: 'auto' as const, title: m('bot.approval.auto.title'), desc: f.engine === 'deepseek-harness' ? m('bot.approval.auto.descHarness') : f.engine === 'claude-code' || f.engine === 'antigravity' || f.engine === 'acp' ? m('bot.approval.auto.descLocal') : m('bot.approval.auto.descModel') },
+    { value: 'auto' as const, title: m('bot.approval.auto.title'), desc: f.engine === 'deepseek-harness' ? m('bot.approval.auto.descHarness') : f.engine === 'claude-code' || f.engine === 'antigravity' || f.engine === 'minimax-code' || f.engine === 'acp' ? m('bot.approval.auto.descLocal') : m('bot.approval.auto.descModel') },
   ];
   const ruleCount = (bot.approvalRules?.length ?? 0) + (bot.allowInstructions?.length ?? 0) + (bot.blockInstructions?.length ?? 0) + bot.alwaysAllow.length;
 

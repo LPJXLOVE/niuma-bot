@@ -65,6 +65,7 @@ export const commonMessages = {
   'engine.claude-code': { 'zh-CN': 'Claude Code', en: 'Claude Code' },
   'engine.antigravity': { 'zh-CN': 'Antigravity', en: 'Antigravity' },
   'engine.deepseek-harness': { 'zh-CN': 'DeepSeek Harness', en: 'DeepSeek Harness' },
+  'engine.minimax-code': { 'zh-CN': 'MiniMax Code', en: 'MiniMax Code' },
   'engine.acp': { 'zh-CN': 'ACP 通用引擎', en: 'ACP Generic Engine' },
   noModelConfigured: { 'zh-CN': '未配置模型', en: 'No model configured' },
 

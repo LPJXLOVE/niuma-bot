@@ -14,6 +14,8 @@ export const providerPresets = [
   { name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-5', 'gpt-5-mini'], imageModels: ['gpt-image-1', 'gpt-image-1-mini', 'dall-e-3'] },
   { name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
   { name: 'DeepSeek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'] },
+  { name: 'MiniMax（国内）', kind: 'anthropic', baseUrl: 'https://api.minimaxi.com/anthropic/v1', models: ['MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3'] },
+  { name: 'MiniMax（国际）', kind: 'anthropic', baseUrl: 'https://api.minimax.io/anthropic/v1', models: ['MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3'] },
   { name: '通义千问', kind: 'openai-compatible', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: ['qwen-max', 'qwen-plus'] },
   { name: 'Kimi', kind: 'openai-compatible', baseUrl: 'https://api.moonshot.cn/v1', models: ['kimi-k2-turbo-preview'] },
   { name: '智谱 GLM', kind: 'openai-compatible', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4.6'], imageModels: ['cogview-4-250304', 'cogview-3-flash'] },

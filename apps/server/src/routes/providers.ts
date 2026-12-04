@@ -16,6 +16,7 @@ import { cancelLoginSession, detectAgentAuth, getLoginSession, logoutAgent, star
 import { ENGINE_CAPABILITIES } from '../agent/adapters/types.js';
 import { probeAcpCommand } from '../agent/adapters/acp.js';
 import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv } from '../agent/adapters/deepseek-harness.js';
+import { MINIMAX_CODE_ARGS, MINIMAX_CODE_COMMAND, MINIMAX_CODE_MODELS, minimaxCodeEnv } from '../agent/adapters/minimax-code.js';
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
 import { providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
@@ -63,8 +64,8 @@ async function detect(command: string) {
 
 export async function providerRoutes(app: FastifyInstance) {
   app.get('/api/local-agents', async () => {
-    const [codex, claude, agy, deepseek] = await Promise.all([
-      detect('codex'), detect('claude'), detect('agy'), detect(DEEPSEEK_HARNESS_COMMAND),
+    const [codex, claude, agy, deepseek, minimax] = await Promise.all([
+      detect('codex'), detect('claude'), detect('agy'), detect(DEEPSEEK_HARNESS_COMMAND), detect(MINIMAX_CODE_COMMAND),
     ]);
     const [codexAuth, claudeAuth, agyAuth, agyModels] = await Promise.all([
       detectAgentAuth('codex', codex.installed),
@@ -85,6 +86,16 @@ export async function providerRoutes(app: FastifyInstance) {
         defaultModel: null,
         auth: { loggedIn: null, account: '已安装 · 凭据由 Harness 管理', supportsLogin: false },
         capabilities: ENGINE_CAPABILITIES['deepseek-harness'],
+      },
+      {
+        id: 'minimax-code',
+        name: 'MiniMax Code',
+        vendor: 'MiniMax',
+        ...minimax,
+        models: [...MINIMAX_CODE_MODELS],
+        defaultModel: MINIMAX_CODE_MODELS[0],
+        auth: { loggedIn: null, account: '已安装 · 凭据由 mcode 管理（mcode login）', supportsLogin: false },
+        capabilities: ENGINE_CAPABILITIES['minimax-code'],
       },
       {
         id: 'acp',
@@ -110,6 +121,22 @@ export async function providerRoutes(app: FastifyInstance) {
       const result = await probeAcpCommand(DEEPSEEK_HARNESS_COMMAND, DEEPSEEK_HARNESS_ARGS, env, cwd, testModel);
       const error = env.DEEPSEEK_API_KEY && result.error
         ? result.error.replaceAll(env.DEEPSEEK_API_KEY, '[已隐藏]')
+        : result.error;
+      return { ...result, error };
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  app.post('/api/local-agents/minimax-code/probe', async (req) => {
+    requireTeamAdmin(req);
+    const { testModel } = z.object({ testModel: z.boolean().default(false) }).parse(req.body ?? {});
+    const cwd = await mkdtemp(path.join(tmpdir(), 'openbot-mcode-probe-'));
+    const env = minimaxCodeEnv();
+    try {
+      const result = await probeAcpCommand(MINIMAX_CODE_COMMAND, MINIMAX_CODE_ARGS, env, cwd, testModel);
+      const error = env.MINIMAX_API_KEY && result.error
+        ? result.error.replaceAll(env.MINIMAX_API_KEY, '[已隐藏]')
         : result.error;
       return { ...result, error };
     } finally {

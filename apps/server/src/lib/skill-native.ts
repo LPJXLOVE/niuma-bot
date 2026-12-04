@@ -11,7 +11,7 @@ import { listFiles, skillDir } from './skill-files.js';
 const MARK = '.openbot-managed';
 
 export const nativeSkillsDir = (cwd: string, engine: string) =>
-  path.join(cwd, engine === 'deepseek-harness' ? '.dsh' : engine === 'codex' || engine === 'antigravity' ? '.agents' : '.claude', 'skills');
+  path.join(cwd, engine === 'deepseek-harness' ? '.dsh' : engine === 'codex' || engine === 'antigravity' || engine === 'minimax-code' ? '.agents' : '.claude', 'skills');
 
 export function skillSlug(name: string) {
   return /^[a-z0-9-]{1,64}$/.test(name) ? name : `skill-${createHash('sha1').update(name).digest('hex').slice(0, 8)}`;

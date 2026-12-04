@@ -432,6 +432,7 @@ const ENGINE_NAMES: Record<string, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   'deepseek-harness': 'DeepSeek Harness',
+  'minimax-code': 'MiniMax Code',
   acp: 'ACP Agent',
 };
 
