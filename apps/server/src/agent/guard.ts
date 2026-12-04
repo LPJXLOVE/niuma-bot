@@ -28,10 +28,12 @@ function memoryToolInput(tool: string, input: unknown) {
 /** 给工具加上审批、取消检查，并把输出里的凭据明文抹掉 */
 export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], toolAccess?: ReadonlyMap<string, McpToolAccess>): ToolSet {
   const out: ToolSet = {};
+  const browserOwner = ctx.browserOwner ?? ctx.bot.id;
+  const browserCacheKey = ctx.browserOwner ? `${ctx.runId}:${ctx.browserOwner}` : ctx.runId;
   // 最近一次页面快照里元素编号 → 文字，用于判断点的是不是“付款 / 删除”这类按钮
   // 本机 Agent 通过 MCP 调云电脑时每次调用会新建 guardTools，因此同时缓存到 Redis 按 runId 共享
   const labels = new Map<string, string>();
-  const labelsKey = `run:labels:${ctx.runId}`;
+  const labelsKey = `run:labels:${browserCacheKey}`;
   const store: LabelStore = { labels };
   const loadLabels = async () => {
     if (labels.size > 0) return;
@@ -47,12 +49,12 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
   };
   // 浏览器当前在哪个页面（最近一次快照的网址）：任务授权按网站判断；同样按 runId 存到 Redis 共享
   let pageUrl: string | undefined;
-  const pageKey = `run:page:${ctx.runId}`;
+  const pageKey = `run:page:${browserCacheKey}`;
   const currentPage = async () => pageUrl ?? ((await redis.get(pageKey).catch(() => null)) || undefined);
   /** 浏览器现在实际停在哪个网站（现取一次快照，不用缓存：填凭据前后要对得上） */
   const currentHost = async (): Promise<string | null> => {
     const { browserCall } = await import('./tools/browser-backend.js');
-    const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => null);
+    const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: browserOwner, profile: ctx.bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => null);
     try {
       return snap?.url ? new URL(snap.url).hostname || null : null;
     } catch {
@@ -269,7 +271,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         }
         if (decision.action === 'ask') {
           const desktopTakeover = name === 'request_human_takeover' && (input as any)?.target !== 'mobile';
-          const browserOptions = { owner: ctx.bot.id, profile: bot.agentConfig?.browserProfileId || 'default' };
+          const browserOptions = { owner: browserOwner, profile: bot.agentConfig?.browserProfileId || 'default' };
           if (desktopTakeover) {
             await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', manualDialogs: true, ...browserOptions }, 30_000).catch(() => {});
           }

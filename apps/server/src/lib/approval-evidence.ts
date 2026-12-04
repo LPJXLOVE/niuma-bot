@@ -6,6 +6,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { RunContext } from '../agent/approval.js';
 import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
 import { uploadsDir } from './paths.js';
@@ -61,9 +62,11 @@ async function saveShot(teamId: string, buf: Buffer, mediaType: string) {
   return { id, name };
 }
 
-async function browserShot(userId: string, bot: { id: string; agentConfig?: any }): Promise<{ buf: Buffer; mediaType: string } | null> {
+type ScreenshotContext = Pick<RunContext, 'userId' | 'bot' | 'browserOwner'>;
+
+async function browserShot({ userId, bot, browserOwner }: ScreenshotContext): Promise<{ buf: Buffer; mediaType: string } | null> {
   const { browserCall, browserBackend } = await import('../agent/tools/browser-backend.js');
-  const r = await browserCall<{ base64?: string; path?: string }>(userId, { action: 'screenshot', owner: bot.id, profile: bot.agentConfig?.browserProfileId || 'default' }, SHOT_TIMEOUT_MS);
+  const r = await browserCall<{ base64?: string; path?: string }>(userId, { action: 'screenshot', owner: browserOwner ?? bot.id, profile: bot.agentConfig?.browserProfileId || 'default' }, SHOT_TIMEOUT_MS);
   // 云电脑的截图会在 /workspace/screenshots 留一份：这是审批用的，不是 Bot 的产物，删掉免得混进它的文件
   if (r?.path && /^\/workspace\/screenshots\/shot-\d+\.png$/.test(r.path) && (await browserBackend(userId)) !== 'local') {
     const { sandboxCall } = await import('../sandbox/index.js');
@@ -83,11 +86,11 @@ async function mobileShot(teamId: string, bot: { agentConfig?: any }, input: any
 }
 
 /** 截下审批那一刻的画面；拿不到（没开浏览器、扩展没开完整操作、超时…）就返回 undefined */
-export async function captureScreenshot(ctx: { userId: string; bot: { id: string; teamId: string; agentConfig?: any } }, toolName: string, input: unknown) {
+export async function captureScreenshot(ctx: ScreenshotContext, toolName: string, input: unknown) {
   if (!wantsScreenshot(toolName)) return undefined;
   try {
     const shot = await withTimeout(
-      BROWSER_ACTIONS.has(toolName) ? browserShot(ctx.userId, ctx.bot) : mobileShot(ctx.bot.teamId, ctx.bot, input),
+      BROWSER_ACTIONS.has(toolName) ? browserShot(ctx) : mobileShot(ctx.bot.teamId, ctx.bot, input),
       SHOT_TIMEOUT_MS + 2_000,
     );
     return shot ? await saveShot(ctx.bot.teamId, shot.buf, shot.mediaType) : undefined;
@@ -102,7 +105,7 @@ export function denyMessage(note: string | undefined, fallback = '用户拒绝�
   return note ? `用户拒绝了这个操作，未执行。用户的话：「${note}」。请照用户说的调整后再继续，不要重复刚才被拒绝的操作。` : fallback;
 }
 
-export async function collectEvidence(ctx: { runId: string; userId: string; bot: { id: string; teamId: string; agentConfig?: any } }, toolName: string, input: unknown): Promise<ApprovalEvidence | null> {
+export async function collectEvidence(ctx: ScreenshotContext & Pick<RunContext, 'runId'>, toolName: string, input: unknown): Promise<ApprovalEvidence | null> {
   // 先截图（要一两秒）再取意图：截图期间流式输出里这一步说的话也都记下来了
   const screenshot = await captureScreenshot(ctx, toolName, input);
   const intent = currentIntent(ctx.runId);
