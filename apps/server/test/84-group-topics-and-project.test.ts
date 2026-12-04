@@ -23,7 +23,9 @@ it('群聊产线空间：项目设定持久化与继承、按期次开独立话�
   // Bot 概览：没有私聊记录的 Bot 应回退展示所在群聊，不再空白
   const overview = await c.ok<any[]>('GET', '/api/bots/overview');
   const writerCard = overview.find((b) => b.id === writer.id);
-  assert.match(writerCard?.preview ?? '', /科技公众号产线/);
+  // 群名单独给（groupTitle），由网页按语言拼成「在群聊「…」协作」；没有私聊时 preview 为空
+  assert.equal(writerCard?.groupTitle, '科技公众号产线');
+  assert.equal(writerCard?.preview, '');
 
   // 修改当前看板不应抹掉群级 project 设定
   await c.ok('PATCH', `/api/groups/${group.id}/board`, { goal: '第 1 期目标', notes: '第 1 期备注' });
