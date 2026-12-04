@@ -99,7 +99,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         // 巡视：按智能模式判断，用户放宽过的规则（始终允许、允许规则）不算数
         const patrol = ctx.patrol || (await (await import('../lib/patrol.js')).isPatrolRun(ctx.runId));
         const bot = patrol ? (await import('../lib/patrol.js')).patrolBot(fresh) : fresh;
-        if ((input as any)?.ref !== undefined) await loadLabels();
+        if ((input as any)?.ref !== undefined || name === 'browser_run') await loadLabels();
         // 云电脑的 bash：先拿到云电脑的能力——出口是否强制执行、Bot 之间是否隔离、能否删除前备份
         //（云电脑还没起来就先拉起来，命令本来也要在上面跑）
         let caps: SandboxOpts = { egressEnforced: false, isolated: false, undoable: false };

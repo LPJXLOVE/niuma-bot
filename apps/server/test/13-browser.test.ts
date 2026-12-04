@@ -16,7 +16,10 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>浏览器�
 <canvas id="cv" width="200" height="100" onclick="document.getElementById('st').textContent='画布点击 '+event.offsetX+','+event.offsetY"></canvas>
 <a href="data:text/plain;charset=utf-8,hello%20download" download="hello.txt">下载文件</a>
 <a href="file:///workspace/t/second.html" target="_blank">新标签页打开</a>
+<input aria-label="站内搜索" onkeydown="if(event.key==='Enter')setTimeout(()=>window.open('file:///workspace/t/second.html','_blank','noopener'),1500)">
+<button onclick="setTimeout(()=>window.open('file:///workspace/t/second.html','_blank'),2500)">稍后打开</button>
 <button onclick="setTimeout(()=>document.getElementById('st').textContent='加载完成',1200)">异步加载</button>
+<button onclick="document.getElementById('job').textContent='处理中';setTimeout(()=>document.getElementById('job').textContent='处理成功',6000)">慢任务</button><span id="job">未开始</span>
 <table><tr><th>项目</th><th>进度</th></tr><tr><td>Niuma Bot</td><td>90%</td></tr><tr><td>文档</td><td>60%</td></tr></table>
 <iframe srcdoc="<button onclick=&quot;document.body.insertAdjacentHTML('beforeend','<p>iframe 已点击</p>')&quot;>框内按钮</button>" width="300" height="80"></iframe>
 <p id="st">初始状态</p>
@@ -148,6 +151,41 @@ describe('浏览器操作能力', () => {
     assert.match(s.text, /加载完成/);
   });
 
+  it('条件等待：等到成功才返回；开始前就有的文字返回 already；等不到返回 timeout', async () => {
+    const s0 = await call('browser_snapshot');
+    await call('browser_click', { ref: refOf(s0, /慢任务/) });
+    const met = await call('browser_wait', { until: ['处理成功'], failOn: ['处理失败'], timeoutSec: 30 });
+    assert.equal(met.wait.result, 'met');
+    assert.ok(met.wait.waitedSec >= 1, `等了 ${met.wait.waitedSec} 秒`);
+    assert.match(met.text, /处理成功/);
+    assert.ok(met.interactiveElements, '返回里带着快照，接着操作不用再读一次页面');
+    const already = await call('browser_wait', { until: ['处理成功'], timeoutSec: 30 });
+    assert.equal(already.wait.result, 'already');
+    const timeout = await call('browser_wait', { until: ['永远不会出现'], timeoutSec: 2 });
+    assert.equal(timeout.wait.result, 'timeout');
+  });
+
+  it('连续操作：一次执行多步并核对；不符合期望时停在那一步，给出原因和完整快照', async () => {
+    await call('browser_snapshot');
+    const ok = await call('browser_run', { steps: [
+      { action: 'select', target: { label: '水果' }, value: '香蕉' },
+      { action: 'click', target: { text: '慢任务' }, expect: { text: '处理成功', failOn: ['处理失败'] }, timeoutSec: 30 },
+    ] });
+    assert.equal(ok.run.ok, true, JSON.stringify(ok.run.failed));
+    assert.equal(ok.run.completed, 2);
+    assert.ok(ok.interactiveElements, '成功时给元素列表，接着操作不用再读一次页面');
+    assert.equal(ok.text, undefined, '成功时不给整页正文');
+    assert.ok(Array.isArray(ok.run.newText), '告诉模型新出现了哪些文字（开始前就有的「处理成功」不算新行）');
+    const bad = await call('browser_run', { steps: [
+      { action: 'click', target: { text: '不存在的按钮' } },
+      { action: 'click', target: { text: '慢任务' } },
+    ] });
+    assert.equal(bad.run.ok, false);
+    assert.equal(bad.run.failed.step, 1);
+    assert.match(bad.run.failed.reason, /找不到/);
+    assert.ok(bad.text, '失败时给完整快照');
+  });
+
   it('点链接打开新标签页时自动切过去；可以切换和关闭标签页', async () => {
     const s0 = await call('browser_snapshot');
     const s = await call('browser_click', { ref: refOf(s0, /新标签页打开/) });
@@ -158,6 +196,30 @@ describe('浏览器操作能力', () => {
     assert.equal(back.title, '浏览器测试页');
     const closed = await call('browser_tabs', { op: 'close', index: 1 });
     assert.equal(closed.tabs, undefined, '只剩一个标签页');
+  });
+
+  it('回车 1.5 秒后才用 noopener 在新标签页打开结果（B站登录后的搜索就是这样）：也能接住并切过去', async () => {
+    const s0 = await call('browser_snapshot');
+    const s = await call('browser_type', { ref: refOf(s0, /站内搜索/), text: '关键词', submit: true });
+    assert.equal(s.title, '第二页', JSON.stringify({ url: s.url, tabs: s.tabs }));
+    assert.equal(s.tabs.length, 2);
+    const closed = await call('browser_tabs', { op: 'close', index: 1 });
+    assert.equal(closed.tabs, undefined, '只剩一个标签页');
+  });
+
+  it('点击后过了好几秒才打开的新标签页：下一次操作自动切过去；连续操作里也能接着在新页面上做', async () => {
+    const s0 = await call('browser_snapshot');
+    await call('browser_click', { ref: refOf(s0, /稍后打开/) });
+    await new Promise((r) => setTimeout(r, 3000));
+    const s1 = await call('browser_snapshot');
+    assert.equal(s1.title, '第二页', '下一次操作落在新打开的标签页上');
+    await call('browser_tabs', { op: 'close', index: 1 });
+    const r = await call('browser_run', { steps: [
+      { action: 'type', target: { label: '站内搜索' }, text: '关键词', submit: true, expect: { text: '第二页' }, timeoutSec: 10 },
+    ] });
+    assert.equal(r.run.ok, true, JSON.stringify(r.run.failed));
+    assert.equal(r.title, '第二页');
+    await call('browser_tabs', { op: 'close', index: 1 });
   });
 
   it('这些操作在“先征求同意”模式下需要审批，只读操作不需要', async () => {

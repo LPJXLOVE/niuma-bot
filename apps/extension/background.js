@@ -271,6 +271,11 @@ const pPress = (key) => {
   return { ok: true };
 };
 const pHasText = (text) => document.body?.innerText?.includes(text) ?? false;
+/** 等待用：整页（或某个编号元素里）的可见文字 */
+const pWaitText = (ref) => {
+  const root = ref ? window.__obResolve?.(ref) : document.body;
+  return root ? root.innerText ?? '' : null;
+};
 const pExtract = (ref) => {
   const root = ref ? window.__obResolve?.(ref) : document;
   if (!root) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
@@ -563,6 +568,35 @@ async function runAction(b) {
       return snapshot(await settle(owner));
     case 'back': await chrome.tabs.goBack(tabId); return snapshot(await settle(owner));
     case 'wait': {
+      const until = [].concat(b.until ?? [], b.text ?? []).map(String).filter(Boolean);
+      const failOn = [].concat(b.failOn ?? []).map(String).filter(Boolean);
+      if (b.until || b.failOn || b.gone) {
+        // 和云电脑一致（sandbox/browser-dom.mjs 的 waitUntil）：失败优先；开始前就在页面上的文字不算，立刻返回 already
+        const limit = Math.min(Number(b.timeoutSec) * 1000 || 60_000, 10 * 60_000);
+        const started = Date.now();
+        const read = () => inPage(tabId, pWaitText, [b.ref !== undefined ? String(b.ref) : null]).catch(() => null);
+        const startUrl = (await chrome.tabs.get(tabId)).url?.split(/[?#]/)[0];
+        const before = (await read()) ?? '';
+        const done = (result, extra = {}) => ({ result, ...extra, waitedSec: Math.round((Date.now() - started) / 100) / 10 });
+        const staleBad = failOn.find((s) => before.includes(s));
+        const staleOk = until.find((s) => before.includes(s));
+        let wait = staleBad ? done('already', { matched: staleBad, which: 'failOn' }) : staleOk ? done('already', { matched: staleOk, which: 'until' }) : null;
+        while (!wait) {
+          const text = await read();
+          if (text !== null) {
+            const bad = failOn.find((s) => text.includes(s));
+            if (bad) { wait = done('failed', { matched: bad }); break; }
+            const ok = until.find((s) => text.includes(s));
+            if (ok) { wait = done('met', { matched: ok }); break; }
+            if (b.gone && !text.includes(String(b.gone))) { wait = done('gone', { matched: String(b.gone) }); break; }
+          }
+          if (dialogNotes.has(tabId)) { wait = done('dialog', { matched: dialogNotes.get(tabId) }); break; }
+          if ((await chrome.tabs.get(tabId).catch(() => null))?.url?.split(/[?#]/)[0] !== startUrl) { wait = done('navigated'); break; }
+          if (Date.now() - started >= limit) { wait = done('timeout'); break; }
+          await sleep(500);
+        }
+        return { wait, ...(await snapshot(tabId)) };
+      }
       const ms = Math.min(Number(b.ms) || 15_000, 60_000);
       if (b.text) {
         const end = Date.now() + ms;

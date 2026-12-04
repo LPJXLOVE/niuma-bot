@@ -76,7 +76,8 @@ async function cloudDelegate(bot: RunContext['bot']) {
   return p ? { provider: p, modelId: d.modelId } : null;
 }
 
-const MAX_CLOUD_STEPS = 40;
+// 一个平台的网页发布实测约 60 步（2026-11-30 三平台发布），留出余量；卡住时由进展检测提前停下
+const MAX_CLOUD_STEPS = 80;
 const CLOUD_TASK_TIMEOUT_MS = 30 * 60_000;
 
 /**

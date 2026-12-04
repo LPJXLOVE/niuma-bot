@@ -323,9 +323,62 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       execute: (input) => (input.ref || input.url ? browser({ action: 'download', ...input }) : Promise.resolve({ error: '请提供 ref 或 url' })),
     }),
     browser_wait: tool({
-      description: '等待页面上出现某段文字（最多 60 秒），或者单纯等几秒（ms）。用于等待加载、等待异步结果。',
-      inputSchema: z.object({ text: z.string().optional(), ms: z.number().int().optional() }),
-      execute: (input) => browser({ action: 'wait', ...input }),
+      description:
+        '等到页面满足条件才返回，最长 10 分钟，中间不用反复截图查看。用于等上传、转码、提交、加载完成。'
+        + 'until：出现其中任意一段文字就算完成（如 ["上传成功","100%"]；「100%」这类一闪而过的中间状态可能错过，要和最终状态写在一起）；failOn：出现其中任意一段就提前返回失败（如 ["上传失败","网络错误"]），建议总是带上；'
+        + 'gone：这段文字消失就算完成（如 "上传中"）；ref：只在这个元素里找，避免匹配到页面别处的同名文字；timeoutSec：最多等多少秒（默认 60，最多 600）。'
+        + '返回 wait.result：met / failed / gone / navigated（页面跳走了）/ dialog（弹出了对话框）/ timeout / cancelled，以及当前页面快照。'
+        + 'already：这段文字在开始等之前就已经在页面上（可能是提示语或上一次留下的，wait.which 说明是 until 还是 failOn），没有等：看快照判断是否已经完成，或换更具体的文字、用 ref 限定区域再等。'
+        + '只给 ms、不给条件时单纯等几秒（最多 30 秒）；能写出条件时不要用固定秒数。',
+      inputSchema: z.object({
+        until: z.array(z.string()).max(10).optional(),
+        failOn: z.array(z.string()).max(10).optional(),
+        gone: z.string().optional(),
+        ref: z.string().optional(),
+        timeoutSec: z.number().int().min(1).max(600).optional(),
+        text: z.string().optional().describe('旧写法，等同于 until: [text]'),
+        ms: z.number().int().optional(),
+      }),
+      execute: (input) => browserCall(ctx.userId, { action: 'wait', ...input, owner: ctx.bot.id, profile: browserProfile }, ((input.timeoutSec ?? (input.ms ? input.ms / 1000 : 60)) + 60) * 1000),
+    }),
+    browser_run: tool({
+      description:
+        '一次交一串浏览器动作，每步写上期望的结果：工具依次执行并核对，全部符合只返回很短的结果；遇到第一个不符合期望的步骤就停下，返回原因和完整快照。'
+        + '能预见后面几步时优先用它，比一步一步调用省很多轮。'
+        + '每步：action = click / type / press / select / upload / navigate / scroll / hover / wait；'
+        + 'target = { ref }（快照编号）或 { text }（按钮、链接上完整的文字，页面上必须只有一个，后面步骤里新出现的元素也能这样指定）或 { label } / { placeholder }（输入框），重名时加 nth（从 0 数）。'
+        + 'type 带 text（可加 submit），press 带 key，select 带 value，upload 带 paths，navigate 带 url。'
+        + 'expect（期望，满足才算这步做成）：text 新出现其中任意一段；gone 这些文字全部消失；failOn 新出现其中任意一段就判失败（建议带上「失败」「错误」这类）；url 网址包含；changed 页面是否必须有变化。'
+        + 'type 会自动核对输入框里的值，select 会自动核对选中的选项，点勾选框、单选框、开关会自动核对点完后的选中状态（不用写期望）；其他 click 默认要求页面有变化（点空了会立刻发现），明知不会变化时写 changed: false。'
+        + 'timeoutSec：这一步最多等多久（默认 8 秒，wait 和 upload 默认 60，最多 600），上传、转码这类慢操作把期望写在 upload 步骤上并加大 timeoutSec。'
+        + 'view：全部成功后返回什么，elements（默认，只给元素列表和新出现的文字）/ full / none。'
+        + '有任何一步单独做时需要确认（如「发布」「删除」），整串都会先请用户确认。',
+      inputSchema: z.object({
+        steps: z.array(z.object({
+          action: z.enum(['click', 'type', 'press', 'select', 'upload', 'navigate', 'scroll', 'hover', 'wait']),
+          target: z.object({ ref: z.string().optional(), text: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(), nth: z.number().int().min(0).optional() }).optional(),
+          text: z.string().optional(),
+          submit: z.boolean().optional(),
+          key: z.string().optional(),
+          value: z.union([z.string(), z.array(z.string())]).optional(),
+          paths: z.array(z.string()).optional(),
+          url: z.string().optional(),
+          direction: z.enum(['up', 'down']).optional(),
+          expect: z.object({
+            text: z.union([z.string(), z.array(z.string())]).optional(),
+            gone: z.union([z.string(), z.array(z.string())]).optional(),
+            failOn: z.array(z.string()).optional(),
+            url: z.string().optional(),
+            changed: z.boolean().optional(),
+          }).optional(),
+          timeoutSec: z.number().int().min(1).max(600).optional(),
+        })).min(1).max(20),
+        view: z.enum(['elements', 'full', 'none']).optional(),
+      }),
+      execute: (input) => {
+        const waitSec = input.steps.reduce((n, s) => n + (s.timeoutSec ?? (s.action === 'wait' || s.action === 'upload' ? 60 : 8)) + 15, 0);
+        return browserCall(ctx.userId, { action: 'run', ...input, owner: ctx.bot.id, profile: browserProfile }, (waitSec + 60) * 1000);
+      },
     }),
     browser_tabs: tool({
       description: '管理标签页：op=list 查看（快照里也会列出），switch 切换到第 index 个，new 新开（可带 url），close 关闭第 index 个',

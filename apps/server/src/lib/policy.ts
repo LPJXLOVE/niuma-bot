@@ -591,6 +591,7 @@ export function decide(
     if (bot.approvalMode === 'auto') return { action: 'allow', reason: '全部自动执行', basis: 'mode' };
     return { action: 'allow', reason: '只读工具', basis: 'safe' };
   }
+  if (tool === 'browser_run') return decideBrowserRun(bot, input, labels, mcpAccess, opts);
   const arg = primaryArg(tool, input, labels);
   if (tool === 'bash' || tool === 'Bash') {
     const wait = longWaitIn(arg);
@@ -622,6 +623,44 @@ export function decide(
     }
   }
   return { ...assessSmart(tool, input, arg, opts), basis: 'smart' };
+}
+
+/**
+ * browser_run：一串浏览器动作。每一步按单独调用对应工具时的判断来算，取最严格的那个——
+ * 批量执行不能绕过审批：只要其中有一步（比如点「发布」「删除」）单独做时要问，整串就要问，原因写明是第几步。
+ * 用文字指定的元素（target.text），按坐标点击的规则看这段文字（看不出是什么就要问）。
+ */
+function decideBrowserRun(bot: Parameters<typeof decide>[0], input: any, labels: Map<string, string> | undefined, mcpAccess: McpToolAccess | undefined, opts: SandboxOpts | undefined): Decision {
+  const steps: any[] = Array.isArray(input?.steps) ? input.steps : [];
+  if (!steps.length) return { action: 'allow', reason: '没有要执行的步骤', basis: 'safe' };
+  const rank = { allow: 0, ask: 1, deny: 2 } as Record<string, number>;
+  let worst: Decision | null = null;
+  let worstStep = 0;
+  steps.forEach((s, i) => {
+    const t = s?.target ?? (s?.ref !== undefined ? { ref: s.ref } : s?.text && s?.action !== 'type' ? { text: s.text } : undefined);
+    const ref = t?.ref !== undefined ? String(t.ref) : undefined;
+    const named = t ? String(t.text ?? t.label ?? t.placeholder ?? '') : '';
+    let tool: string, sub: any;
+    switch (s?.action) {
+      case 'click': tool = ref ? 'browser_click' : 'browser_click_xy'; sub = ref ? { ref } : { label: named }; break;
+      case 'hover': tool = 'browser_hover'; sub = { ref }; break;
+      case 'type': tool = ref ? 'browser_type' : 'browser_click_xy'; sub = ref ? { ref, text: s.text, submit: !!s.submit } : s.submit ? { label: `${named} 提交` } : null; break;
+      case 'press': tool = 'browser_press'; sub = { key: s.key }; break;
+      case 'select': tool = ref ? 'browser_select' : 'browser_click_xy'; sub = ref ? { ref, values: s.values ?? s.value } : { label: named }; break;
+      case 'upload': tool = 'browser_upload'; sub = { ref, paths: s.paths }; break;
+      case 'navigate': tool = 'browser_navigate'; sub = { url: s.url }; break;
+      case 'scroll': tool = 'browser_scroll'; sub = { direction: s.direction }; break;
+      case 'wait': tool = 'browser_wait'; sub = {}; break;
+      default: tool = ''; sub = null;
+    }
+    // 用文字指定输入框、不提交：只是打字
+    if (s?.action === 'type' && !ref && !s.submit) { tool = 'browser_type'; sub = { text: s.text }; }
+    const d: Decision = tool ? decide(bot, tool, sub ?? {}, labels, mcpAccess, opts) : { action: 'ask', reason: `第 ${i + 1} 步的动作「${s?.action}」认不出来`, basis: 'smart' };
+    if (!worst || rank[d.action] > rank[worst.action]) { worst = d; worstStep = i + 1; }
+  });
+  const w = worst as unknown as Decision;
+  if (w.action === 'allow') return { action: 'allow', reason: `${steps.length} 步都不需要确认`, basis: w.basis };
+  return { ...w, reason: `第 ${worstStep} 步：${w.reason}` };
 }
 
 /** 解释器：「python3 *」等于放行任意代码，只能按具体脚本或模块放行 */

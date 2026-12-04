@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { chromium, type Browser, type Page } from 'playwright';
+// @ts-ignore Shared implementation used by the sandbox daemon.
+import { fillField } from '../../../sandbox/browser-dom.mjs';
+
+/**
+ * B站投稿页的标题只在 change 时记下（字数「20/80」不跟着变）：只 fill 的话输入框看着改了，提交的还是旧标题。
+ * 填完补发 change，但焦点不离开：带下拉建议的输入框一失去焦点，建议列表就关了。
+ */
+const PAGE = `<!doctype html><body>
+<input id="title" value="mug_classifier_final"><span id="count">20/80</span>
+<input id="tag" placeholder="按回车键Enter创建标签"><ul id="suggest" hidden><li>人工智能</li></ul>
+<textarea id="desc"></textarea><span id="desc-count">0/2000</span>
+<script>
+  const title = document.getElementById('title');
+  title.addEventListener('change', () => { document.getElementById('count').textContent = title.value.length + '/80'; });
+  const tag = document.getElementById('tag'), suggest = document.getElementById('suggest');
+  tag.addEventListener('input', () => { suggest.hidden = !tag.value; });
+  tag.addEventListener('blur', () => { suggest.hidden = true; });
+  const desc = document.getElementById('desc');
+  desc.addEventListener('change', () => { document.getElementById('desc-count').textContent = desc.value.length + '/2000'; });
+</script></body>`;
+
+let browser: Browser, page: Page;
+before(async () => {
+  browser = await chromium.launch();
+  page = await browser.newPage();
+  await page.setContent(PAGE);
+});
+after(async () => { await browser?.close(); });
+
+describe('浏览器输入：网站要真正记下输入的值', () => {
+  it('只在 change 时记录的标题：填完网站也记下了新标题', async () => {
+    await fillField(page.locator('#title'), '【测试】请勿发布');
+    assert.equal(await page.inputValue('#title'), '【测试】请勿发布');
+    assert.equal(await page.textContent('#count'), '8/80');
+  });
+
+  it('多行文本框同样生效', async () => {
+    await fillField(page.locator('#desc'), '一段简介');
+    assert.equal(await page.textContent('#desc-count'), '4/2000');
+  });
+
+  it('焦点留在输入框里：带下拉建议的输入框，建议列表不会被关掉', async () => {
+    await fillField(page.locator('#tag'), '人工');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'tag');
+    assert.equal(await page.isHidden('#suggest'), false);
+  });
+});

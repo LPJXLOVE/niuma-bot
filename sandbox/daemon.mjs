@@ -6,7 +6,7 @@ import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as stat
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
-import { collect, locateRef, uploadToElement } from './browser-dom.mjs';
+import { collect, fillField, locateRef, newLines, readPage, runSteps, uploadToElement, waitUntil } from './browser-dom.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -350,7 +350,7 @@ async function pageFor(owner, profileId = DEFAULT_PROFILE) {
   const base = await getPage(slot.id);
   if (!owner) return base;
   const cur = slot.owned.get(owner);
-  if (cur && !cur.isClosed()) return cur;
+  if (cur && !cur.isClosed()) return adoptPopup(slot, cur, owner) ?? cur;
   // 有空白、没人用的标签页就直接用，免得多开
   const free = slot.ctx.pages().find((pg) => !pg.isClosed() && !slot.ownerOf.has(pg) && isStart(pg));
   const pg = free ?? (await slot.ctx.newPage());
@@ -373,6 +373,16 @@ function claim(slot, pg, owner) {
     if (rest.length) slot.owned.set(owner, rest.at(-1));
     else slot.owned.delete(owner);
   });
+}
+/** 这个页面后来打开、还没人认领的新标签页：认到同一个 Bot 名下并返回（只认最近 30 秒内打开的） */
+function adoptPopup(slot, p, owner) {
+  const np = p?.__obLastPopup;
+  if (!np) return null;
+  p.__obLastPopup = null;
+  if (np.isClosed() || slot.ownerOf.has(np) || Date.now() - (np.__obOpenedAt ?? 0) > 30_000) return null;
+  wirePage(np);
+  claim(slot, np, owner);
+  return np;
 }
 const tabsOf = (slot, owner) => (slot?.ctx?.pages() ?? []).filter((pg) => !pg.isClosed() && (!owner || slot.ownerOf.get(pg) === owner));
 
@@ -632,15 +642,26 @@ async function record(body) {
 
 // ---------------- 页面快照 ----------------
 let lastDialog = null;
+/** 弹窗计数：等待时据此判断「等的过程中弹出了新对话框」（同样的内容可能连弹两次，只比内容不够） */
+let dialogSeq = 0;
+/** 每个 Bot 的操作序号：等待期间这个 Bot 又发来新的操作（或被停止后重新开始），旧的等待就让出来 */
+const actionSeq = new Map();
 /** 每个标签页：自动接受 alert / confirm，记录内容告诉模型 */
 function wirePage(pg) {
   if (pg.__obWired) return;
   pg.__obWired = true;
+  // 记下新标签页是哪个页面打开的：带 noopener 打开的（B站登录后的搜索就是这样）opener() 是 null，但 popup 事件照样会发
+  pg.on('popup', (np) => {
+    np.__obOpener = pg;
+    np.__obOpenedAt = Date.now();
+    pg.__obLastPopup = np; // 晚到的新标签页：下一次操作时由 adoptPopup 接住
+  });
   pg.on('framenavigated', (f) => {
     if (f === pg.mainFrame()) recordEvent({ kind: 'navigate', url: f.url() });
   });
   pg.on('dialog', async (d) => {
     lastDialog = `${d.type()}：${d.message()}`.slice(0, 300);
+    dialogSeq++;
     await d.accept().catch(() => {});
   });
 }
@@ -721,13 +742,33 @@ async function snapshot(p, opts = {}, slot = null) {
 }
 
 /** 点击等操作后：如果打开了新标签页，切过去 */
-async function settle(p, before, owner, slot) {
+async function settle(p, before, owner, slot, { popupWaitMs = 0 } = {}) {
+  const url0 = p.url();
   await p.waitForLoadState('domcontentloaded').catch(() => {});
   await p.waitForTimeout(700);
+  // 回车提交后网址没变：结果多半在新标签页打开，有的网站要一两秒（B站搜索先发请求再打开）
+  if (popupWaitMs && p.url() === url0 && !p.__obLastPopup) await p.waitForEvent('popup', { timeout: popupWaitMs }).catch(() => {});
+  const late = adoptPopup(slot, p, owner);
+  if (late) {
+    await late.waitForLoadState('domcontentloaded').catch(() => {});
+    return late;
+  }
   // 这个页面弹出的新标签页（多个 Bot 同时操作时，不能简单取最后一个）
-  const opened = (slot.ctx?.pages() ?? []).filter((pg) => !before.has(pg) && !pg.isClosed() && !slot.ownerOf.has(pg) && true);
+  const opened = () => (slot.ctx?.pages() ?? []).filter((pg) => !before.has(pg) && !pg.isClosed() && !slot.ownerOf.has(pg));
+  const fromP = async (pg) => pg.__obOpener === p || (await pg.opener().catch(() => null)) === p;
   let mine = null;
-  for (const pg of opened) if ((await pg.opener().catch(() => null)) === p) mine = pg;
+  // 有新标签页、但还没认出是谁打开的：popup 事件可能晚一点到，再等一会儿
+  for (let k = 0; k < 6 && !mine; k++) {
+    const list = opened();
+    for (const pg of list) if (await fromP(pg)) mine = pg;
+    if (mine || !list.length) break;
+    await p.waitForTimeout(250);
+  }
+  if (!mine) {
+    const left = opened();
+    // 有新标签页却认不出是谁开的：记一笔，方便排查（不认领，免得抢了别的 Bot 的页面）
+    if (left.length) console.warn('[sandbox] new tab not attributed', JSON.stringify(await Promise.all(left.map(async (pg) => ({ url: pg.url().slice(0, 120), marked: !!pg.__obOpener, markedSame: pg.__obOpener === p, opener: !!(await pg.opener().catch(() => null)), openerSame: (await pg.opener().catch(() => null)) === p, pWired: !!p.__obWired })))));
+  }
   if (mine) {
     wirePage(mine);
     claim(slot, mine, owner);
@@ -838,8 +879,11 @@ async function browser(body) {
   const slot = getSlot(body.profile);
   await syncSlotProxy(slot, body.proxy);
   const owner = body.owner ? String(body.owner) : '';
+  const seq = (actionSeq.get(owner) ?? 0) + 1;
+  actionSeq.set(owner, seq);
   const mine = slot.owned.get(owner);
   let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
+  wirePage(p); // 开机时的第一个标签页不经过 ctx 的 page 事件：补上，弹出新标签页时才认得出是它打开的
   wirePage(p);
   // 实时画面里显示正在操作的 Bot / 身份的页面
   if (HEADED && (owner || body.action === 'wake')) await focusWindow(slot, p);
@@ -870,11 +914,11 @@ async function browser(body) {
       await p.waitForTimeout(500);
       return snapshot(p, {}, slot);
     case 'type':
-      await (await locateRef(p, body.ref)).fill(body.text ?? '', { timeout: 10_000 });
+      await fillField(await locateRef(p, body.ref), body.text ?? '');
       if (body.submit) {
         const before = count();
         await (await locateRef(p, body.ref)).press('Enter');
-        return snapshot(await settle(p, before, owner, slot), {}, slot);
+        return snapshot(await settle(p, before, owner, slot, { popupWaitMs: 2000 }), {}, slot);
       }
       await p.waitForTimeout(500);
       return snapshot(p, {}, slot);
@@ -911,10 +955,47 @@ async function browser(body) {
       return { path: file, filename: name, size: st.size, url: dl.url().slice(0, 200) };
     }
     case 'wait': {
-      const ms = Math.min(Number(body.ms) || 15_000, 60_000);
-      if (body.text) await p.getByText(body.text).first().waitFor({ timeout: ms });
-      else await p.waitForTimeout(Math.min(ms, 30_000));
-      return snapshot(p, {}, slot);
+      const until = [].concat(body.until ?? [], body.text ?? []).filter(Boolean);
+      const failOn = [].concat(body.failOn ?? []).filter(Boolean);
+      if (!until.length && !failOn.length && !body.gone) {
+        await p.waitForTimeout(Math.min(Number(body.ms) || 15_000, 30_000));
+        return snapshot(p, {}, slot);
+      }
+      const dialogAt = dialogSeq;
+      const wait = await waitUntil(p, { until, failOn, gone: body.gone, ref: body.ref, timeoutMs: body.timeoutSec ? Number(body.timeoutSec) * 1000 : Number(body.ms) || 60_000 }, {
+        dialog: () => (dialogSeq !== dialogAt ? lastDialog ?? '对话框' : null),
+        cancelled: () => actionSeq.get(owner) !== seq,
+      });
+      return { wait, ...(await snapshot(await pageFor(owner, slot.id).catch(() => p), {}, slot)) };
+    }
+    case 'run': {
+      let pagesBefore = count();
+      let dialogSeen = dialogSeq;
+      const r = await runSteps(p, body.steps, {
+        mark: () => { pagesBefore = count(); },
+        settle: (pg, o) => settle(pg, pagesBefore, owner, slot, { popupWaitMs: o?.enter ? 2000 : 0 }),
+        adopt: (pg) => adoptPopup(slot, pg, owner),
+        files: async (paths) => {
+          const files = paths.map((x) => resolvePath(x));
+          for (const f of files) await assertNotOthersPrivate(f, owner);
+          return files;
+        },
+        checkUrl: (u) => assertBrowsable(u, owner),
+        dialog: () => {
+          if (dialogSeq === dialogSeen) return null;
+          dialogSeen = dialogSeq;
+          return lastDialog ?? '对话框';
+        },
+        cancelled: () => actionSeq.get(owner) !== seq,
+      });
+      // 全部通过：默认只给元素列表（下一批要用编号）和新出现的文字；没通过：给完整快照，模型要看清现场
+      const view = body.view ?? (r.ok ? 'elements' : 'full');
+      const end = await readPage(r.page).catch(() => null);
+      const run = { ok: r.ok, completed: r.completed, total: body.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
+      if (view === 'none') return { run, url: r.page.url(), title: await r.page.title().catch(() => '') };
+      const snap = await snapshot(r.page, {}, slot);
+      if (view === 'elements') delete snap.text;
+      return { run, ...snap };
     }
     case 'tabs': {
       const pages = tabsOf(slot, owner);
@@ -946,10 +1027,12 @@ async function browser(body) {
       await p.mouse.wheel(0, body.direction === 'up' ? -700 : 700);
       await p.waitForTimeout(400);
       return snapshot(p, {}, slot);
-    case 'press':
+    case 'press': {
+      // 回车、Ctrl+Enter 这类按键也可能在新标签页打开结果
+      const before = count();
       await p.keyboard.press(body.key);
-      await p.waitForTimeout(500);
-      return snapshot(p, {}, slot);
+      return snapshot(await settle(p, before, owner, slot, { popupWaitMs: /Enter$/.test(String(body.key)) ? 2000 : 0 }), {}, slot);
+    }
     case 'back':
       await p.goBack();
       return snapshot(p, {}, slot);
