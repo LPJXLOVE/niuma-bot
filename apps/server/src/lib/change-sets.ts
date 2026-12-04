@@ -55,7 +55,7 @@ const itemLine = (i: ChangeItem) => `${i.target}${i.field ? ` · ${i.field}` : '
 export function describeChangeSet(cs: Pick<ChangeSet, 'title' | 'scope' | 'items' | 'rollbackOf'>): string {
   const rows = cs.items.slice(0, PREVIEW_ROWS).map((i) => `• ${itemLine(i)}`);
   const more = cs.items.length > PREVIEW_ROWS ? `\n…还有 ${cs.items.length - PREVIEW_ROWS} 条，在网页里可以逐条查看和取消勾选` : '';
-  return `${cs.rollbackOf ? '回滚单' : '改动单'}「${cs.title}」：${scopeText(cs.scope)}改 ${cs.items.length} 条（批准后这些步骤不再逐条询问，每一步会对照清单复查；删除、付款照样问）\n${rows.join('\n')}${more}`;
+  return `${cs.rollbackOf ? '回滚单' : '改动单'}「${cs.title}」：${scopeText(cs.scope)}改 ${cs.items.length} 条（批准后，本来要逐条问你的步骤改成对照清单复查：清单里的直接做，清单外的照样问；删除、付款照样问）\n${rows.join('\n')}${more}`;
 }
 
 export async function createChangeSet(opts: { teamId: string; botId: string; conversationId: string; runId: string; title: string; scope: ChangeScope; items: ChangeItem[]; status?: 'pending' | 'approved'; rollbackOf?: string; decidedBy?: string }): Promise<ChangeSet> {
