@@ -75,7 +75,7 @@ export async function assertRequesterOrAdmin(ref: Pick<Approval, 'runId' | 'conv
 }
 
 /** 处理一个审批决定（网页和各个聊天渠道共用） */
-export async function decideApproval(a: Approval, decision: Decision, actor: Actor, teamId: string, opts: { selected?: string[] } = {}) {
+export async function decideApproval(a: Approval, decision: Decision, actor: Actor, teamId: string, opts: { selected?: string[]; note?: string } = {}) {
   if (a.toolName === USER_FORM_TOOL) throw Object.assign(new Error('请在对话中填写表单'), { statusCode: 400 });
   if (a.status !== 'pending') throw Object.assign(new Error(`该审批已经是 ${a.status} 状态`), { statusCode: 409 });
   // “接管”只能允许或取消，不能“始终允许”
@@ -123,7 +123,9 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
         .where(and(eq(schema.bots.id, bot.id), sql`not (${schema.bots.alwaysAllow} @> ${entry}::jsonb)`));
     }
   }
-  await db.update(schema.approvals).set({ status, decidedAt: new Date() }).where(eq(schema.approvals.id, a.id));
+  // 拒绝时写的「改成…」：Bot 收到拒绝后从这里读（requestApprovalWithNote），先写再通知
+  const note = decision === 'deny' ? opts.note?.trim().slice(0, 500) || null : null;
+  await db.update(schema.approvals).set({ status, decidedAt: new Date(), ...(note ? { note } : {}) }).where(eq(schema.approvals.id, a.id));
   await publishTeam(teamId, { type: 'bots-changed' });
   await redis.rpush(approvalChannel(a.id), status);
   await redis.expire(approvalChannel(a.id), 3600);
@@ -133,7 +135,7 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
     action: 'approval.decide',
     target: { type: 'conversation', id: a.conversationId },
     summary: `${decision === 'deny' ? '拒绝' : decision === 'always' ? '始终允许' : '允许'}「${toolTitle(a.toolName)}」`,
-    detail: { approvalId: a.id, tool: a.toolName, input: a.input, runId: a.runId },
+    detail: { approvalId: a.id, tool: a.toolName, input: a.input, runId: a.runId, ...(note ? { note } : {}) },
     status: decision === 'deny' ? 'denied' : 'ok',
   });
   return status;

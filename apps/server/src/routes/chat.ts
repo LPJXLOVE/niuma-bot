@@ -643,9 +643,10 @@ export async function chatRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>('/api/approvals/:id', async (req) => {
     // selected：改动单批准时勾上的条目编号（不传就是全部）
-    const { decision, selected } = z.object({ decision: z.enum(['approve', 'deny', 'always']), selected: z.array(z.string().max(20)).max(200).optional() }).parse(req.body);
+    // note：拒绝时写的「改成…」，原样转给 Bot
+    const { decision, selected, note } = z.object({ decision: z.enum(['approve', 'deny', 'always']), selected: z.array(z.string().max(20)).max(200).optional(), note: z.string().max(500).optional() }).parse(req.body);
     const a = await approvalOf(req, req.params.id);
-    const status = await decideApproval(a, decision, actorOf(req), tenant(req).teamId, { selected });
+    const status = await decideApproval(a, decision, actorOf(req), tenant(req).teamId, { selected, note });
     return { ok: true, status };
   });
 

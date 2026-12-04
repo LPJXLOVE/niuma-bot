@@ -311,6 +311,10 @@ export const approvals = pgTable('approvals', {
   /** 分类器起草的「允许规则」：用户点「以后都允许」时存进 Bot 的允许规则；替换旧规则时 proposedReplaces 是旧规则原文 */
   proposedRule: text('proposed_rule'),
   proposedReplaces: text('proposed_replaces'),
+  /** 审批依据：Bot 动手前说的话、审批那一刻的截图（见 lib/approval-evidence.ts） */
+  evidence: jsonb('evidence').$type<{ intent?: string; screenshot?: { id: string; name: string } }>(),
+  /** 拒绝时用户写的「改成…」，原样转给 Bot */
+  note: text('note'),
   status: text('status', { enum: ['pending', 'approved', 'denied', 'expired'] }).notNull().default('pending'),
   createdAt: createdAt(),
   decidedAt: timestamp('decided_at', { withTimezone: true }),

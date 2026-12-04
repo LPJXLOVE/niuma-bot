@@ -32,10 +32,18 @@ export { decide } from '../lib/policy.js';
  * 结果由 API 写入 Redis（approval:<id> 列表），worker 用 BLPOP 等待，超时视为过期。
  */
 export async function requestApproval(ctx: RunContext, toolName: string, input: unknown, reason?: string, proposal?: { rule: string; replaces?: string }): Promise<'approved' | 'denied' | 'expired'> {
+  return (await requestApprovalWithNote(ctx, toolName, input, reason, proposal)).status;
+}
+
+/** 同 requestApproval，另外带回用户拒绝时写的「改成…」（没写就是 undefined） */
+export async function requestApprovalWithNote(ctx: RunContext, toolName: string, input: unknown, reason?: string, proposal?: { rule: string; replaces?: string }): Promise<{ status: 'approved' | 'denied' | 'expired'; note?: string }> {
   // 巡视只读：任何要用户批准的事都不做、也不打扰用户（兜底：所有发起审批的路径都经过这里）
   const { isPatrolRun } = await import('../lib/patrol.js');
-  if (ctx.patrol || (await isPatrolRun(ctx.runId))) return 'denied';
+  if (ctx.patrol || (await isPatrolRun(ctx.runId))) return { status: 'denied' };
   const approvalId = newId('apr');
+  // 依据：Bot 动手前说的话 + 网页 / 手机操作时的画面（取不到就不附）。接管、改动单本身就是给人看的说明，不再附
+  const { collectEvidence } = await import('../lib/approval-evidence.js');
+  const evidence = toolName === 'request_human_takeover' || toolName === 'propose_changes' ? null : await collectEvidence(ctx, toolName, input).catch(() => null);
   await db.insert(schema.approvals).values({
     id: approvalId,
     runId: ctx.runId,
@@ -46,10 +54,11 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
     reason: reason ?? null,
     proposedRule: proposal?.rule ?? null,
     proposedReplaces: proposal?.replaces ?? null,
+    evidence,
   });
   await db.update(schema.runs).set({ status: 'waiting_approval' }).where(eq(schema.runs.id, ctx.runId));
   await publishTeam(ctx.bot.teamId, { type: 'bots-changed' });
-  await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input, reason, ...(proposal ? { proposedRule: proposal.rule, proposedReplaces: proposal.replaces } : {}) });
+  await publish(ctx.conversationId, { type: 'approval-request', runId: ctx.runId, approvalId, toolName, input, reason, ...(evidence ? { evidence } : {}), ...(proposal ? { proposedRule: proposal.rule, proposedReplaces: proposal.replaces } : {}) });
   await notify({
     botId: ctx.bot.id,
     conversationId: ctx.conversationId,
@@ -62,7 +71,7 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
           : '需要你接管云电脑'
         : `等待你批准：${toolTitle(toolName)}`,
     // 改动单的说明里已经有逐条预览，不再附上原始参数
-    body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : toolName === 'propose_changes' ? `${reason ?? ''}\n\n「允许」会批准全部条目；要去掉个别条目，请在 Niuma Bot 网页上打开这条审批。` : `${reason ? `${reason}\n` : ''}${JSON.stringify(input).slice(0, 300)}`,
+    body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : toolName === 'propose_changes' ? `${reason ?? ''}\n\n「允许」会批准全部条目；要去掉个别条目，请在 Niuma Bot 网页上打开这条审批。` : `${evidence?.intent ? `${ctx.bot.name}：${evidence.intent}\n\n` : ''}${reason ? `${reason}\n` : ''}${JSON.stringify(input).slice(0, 300)}${evidence?.screenshot ? '\n\n（附有当时的画面截图，可在 Niuma Bot 网页上查看）' : ''}`,
     approvalId,
     noAlways: toolName === 'propose_changes' || toolName === 'request_task_permissions',
   }).catch((e) => console.error('[notify]', e));
@@ -91,5 +100,10 @@ export async function requestApproval(ctx: RunContext, toolName: string, input: 
   await wecomApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
   const { slackApprovalResolved } = await import('../lib/slack/service.js');
   await slackApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
-  return status;
+  let note: string | undefined;
+  if (status === 'denied') {
+    const [row] = await db.select({ note: schema.approvals.note }).from(schema.approvals).where(eq(schema.approvals.id, approvalId));
+    note = row?.note?.trim() || undefined;
+  }
+  return { status, note };
 }

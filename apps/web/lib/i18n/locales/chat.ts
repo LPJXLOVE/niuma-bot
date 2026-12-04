@@ -298,6 +298,12 @@ export const chatMessages = {
   'approval.alwaysAllowRule': { 'zh-CN': '以后都允许', en: 'Always allow' },
   'approval.alwaysAllow': { 'zh-CN': '始终允许', en: 'Always allow' },
   'approval.deny': { 'zh-CN': '拒绝', en: 'Deny' },
+  'approval.intent': { 'zh-CN': '{who} 动手前说', en: '{who} said before this step' },
+  'approval.screenshot': { 'zh-CN': '当时的画面', en: 'Screen at the time' },
+  'approval.screenshotOpen': { 'zh-CN': '打开原图', en: 'Open full image' },
+  'approval.denyWithNote': { 'zh-CN': '拒绝并告诉它改成…', en: 'Deny and say what to do instead…' },
+  'approval.notePlaceholder': { 'zh-CN': '比如：别发，先存草稿', en: 'e.g. Don’t send it, save a draft' },
+  'approval.denyAndSend': { 'zh-CN': '拒绝并发给它', en: 'Deny and send' },
 
   // ---- UserFormCard (components/user-form.tsx) ----
   'form.status.approved': { 'zh-CN': '已提交', en: 'Submitted' },

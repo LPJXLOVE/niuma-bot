@@ -5,7 +5,7 @@ import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { newId } from '../lib/id.js';
-import { decide, requestApproval } from '../agent/approval.js';
+import { decide, requestApprovalWithNote } from '../agent/approval.js';
 import { autoReview, needsReview, privateDataBy, taintedBy } from '../lib/auto-review.js';
 import { approvalToken } from '../agent/external.js';
 import { resetLoginFailures } from '../lib/auth.js';
@@ -304,7 +304,8 @@ export async function internalRoutes(app: FastifyInstance) {
     if (patrol) return { status: 'denied', message: pt.patrolRefusal(decision.reason ?? '').message };
 
     req.raw.setTimeout?.(0);
-    const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: bot.teamId }, b.toolName, b.input, decision.reason);
+    const { status, note } = await requestApprovalWithNote({ runId: run.id, conversationId: run.conversationId, bot, userId: bot.teamId }, b.toolName, b.input, decision.reason);
+    if (status === 'denied' && note) return { status, message: (await import('../lib/approval-evidence.js')).denyMessage(note) };
     return { status };
   });
 

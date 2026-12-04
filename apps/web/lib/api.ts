@@ -95,7 +95,10 @@ export interface Bot {
 }
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean; /** exchange：这个 Bot 回答别的 Bot 的问答 */ kind?: string }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
-export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null; proposedRule?: string | null; proposedReplaces?: string | null }
+export interface ApprovalEvidence { intent?: string; screenshot?: { id: string; name: string } }
+export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null; proposedRule?: string | null; proposedReplaces?: string | null; evidence?: ApprovalEvidence | null }
+/** 审批时附带的选择：改动单勾选的条目；拒绝时写给 Bot 的「改成…」 */
+export interface DecideOpts { selected?: string[]; note?: string }
 export type UserFormValues = Record<string, string | boolean | string[]>;
 export type UserFormOption = { label: string; value: string; description?: string };
 export type UserFormField = { id: string; label: string; required?: boolean; hint?: string } & (

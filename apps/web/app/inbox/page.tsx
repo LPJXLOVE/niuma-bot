@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type Suggestion, type UserForm } from '@/lib/api';
+import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type DecideOpts, type Suggestion, type UserForm } from '@/lib/api';
 import { ApprovalCard } from '@/components/approval-card';
 import { SuggestionCard } from '@/components/inbox';
 import { Avatar } from '@/components/avatar';
@@ -476,7 +476,7 @@ export default function InboxPage() {
     };
   }, [load]);
 
-  async function decideApproval(id: string, decision: 'approve' | 'deny' | 'always', opts: { selected?: string[] } = {}) {
+  async function decideApproval(id: string, decision: 'approve' | 'deny' | 'always', opts: DecideOpts = {}) {
     try {
       await api(`/api/approvals/${id}`, { method: 'POST', body: { decision, ...opts } });
       await load();
