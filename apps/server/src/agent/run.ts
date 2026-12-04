@@ -47,6 +47,7 @@ import { inspectScreen } from './visual-check.js';
 import { progressAuditHooks } from './progress-audit.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
+import { isPatrolRun, notifyPatrolFindings, PATROL_TOOL, patrolTools } from '../lib/patrol.js';
 
 /** 用户在消息里 @连接器：优先用它的工具 */
 function mentionHint(text: string, connectors: Connector[]) {
@@ -126,7 +127,9 @@ export async function executeRun(runId: string) {
   const abort = new AbortController();
   // 云电脑按团队隔离：sandbox 的 key 就是团队 ID
   const userId = bot?.teamId ?? 'default';
-  const ctx: RunContext = { runId, conversationId, bot, userId, delegationDepth: run.delegationDepth, trigger: run.trigger, abortSignal: abort.signal, abort: () => abort.abort() };
+  // 巡视：只读运行（见 lib/patrol.ts）
+  const patrol = run.trigger === 'routine' && !!run.routineId && (await isPatrolRun(runId).catch(() => false));
+  const ctx: RunContext = { runId, conversationId, bot, userId, delegationDepth: run.delegationDepth, trigger: run.trigger, abortSignal: abort.signal, abort: () => abort.abort(), patrol };
   // 停止时把这次运行在云电脑上启动的命令（包括后台进程）一起结束；本机 Agent 通过 MCP 发的命令也在内
   abort.signal.addEventListener('abort', () => {
     sandboxCall(userId, '/exec/kill', { tag: runId }, 10_000).catch(() => {});
@@ -512,6 +515,7 @@ export async function executeRun(runId: string) {
       ...skillInstallTools(ctx),
       // 定时任务自己触发的运行里不给：避免定时任务再去创建定时任务
       ...(run.trigger === 'routine' ? {} : routineTools(ctx)),
+      ...(patrol ? patrolTools(ctx) : {}),
       ...emailTools(ctx),
       // 流水线自己触发的运行里不给：避免流水线再去创建 / 运行流水线
       ...(run.trigger === 'factory' ? {} : factoryTools(ctx)),
@@ -528,6 +532,7 @@ export async function executeRun(runId: string) {
       // 改动单本身就是请用户审批（提单时会弹审批卡片）；回报结果只是记账：总是可用
       allow.add('propose_changes');
       allow.add('report_changes');
+      allow.add(PATROL_TOOL);
       tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__') || (n === 'cloud_task' && cloud.delegated) || (n === 'mobile_task' && mobile.delegated)));
     }
     // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到
@@ -877,7 +882,9 @@ export async function executeRun(runId: string) {
       // 并行分派的子任务不单独通知（结果会汇总回群里）；委派任务做完了也不单独通知，结果交给委派方汇报（失败照常通知）
       // 回答别的 Bot 的问题（exchange）也不单独通知
       // 流水线的每一步也不单独通知（整条结束或停下时通知一次）
-      const quiet = !!run.fanoutId || run.trigger === 'exchange' || run.trigger === 'factory' || (run.trigger === 'delegate' && status === 'succeeded');
+      // 巡视做完了不发「完成」：有发现时发一条汇总（没有发现什么都不发）；失败照常通知
+      const quiet = !!run.fanoutId || run.trigger === 'exchange' || run.trigger === 'factory' || (run.trigger === 'delegate' && status === 'succeeded') || (patrol && status === 'succeeded');
+      if (patrol) await notifyPatrolFindings(bot.id, runId, conversationId).catch((e) => console.error('[patrol]', e?.message ?? e));
       if (!quiet) await notify({
         botId: bot.id,
         conversationId,

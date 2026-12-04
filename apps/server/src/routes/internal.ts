@@ -261,9 +261,11 @@ export async function internalRoutes(app: FastifyInstance) {
       return { status: 'denied', message: `用户没有回答这个问题（${msg}）。不要替用户做决定：先用文字说明你卡在哪里，或者停下来等用户。` };
     }
     const boundary = localBoundary(bot);
-    let decision = decide(bot, b.toolName, b.input, undefined, undefined, boundary);
-    // 任务级授权（连接器写入、git push）：用户批准过的范围里不再问；有禁止规则时只对照禁止规则再看一眼
-    if (decision.action === 'ask' && decision.basis === 'smart') {
+    const pt = await import('../lib/patrol.js');
+    const patrol = await pt.isPatrolRun(run.id);
+    let decision = decide(patrol ? pt.patrolBot(bot) : bot, b.toolName, b.input, undefined, undefined, boundary);
+    // 任务级授权（连接器写入、git push）：用户批准过的范围里不再问；有禁止规则时只对照禁止规则再看一眼（巡视里不算）
+    if (decision.action === 'ask' && decision.basis === 'smart' && !patrol) {
       const { grantFor, describeGrant } = await import('../lib/task-grants.js');
       const { effectiveGrants } = await import('../lib/routine-grants.js');
       const otherOk = (segment: string) => {
@@ -293,6 +295,7 @@ export async function internalRoutes(app: FastifyInstance) {
     }
     if (decision.action === 'deny') return { status: 'denied', message: decision.reason };
     if (decision.action === 'allow') return { status: 'approved' };
+    if (patrol) return { status: 'denied', message: pt.patrolRefusal(decision.reason ?? '').message };
 
     req.raw.setTimeout?.(0);
     const status = await requestApproval({ runId: run.id, conversationId: run.conversationId, bot, userId: bot.teamId }, b.toolName, b.input, decision.reason);

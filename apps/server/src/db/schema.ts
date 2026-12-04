@@ -413,12 +413,15 @@ export const feedback = pgTable(
   (t) => [uniqueIndex('feedback_msg_user_idx').on(t.messageId, t.userId)],
 );
 
-/** 主动建议：复盘时发现同类请求反复出现，建议做成定时任务或技能 */
+/**
+ * 主动建议：复盘时发现同类请求反复出现，建议做成定时任务或技能；
+ * patrol：巡视发现的问题（payload：{ action, routineId, routineName, runId, conversationId }），用户点「去做」才开任务
+ */
 export const suggestions = pgTable('suggestions', {
   id: id(),
   teamId: teamId(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
-  kind: text('kind', { enum: ['routine', 'skill'] }).notNull(),
+  kind: text('kind', { enum: ['routine', 'skill', 'patrol'] }).notNull(),
   title: text('title').notNull(),
   reason: text('reason').notNull().default(''),
   /** routine：{ name, cron, timezone, prompt }；skill：{ name, description, content } */
@@ -468,6 +471,8 @@ export const routines = pgTable('routines', {
   timezone: text('timezone').notNull().default('Asia/Shanghai'),
   prompt: text('prompt').notNull(),
   enabled: boolean('enabled').notNull().default(true),
+  /** 巡视：只读运行，发现的问题写成建议（lib/patrol.ts），不改任何东西 */
+  patrol: boolean('patrol').notNull().default(false),
   /** 每次运行进同一个对话，便于查看历史 */
   conversationId: text('conversation_id'),
   lastRunAt: timestamp('last_run_at', { withTimezone: true }),

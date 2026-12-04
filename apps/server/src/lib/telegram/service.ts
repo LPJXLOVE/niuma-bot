@@ -189,6 +189,11 @@ async function handleCallback(teamId: string, token: string, cq: any) {
     return send(token, chatId, `🔄 现在和你对话的是「${b.name}」（新对话）。`);
   }
 
+  if (kind === 'pf' && decision === 'go') {
+    const { acceptFindingFromIm } = await import('../patrol.js');
+    return answer(await acceptFindingFromIm(teamId, id, { type: 'user', id: link.userId, name: `${link.email}（Telegram）` }));
+  }
+
   if (kind === 'ap' && ['approve', 'deny', 'always'].includes(decision)) {
     const [row] = await db
       .select({ a: schema.approvals })
@@ -210,12 +215,13 @@ async function handleCallback(teamId: string, token: string, cq: any) {
 
 // ---------------- 发消息 ----------------
 
+const goLabel = (i: number, title: string) => `去做 ${i + 1}：${title.length > 16 ? `${title.slice(0, 16)}…` : title}`;
 const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' } as const;
 
 /** 通知推送到团队里已连接的聊天；审批类附带按钮。发起任务的那个聊天会单独收到结果，这里跳过 */
 export async function telegramNotify(
   teamId: string,
-  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean },
+  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean; /** 巡视发现：每条一个「去做」按钮 */ findings?: { id: string; title: string }[] },
 ) {
   const cfg = await getTgConfig(teamId).catch(() => null);
   if (!cfg) return;
@@ -234,6 +240,8 @@ export async function telegramNotify(
     const keyboard =
       n.kind === 'approval' && n.approvalId
         ? { inline_keyboard: [[{ text: '允许', callback_data: `ap:${n.approvalId}:approve` }, ...(n.noAlways ? [] : [{ text: '始终允许', callback_data: `ap:${n.approvalId}:always` }]), { text: '拒绝', callback_data: `ap:${n.approvalId}:deny` }]] }
+        : n.findings?.length
+        ? { inline_keyboard: n.findings.map((f, i) => [{ text: goLabel(i, f.title), callback_data: `pf:${f.id}:go` }]) }
         : undefined;
     try {
       const m = await send(cfg.token, l.chatId, n.kind === 'takeover' ? `${text}\n\n请在 Niuma Bot 网页上打开云电脑画面完成操作。` : text, keyboard ? { reply_markup: keyboard } : {});

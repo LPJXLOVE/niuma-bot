@@ -236,6 +236,7 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
         timezone: e.timezone ?? 'Asia/Shanghai',
         enabled: e.enabled ?? true,
         ...(trigger !== 'email' && trigger !== 'github' ? { newTopic: !!e.newTopic } : {}),
+        patrol: !!e.patrol,
       };
       const res = await api<Routine>(e.id ? `/api/routines/${e.id}` : createUrl, { method: e.id ? 'PATCH' : 'POST', body });
       onSaved(e.id ? undefined : res);
@@ -412,6 +413,14 @@ function RoutineForm({ draft, mailboxReady, onCancel, onSaved, createUrl, isGrou
             />
           </div>
         )}
+
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel px-3 py-2.5">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">{m('routines.patrolTitle')}</div>
+            <div className="text-xs text-muted">{m('routines.patrolDesc')}</div>
+          </div>
+          <Switch checked={!!e.patrol} label={m('routines.patrolTitle')} onChange={(patrol) => setE({ ...e, patrol })} />
+        </div>
 
         {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
       </div>
@@ -726,6 +735,7 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-medium text-fg">{r.name}</span>
             <span className="rounded-md bg-hover px-1.5 py-0.5 text-[10px] font-medium text-muted">{triggerText(r, locale, m)}</span>
+            {r.patrol && <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">🔎 {m('routines.patrolBadge')}</span>}
             {r.newTopic && <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">{groupId ? m('routines.newTopicBadgeGroup') : m('routines.newTopicBadgeBot')}</span>}
             {hasFilter && <span className="rounded-md bg-hover px-1.5 py-0.5 text-[10px] font-medium text-fg/75">{m('routines.webhookFilteredBadge')}</span>}
           </div>

@@ -1,0 +1,1 @@
+ALTER TABLE "routines" ADD COLUMN "patrol" boolean DEFAULT false NOT NULL;

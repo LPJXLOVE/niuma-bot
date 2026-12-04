@@ -21,6 +21,8 @@ export interface RunContext {
   abort?: () => void;
   /** 模型接口能在工具结果里接收图片（截图、视觉快照）；不能时只给文字，避免图片被当成一大串文字发过去 */
   imagesInToolResults?: boolean;
+  /** 巡视（只读，见 lib/patrol.ts） */
+  patrol?: boolean;
 }
 
 export { decide } from '../lib/policy.js';
@@ -30,6 +32,9 @@ export { decide } from '../lib/policy.js';
  * 结果由 API 写入 Redis（approval:<id> 列表），worker 用 BLPOP 等待，超时视为过期。
  */
 export async function requestApproval(ctx: RunContext, toolName: string, input: unknown, reason?: string, proposal?: { rule: string; replaces?: string }): Promise<'approved' | 'denied' | 'expired'> {
+  // 巡视只读：任何要用户批准的事都不做、也不打扰用户（兜底：所有发起审批的路径都经过这里）
+  const { isPatrolRun } = await import('../lib/patrol.js');
+  if (ctx.patrol || (await isPatrolRun(ctx.runId))) return 'denied';
   const approvalId = newId('apr');
   await db.insert(schema.approvals).values({
     id: approvalId,

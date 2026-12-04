@@ -317,6 +317,13 @@ async function handleWecomCardEvent(teamId: string, cfg: WecomLoaded, ev: Record
     return say(cfg, fromUser, `✅ 已切换到 **${b.name}**（新对话）。`);
   }
 
+  if (eventKey.startsWith('pf:go:')) {
+    const { acceptFindingFromIm } = await import('../patrol.js');
+    const msg = await acceptFindingFromIm(teamId, eventKey.slice('pf:go:'.length), { type: 'user', id: link.userId, name: `${link.email}（企业微信）` });
+    if (responseCode) await updateTemplateCardButton(cfg.creds, { userIds: [fromUser], responseCode, replaceName: msg.startsWith('已开始') ? '已开始处理' : '已处理过' }).catch(() => {});
+    return say(cfg, fromUser, msg.startsWith('已开始') ? `✅ ${msg}` : `⚠️ ${msg}`);
+  }
+
   if (eventKey.startsWith('ap:')) {
     const [, decision, approvalId] = eventKey.split(':');
     if (!approvalId || !['approve', 'deny', 'always'].includes(decision)) return;
@@ -354,7 +361,7 @@ const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '�
 
 export async function wecomNotify(
   teamId: string,
-  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean },
+  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean; /** 巡视发现：每条一个「去做」按钮 */ findings?: { id: string; title: string }[] },
 ) {
   const cfg = await getWecomConfig(teamId).catch(() => null);
   if (!cfg) return;
@@ -399,6 +406,15 @@ export async function wecomNotify(
           await redis.rpush(APPROVAL_CARDS(n.approvalId), JSON.stringify({ toUser, responseCode: res.response_code }));
           await redis.expire(APPROVAL_CARDS(n.approvalId), 3600);
         }
+      } else if (n.findings?.length) {
+        // 先发完整的发现列表，再发一张带「去做第 N 条」按钮的卡片（卡片字数有限）
+        await say(cfg, toUser, `**${ICON[n.kind]} ${n.botName}：${n.title}**\n\n${(n.body || '').slice(0, 1500)}`);
+        await sendButtonCard(cfg.creds, toUser, {
+          taskId: `pf_${n.findings[0].id}_${toUser}`.slice(0, 128),
+          title: `${ICON.suggestion} ${n.title}`.slice(0, 36),
+          subTitle: '点「去做」才会开始处理',
+          buttons: n.findings.slice(0, 6).map((f, i) => ({ text: `去做第${i + 1}条`, key: `pf:go:${f.id}`, style: i === 0 ? 1 : 2 })),
+        });
       } else {
         const extra = n.kind === 'takeover' ? '\n\n> 请在 Niuma Bot 网页上打开云电脑画面完成操作。' : '';
         await say(cfg, toUser, `**${ICON[n.kind]} ${n.botName}：${n.title}**\n\n${(n.body || '').slice(0, 1500)}${extra}`);

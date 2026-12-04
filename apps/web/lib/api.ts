@@ -230,7 +230,7 @@ export type GithubEvent = 'pull_request' | 'issues' | 'comment' | 'review' | 'pu
 export interface EventFilter { field: string; op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'in' | 'exists' | 'older_than'; value?: string | number | boolean | (string | number)[] }
 export interface EventSourceConfig { everyMinutes: number; connectorId: string; tool: string; args?: Record<string, unknown>; itemsPath?: string; idField?: string; fireOn: 'new' | 'changed'; filter?: EventFilter[]; classify?: { fire: string; minConfidence?: number }; cooldownMinutes?: number }
 export interface WebhookFilter { header?: string; path?: string; equals?: string; contains?: string }
-export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once' | 'github' | 'event_source'; eventSource?: EventSourceConfig | null; githubFilter?: { repo: string; events: GithubEvent[]; secret: string; includeSelf?: boolean } | null; webhookFilter?: WebhookFilter | null; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; newTopic?: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null; grants?: { kind: string; where: string; detail?: string }[] | null }
+export interface Routine { id: string; botId: string; name: string; triggerType: 'cron' | 'email' | 'webhook' | 'once' | 'github' | 'event_source'; eventSource?: EventSourceConfig | null; githubFilter?: { repo: string; events: GithubEvent[]; secret: string; includeSelf?: boolean } | null; webhookFilter?: WebhookFilter | null; runAt?: string | null; webhookPath?: string | null; emailFilter: { from?: string; subject?: string } | null; cron: string; timezone: string; prompt: string; enabled: boolean; newTopic?: boolean; patrol?: boolean; lastRunAt: string | null; nextRunAt?: string | null; conversationId: string | null; grants?: { kind: string; where: string; detail?: string }[] | null }
 
 export const TOOL_LABELS: Record<string, string> = {
   bash: '执行命令', read_file: '读取文件', write_file: '写入文件', list_files: '列出文件',
@@ -416,4 +416,4 @@ export interface GroupLiveFacts {
 }
 export interface BoardState { board: GroupBoard; project?: GroupProject | null; liveFacts?: GroupLiveFacts | null; fanouts: Fanout[]; outputs: Omit<Artifact, 'shared' | 'shareUrl'>[] }
 
-export interface Suggestion { id: string; botId: string; botName: string; botAvatar: string; kind: 'routine' | 'skill'; title: string; reason: string; payload: Record<string, string>; createdAt: string }
+export interface Suggestion { id: string; botId: string; botName: string; botAvatar: string; kind: 'routine' | 'skill' | 'patrol'; title: string; reason: string; payload: Record<string, string>; createdAt: string }

@@ -264,6 +264,12 @@ export async function handleFeishuCardAction(teamId: string, cfg: FsLoaded, ev: 
     return toast('success', `已切换到 ${b.name}（新对话）`, card(botPicker(await teamBots(teamId), b.id)));
   }
 
+  if (v.k === 'pf') {
+    const { acceptFindingFromIm } = await import('../patrol.js');
+    const msg = await acceptFindingFromIm(teamId, String(v.id), { type: 'user', id: link.userId, name: `${link.email}（飞书）` });
+    return toast(msg.startsWith('已开始') ? 'success' : 'info', msg);
+  }
+
   if (v.k === 'ap' && ['approve', 'deny', 'always'].includes(v.d)) {
     const [row] = await db
       .select({ a: schema.approvals })
@@ -285,13 +291,14 @@ export async function handleFeishuCardAction(teamId: string, cfg: FsLoaded, ev: 
 
 // ---------------- 通知和结果 ----------------
 
+const goLabel = (i: number, title: string) => `去做 ${i + 1}：${title.length > 16 ? `${title.slice(0, 16)}…` : title}`;
 const ICON = { done: '✅', failed: '⚠️', approval: '🛡️', takeover: '🖐️', suggestion: '💡', stalled: '🔁' } as const;
 const TEMPLATE = { done: 'green', failed: 'red', approval: 'orange', takeover: 'orange', suggestion: 'blue', stalled: 'orange' } as const;
 
 /** 通知推送给已绑定、开了通知的成员；审批带按钮。发起任务的聊天会单独收到结果，这里跳过 */
 export async function feishuNotify(
   teamId: string,
-  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean },
+  n: { kind: keyof typeof ICON; title: string; body: string; botName: string; conversationId: string | null; approvalId?: string; /** 不给「始终允许」按钮（改动单、任务范围：每次单独审） */ noAlways?: boolean; /** 巡视发现：每条一个「去做」按钮 */ findings?: { id: string; title: string }[] },
 ) {
   const cfg = await getFsConfig(teamId).catch(() => null);
   if (!cfg) return;
@@ -324,6 +331,8 @@ export async function feishuNotify(
             ...(n.noAlways ? [] : [{ text: '始终允许', value: { k: 'ap', id: n.approvalId, d: 'always' } }]),
             { text: '拒绝', value: { k: 'ap', id: n.approvalId, d: 'deny' }, type: 'danger' as const },
           ]
+        : n.findings?.length
+        ? n.findings.map((f, i) => ({ text: goLabel(i, f.title), value: { k: 'pf', id: f.id }, type: (i === 0 ? 'primary' : 'default') as 'primary' | 'default' }))
         : undefined,
   };
   for (const t of targets) {
