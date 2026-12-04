@@ -14,6 +14,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import type { RunContext } from '../agent/approval.js';
+import { inferMcpToolAccess, type McpToolAccess } from './mcp-approval.js';
 import { newId } from './id.js';
 
 export const PATROL_TOOL = 'report_findings';
@@ -46,7 +47,81 @@ export async function isPatrolRun(runId: string): Promise<boolean> {
 
 /** 巡视时按「智能」模式判断，且不认用户放宽过的规则：只读的边界不能被「始终允许」打开 */
 export function patrolBot<T extends { approvalMode: string; alwaysAllow: string[]; approvalRules?: unknown; allowInstructions?: unknown }>(bot: T): T {
-  return { ...bot, approvalMode: 'smart', alwaysAllow: [], approvalRules: [], allowInstructions: '' };
+  // 只去掉放宽的（允许规则、始终允许、放行说明）；用户的询问、禁止规则照样算——巡视只会更严
+  const rules = Array.isArray(bot.approvalRules) ? bot.approvalRules.filter((r: any) => r?.effect !== 'allow') : [];
+  return { ...bot, approvalMode: 'smart', alwaysAllow: [], approvalRules: rules, allowInstructions: '' };
+}
+
+/** 点击类操作在巡视里由 patrolCheck 说了算（它比智能模式的关键词更严也更准：链接按网址判断、英文按整词） */
+export const PATROL_CLICK_TOOLS = new Set(['browser_click', 'browser_click_xy', 'mobile_tap']);
+
+/**
+ * 巡视的只读边界：白名单，不是黑名单。智能模式「认出危险才问」不够——「保存」「更新」「回复」、往输入框打字、
+ * 委派给别的 Bot、发布页面，在智能模式里都不用问，但都会改东西。巡视时只放行下面这些「看」的操作，其余一律拒绝。
+ */
+const PATROL_LOOK = new Set([
+  // 搜索、读文件
+  'web_search', 'web_fetch', 'list_files', 'read_file', 'Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch',
+  'cloud_read_file', 'cloud_list_files', 'local_list_nodes', 'local_list_files', 'local_read_file',
+  // 看网页（下载只落到云电脑上）
+  'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back', 'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'browser_download',
+  // 看手机
+  'mobile_list_devices', 'mobile_snapshot', 'mobile_screenshot', 'mobile_list_apps', 'mobile_swipe', 'mobile_open_app',
+  // Bot 自己的事：计划、回忆、读技能、查时间、查列表；记下发现
+  'update_plan', 'recall', 'recall_history', 'remember', 'use_skill', 'enable_tools', 'get_current_time', 'list_bots', 'list_secrets', 'list_routines', 'list_factories', 'list_pollable_tools',
+  PATROL_TOOL,
+  // 云电脑、手机助手：它们的每一步也按巡视检查（子任务沿用这次运行）
+  'cloud_task', 'mobile_task',
+]);
+/** 点一下可能改东西的按钮文字（比智能模式的 RISKY_LABEL 宽得多：巡视宁可少看一点，也不能改）。英文按整词匹配，「Orders」不算「order」 */
+const PATROL_RISKY_ZH = /(支付|付款|购买|下单|结算|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|保存|存储|更新|修改|编辑|更改|应用|生效|通过|批准|驳回|拒绝|回复|归档|标记|启用|停用|禁用|开启|关闭|上架|下架|改价|调价|添加|新增|新建|创建|加入|移入|移到|移动|取消|撤销|撤回|退款|发货|恢复|重置|清空|上传|导入|同步|邀请|关注|点赞|收藏|投票|分配|指派|完成|接受|领取|兑换|绑定|解绑|登出|退出)/;
+const PATROL_RISKY_EN = /\b(pay|buy|purchase|checkout|order|delete|remove|send|publish|post|submit|confirm|authorize|transfer|subscribe|unsubscribe|save|update|edit|change|apply|approve|reject|decline|reply|archive|mark|enable|disable|activate|deactivate|turn on|turn off|toggle|add|create|new|join|move|cancel|revoke|undo|refund|ship|restore|reset|clear|upload|import|sync|invite|follow|like|vote|assign|complete|accept|claim|redeem|bind|unlink|sign out|log ?out)\b/i;
+const riskyLabel = (label: string) => PATROL_RISKY_ZH.test(label) || PATROL_RISKY_EN.test(label);
+/** 普通链接是打开新页面，只是看；但网址本身像是一个动作的（/delete、?action=cancel、退出登录）不点 */
+const MUTATING_HREF = /(delete|remove|cancel|logout|log-out|signout|sign-out|unsubscribe|approve|reject|confirm|refund|action=|do=)/i;
+/** 点一下就改状态的控件：勾选框、单选、开关、按下式按钮、文件上传 */
+const TOGGLE_ELEMENT = /\[(checkbox|radio|file)\]|\[(已选中|未选中|部分选中|已按下|未按下|文件上传)\]/;
+
+/** 巡视时这一步能不能做：能做返回 null，不能做返回原因 */
+export function patrolCheck(
+  tool: string,
+  input: any,
+  decision: { action: string; reason: string },
+  labels: Map<string, string>,
+  mcpAccess?: McpToolAccess,
+): string | null {
+  if (PATROL_LOOK.has(tool)) return null;
+  switch (tool) {
+    case 'browser_click':
+    case 'browser_click_xy':
+    case 'mobile_tap': {
+      const ref = input?.ref !== undefined ? String(input.ref) : undefined;
+      const label = (tool === 'browser_click_xy' ? String(input?.label ?? '') : tool === 'mobile_tap' ? String((ref !== undefined && labels.get(`m:${ref}`)) || input?.label || '') : (ref !== undefined && labels.get(ref)) || '').trim();
+      if (!label) return '看不出点的是什么，巡视时不点不明确的元素';
+      const kind = tool === 'browser_click' && ref !== undefined ? labels.get(`t:${ref}`) ?? '' : '';
+      if (TOGGLE_ELEMENT.test(kind)) return `「${label.slice(0, 30)}」是勾选框或开关，点一下就会改设置`;
+      // 只有真正换页面的链接算「看」；href="#"、javascript: 的链接其实是按钮，按文字判断
+      const href = kind.match(/^a\b.*?-> (\S+)/)?.[1];
+      if (href && /^https?:\/\//i.test(href) && !/#[^/]*$/.test(href)) return MUTATING_HREF.test(href) ? `链接「${label.slice(0, 30)}」的网址看起来会执行操作` : null;
+      if (riskyLabel(label)) return `点「${label.slice(0, 30)}」可能会改东西`;
+      return null;
+    }
+    case 'browser_press':
+    case 'mobile_press_key':
+      return /^(Enter|Return)$/i.test(String(input?.key ?? '')) ? '按回车可能会提交表单' : null;
+    case 'bash':
+    case 'Bash':
+    case 'cloud_bash':
+      // 只有只读命令能跑：写文件、装软件、跑脚本都算改
+      return decision.action === 'allow' && decision.reason === '只读命令' ? null : '巡视时只能运行查看类的命令（ls、cat、grep 这类）';
+  }
+  if (tool.startsWith('mcp__')) {
+    const [, server, ...rest] = tool.split('__');
+    const access = mcpAccess ?? inferMcpToolAccess(rest.join('__'), undefined, server);
+    return access === 'declared-read' || access === 'inferred-read' ? null : '这个连接器操作可能会修改数据';
+  }
+  if (/^browser_(type|select|drag|upload|fill_secret)$|^mobile_(type|fill_secret|push_file)$/.test(tool)) return '巡视时不在页面上输入、选择或上传';
+  return '巡视时只能查看，不能做这一步';
 }
 
 export const patrolRefusal = (reason: string) => ({
@@ -57,7 +132,7 @@ export const patrolRefusal = (reason: string) => ({
 /** 交给巡视运行的说明（接在定时任务说明后面） */
 export const PATROL_INSTRUCTION =
   '【这是一次巡视：只看不改】\n' +
-  '- 只读：可以打开页面、翻页、搜索、查看数据；提交、发送、修改、删除、付款这类操作会被系统直接拒绝，不要尝试，也不要去问用户。\n' +
+  '- 只读：可以打开页面、点链接、翻页、搜索、看截图、读文件、运行查看类命令（ls、cat、grep）。不能在页面上输入文字、勾选、选下拉框、按回车，不能点保存、提交、回复、发送、删除这类按钮，不能运行会改文件的命令，不能交给别的 Bot 做——系统会直接拒绝，不要尝试，也不要去问用户。要筛选列表时优先改网址参数或点链接。\n' +
   `- 发现需要处理的问题，用 ${PATROL_TOOL} 写成建议：每条写清楚是什么问题、依据（看到的数据、链接、截图路径）、建议怎么做。用户点「去做」后，「建议怎么做」会原样交给你执行，所以要写得具体、能直接照着做。\n` +
   '- 同一类问题合并成一条（例如「3 条差评没回复」），不要一条一条报。\n' +
   '- 没发现需要处理的就不用调用，简短说一句「一切正常」即可。';

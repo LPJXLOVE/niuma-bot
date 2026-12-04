@@ -162,7 +162,8 @@ describe('稳定的元素编号：审批标签的合并规则', () => {
     const st = { labels: new Map<string, string>() } as { labels: Map<string, string>; epoch?: string };
     learnLabels(st, { interactiveElements: '[1] button "搜索"\n[2] a "首页"' });
     learnLabels(st, { interactiveElements: '[1] button "删除账号"' });
-    assert.deepEqual([...st.labels], [['1', '删除账号']]);
+    // 元素类型另存在 t:<编号>（巡视用），同样每次清空重建
+    assert.deepEqual([...st.labels], [['1', '删除账号'], ['t:1', 'button']]);
   });
 
   it('扩展（同一个页面文档）：旧编号不在新快照里也保留文字，所以点「删除」仍会被拦', async () => {
@@ -186,7 +187,7 @@ describe('稳定的元素编号：审批标签的合并规则', () => {
     const st = { labels: new Map<string, string>() } as { labels: Map<string, string>; epoch?: string };
     learnLabels(st, { refEpoch: 'doc1', interactiveElements: '[3] button "删除账号"' });
     learnLabels(st, { refEpoch: 'doc2', interactiveElements: '[1] a "首页"' });
-    assert.deepEqual([...st.labels], [['1', '首页']]);
+    assert.deepEqual([...st.labels], [['1', '首页'], ['t:1', 'a']]);
     // 新页面没有任何可交互元素：也要清空
     learnLabels(st, { refEpoch: 'doc3', interactiveElements: '' });
     assert.equal(st.labels.size, 0);
