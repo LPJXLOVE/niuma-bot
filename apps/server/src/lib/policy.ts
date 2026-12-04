@@ -28,6 +28,8 @@ export interface SandboxOpts {
   egressEnforced?: boolean; isolated?: boolean; undoable?: boolean;
   /** 浏览器工具跑在用户自己的 Chrome 里（扩展），碰的是真实账号 */
   localBrowser?: boolean;
+  /** 批次里按惯例需要询问的动作，由执行器找到实际控件后确认。 */
+  deferBrowserApproval?: (step: number) => void;
   /** 本机 Agent 的工作目录（绝对路径）。改文件的工具按它判断是否越界 */
   localRoot?: string;
   /** 工作目录是 Niuma Bot 默认的暂存目录（data/agents/<botId>）：本机命令只要效果不出这个目录就全部放行（见 assessLocalBounded） */
@@ -655,7 +657,12 @@ function decideBrowserRun(bot: Parameters<typeof decide>[0], input: any, labels:
     }
     // 用文字指定输入框、不提交：只是打字
     if (s?.action === 'type' && !ref && !s.submit) { tool = 'browser_type'; sub = { text: s.text }; }
-    const d: Decision = tool ? decide(bot, tool, sub ?? {}, labels, mcpAccess, opts) : { action: 'ask', reason: `第 ${i + 1} 步的动作「${s?.action}」认不出来`, basis: 'smart' };
+    let d: Decision = tool ? decide(bot, tool, sub ?? {}, labels, mcpAccess, opts) : { action: 'ask', reason: `第 ${i + 1} 步的动作「${s?.action}」认不出来`, basis: 'smart' };
+    const canCheckLive = ['click', 'select', 'press'].includes(s?.action) || (s?.action === 'type' && s.submit);
+    if (opts?.deferBrowserApproval && d.action === 'ask' && d.basis === 'smart' && canCheckLive) {
+      opts.deferBrowserApproval(i);
+      d = { action: 'allow', reason: '找到实际控件后确认', basis: 'smart' };
+    }
     if (!worst || rank[d.action] > rank[worst.action]) { worst = d; worstStep = i + 1; }
   });
   const w = worst as unknown as Decision;

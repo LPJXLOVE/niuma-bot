@@ -8,6 +8,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>浏览器�
 <label>水果 <select id="fruit"><option>苹果</option><option>香蕉</option><option>橙子</option></select></label>
 <div id="menu" role="button" aria-label="悬停菜单">悬停这里<div class="item">隐藏菜单项</div></div>
 <button onclick="confirm('确定删除吗？') && (document.getElementById('st').textContent='已确认删除')">删除</button>
+<button onclick="document.getElementById('st').textContent='稿件已发布'">发布测试稿</button>
 <input type="file" id="f" onchange="document.getElementById('st').textContent='已选择 '+this.files[0].name">
 <label>横封面<input type="file" id="cover" accept="image/*" hidden onchange="document.getElementById('st').textContent='封面已选择 '+this.files[0].name"></label>
 <button onclick="document.getElementById('cover').click()">上传封面</button>
@@ -85,11 +86,11 @@ describe('浏览器操作能力', () => {
     assert.match(s.text, /iframe 已点击/);
   });
 
-  it('确认弹窗自动接受，并告诉模型弹窗内容', async () => {
+  it('确认弹窗取消，并告诉模型弹窗内容', async () => {
     const s0 = await call('browser_snapshot');
     const s = await call('browser_click', { ref: refOf(s0, /button "删除"/) });
-    assert.match(s.dialog, /confirm：确定删除吗？/);
-    assert.match(s.text, /已确认删除/);
+    assert.match(s.dialog, /confirm：确定删除吗？.*已取消/);
+    assert.doesNotMatch(s.text, /已确认删除/);
   });
 
   it('上传云电脑里的文件', async () => {
@@ -184,6 +185,23 @@ describe('浏览器操作能力', () => {
     assert.equal(bad.run.failed.step, 1);
     assert.match(bad.run.failed.reason, /找不到/);
     assert.ok(bad.text, '失败时给完整快照');
+  });
+
+  it('连续操作：拿到具体控件的一次性批准后继续原批次', async () => {
+    const r = await chat(c, bot, '调用工具 browser_run ' + JSON.stringify({ steps: [
+      { action: 'click', target: { text: '发布测试稿' }, expect: { text: '稿件已发布' } },
+    ] }), conv);
+    conv = r.conversationId;
+    const waiting = await waitRun(c, conv, 'approval');
+    const approval = waiting.pendingApprovals[0];
+    assert.equal(approval.toolName, 'browser_run_confirm');
+    assert.equal(approval.input.control, '发布测试稿');
+    assert.equal(approval.input.url, 'file:///workspace/t/test.html');
+    await c.ok('POST', `/api/approvals/${approval.id}`, { decision: 'approve' });
+    const out = lastToolOutput(await waitRun(c, conv));
+    assert.equal(out.run.ok, true, JSON.stringify(out.run.failed));
+    assert.equal(out.run.completed, 1);
+    assert.ok(out.run.newText.includes('稿件已发布'));
   });
 
   it('点链接打开新标签页时自动切过去；可以切换和关闭标签页', async () => {

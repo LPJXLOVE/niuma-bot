@@ -118,6 +118,8 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           }
         }
         const egressEnforced = caps.egressEnforced;
+        const browserApprovalSteps: number[] = [];
+        if (name === 'browser_run') caps.deferBrowserApproval = (step) => browserApprovalSteps.push(step);
         let decision = decide(bot, name, input, labels, toolAccess?.get(name), caps);
         // 要的域名都已经能访问了（默认包仓库、之前批准过、域名规则）：不用再弹卡片
         if (name === 'request_network_access' && decision.action === 'ask' && decision.basis !== 'rule') {
@@ -266,11 +268,16 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           return (await import('../lib/patrol.js')).patrolRefusal(decision.reason);
         }
         if (decision.action === 'ask') {
-          // 请用户接管：如果是云电脑，先把实时画面切到这个 Bot 的页面和浏览器身份
-          if (name === 'request_human_takeover' && (input as any)?.target !== 'mobile') {
-            await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', owner: ctx.bot.id, profile: bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => {});
+          const desktopTakeover = name === 'request_human_takeover' && (input as any)?.target !== 'mobile';
+          const browserOptions = { owner: ctx.bot.id, profile: bot.agentConfig?.browserProfileId || 'default' };
+          if (desktopTakeover) {
+            await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', manualDialogs: true, ...browserOptions }, 30_000).catch(() => {});
           }
-          const { status, note } = await requestApprovalWithNote(ctx, name, input, decision.reason, proposal);
+          const { status, note } = await requestApprovalWithNote(ctx, name, input, decision.reason, proposal).finally(async () => {
+            if (desktopTakeover) {
+              await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'takeover_end', ...browserOptions }, 5000).catch(() => {});
+            }
+          });
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {
             ctx.abort?.();
@@ -292,7 +299,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           }
         }
         try {
-          const raw = await orig(input, opts);
+          const raw = await orig(input, name === 'browser_run' ? { ...opts, browserApprovalSteps } : opts);
           // 读了 .env：里面像密钥的值加进这次运行的抹除列表（之后的工具输出也一起抹），模型看不到明文就不会贴进回复
           if (readsDotenv(name, input)) {
             const found = stringsIn(raw).flatMap(dotenvSecrets).filter((v) => !needles.includes(v));

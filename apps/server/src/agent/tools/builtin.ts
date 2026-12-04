@@ -352,7 +352,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         + 'type 会自动核对输入框里的值，select 会自动核对选中的选项，点勾选框、单选框、开关会自动核对点完后的选中状态（不用写期望）；其他 click 默认要求页面有变化（点空了会立刻发现），明知不会变化时写 changed: false。'
         + 'timeoutSec：这一步最多等多久（默认 8 秒，wait 和 upload 默认 60，最多 600），上传、转码这类慢操作把期望写在 upload 步骤上并加大 timeoutSec。'
         + 'view：全部成功后返回什么，elements（默认，只给元素列表和新出现的文字）/ full / none。'
-        + '有任何一步单独做时需要确认（如「发布」「删除」），整串都会先请用户确认。',
+        + '执行前会用实际页面核对发布、删除、表单提交等操作。需要确认时会暂停；批准后页面、控件或表单发生变化会停止。',
       inputSchema: z.object({
         steps: z.array(z.object({
           action: z.enum(['click', 'type', 'press', 'select', 'upload', 'navigate', 'scroll', 'hover', 'wait']),
@@ -375,9 +375,61 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         })).min(1).max(20),
         view: z.enum(['elements', 'full', 'none']).optional(),
       }),
-      execute: (input) => {
-        const waitSec = input.steps.reduce((n, s) => n + (s.timeoutSec ?? (s.action === 'wait' || s.action === 'upload' ? 60 : 8)) + 15, 0);
-        return browserCall(ctx.userId, { action: 'run', ...input, owner: ctx.bot.id, profile: browserProfile }, (waitSec + 60) * 1000);
+      execute: async (input, opts) => {
+        type Context = { url: string; frameUrl: string; names: string[]; formAction: string; href: string; method: string; type: string; sensitive: boolean };
+        type StepResult = { step: number };
+        type RunResult = {
+          ok: boolean; completed: number; total: number; results: StepResult[];
+          failed?: StepResult & { reason: string };
+          confirmation?: Context;
+        };
+        const done: StepResult[] = [];
+        let completed = 0;
+        let confirmedAction: Context | undefined;
+        const approvalSteps = (opts as { browserApprovalSteps?: number[] })?.browserApprovalSteps ?? [];
+        for (;;) {
+          const steps = input.steps.slice(completed);
+          const waitSec = steps.reduce((n, s) => n + (s.timeoutSec ?? (s.action === 'wait' || s.action === 'upload' ? 60 : 8)) + 15, 0);
+          // 独立协议名：旧浏览器后端必须明确报不支持，不能把需要确认的批次当旧版 run 执行。
+          const { run, ...snapshot } = await browserCall<{ run: RunResult; url?: string }>(ctx.userId, {
+            action: 'run_checked', steps, view: input.view, owner: ctx.bot.id, profile: browserProfile, confirmedAction,
+            approvalSteps: approvalSteps.filter((step) => step >= completed).map((step) => step - completed),
+          }, (waitSec + 60) * 1000);
+          const { confirmation, results, failed, ...summary } = run;
+          const shifted = results.map((r) => ({ ...r, step: r.step + completed }));
+          const finalRun = {
+            ...summary, total: input.steps.length, completed: completed + run.completed, results: [...done, ...shifted],
+            ...(failed ? { failed: { ...failed, step: failed.step + completed } } : {}),
+          };
+          if (!confirmation || !failed) return { ...snapshot, run: finalRun };
+          if (confirmedAction && run.completed === 0) return { ...snapshot, run: finalRun };
+          const step = steps[run.completed];
+          const { requestApprovalWithNote } = await import('../approval.js');
+          const { status, note } = await requestApprovalWithNote(ctx, 'browser_run_confirm', {
+            step: finalRun.completed + 1,
+            url: confirmation.url,
+            ...(confirmation.frameUrl !== confirmation.url ? { frame: confirmation.frameUrl } : {}),
+            control: confirmation.names.join(' / ') || confirmation.type || '当前控件',
+            operation: step.action,
+            ...(step.key ? { key: step.key } : {}),
+            ...(step.submit ? { submit: true, text: confirmation.sensitive ? '••••••' : step.text } : {}),
+            ...(confirmation.formAction || confirmation.href ? { destination: confirmation.formAction || confirmation.href } : {}),
+            ...(confirmation.method ? { method: confirmation.method } : {}),
+          }, `第 ${finalRun.completed + 1} 步：${failed.reason}（${confirmation.url}）`);
+          const { cancelKey } = await import('../../queue/index.js');
+          if (ctx.abortSignal?.aborted || await redis.get(cancelKey(ctx.runId))) {
+            ctx.abort?.();
+            throw new Error('任务已被用户停止');
+          }
+          if (status !== 'approved') {
+            const { denyMessage } = await import('../../lib/approval-evidence.js');
+            const reason = status === 'expired' ? '审批超时，这一步未执行' : denyMessage(note);
+            return { ...snapshot, denied: true, message: reason, run: { ...finalRun, failed: { ...finalRun.failed, reason } } };
+          }
+          done.push(...shifted.slice(0, run.completed));
+          completed += run.completed;
+          confirmedAction = confirmation;
+        }
       },
     }),
     browser_tabs: tool({

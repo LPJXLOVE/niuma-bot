@@ -200,7 +200,10 @@ if (wildcard) {
     r = ok(await call({ action: 'run', steps: [{ action: 'upload', target: { label: '文件' }, paths: ['/tmp/a.txt'] }] }), 'run upload');
     check(!r.run.ok && /不支持上传/.test(r.run.failed.reason), `上传：明确说扩展不支持（${r.run.failed?.reason}）`);
     if (!nodebug) {
-      r = ok(await call({ action: 'run', steps: [{ action: 'click', target: { text: '删除草稿' }, expect: { changed: false } }, { action: 'click', target: { text: '下一步' } }] }), 'run dialog');
+      const steps = [{ action: 'click', target: { text: '删除草稿' }, expect: { changed: false } }, { action: 'click', target: { text: '下一步' } }];
+      const pending = ok(await call({ action: 'run_checked', steps }), 'run confirmation');
+      check(pending.run.completed === 0 && pending.run.confirmation?.names.includes('删除草稿'), '批准实际控件前暂停');
+      r = ok(await call({ action: 'run_checked', steps, confirmedAction: pending.run.confirmation }), 'run dialog');
       check(!r.run.ok && r.run.failed.step === 1 && /对话框.*确定删除吗/.test(r.run.failed.reason), `弹出确认框：停下，后面的步骤不执行（${r.run.failed?.reason}）`);
     }
     ok(await call({ action: 'navigate', url }), 'navigate back');

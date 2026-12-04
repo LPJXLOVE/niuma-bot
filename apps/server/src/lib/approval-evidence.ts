@@ -43,7 +43,7 @@ export function currentIntent(runId: string): string | undefined {
 }
 
 /** 会改变网页 / 手机状态的操作：审批时附当时的画面 */
-const BROWSER_ACTIONS = new Set(['browser_click', 'browser_click_xy', 'browser_type', 'browser_select', 'browser_drag', 'browser_upload', 'browser_press', 'browser_fill_secret', 'browser_download']);
+const BROWSER_ACTIONS = new Set(['browser_click', 'browser_click_xy', 'browser_type', 'browser_select', 'browser_drag', 'browser_upload', 'browser_press', 'browser_fill_secret', 'browser_download', 'browser_run_confirm']);
 const MOBILE_ACTIONS = new Set(['mobile_tap', 'mobile_swipe', 'mobile_type', 'mobile_fill_secret', 'mobile_press_key', 'mobile_open_app', 'mobile_push_file']);
 const SHOT_TIMEOUT_MS = 8_000;
 

@@ -112,6 +112,7 @@ export const commonMessages = {
   'tool.browser_navigate': { 'zh-CN': '打开网页', en: 'Open webpage' },
   'tool.browser_snapshot': { 'zh-CN': '读取页面', en: 'Read page' },
   'tool.browser_click': { 'zh-CN': '点击', en: 'Click' },
+  'tool.browser_run_confirm': { 'zh-CN': '确认网页操作', en: 'Confirm browser action' },
   'tool.browser_type': { 'zh-CN': '输入', en: 'Type' },
   'tool.browser_press': { 'zh-CN': '按键', en: 'Press key' },
   'tool.browser_scroll': { 'zh-CN': '滚动', en: 'Scroll' },

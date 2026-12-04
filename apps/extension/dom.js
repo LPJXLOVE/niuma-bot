@@ -176,6 +176,58 @@ export function controlName(x) {
   return (c.getAttribute('aria-label') || c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
+/** 读取即将激活的控件和表单。表单值只在页面内比较，对外只返回不透明的版本号。 */
+export function actionContext(x) {
+  const selector = 'button,a[href],input,select,textarea,label,summary,[contenteditable=true],[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[onclick]';
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  const el = x === null ? focused : typeof x === 'string' ? window.__obResolve?.(x) : x;
+  if (!el?.isConnected) return null;
+  let control = el;
+  while (control && !control.matches(selector)) control = control.parentElement ?? control.getRootNode().host;
+  const c = (control?.localName === 'label' ? control.control : null) ?? control ?? el;
+  const form = c.form ?? c.closest('form');
+  const submitter = c.type === 'submit' || c.type === 'image' ? c : null;
+  const defaultSubmit = form && Array.from(form.elements).find((field) => field.type === 'submit' || field.type === 'image');
+  const destination = submitter ?? defaultSubmit;
+  const method = form ? (destination?.hasAttribute('formmethod') ? destination.formMethod : form.method) : '';
+  const formAction = form ? (destination?.hasAttribute('formaction') ? destination.formAction : form.action) : '';
+  const formTarget = form ? (destination?.hasAttribute('formtarget') ? destination.formTarget : form.target) : '';
+  const names = [...new Set([
+    c.getAttribute('aria-label'),
+    c.getAttribute('aria-labelledby')?.split(/\s+/).map((id) => c.getRootNode().getElementById?.(id)?.textContent).join(' '),
+    c === document.body || c === document.documentElement ? '' : c.innerText,
+    ['button', 'submit', 'reset'].includes(c.type) ? c.value : '',
+    ...Array.from(c.labels ?? [], (label) => label.innerText),
+    c.getAttribute('title'),
+    c.getAttribute('placeholder'),
+  ].map((s) => s?.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+  const state = window.__obActionIdentity ??= { document: Math.random().toString(36).slice(2), next: 0, elements: new WeakMap(), forms: new WeakMap() };
+  if (!state.elements.has(c)) state.elements.set(c, ++state.next);
+  const root = form ?? c.getRootNode();
+  const fields = form?.elements ?? root.querySelectorAll('input,select,textarea,[contenteditable=true]');
+  const values = JSON.stringify(Array.from(fields, (field) => [
+    field.name, field.type, field.matches(':disabled'), field.checked, field.value,
+    field.isContentEditable ? field.textContent : '',
+    field.getAttribute('formaction'), field.getAttribute('formmethod'), field.getAttribute('formtarget'),
+    Array.from(field.selectedOptions ?? [], (option) => option.value),
+    Array.from(field.files ?? [], (file) => [file.name, file.size, file.lastModified]),
+  ]));
+  let previous = state.forms.get(root);
+  if (previous?.values !== values) {
+    previous = { values, revision: ++state.next };
+    state.forms.set(root, previous);
+  }
+  const masked = getComputedStyle(c).webkitTextSecurity;
+  const sensitive = c.type === 'password' || !!(masked && masked !== 'none')
+    || /current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp/i.test(c.autocomplete ?? '');
+  return {
+    document: state.document, control: state.elements.get(c), frameUrl: location.href,
+    names, tag: c.localName, type: c.type ?? '', href: c.localName === 'a' ? c.href : '',
+    formAction, formTarget, method, baseMethod: form?.method ?? '', revision: previous.revision, sensitive,
+  };
+}
+
 /**
  * 按文字、标签、占位文字找元素（Chrome 扩展用；云电脑用 Playwright 的 getByRole / getByLabel，见 browser-dom.mjs 的 resolveTarget）。
  * 规则和云电脑一致，因为审批看的是模型写的这段文字（policy.ts 的 decideBrowserRun：text ?? label ?? placeholder）：

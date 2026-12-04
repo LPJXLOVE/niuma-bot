@@ -3,6 +3,8 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
 // @ts-ignore Shared implementation used by the sandbox daemon.
 import { collect, runSteps } from '../../../sandbox/browser-dom.mjs';
+// @ts-ignore Shared implementation used by the sandbox daemon and Chrome extension.
+import { acceptsBrowserDialog, runSteps as runEngine } from '../../../sandbox/browser-run.mjs';
 
 process.env.SECRET_KEY ??= 'unit-test-key';
 const { decide } = await import('../src/lib/policy.js');
@@ -21,10 +23,10 @@ const PAGE = `<!doctype html><body>
 <div id="step2" hidden><p>第二步：确认信息</p>
   <button onclick="document.getElementById('dlg').hidden=false">打开设置</button>
 </div>
-<div id="dlg" hidden role="dialog"><p>设置</p><button onclick="document.getElementById('dlg').hidden=true;document.getElementById('st').textContent='设置已应用'">确定</button></div>
+<div id="dlg" hidden role="dialog"><p>设置</p><button onclick="document.getElementById('dlg').hidden=true;document.getElementById('st').textContent='设置已应用'">应用设置</button></div>
 <button onclick="setTimeout(()=>{const t=document.createElement('p');t.textContent='保存成功';document.body.append(t)},800)">保存</button>
 <button onclick="setTimeout(()=>{document.getElementById('st').textContent='上传失败：网络错误'},600)">坏的上传</button>
-<button onclick="confirm('确定删除吗？')">删除草稿</button>
+<button onclick="if(confirm('确定删除吗？'))document.getElementById('st').textContent='草稿已删除'">删除草稿</button>
 <button>更多</button><button>更多</button>
 <p id="st">初始状态</p>
 <label><input type="radio" name="size" value="s"> 小份</label><label><input type="radio" name="size" value="m"> 中份</label>
@@ -39,16 +41,6 @@ const PAGE = `<!doctype html><body>
 
 let browser: Browser, page: Page;
 let dialogs: string[] = [];
-before(async () => { browser = await chromium.launch(); });
-after(async () => { await browser?.close(); });
-beforeEach(async () => {
-  await page?.close().catch(() => {});
-  page = await browser.newPage();
-  dialogs = [];
-  page.on('dialog', (d) => { dialogs.push(`${d.type()}：${d.message()}`); d.accept().catch(() => {}); });
-  await page.setContent(PAGE);
-  await page.evaluate(collect, { prefix: '', max: 300 });
-});
 
 /** 和 daemon 一样：弹窗只报一次 */
 const hooks = () => {
@@ -58,12 +50,25 @@ const hooks = () => {
 const clicked = () => page.evaluate(() => (window as any).clicked as string[]);
 
 describe('browser_run：一次执行一串动作，逐步核对期望', () => {
+  before(async () => { browser = await chromium.launch(); });
+  after(async () => { await browser?.close(); });
+  beforeEach(async () => {
+    await page?.close().catch(() => {});
+    page = await browser.newPage();
+    dialogs = [];
+    page.on('dialog', async (d) => {
+      dialogs.push(`${d.type()}：${d.message()}`);
+      await (acceptsBrowserDialog(d.type()) ? d.accept() : d.dismiss());
+    });
+    await page.setContent(PAGE);
+    await page.evaluate(collect, { prefix: '', max: 300 });
+  });
   it('顺利的流程一次走完：填标题（只在 change 时记录）、下一步、点后面才出现的按钮', async () => {
     const r = await runSteps(page, [
       { action: 'type', target: { label: '标题' }, text: '新的标题文字', expect: { text: '6/80' } },
       { action: 'click', target: { text: '下一步' }, expect: { text: '第二步' } },
       { action: 'click', target: { text: '打开设置' } },
-      { action: 'click', target: { text: '确定' }, expect: { text: '设置已应用' } },
+      { action: 'click', target: { text: '应用设置' }, expect: { text: '设置已应用' } },
     ], hooks());
     assert.equal(r.ok, true, JSON.stringify(r.failed));
     assert.equal(r.completed, 4);
@@ -210,8 +215,11 @@ describe('browser_run：一次执行一串动作，逐步核对期望', () => {
     // 只填字（不提交）仍然可以按包含找输入框
     r = await runSteps(page, [{ action: 'type', target: { label: '标题' }, text: 'abc' }], hooks());
     assert.equal(r.ok, true, JSON.stringify(r.failed));
-    // 写完整的文字：照常点
+    // 写完整的敏感控件名称：批准实际控件后才点击
     r = await runSteps(page, [{ action: 'click', target: { text: '发布作品' }, expect: { changed: false } }], hooks());
+    assert.equal(r.ok, false);
+    assert.deepEqual(await hit(), []);
+    r = await runSteps(page, [{ action: 'click', target: { text: '发布作品' }, expect: { changed: false } }], { ...hooks(), confirmedAction: r.confirmation });
     assert.equal(r.ok, true, JSON.stringify(r.failed));
     assert.deepEqual(await hit(), ['aria']);
   });
@@ -228,13 +236,35 @@ describe('browser_run：一次执行一串动作，逐步核对期望', () => {
   });
 
   it('弹出确认框：停下交给模型，后面按「没有弹窗」写的步骤不再执行', async () => {
-    const r = await runSteps(page, [
+    const steps = [
       { action: 'click', target: { text: '删除草稿' }, expect: { changed: false } },
       { action: 'click', target: { text: '下一步' } },
-    ], hooks());
+    ];
+    const pending = await runSteps(page, steps, hooks());
+    assert.deepEqual(await clicked(), []);
+    assert.ok(pending.confirmation);
+    const r = await runSteps(page, steps, { ...hooks(), confirmedAction: pending.confirmation });
     assert.equal(r.ok, false);
     assert.match(r.failed.reason, /对话框.*确定删除吗/);
+    assert.equal(await page.locator('#st').innerText(), '初始状态');
     assert.ok(!(await clicked()).includes('下一步'));
+  });
+
+  it('按回车提交 iframe 内的 POST 表单时核对实际目的地，批准后表单变化则停下', async () => {
+    await page.setContent(`<iframe srcdoc="<form method='post' action='https://example.test/form'>
+      <input name='draft' value='初始草稿'><input type='password' name='secret' value='never-export-this'>
+      <button>继续</button></form>"></iframe>`);
+    const draft = page.frameLocator('iframe').locator('input[name=draft]');
+    await draft.focus();
+    const steps = [{ action: 'press', key: 'Enter' }];
+    const first = await runSteps(page, steps, hooks());
+    assert.equal(first.confirmation.formAction, 'https://example.test/form');
+    assert.equal(first.confirmation.method, 'post');
+    assert.doesNotMatch(JSON.stringify(first.confirmation), /never-export-this|初始草稿/);
+    await draft.fill('修改草稿');
+    const resumed = await runSteps(page, steps, { ...hooks(), confirmedAction: first.confirmation });
+    assert.equal(resumed.completed, 0);
+    assert.match(resumed.failed.reason, /已变化/);
   });
 
   it('用快照编号指定元素也可以', async () => {
@@ -249,6 +279,56 @@ describe('browser_run：一次执行一串动作，逐步核对期望', () => {
     assert.equal(r.ok, false);
     assert.match(r.failed.reason, /不支持的动作/);
     await assert.rejects(runSteps(page, Array(21).fill({ action: 'scroll' })), /最多 20 步/);
+  });
+});
+
+describe('browser_run 执行时审批', () => {
+  const state = { url: 'https://example.test/edit', frameUrl: 'https://example.test/edit', document: 'doc', control: 3, names: ['发布'], revision: 4 };
+  const steps = [{ action: 'click', target: { ref: '1' }, expect: { changed: false } }];
+  const makeDriver = (live = state) => {
+    let clicks = 0;
+    const driver = {
+      read: async () => ({ url: live.url, text: '', form: '', pages: 1 }),
+      resolve: async () => '1',
+      inspect: async () => live,
+      toggle: async () => null,
+      click: async () => { clicks++; },
+      settle: async () => {},
+    };
+    return { driver, clicks: () => clicks };
+  };
+
+  it('按实际控件暂停，即使调用只提供了旧编号；批准后也只放行当前一步', async () => {
+    const { driver, clicks } = makeDriver();
+    const first = await runEngine(steps, driver);
+    assert.equal(clicks(), 0);
+    assert.equal(first.confirmation.names[0], '发布');
+    const resumed = await runEngine([...steps, ...steps], driver, { confirmedAction: first.confirmation });
+    assert.equal(clicks(), 1);
+    assert.equal(resumed.completed, 1);
+    assert.ok(resumed.confirmation);
+  });
+
+  it('审批期间更换页面、同名控件或表单内容时停止', async () => {
+    const { confirmation } = await runEngine(steps, makeDriver().driver);
+    for (const change of [{ url: 'https://example.test/other' }, { document: 'new' }, { control: 5 }, { revision: 6 }, { names: ['其他控件'] }]) {
+      const { driver, clicks } = makeDriver({ ...state, ...change });
+      const resumed = await runEngine(steps, driver, { confirmedAction: confirmation });
+      assert.equal(clicks(), 0);
+      assert.match(resumed.failed.reason, /已变化/);
+    }
+  });
+
+  it('预审要求询问时，即使实际标签没有风险词也会按实际控件确认', async () => {
+    const { driver, clicks } = makeDriver({ ...state, names: ['下一步'] });
+    const paused = await runEngine(steps, driver, { approvalSteps: [0] });
+    assert.equal(clicks(), 0);
+    assert.deepEqual(paused.confirmation.names, ['下一步']);
+  });
+
+  it('保守处理原生弹窗：只有 alert 关闭时会接受', () => {
+    assert.equal(acceptsBrowserDialog('alert'), true);
+    for (const type of ['confirm', 'prompt', 'beforeunload']) assert.equal(acceptsBrowserDialog(type), false);
   });
 });
 
@@ -277,6 +357,18 @@ describe('browser_run 的审批：批量执行不能绕过审批', () => {
 
   it('上传文件：和单独上传一样要问', () => {
     assert.equal(decide(smart, 'browser_run', { steps: [{ action: 'upload', target: { ref: '3' }, paths: ['/workspace/a.mp4'] }] }, labels).action, 'ask');
+  });
+
+  it('支持执行时确认时，只延后智能风险判断，保留用户配置的询问规则', () => {
+    const deferred: number[] = [];
+    const caps = { deferBrowserApproval: (step: number) => deferred.push(step) };
+    const input = { steps: [{ action: 'click', target: { ref: '3' } }, { action: 'click', target: { ref: '5' } }] };
+    assert.equal(decide(smart, 'browser_run', input, labels, undefined, caps).action, 'allow');
+    assert.deepEqual(deferred, [1]);
+    const withRule = { ...smart, approvalRules: [{ effect: 'ask' as const, tool: 'browser_click', pattern: '立即发布' }] };
+    deferred.length = 0;
+    assert.equal(decide(withRule, 'browser_run', input, labels, undefined, caps).action, 'ask');
+    assert.deepEqual(deferred, []);
   });
 
   it('「每次都确认」模式：要问', () => {

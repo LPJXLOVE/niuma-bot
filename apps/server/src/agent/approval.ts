@@ -73,7 +73,7 @@ export async function requestApprovalWithNote(ctx: RunContext, toolName: string,
     // 改动单的说明里已经有逐条预览，不再附上原始参数
     body: toolName === 'request_human_takeover' ? String((input as any)?.reason ?? '') : toolName === 'propose_changes' ? `${reason ?? ''}\n\n「允许」会批准全部条目；要去掉个别条目，请在 Niuma Bot 网页上打开这条审批。` : `${evidence?.intent ? `${ctx.bot.name}：${evidence.intent}\n\n` : ''}${reason ? `${reason}\n` : ''}${JSON.stringify(input).slice(0, 300)}${evidence?.screenshot ? '\n\n（附有当时的画面截图，可在 Niuma Bot 网页上查看）' : ''}`,
     approvalId,
-    noAlways: toolName === 'propose_changes' || toolName === 'request_task_permissions',
+    noAlways: toolName === 'propose_changes' || toolName === 'request_task_permissions' || toolName === 'browser_run_confirm',
   }).catch((e) => console.error('[notify]', e));
 
   const r = createRedis();

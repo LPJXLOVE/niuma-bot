@@ -9,6 +9,7 @@
  * driver（h 是 resolve 返回的元素句柄）：
  *   read() → { url, text, form, pages }：读之前自己切到动作打开的新标签页
  *   resolve(target, { loose }) → h：找不到、不唯一时抛错
+ *   inspect(h | null) → 当前控件与页面的身份和状态，null 表示检查焦点
  *   toggle(h) → { kind, checked } | null；value(h) → 输入框当前的值 | null
  *   click(h) / hover(h) / type(h, text, submit) / press(key) / select(h, values) → 选中项的 label 和 value / upload(h, paths) / navigate(url) / scroll(direction)
  *   mark() 每个动作之前；settle({ enter }) 动作后等页面稳定；dialog() 这次运行里新弹出的对话框内容或 null；cancelled()（可以是异步）；sleep(ms)
@@ -16,6 +17,29 @@
 
 export const RUN_MAX_STEPS = 20;
 const CHECK_POLL_MS = 250;
+// 与服务端智能审批的风险词保持一致；这里判断实际控件，而非模型写的描述。
+const RISKY_CONTROL = /(支付|付款|购买|下单|结算|提交订单|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|pay|buy|purchase|checkout|order|delete|remove|send|publish|submit|confirm|authorize|transfer|subscribe)/i;
+const ENTER = /(^|\+)\s*(Enter|Return)\s*$/i;
+const ACTIVATION_KEY = /(^|\+)\s*(Enter|Return|Space)\s*$/i;
+
+export const acceptsBrowserDialog = (type) => type === 'alert';
+
+/** 填字会改变表单版本。发出回车前仍要核对原控件和提交目的地。 */
+export function sameActionTarget(before, after) {
+  if (!after) return false;
+  const { revision: oldRevision, ...oldTarget } = before;
+  const { revision: newRevision, ...newTarget } = after;
+  return JSON.stringify(oldTarget) === JSON.stringify(newTarget);
+}
+
+function approvalReason(step, live) {
+  if (live.names.some((name) => RISKY_CONTROL.test(name))) return '实际控件可能发布、提交或修改外部数据';
+  const enter = step.action === 'type' || (step.action === 'press' && ENTER.test(step.key));
+  if (live.formAction && (live.type === 'submit' || live.type === 'image' || enter) && [live.method, live.baseMethod].includes('post')) {
+    return '这一步会提交网页表单';
+  }
+  return null;
+}
 
 const count = (text, s) => (s ? text.split(s).length - 1 : 0);
 const list = (v) => [].concat(v ?? []).map((s) => String(s)).filter((s) => s.trim());
@@ -55,6 +79,8 @@ async function checkExpect(driver, before, expect, { timeoutMs, target, value })
   };
   let changedSeen = false;
   for (;;) {
+    const dialog = await driver.dialog?.();
+    if (dialog) return { ok: false, reason: `弹出了对话框：${dialog}`, now: last };
     const now = await driver.read().catch(() => null);
     if (now) {
       last = now;
@@ -84,7 +110,7 @@ async function checkExpect(driver, before, expect, { timeoutMs, target, value })
  * 勾选框、单选框、开关的点击，输入，选择，不管写没写期望，都核对点完后的状态、框里的值、选中的选项。
  * 返回 { ok, completed, failed?, results, start }（start 是开始前的页面状态）。
  */
-export async function runSteps(steps, driver) {
+export async function runSteps(steps, driver, { confirmedAction, approvalSteps = [] } = {}) {
   if (!Array.isArray(steps) || !steps.length) throw new Error('steps 不能为空');
   if (steps.length > RUN_MAX_STEPS) throw new Error(`一次最多 ${RUN_MAX_STEPS} 步`);
   const results = [];
@@ -106,6 +132,27 @@ export async function runSteps(steps, driver) {
       // 只填字（不回车）、上传：落到哪个框都不会触发点击或提交，标签可以按包含找
       const loose = (s.action === 'type' && !s.submit) || s.action === 'upload';
       if (needsTarget) target = await driver.resolve(s.target ?? (s.ref !== undefined ? { ref: s.ref } : s.text && s.action !== 'type' ? { text: s.text } : null), { loose });
+      const confirmed = i === 0 ? confirmedAction : undefined;
+      const preapprovedPolicyCheck = approvalSteps.includes(i);
+      const canActivate = preapprovedPolicyCheck || ['click', 'select'].includes(s.action) || (s.action === 'type' && s.submit)
+        || (s.action === 'press' && ACTIVATION_KEY.test(String(s.key)));
+      if (canActivate && driver.inspect) {
+        const live = await driver.inspect(target ?? null);
+        if (!live) return stop(i, s, '无法核对即将操作的控件，请重新获取页面快照');
+        const { url, ...control } = live;
+        const details = { action: s.action, url, ...control };
+        const reason = approvalReason(s, live) ?? (preapprovedPolicyCheck ? '这一步需要确认，请核对实际控件' : null);
+        if (confirmed) {
+          if (JSON.stringify(confirmed) !== JSON.stringify(details)) {
+            return stop(i, s, '页面、控件或表单内容已变化，这一步未执行');
+          }
+        } else if (reason) {
+          return { ...stop(i, s, reason), confirmation: details };
+        }
+        if (await driver.cancelled?.()) return stop(i, s, '被新的操作打断');
+      } else if (confirmed || preapprovedPolicyCheck) {
+        return stop(i, s, '无法核对已批准的操作，这一步未执行');
+      }
       switch (s.action) {
         case 'click': {
           const was = await driver.toggle(target).catch(() => null);
@@ -135,7 +182,7 @@ export async function runSteps(steps, driver) {
           break;
         case 'press':
           await driver.press(String(s.key));
-          if (/(^|\+)(Enter|Return)$/i.test(String(s.key))) await driver.settle({ enter: true });
+          if (ENTER.test(String(s.key))) await driver.settle({ enter: true });
           break;
         case 'select': {
           const values = list(s.values ?? s.value);

@@ -7,6 +7,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
 import { collect, fillField, locateRef, newLines, readPage, runSteps, uploadToElement, waitUntil } from './browser-dom.mjs';
+import { acceptsBrowserDialog } from './browser-run.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -641,12 +642,13 @@ async function record(body) {
 }
 
 // ---------------- 页面快照 ----------------
-let lastDialog = null;
+const dialogNotes = new WeakMap();
+const humanDialogs = new Map();
 /** 弹窗计数：等待时据此判断「等的过程中弹出了新对话框」（同样的内容可能连弹两次，只比内容不够） */
 let dialogSeq = 0;
 /** 每个 Bot 的操作序号：等待期间这个 Bot 又发来新的操作（或被停止后重新开始），旧的等待就让出来 */
 const actionSeq = new Map();
-/** 每个标签页：自动接受 alert / confirm，记录内容告诉模型 */
+/** alert 只是通知；需要用户作决定的原生弹窗取消。 */
 function wirePage(pg) {
   if (pg.__obWired) return;
   pg.__obWired = true;
@@ -660,9 +662,15 @@ function wirePage(pg) {
     if (f === pg.mainFrame()) recordEvent({ kind: 'navigate', url: f.url() });
   });
   pg.on('dialog', async (d) => {
-    lastDialog = `${d.type()}：${d.message()}`.slice(0, 300);
-    dialogSeq++;
-    await d.accept().catch(() => {});
+    const human = HEADED && [...humanDialogs.values()].find(({ page, until }) => until > Date.now() && (pg === page || pg.__obOpener === page));
+    if (human) {
+      human.pending.add(d);
+      return;
+    }
+    const accept = acceptsBrowserDialog(d.type());
+    const message = `${d.type()}：${d.message()}`.slice(0, 250);
+    dialogNotes.set(pg, { seq: ++dialogSeq, message: `${message}（${accept ? '已关闭' : '已取消，未确认'}）` });
+    await (accept ? d.accept() : d.dismiss()).catch(() => {});
   });
 }
 
@@ -720,12 +728,12 @@ async function snapshot(p, opts = {}, slot = null) {
     url: p.url(),
     title: await p.title(),
     ...(pages.length > 1 ? { tabs: await Promise.all(pages.map(async (pg, i) => `${pg === p ? '▶' : ' '} [${i}] ${(await pg.title().catch(() => '')).slice(0, 40)} ${pg.url().slice(0, 80)}`)) } : {}),
-    ...(lastDialog ? { dialog: `页面弹窗已自动确认 —— ${lastDialog}` } : {}),
+    ...(dialogNotes.has(p) ? { dialog: `页面弹窗：${dialogNotes.get(p).message}` } : {}),
     interactiveElements: lists.join('\n'),
     ...(canvases > 0 && lists.join('\n').split('\n').length < 8 ? { hint: '页面上有大块画布（canvas）或脚本进不去的区域，里面的内容没有元素编号：用 browser_screenshot 看画面，再用 browser_click_xy 按坐标点击。' } : {}),
     text: text.slice(0, 15000),
   };
-  lastDialog = null;
+  dialogNotes.delete(p);
   if (opts.visual) {
     await p.evaluate(drawLabels).catch(() => {});
     const dir = path.join(ROOT, 'screenshots');
@@ -879,6 +887,13 @@ async function browser(body) {
   const slot = getSlot(body.profile);
   await syncSlotProxy(slot, body.proxy);
   const owner = body.owner ? String(body.owner) : '';
+  const humanKey = JSON.stringify([slot.id, owner]);
+  if (body.action === 'takeover_end') {
+    const human = humanDialogs.get(humanKey);
+    humanDialogs.delete(humanKey);
+    if (human) await Promise.all([...human.pending].map((dialog) => dialog.dismiss().catch(() => {})));
+    return { done: true };
+  }
   const seq = (actionSeq.get(owner) ?? 0) + 1;
   actionSeq.set(owner, seq);
   const mine = slot.owned.get(owner);
@@ -898,6 +913,17 @@ async function browser(body) {
       return snapshot(p, body, slot);
     case 'wake':
       // 只是把画面切到这个身份 / Bot 的页面，它还没有自己的页面时不新开（上面已置顶）
+      if (body.manualDialogs === true && HEADED) {
+        const session = { page: p, until: Date.now() + 31 * 60_000, pending: new Set() };
+        humanDialogs.set(humanKey, session);
+        const timer = setTimeout(() => {
+          if (humanDialogs.get(humanKey) === session) {
+            humanDialogs.delete(humanKey);
+            for (const dialog of session.pending) dialog.dismiss().catch(() => {});
+          }
+        }, 31 * 60_000);
+        timer.unref();
+      }
       return { profile: slot.id, url: p.url(), title: await p.title() };
     case 'click': {
       const before = count();
@@ -963,12 +989,13 @@ async function browser(body) {
       }
       const dialogAt = dialogSeq;
       const wait = await waitUntil(p, { until, failOn, gone: body.gone, ref: body.ref, timeoutMs: body.timeoutSec ? Number(body.timeoutSec) * 1000 : Number(body.ms) || 60_000 }, {
-        dialog: () => (dialogSeq !== dialogAt ? lastDialog ?? '对话框' : null),
+        dialog: () => dialogNotes.get(p)?.seq > dialogAt ? dialogNotes.get(p).message : null,
         cancelled: () => actionSeq.get(owner) !== seq,
       });
       return { wait, ...(await snapshot(await pageFor(owner, slot.id).catch(() => p), {}, slot)) };
     }
-    case 'run': {
+    case 'run':
+    case 'run_checked': {
       let pagesBefore = count();
       let dialogSeen = dialogSeq;
       const r = await runSteps(p, body.steps, {
@@ -981,17 +1008,20 @@ async function browser(body) {
           return files;
         },
         checkUrl: (u) => assertBrowsable(u, owner),
-        dialog: () => {
-          if (dialogSeq === dialogSeen) return null;
-          dialogSeen = dialogSeq;
-          return lastDialog ?? '对话框';
+        dialog: (pg) => {
+          const note = [dialogNotes.get(p), dialogNotes.get(pg)].find((n) => n?.seq > dialogSeen);
+          if (!note) return null;
+          dialogSeen = note.seq;
+          return note.message;
         },
         cancelled: () => actionSeq.get(owner) !== seq,
+        confirmedAction: body.action === 'run_checked' ? body.confirmedAction : undefined,
+        approvalSteps: body.action === 'run_checked' ? body.approvalSteps : undefined,
       });
       // 全部通过：默认只给元素列表（下一批要用编号）和新出现的文字；没通过：给完整快照，模型要看清现场
       const view = body.view ?? (r.ok ? 'elements' : 'full');
       const end = await readPage(r.page).catch(() => null);
-      const run = { ok: r.ok, completed: r.completed, total: body.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
+      const run = { ok: r.ok, completed: r.completed, total: body.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.confirmation ? { confirmation: r.confirmation } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
       if (view === 'none') return { run, url: r.page.url(), title: await r.page.title().catch(() => '') };
       const snap = await snapshot(r.page, {}, slot);
       if (view === 'elements') delete snap.text;

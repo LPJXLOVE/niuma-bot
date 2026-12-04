@@ -81,7 +81,7 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
   // “接管”只能允许或取消，不能“始终允许”
   if (decision === 'always' && a.toolName === 'request_human_takeover') decision = 'approve';
   // 任务级授权本身就是一次性的范围（24 小时）：「始终允许」也只算这一次，绝不能把申请授权的工具设成始终允许
-  if (decision === 'always' && a.toolName === 'request_task_permissions') decision = 'approve';
+  if (decision === 'always' && ['request_task_permissions', 'browser_run_confirm'].includes(a.toolName)) decision = 'approve';
   // 改动单：每张单子单独审，没有「始终允许」
   if (decision === 'always' && a.toolName === CHANGE_SET_TOOL) decision = 'approve';
   await assertMayDecide(a, decision, actor, teamId);

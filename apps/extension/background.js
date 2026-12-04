@@ -5,8 +5,8 @@
 //   用户在弹窗里逐个网站点「允许」，浏览器才会真正放行；没授权的网站，脚本注入会被浏览器直接拒绝。
 // - Bot 只在自己的标签页里操作（归入「Niuma Bot」标签组），不碰你正在看的其他标签页。
 // - 操作记录只保存「做了什么、哪个网站」，不保存输入的文字、页面内容。
-import { collect, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './dom.js';
-import { newLines, runSteps } from './run.js';
+import { actionContext, collect, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './dom.js';
+import { acceptsBrowserDialog, newLines, runSteps, sameActionTarget } from './run.js';
 
 const HEARTBEAT_MS = 20_000;
 const MAX_LOG = 40;
@@ -225,7 +225,7 @@ const pHover = (ref) => {
   for (const t of ['pointerover', 'mouseover', 'mouseenter', 'mousemove']) el.dispatchEvent(new MouseEvent(t, o));
   return { ok: true };
 };
-const pType = (ref, text, submit) => {
+const pType = (ref, text) => {
   const el = window.__obResolve?.(ref);
   if (!el) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   el.scrollIntoView({ block: 'center' });
@@ -239,13 +239,16 @@ const pType = (ref, text, submit) => {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   } else return { __error: '这个元素不能输入文字。请换成输入框或文本区（快照里标着 input、textarea 的元素）。' };
-  if (submit) {
-    const k = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
-    const go = el.dispatchEvent(new KeyboardEvent('keydown', k));
-    el.dispatchEvent(new KeyboardEvent('keypress', k));
-    el.dispatchEvent(new KeyboardEvent('keyup', k));
-    if (go && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
-  }
+  return { ok: true };
+};
+const pSubmit = (ref) => {
+  const el = window.__obResolve?.(ref);
+  if (!el) return { __error: '输入框已变化，未提交。' };
+  const k = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+  const go = el.dispatchEvent(new KeyboardEvent('keydown', k));
+  el.dispatchEvent(new KeyboardEvent('keypress', k));
+  el.dispatchEvent(new KeyboardEvent('keyup', k));
+  if (go && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
   return { ok: true };
 };
 const pSelect = (ref, values) => {
@@ -331,7 +334,7 @@ function listenDebugger() {
   // 不能替用户点「确定」。把发生了什么记下来，下次快照告诉模型。
   chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
     if (method !== 'Page.javascriptDialogOpening') return;
-    const accept = params.type === 'alert';
+    const accept = acceptsBrowserDialog(params.type);
     chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept }).catch(() => {});
     const what = params.type === 'beforeunload' ? '页面提示有未保存的内容，已留在原页面' : `${params.type}「${String(params.message ?? '').slice(0, 80)}」${accept ? '已关闭' : '已取消（没有替用户点确定）'}`;
     dialogNotes.set(tabId, what);
@@ -350,8 +353,8 @@ listenDebugger();
 chrome.tabs.onRemoved.addListener((tabId) => { clearTimeout(attached.get(tabId)); attached.delete(tabId); });
 
 const mouse = (tabId, p) => cdp(tabId, 'Input.dispatchMouseEvent', p);
-async function mouseClick(tabId, x, y, { double = false, button = 'left' } = {}) {
-  await mouse(tabId, { type: 'mouseMoved', x, y });
+async function mouseClick(tabId, x, y, { double = false, button = 'left', move = true } = {}) {
+  if (move) await mouse(tabId, { type: 'mouseMoved', x, y });
   for (let i = 1; i <= (double ? 2 : 1); i++) {
     await mouse(tabId, { type: 'mousePressed', x, y, button, clickCount: i });
     await mouse(tabId, { type: 'mouseReleased', x, y, button, clickCount: i });
@@ -388,12 +391,24 @@ async function pressKey(tabId, spec) {
 }
 
 // 取元素中心（视口坐标），顺便滚到可见处；注入页面执行，必须自包含
-const pCenter = (ref) => {
+const pCenter = (ref, checkHit) => {
   const el = window.__obResolve?.(ref);
   if (!el) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
-  return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  const x = Math.round(r.x + r.width / 2);
+  const y = Math.round(r.y + r.height / 2);
+  if (checkHit) {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    while (hit && hit !== el) hit = hit.parentElement ?? hit.getRootNode().host;
+    if (hit !== el) return { __error: '实际控件被遮挡或已经移动，未点击。' };
+  }
+  return { x, y };
 };
 // 聚焦并选中已有内容，接下来输入会替换它
 const pFocusSelect = (ref) => {
@@ -503,24 +518,39 @@ async function doNavigate(tabId, url) {
   await loaded;
   await sleep(500);
 }
-async function doClick(tabId, ref, { double = false, button } = {}) {
+async function doClick(tabId, ref, { double = false, button, verifyClick } = {}) {
   badRef(ref);
-  if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(ref)]); await mouseClick(tabId, c.x, c.y, { double, button: button === 'right' ? 'right' : 'left' }); }
-  else await inPage(tabId, pClick, [String(ref)]);
+  if (await hasDebugger()) {
+    let c = await inPage(tabId, pCenter, [String(ref)]);
+    if (verifyClick) {
+      await mouse(tabId, { type: 'mouseMoved', x: c.x, y: c.y });
+      c = await inPage(tabId, pCenter, [String(ref), true]);
+      await verifyClick();
+    }
+    await mouseClick(tabId, c.x, c.y, { double, button: button === 'right' ? 'right' : 'left', move: !verifyClick });
+  } else {
+    await verifyClick?.();
+    await inPage(tabId, pClick, [String(ref)]);
+  }
 }
 async function doHover(tabId, ref) {
   badRef(ref);
   if (await hasDebugger()) { const c = await inPage(tabId, pCenter, [String(ref)]); await mouse(tabId, { type: 'mouseMoved', x: c.x, y: c.y }); }
   else await inPage(tabId, pHover, [String(ref)]);
 }
-async function doType(tabId, ref, text, submit) {
+async function doType(tabId, ref, text, submit, verifySubmit) {
   badRef(ref);
-  if (await hasDebugger()) {
+  const debug = await hasDebugger();
+  if (debug) {
     await inPage(tabId, pFocusSelect, [String(ref)]);
     if (text) await cdp(tabId, 'Input.insertText', { text });
     else await pressKey(tabId, 'Backspace');
-    if (submit) await pressKey(tabId, 'Enter');
-  } else await inPage(tabId, pType, [String(ref), text, !!submit]);
+  } else await inPage(tabId, pType, [String(ref), text]);
+  if (submit) {
+    await verifySubmit?.();
+    if (debug) await pressKey(tabId, 'Enter');
+    else await inPage(tabId, pSubmit, [String(ref)]);
+  }
 }
 async function doSelect(tabId, ref, values) {
   badRef(ref);
@@ -538,6 +568,7 @@ async function doPress(tabId, key) {
  */
 async function runBatch(owner, b, seq) {
   let tabId = await currentTab(owner);
+  let keyTab;
   dialogNotes.delete(tabId); // 以前留下的弹窗记录不算这一次的
   const cur = async () => (tabId = await currentTab(owner)); // 点开的新标签页由 onCreatedNavigationTarget 切成当前的
   const driver = {
@@ -560,12 +591,36 @@ async function runBatch(owner, b, seq) {
       const r = await inPage(id, findTarget, [{ target, loose }]);
       return { ref: r.ref, tabId: id };
     },
+    inspect: async (h) => {
+      const id = h?.tabId ?? await cur();
+      const live = await inPage(id, actionContext, [h?.ref ?? null]);
+      const url = (await chrome.tabs.get(id)).url;
+      if (!h && live?.tag === 'iframe') throw new Error('焦点在 iframe 内，Chrome 扩展无法核对将要触发的控件，未发送按键。');
+      if (!h) keyTab = id;
+      else h.inspected = live;
+      return live?.frameUrl === url ? { url, ...live } : null;
+    },
     toggle: (h) => inPage(h.tabId, toggleState, [h.ref]),
     value: (h) => inPage(h.tabId, fieldValue, [h.ref]),
-    click: (h) => doClick(h.tabId, h.ref),
+    click: (h) => doClick(h.tabId, h.ref, { verifyClick: async () => {
+      const live = await inPage(h.tabId, actionContext, [h.ref]);
+      if (JSON.stringify(live) !== JSON.stringify(h.inspected)) throw new Error('实际控件或表单内容已变化，未点击');
+    } }),
     hover: (h) => doHover(h.tabId, h.ref),
-    type: (h, text, submit) => doType(h.tabId, h.ref, text, submit),
-    press: async (key) => doPress(await cur(), key),
+    type: (h, text, submit) => doType(h.tabId, h.ref, text, submit, async () => {
+      const [live, focus] = await Promise.all([
+        inPage(h.tabId, actionContext, [h.ref]),
+        inPage(h.tabId, actionContext, [null]),
+      ]);
+      if (!h.inspected || !sameActionTarget(h.inspected, live) || !sameActionTarget(live, focus)) {
+        throw new Error('填字后提交控件、焦点或目的地已变化，未提交');
+      }
+    }),
+    press: async (key) => {
+      const id = keyTab ?? await cur();
+      keyTab = undefined;
+      await doPress(id, key);
+    },
     select: async (h, values) => {
       await doSelect(h.tabId, h.ref, values);
       return inPage(h.tabId, selectedOptions, [h.ref]);
@@ -585,11 +640,13 @@ async function runBatch(owner, b, seq) {
     cancelled: async () => actionSeq.get(owner) !== seq || !!(await store.get('paused')).paused,
     sleep,
   };
-  const r = await runSteps(b.steps, driver);
+  const r = await runSteps(b.steps, driver, b.action === 'run_checked'
+    ? { confirmedAction: b.confirmedAction, approvalSteps: b.approvalSteps }
+    : undefined);
   // 全部通过：默认只给元素列表（下一批要用编号）和新出现的文字；没通过：给完整快照，模型要看清现场
   const view = b.view ?? (r.ok ? 'elements' : 'full');
   const end = await driver.read().catch(() => null);
-  const run = { ok: r.ok, completed: r.completed, total: b.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
+  const run = { ok: r.ok, completed: r.completed, total: b.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.confirmation ? { confirmation: r.confirmation } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
   if (view === 'none') { const t = await chrome.tabs.get(tabId); return { run, url: t.url ?? '', title: t.title ?? '' }; }
   const snap = await snapshot(tabId);
   if (view === 'elements') delete snap.text;
@@ -611,8 +668,10 @@ async function runAction(b) {
   actionSeq.set(owner, seq);
 
   if (a === 'tabs') return tabsAction(owner, b);
+  if (a === 'takeover_end') return { done: true };
   if (a === 'wake') {
     const id = await currentTab(owner);
+    if (b.manualDialogs === true) await detach(id);
     const t = await chrome.tabs.update(id, { active: true });
     await chrome.windows.update(t.windowId, { focused: true });
     return { url: t.url ?? '', title: t.title ?? '' };
@@ -622,7 +681,8 @@ async function runAction(b) {
   if (a !== 'snapshot') await showIndicator(tabId);
   switch (a) {
     case 'navigate': await doNavigate(tabId, b.url); return snapshot(tabId);
-    case 'run': return runBatch(owner, b, seq);
+    case 'run':
+    case 'run_checked': return runBatch(owner, b, seq);
     case 'snapshot': return snapshot(tabId);
     case 'click': await doClick(tabId, b.ref, { double: !!b.double, button: b.button }); return snapshot(await settle(owner));
     case 'click_xy':

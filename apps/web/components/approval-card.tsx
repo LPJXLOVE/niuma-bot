@@ -129,6 +129,17 @@ export function approvalBody(name: string, input: any, locale: Locale = getLocal
       return <div className="text-sm">{i.double ? tc('approval.clickRefDouble', { ref: i.ref ?? '' }) : tc('approval.clickRef', { ref: i.ref ?? '' })}</div>;
     case 'browser_click_xy':
       return <div className="text-sm">{tc('approval.clickXY', { x: i.x ?? 0, y: i.y ?? 0 })}</div>;
+    case 'browser_run_confirm':
+      return (
+        <div className="space-y-1.5">
+          <Url url={i.url ?? ''} />
+          {i.frame && <Url url={i.frame} />}
+          <div className="text-sm">{i.control} · {toolLabel(`browser_${i.operation}`, locale)}{i.key ? ` · ${i.key}` : ''}</div>
+          {i.destination && <Url url={i.destination} />}
+          {i.method && <div className="font-mono text-xs text-muted">{String(i.method).toUpperCase()}</div>}
+          {i.submit && typeof i.text === 'string' && <Code>{i.text.slice(0, 1000)}{i.text.length > 1000 ? '…' : ''}</Code>}
+        </div>
+      );
     case 'browser_type':
       return (
         <div className="space-y-1">
@@ -279,7 +290,7 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
   const isChangeSet = a.toolName === 'propose_changes';
   const allIds: string[] = isChangeSet && Array.isArray((a.input as any)?.items) ? (a.input as any).items.map((i: any) => String(i.id)) : [];
   const [selected, setSelected] = useState<Set<string>>(() => new Set(allIds));
-  const noAlways = a.toolName === 'request_task_permissions' || isChangeSet;
+  const noAlways = a.toolName === 'request_task_permissions' || a.toolName === 'browser_run_confirm' || isChangeSet;
   // 拒绝并告诉 Bot 改成什么（接管只有接管 / 取消，不需要）
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');

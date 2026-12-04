@@ -1,6 +1,6 @@
 /** 云电脑浏览器（Playwright）这一侧：按编号找元素、上传、等待、browser_run 的 driver。在页面里执行的函数在 browser-page.mjs。 */
-import { controlName, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './browser-page.mjs';
-import { runSteps as runEngine } from './browser-run.mjs';
+import { actionContext, controlName, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './browser-page.mjs';
+import { runSteps as runEngine, sameActionTarget } from './browser-run.mjs';
 
 export { collect, deepText, pageState } from './browser-page.mjs';
 export { newLines, RUN_MAX_STEPS } from './browser-run.mjs';
@@ -195,6 +195,8 @@ export async function resolveTarget(page, target, { loose = false } = {}) {
  */
 export async function runSteps(page, steps, hooks = {}) {
   let cur = page;
+  const inspected = new Map();
+  let keyPage;
   const driver = {
     read: async () => {
       // 动作打开的新标签页晚到了（B站搜索约 2 秒后才打开）：切过去，在新页面上核对
@@ -202,18 +204,53 @@ export async function runSteps(page, steps, hooks = {}) {
       return readPage(cur);
     },
     resolve: (target, o) => resolveTarget(cur, target, o),
+    inspect: async (h) => {
+      const pg = cur;
+      const url = pg.url();
+      const element = h ? await h.elementHandle({ timeout: 5000 }) : null;
+      let focusFrame = pg.mainFrame();
+      if (!element) {
+        for (;;) {
+          const frame = await focusFrame.evaluateHandle(() => {
+            let active = document.activeElement;
+            while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+            return active;
+          });
+          const child = await frame.asElement()?.contentFrame();
+          await frame.dispose();
+          if (!child) break;
+          focusFrame = child;
+        }
+      }
+      const live = await (element ? element.evaluate(actionContext) : focusFrame.evaluate(actionContext, null));
+      if (element) inspected.set(h, { element, live, url });
+      else keyPage = pg;
+      return live && pg.url() === url ? { url, ...live } : null;
+    },
     toggle: (h) => h.evaluate(toggleState),
     value: (h) => h.evaluate(fieldValue, undefined, { timeout: 2000 }),
-    click: (h) => h.click({ timeout: 10_000 }),
+    click: (h) => (inspected.get(h)?.element ?? h).click({ timeout: 10_000 }),
     hover: (h) => h.hover({ timeout: 10_000 }),
     type: async (h, text, submit) => {
-      await fillField(h, text);
-      if (submit) await h.press('Enter');
+      const check = inspected.get(h);
+      const element = check?.element ?? h;
+      await fillField(element, text);
+      if (submit) {
+        if (check && (cur.url() !== check.url || !sameActionTarget(check.live, await element.evaluate(actionContext)))) {
+          throw new Error('填字后提交控件或目的地已变化，未提交');
+        }
+        await element.press('Enter');
+      }
     },
-    press: (key) => cur.keyboard.press(key),
+    press: async (key) => {
+      const pg = keyPage ?? cur;
+      keyPage = undefined;
+      await pg.keyboard.press(key);
+    },
     select: async (h, values) => {
-      await h.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => h.selectOption(values, { timeout: 10_000 }));
-      return h.evaluate(selectedOptions);
+      const element = inspected.get(h)?.element ?? h;
+      await element.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => element.selectOption(values, { timeout: 10_000 }));
+      return element.evaluate(selectedOptions);
     },
     upload: async (h, paths) => uploadToElement(cur, h, (await hooks.files?.(paths)) ?? paths),
     navigate: async (url) => {
@@ -224,13 +261,14 @@ export async function runSteps(page, steps, hooks = {}) {
     scroll: (direction) => cur.mouse.wheel(0, direction === 'up' ? -700 : 700),
     mark: () => hooks.mark?.(cur),
     settle: async (o) => { cur = (await hooks.settle?.(cur, o)) ?? cur; },
-    dialog: () => {
-      const d = hooks.dialog?.();
-      return d ? `${d}（已自动确认）` : null;
-    },
+    dialog: () => hooks.dialog?.(cur) ?? null,
     cancelled: () => hooks.cancelled?.() ?? false,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
-  const r = await runEngine(steps, driver);
-  return { ...r, page: cur };
+  try {
+    const r = await runEngine(steps, driver, { confirmedAction: hooks.confirmedAction, approvalSteps: hooks.approvalSteps });
+    return { ...r, page: cur };
+  } finally {
+    await Promise.all([...inspected.values()].map(({ element }) => element.dispose().catch(() => {})));
+  }
 }
