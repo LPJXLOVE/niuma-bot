@@ -125,6 +125,17 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
           const { ok } = normalizeDomains((input as any)?.domains);
           if (ok.length && !(await domainsStillNeeded(bot, ctx.conversationId, ok)).length) decision = { action: 'allow', reason: '这些网站已经授权过', basis: 'rule' };
         }
+        // 巡视：只放行「看」的操作（白名单，见 patrol.ts）；智能模式放行的「保存」、打字、委派……在这里拒绝
+        if (patrol && decision.action !== 'deny') {
+          const pt = await import('../lib/patrol.js');
+          const why = pt.patrolCheck(name, input, decision, labels, toolAccess?.get(name));
+          if (why) {
+            await record('denied', input, '巡视只读');
+            return pt.patrolRefusal(why);
+          }
+          // 智能模式按关键词猜的「要问」（例如「Orders」里有 order）：巡视的检查已经更严地看过这次点击，放行
+          if (decision.action === 'ask' && decision.basis === 'smart' && pt.PATROL_CLICK_TOOLS.has(name)) decision = { action: 'allow', reason: '巡视：打开页面或普通点击', basis: 'smart' };
+        }
         // 任务级授权：用户批准过这次任务的范围（request_task_permissions），按风险猜出来要问的这一步落在范围里就不再问。
         // 用户写的禁止规则优先：有禁止规则时，让分类器只对照禁止规则再看一眼。
         let changeSetReviewed = false;

@@ -78,6 +78,65 @@ describe('巡视：只看不改，发现写成建议', () => {
     assert.equal((await approvalsOf()).length, 0, '一张审批卡片都没有');
   });
 
+  it('只读是白名单：保存按钮、勾选框、动作链接、打字、回车、交给别的 Bot、发布页面都拒绝；普通链接、翻页、查看照常', async () => {
+    // 页面快照里的元素（编号 → 文字、类型）：和真实运行一样从 Redis 读
+    const snapshot = [
+      '[1] button "保存"',
+      '[2] a "发货管理" -> https://seller.example.com/orders?tab=ship',
+      '[3] input[checkbox] "只看未回复" [未选中]',
+      '[4] a "取消订单" -> https://seller.example.com/orders/1001/cancel',
+      '[5] button "Orders"',
+      '[6] button "Save changes"',
+      '[7] div "接收通知" [已选中]',
+      '[8] button "下一页"',
+      '[9] a "删除" -> https://seller.example.com/items#',
+    ].join('\n');
+    const { learnLabels } = await import('../src/agent/labels.js');
+    const store = { labels: new Map<string, string>(), epoch: undefined as string | undefined };
+    learnLabels(store, { interactiveElements: snapshot });
+    await redis.set(`run:labels:${runId}`, JSON.stringify({ entries: [...store.labels] }), 'EX', 600);
+    const any = (name: string, shape: z.ZodRawShape) => ({ [name]: { description: 'x', inputSchema: z.object(shape), execute: async (i: any) => ({ ok: name, i }) } }) as any;
+    const call = async (name: string, shape: z.ZodRawShape, input: any) => guardTools(await ctx(), any(name, shape), [])[name].execute(input, {} as any) as Promise<any>;
+    const clickRef = (ref: string) => call('browser_click', { ref: z.string() }, { ref });
+    const refused = async (p: Promise<any>, why: RegExp) => {
+      const out = await p;
+      assert.equal(out.denied, true, JSON.stringify(out));
+      assert.match(out.message, why);
+    };
+    await refused(clickRef('1'), /保存.*可能会改东西/);
+    assert.equal((await clickRef('2')).ok, 'browser_click', '普通链接只是打开页面');
+    await refused(clickRef('3'), /勾选框或开关/);
+    await refused(clickRef('4'), /网址看起来会执行操作/);
+    assert.equal((await clickRef('5')).ok, 'browser_click', '英文按整词：Orders 不是 order');
+    await refused(clickRef('6'), /Save changes/);
+    await refused(clickRef('7'), /勾选框或开关/);
+    assert.equal((await clickRef('8')).ok, 'browser_click');
+    await refused(clickRef('99'), /看不出点的是什么/);
+    await refused(clickRef('9'), /删除.*可能会改东西/); // href="#" 的链接其实是按钮
+    // 用户的询问规则在巡视里照样算（巡视只去掉放宽的规则）：要问的就拒绝
+    await db.update(schema.bots).set({ approvalRules: [{ effect: 'ask', tool: 'browser_click', pattern: '下一页' }] }).where(eq(schema.bots.id, botId));
+    await refused(clickRef('8'), /询问规则/);
+    await db.update(schema.bots).set({ approvalRules: [] }).where(eq(schema.bots.id, botId));
+    await refused(call('browser_type', { ref: z.string(), text: z.string() }, { ref: '1', text: '已处理' }), /不在页面上输入/);
+    await refused(call('browser_press', { key: z.string() }, { key: 'Enter' }), /回车/);
+    assert.equal((await call('browser_press', { key: z.string() }, { key: 'PageDown' })).ok, 'browser_press');
+    // 智能模式不用问的「安全工具」里，有些会改东西：巡视里也要拒绝
+    await refused(call('delegate_task', { botId: z.string(), task: z.string() }, { botId: 'bot_x', task: '把表单提交了' }), /只能查看/);
+    await refused(call('publish_page', { title: z.string() }, { title: 'x' }), /只能查看/);
+    await refused(call('run_routine', { id: z.string() }, { id: 'rtn_x' }), /只能查看/);
+    await refused(call('mcp__shop__update_price', { sku: z.string() }, { sku: 'A' }), /可能会修改数据/);
+    assert.equal((await call('browser_navigate', { url: z.string() }, { url: 'https://seller.example.com/reviews' })).ok, 'browser_navigate');
+    assert.equal((await approvalsOf()).length, 0, '一张审批卡片都没有');
+  });
+
+  it('命令：只有查看类的命令能跑', async () => {
+    const { patrolCheck } = await import('../src/lib/patrol.js');
+    assert.equal(patrolCheck('bash', { command: 'ls -la' }, { action: 'allow', reason: '只读命令' }, new Map()), null);
+    assert.match(patrolCheck('bash', { command: 'python3 fix.py' }, { action: 'allow', reason: '在云电脑里执行（不涉及删除、推送或向外发送数据）' }, new Map()) ?? '', /查看类的命令/);
+    assert.match(patrolCheck('Bash', { command: 'sed -i s/a/b/ x' }, { action: 'allow', reason: '在工作目录里执行（效果不出工作目录）' }, new Map()) ?? '', /查看类的命令/);
+    assert.equal(patrolCheck('mcp__notion__search', {}, { action: 'allow', reason: 'x' }, new Map()), null, '连接器的读取照常');
+  });
+
   it('记下发现；同一件事（同 key）还没处理时不重复报；汇总通知一次', async () => {
     const r1 = await report([
       { title: '3 条差评超过 24 小时没回复', detail: '订单 1001、1002、1003', action: '按模板回复这 3 条差评', key: 'reviews-unanswered' },

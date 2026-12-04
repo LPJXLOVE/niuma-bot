@@ -243,9 +243,12 @@ export async function internalRoutes(app: FastifyInstance) {
     if (!run || !['running', 'waiting_approval'].includes(run.status)) return { status: 'denied' };
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (!bot) return { status: 'denied' };
+    const pt = await import('../lib/patrol.js');
+    const patrol = await pt.isPatrolRun(run.id);
     // 引擎向用户提问（Claude Code 的 AskUserQuestion、Antigravity 的 ask_question）：不是一个要审批的操作，而是要你回答。
     // 转成对话里的表单，等你提交，把答案交回去（适配器见 lib/question-adapters.ts；桥和钩子各自决定怎么把答案交给引擎）
     if (questionAdapterFor(b.toolName)) {
+      if (patrol) return { status: 'denied', message: pt.patrolRefusal('巡视时不问用户').message };
       const built = formFromQuestions(b.toolName, b.input);
       if ('error' in built) return { status: 'denied', message: built.error };
       const ctx = await runContextFor(run.id);
@@ -261,9 +264,12 @@ export async function internalRoutes(app: FastifyInstance) {
       return { status: 'denied', message: `用户没有回答这个问题（${msg}）。不要替用户做决定：先用文字说明你卡在哪里，或者停下来等用户。` };
     }
     const boundary = localBoundary(bot);
-    const pt = await import('../lib/patrol.js');
-    const patrol = await pt.isPatrolRun(run.id);
     let decision = decide(patrol ? pt.patrolBot(bot) : bot, b.toolName, b.input, undefined, undefined, boundary);
+    // 巡视：只放行「看」的操作（白名单，见 patrol.ts）。Niuma Bot 自己的工具（niuma_bot MCP）在服务端执行时按巡视检查，这里不重复
+    if (patrol && decision.action !== 'deny' && !/^mcp_{1,2}(niuma_bot|openbot)_{1,2}/.test(b.toolName)) {
+      const why = pt.patrolCheck(b.toolName, b.input, decision, new Map());
+      if (why) return { status: 'denied', message: pt.patrolRefusal(why).message };
+    }
     // 任务级授权（连接器写入、git push）：用户批准过的范围里不再问；有禁止规则时只对照禁止规则再看一眼（巡视里不算）
     if (decision.action === 'ask' && decision.basis === 'smart' && !patrol) {
       const { grantFor, describeGrant } = await import('../lib/task-grants.js');

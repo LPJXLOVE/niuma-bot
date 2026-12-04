@@ -33,8 +33,11 @@ export function learnLabels(
   }
   store.epoch = epoch;
   for (const line of list.split('\n')) {
-    const m = line.match(/^\[([\d.]+)\] \S+ "(.*?)"/);
-    if (m) store.labels.set(m[1], m[2]);
+    const m = line.match(/^\[([\d.]+)\] (\S+) "(.*?)"(.*)$/);
+    if (!m) continue;
+    store.labels.set(m[1], m[3]);
+    // 元素类型和状态（input[checkbox] [未选中]、button [已按下]……）用 t:<ref> 另存：巡视时勾选框、开关这类点一下就改状态的要拒绝
+    store.labels.set(`t:${m[1]}`, `${m[2]}${m[4]}`);
   }
   return true;
 }
