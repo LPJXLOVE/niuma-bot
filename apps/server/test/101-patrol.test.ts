@@ -41,7 +41,11 @@ describe('巡视：只看不改，发现写成建议', () => {
     const fake = { browser_click_xy: { description: 'x', inputSchema: z.object({ x: z.number(), y: z.number(), label: z.string() }), execute: async () => ({ clicked: label }) } } as any;
     return guardTools(await ctx(), fake, []).browser_click_xy.execute({ x: 1, y: 1, label }, {} as any) as Promise<any>;
   };
-  const report = async (items: any[]) => (patrolTools(await ctx()).report_findings.execute as any)({ findings: items }, {});
+  // 和真实运行一样经过 guardTools：报告发现本身不能被只读拦下
+  const report = async (items: any[]) => {
+    const c0 = await ctx();
+    return (guardTools(c0, patrolTools(c0), []).report_findings.execute as any)({ findings: items }, {});
+  };
 
   before(async () => {
     ({ c } = await newTeam('巡视'));
