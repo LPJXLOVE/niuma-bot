@@ -88,4 +88,28 @@ describe('审批配置实时生效', () => {
     assert.equal(out.ran, true);
     assert.equal((await pendingFor('run_live_d')).length, 0);
   });
+
+  // 临时子任务超时（abortSignal 中止）时可能正卡在审批上：不能再等 30 分钟，事后点「允许」也不能执行
+  it('等审批期间任务中止：立刻收起审批，之后批准也不执行；子任务标签写在说明最前面', async () => {
+    const run = 'run_live_e';
+    const ac = new AbortController();
+    let ran = false;
+    const t = { bash: { description: 'x', inputSchema: z.object({ command: z.string() }), execute: async () => { ran = true; return { ran: true }; } } } as any;
+    const ctx = { ...(await ctxFor(run, await snapshot())), abortSignal: ac.signal, approvalLabel: '子任务（workspace）：清理日志' };
+    const pending = guardTools(ctx, t, []).bash.execute({ command: 'sudo rm -rf /var/log/x' }, {} as any);
+    let apr: any;
+    for (let i = 0; i < 40 && !apr; i++) { apr = (await pendingFor(run))[0]; if (!apr) await sleep(150); }
+    assert.ok(apr, '需要审批');
+    assert.match(apr.reason, /^子任务（workspace）：清理日志\n/);
+    const t0 = Date.now();
+    ac.abort();
+    await assert.rejects(pending, /中止/);
+    assert.ok(Date.now() - t0 < 3000, '中止后不再等审批');
+    assert.equal(ran, false);
+    const [row] = await db.select().from(schema.approvals).where(eq(schema.approvals.id, apr.id));
+    assert.equal(row.status, 'expired');
+    await c.req('POST', `/api/approvals/${apr.id}`, { decision: 'approve' }).catch(() => {});
+    await sleep(300);
+    assert.equal(ran, false, '事后批准也不执行');
+  });
 });

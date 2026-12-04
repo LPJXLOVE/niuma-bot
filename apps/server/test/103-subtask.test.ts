@@ -1,3 +1,4 @@
+import './unit-env.js';
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { tool, type LanguageModel, type ToolSet } from 'ai';
@@ -14,6 +15,7 @@ import {
   runSubtask,
   selectSubtaskTools,
   SUBTASK_TOOL_NAME,
+  subtaskClock,
   subtaskTools,
 } from '../src/agent/subtask.js';
 import { decide } from '../src/lib/policy.js';
@@ -300,6 +302,47 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
     assert.deepEqual(closed.sort(), [...owners].sort(), '结束时应释放各自的浏览器标签页');
     assert.match((r1 as any).result, /bot_1:sub:/);
     assert.match((r2 as any).result, /bot_1:sub:/);
+  });
+
+  it('subtaskClock 只算干活时间：等审批（含并行多个）期间暂停计时', () => {
+    let t = 0;
+    const clock = subtaskClock(100, () => t);
+    t = 40;
+    clock.waiting(true); // 第一个审批
+    t = 60;
+    clock.waiting(true); // 并行的第二个审批
+    t = 500;
+    clock.waiting(false); // 只等完一个，仍暂停
+    assert.equal(clock.activeMs(), 40);
+    t = 1000;
+    clock.waiting(false); // 全部等完，恢复计时
+    t = 1050;
+    assert.equal(clock.activeMs(), 90);
+    assert.equal(clock.expired(), false);
+    t = 1060;
+    assert.equal(clock.expired(), true);
+    clock.waiting(false); // 多余的结束不应让计数变负
+    assert.equal(clock.activeMs(), 100);
+  });
+
+  it('子任务把审批等待回调和来源标签传给内部工具', async () => {
+    let sub: RunContext | undefined;
+    await runSubtask(
+      makeCtx(),
+      {
+        model: {} as LanguageModel,
+        providerId: null,
+        modelId: null,
+        poolTools: fullPool,
+        executeModel: async ({ subCtx }) => {
+          sub = subCtx;
+          return { text: 'ok' };
+        },
+      },
+      { goal: '跑一下验证脚本', profile: 'workspace' },
+    );
+    assert.equal(typeof sub?.onApprovalWait, 'function');
+    assert.equal(sub?.approvalLabel, '子任务（workspace）：跑一下验证脚本');
   });
 
   it('策略与名称：run_subtask 外层自动放行（内部工具各自审批）且有中文名称', () => {

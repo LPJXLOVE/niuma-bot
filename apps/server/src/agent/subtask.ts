@@ -245,6 +245,32 @@ export interface SubtaskRunnerOptions {
   }) => Promise<{ text: string; toolsUsed?: string[]; usage?: unknown }>;
 }
 
+/**
+ * 子任务计时：只累计不在等审批的时间。并行工具调用可能同时在等多个审批，用计数，全部等完才恢复计时。
+ * now 可注入，便于测试。
+ */
+export function subtaskClock(limitMs: number, now: () => number = Date.now) {
+  let spent = 0;
+  let since: number | null = now();
+  let pending = 0;
+  return {
+    waiting(on: boolean) {
+      if (on) {
+        if (pending++ === 0 && since !== null) {
+          spent += now() - since;
+          since = null;
+        }
+      } else if (pending > 0 && --pending === 0) {
+        since = now();
+      }
+    },
+    activeMs: () => spent + (since !== null ? now() - since : 0),
+    expired() {
+      return this.activeMs() >= limitMs;
+    },
+  };
+}
+
 /** 执行一次临时子任务（干净上下文、独立浏览器标签页、轻量状态提示不刷屏、共享取消/审批/脱敏/计费） */
 export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, input: SubtaskInput) {
   const profile: SubtaskProfile = input.profile ?? 'research';
@@ -254,12 +280,16 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
 
   const abort = new AbortController();
   const signal = ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, abort.signal]) : abort.signal;
+  // 执行时限只算子任务自己干活的时间：等用户审批的时间扣掉（审批最长可等 30 分钟，远超子任务时限）
+  const clock = subtaskClock(SUBTASK_TIMEOUT_MS);
   const subCtx: RunContext = {
     ...ctx,
     browserOwner,
     imagesInToolResults: supportsImagesInToolResults(opts.model),
     abortSignal: signal,
     abort: () => abort.abort(),
+    onApprovalWait: clock.waiting,
+    approvalLabel: `子任务（${profile}）：${input.goal.trim().slice(0, 60)}`,
   };
 
   const extraTools = opts.buildTools ? await opts.buildTools(subCtx) : {};
@@ -279,9 +309,9 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
   const tools = guardTools(subCtx, scopedRaw, secrets);
 
   const poll = setInterval(async () => {
-    if (await redis.get(cancelKey(ctx.runId)).catch(() => null)) abort.abort();
+    if (clock.expired()) abort.abort();
+    else if (await redis.get(cancelKey(ctx.runId)).catch(() => null)) abort.abort();
   }, 1000);
-  const timer = setTimeout(() => abort.abort(), SUBTASK_TIMEOUT_MS);
 
   const startedAt = new Date();
   const used: string[] = [];
@@ -367,7 +397,6 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
       : String(e?.message ?? e);
   } finally {
     clearInterval(poll);
-    clearTimeout(timer);
     await publishStatus(null);
     if (used.some((t) => t.startsWith('browser_'))) {
       if (opts.closeBrowserOwner) {

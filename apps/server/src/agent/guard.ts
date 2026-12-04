@@ -285,6 +285,11 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
             ctx.abort?.();
             throw new Error('任务已被用户停止');
           }
+          // 等审批期间任务已经中止（例如临时子任务超时，主 Bot 已经收到「没做成」）：批准也不执行，免得操作在背后悄悄生效、又被主 Bot 重做一遍
+          if (ctx.abortSignal?.aborted) {
+            await record('denied', input, '等待审批期间任务已中止，未执行');
+            throw new Error('等待审批期间任务已中止，操作未执行');
+          }
           if (status !== 'approved') {
             await record('denied', input);
             if (name === 'request_human_takeover') return { done: false, message: status === 'expired' ? '用户长时间没有接管，已超时。' : '用户取消了接管。请换个方案或告诉用户需要什么。' };
