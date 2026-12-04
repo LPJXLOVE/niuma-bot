@@ -586,6 +586,7 @@ export function decide(
   if (tool === 'request_user_form') return { action: 'allow', reason: '仅向用户询问普通任务参数', basis: 'safe' };
   if (tool === 'cloud_task') return { action: 'allow', reason: '云电脑助手的每个操作独立审批', basis: 'safe' };
   if (tool === 'mobile_task') return { action: 'allow', reason: '手机助手的每个操作独立审批', basis: 'safe' };
+  if (tool === 'run_subtask') return { action: 'allow', reason: '子任务的每个操作独立审批', basis: 'safe' };
   if (SAFE_TOOLS.has(tool)) {
     const allow = allowRuleFor(bot.approvalRules ?? [], tool, primaryArg(tool, input, labels), null);
     if (allow) return { action: 'allow', reason: `命中允许规则「${allow.tool}${allow.pattern ? ` ${allow.pattern}` : ''}」`, rule: allow, basis: 'rule' };

@@ -10,7 +10,7 @@ const NAMES: Record<string, string> = {
   request_user_form: '请求补充信息', AskUserQuestion: '向你提问', request_secret: '请求提供凭据',
   list_secrets: '查看保险箱', browser_fill_secret: '填入凭据', request_human_takeover: '接管云电脑', request_network_access: '访问网站', request_task_permissions: '批准任务范围', propose_changes: '提交改动单', report_changes: '回报改动结果', report_findings: '报告巡视发现', save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能',
   list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务', TodoWrite: '更新待办', todo_list: '更新待办', update_plan: '更新计划',
-  send_email: '发邮件', cloud_task: '交给云电脑助手', cloud_bash: '在云电脑执行命令', cloud_read_file: '读取云电脑文件', cloud_write_file: '写入云电脑文件', cloud_list_files: '列出云电脑文件',
+  send_email: '发邮件', run_subtask: '派出临时子任务', cloud_task: '交给云电脑助手', cloud_bash: '在云电脑执行命令', cloud_read_file: '读取云电脑文件', cloud_write_file: '写入云电脑文件', cloud_list_files: '列出云电脑文件',
   copy_to_cloud: '传文件到云电脑', copy_from_cloud: '从云电脑取回文件',
   local_list_nodes: '查看本机节点', local_list_files: '列出本机文件', local_read_file: '读取本机文件',
   local_write_file: '写入本机文件', local_bash: '在本机执行命令', local_agent_task: '调用本机 Agent',

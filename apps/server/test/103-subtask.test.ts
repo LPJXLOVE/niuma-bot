@@ -1,0 +1,318 @@
+import { after, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { tool, type LanguageModel, type ToolSet } from 'ai';
+import { z } from 'zod';
+import { pool } from '../src/db/index.js';
+import { redis } from '../src/lib/redis.js';
+import { deliveryQueue, mailQueue, routineQueue, runQueue } from '../src/queue/index.js';
+import {
+  availableSubtaskProfiles,
+  buildSubtaskPrompt,
+  formatSubtaskOutput,
+  MAX_SUBTASK_RESULT_CHARS,
+  MAX_SUBTASK_STEPS,
+  runSubtask,
+  selectSubtaskTools,
+  SUBTASK_TOOL_NAME,
+  subtaskTools,
+} from '../src/agent/subtask.js';
+import { decide } from '../src/lib/policy.js';
+import { toolTitle } from '../src/agent/tool-names.js';
+import type { RunContext } from '../src/agent/approval.js';
+
+const stubTool = () =>
+  tool({
+    description: 'stub',
+    inputSchema: z.object({}),
+    execute: async () => ({ ok: true }),
+  });
+
+const fullPool: ToolSet = {
+  read_file: stubTool(),
+  list_files: stubTool(),
+  web_search: stubTool(),
+  web_fetch: stubTool(),
+  browser_snapshot: stubTool(),
+  browser_click: stubTool(),
+  browser_run: stubTool(),
+  bash: stubTool(),
+  write_file: stubTool(),
+  edit_files: stubTool(),
+  deliver_files: stubTool(),
+  list_secrets: stubTool(),
+  request_human_takeover: stubTool(),
+  // 禁止递归 / 禁止污染长期记忆 / 禁止外派
+  run_subtask: stubTool(),
+  delegate_task: stubTool(),
+  transfer_task: stubTool(),
+  remember: stubTool(),
+  update_memory: stubTool(),
+  forget: stubTool(),
+  save_team_memory: stubTool(),
+  create_routine: stubTool(),
+  save_factory: stubTool(),
+  send_email: stubTool(),
+  cloud_task: stubTool(),
+  mobile_task: stubTool(),
+};
+
+function makeCtx(overrides: Partial<RunContext> = {}): RunContext {
+  return {
+    runId: 'run_parent_1',
+    conversationId: 'conv_parent_1',
+    userId: 'user_1',
+    trigger: 'user',
+    bot: {
+      id: 'bot_1',
+      teamId: 'team_1',
+      name: '测试助理',
+      role: '通用助理',
+      engine: 'model',
+      approvalMode: 'auto',
+      alwaysAllow: [],
+      approvalRules: [],
+      enabledTools: null,
+      isPrimary: false,
+      agentConfig: {},
+    } as any,
+    ...overrides,
+  };
+}
+
+describe('run_subtask（临时子 Agent 上下文隔离）', () => {
+  it('research 档位仅包含只读工具，禁止写操作、递归与记忆写入', () => {
+    const picked = Object.keys(selectSubtaskTools(fullPool, 'research'));
+    assert.ok(picked.includes('read_file'));
+    assert.ok(picked.includes('list_files'));
+    assert.ok(picked.includes('web_search'));
+    assert.ok(picked.includes('browser_snapshot'));
+
+    for (const forbidden of [
+      'bash',
+      'write_file',
+      'edit_files',
+      'browser_click',
+      'browser_run',
+      'run_subtask',
+      'delegate_task',
+      'transfer_task',
+      'remember',
+      'update_memory',
+      'forget',
+      'save_team_memory',
+      'create_routine',
+      'save_factory',
+      'send_email',
+      'cloud_task',
+      'mobile_task',
+    ]) {
+      assert.ok(!picked.includes(forbidden), `research 不应包含 ${forbidden}`);
+    }
+  });
+
+  it('workspace 档位允许读写文件与 bash，但仍禁止递归、记忆写入与浏览器点击', () => {
+    const picked = Object.keys(selectSubtaskTools(fullPool, 'workspace'));
+    assert.ok(picked.includes('read_file'));
+    assert.ok(picked.includes('bash'));
+    assert.ok(picked.includes('write_file'));
+    assert.ok(picked.includes('edit_files'));
+    assert.ok(picked.includes('deliver_files'));
+    assert.ok(!picked.includes('browser_click'));
+    assert.ok(!picked.includes('run_subtask'));
+    assert.ok(!picked.includes('delegate_task'));
+    assert.ok(!picked.includes('remember'));
+    assert.ok(!picked.includes('send_email'));
+  });
+
+  it('browser 档位允许浏览器交互与接管，但禁止 bash、递归与记忆写入', () => {
+    const picked = Object.keys(selectSubtaskTools(fullPool, 'browser'));
+    assert.ok(picked.includes('browser_snapshot'));
+    assert.ok(picked.includes('browser_run'));
+    assert.ok(picked.includes('browser_click'));
+    assert.ok(picked.includes('list_secrets'));
+    assert.ok(picked.includes('request_human_takeover'));
+    assert.ok(!picked.includes('bash'));
+    assert.ok(!picked.includes('run_subtask'));
+    assert.ok(!picked.includes('remember'));
+  });
+
+  it('buildSubtaskPrompt 生成干净自包含的输入，不携带多余内容', () => {
+    const prompt = buildSubtaskPrompt({
+      goal: '检查 /workspace/logs 最近 10 分钟的 500 错误',
+      context: '服务端口 4000，日志路径 /workspace/logs/api.log',
+      outputFormat: '最多 3 条要点',
+    });
+    assert.match(prompt, /【任务目标】\n检查 \/workspace\/logs/);
+    assert.match(prompt, /【必要背景】\n服务端口 4000/);
+    assert.match(prompt, /【返回格式要求】\n最多 3 条要点/);
+  });
+
+  it('formatSubtaskOutput 对超长结果截断并脱敏凭据', () => {
+    const secret = 'sk-super-secret-token-999999';
+    const huge = `结果含密钥 ${secret} ` + 'A'.repeat(MAX_SUBTASK_RESULT_CHARS + 500);
+    const out = formatSubtaskOutput({
+      text: huge,
+      profile: 'research',
+      steps: 4,
+      seconds: 3,
+      toolsUsed: ['read_file', 'read_file', 'list_files'],
+      secrets: [secret],
+    });
+    assert.equal(out.profile, 'research');
+    assert.equal(out.steps, 4);
+    assert.deepEqual(out.toolsUsed, ['read_file', 'list_files']);
+    assert.ok('result' in out && typeof out.result === 'string');
+    assert.ok(!out.result.includes(secret), '应脱敏密钥');
+    assert.ok(out.result.includes('子任务输出已截断'), '超长输出应截断');
+  });
+
+  it('步数耗尽的结果明确为未完成，并保留部分结论', () => {
+    const out = formatSubtaskOutput({
+      text: '已读取日志，还未核对结论',
+      error: '子任务已达到 1 步上限，尚未完成',
+      incomplete: true,
+      profile: 'research',
+      steps: 1,
+      seconds: 0,
+      toolsUsed: ['read_file'],
+    });
+    assert.equal(out.status, 'incomplete');
+    assert.equal(out.partial, '已读取日志，还未核对结论');
+    assert.ok(!('result' in out));
+  });
+
+  it('runSubtask 执行隔离的子循环：限制步数、裁剪工具并支持父级取消传播', async () => {
+    let seenTools: string[] = [];
+    let seenMaxSteps = 0;
+    let seenPrompt = '';
+    const ctx = makeCtx();
+    const res = await runSubtask(
+      ctx,
+      {
+        model: {} as LanguageModel,
+        providerId: 'prov_1',
+        modelId: 'test-model',
+        poolTools: fullPool,
+        executeModel: async ({ prompt, tools, maxSteps }) => {
+          seenPrompt = prompt;
+          seenTools = Object.keys(tools);
+          seenMaxSteps = maxSteps;
+          return { text: '共发现 2 处告警，已汇总。', toolsUsed: ['list_files', 'read_file'] };
+        },
+      },
+      { goal: '排查日志告警', profile: 'research', maxSteps: 99 },
+    );
+
+    assert.equal(seenMaxSteps, MAX_SUBTASK_STEPS);
+    assert.match(seenPrompt, /排查日志告警/);
+    assert.ok(seenTools.includes('read_file'));
+    assert.ok(!seenTools.includes('bash'));
+    assert.ok(!seenTools.includes('run_subtask'));
+    assert.equal((res as any).result, '共发现 2 处告警，已汇总。');
+    assert.deepEqual(res.toolsUsed, ['list_files', 'read_file']);
+
+    // 父级取消传播
+    const ac = new AbortController();
+    ac.abort();
+    const cancelled = await runSubtask(
+      makeCtx({ abortSignal: ac.signal }),
+      {
+        model: {} as LanguageModel,
+        providerId: 'prov_1',
+        modelId: 'test-model',
+        poolTools: fullPool,
+        executeModel: async ({ signal }) => {
+          if (signal.aborted) throw new Error('aborted');
+          return { text: 'should not happen' };
+        },
+      },
+      { goal: '会被取消的任务', profile: 'research' },
+    );
+    assert.equal((cancelled as any).error, '子任务已被用户停止');
+  });
+
+  it('subtaskTools 在 exchange 场景或无可用工具时不暴露，否则暴露 run_subtask', () => {
+    const baseOpts = { model: {} as LanguageModel, providerId: 'p', modelId: 'm', poolTools: fullPool };
+    assert.deepEqual(Object.keys(subtaskTools(makeCtx({ trigger: 'exchange' }), baseOpts)), []);
+    assert.deepEqual(Object.keys(subtaskTools(makeCtx(), { ...baseOpts, poolTools: {} })), []);
+    assert.deepEqual(Object.keys(subtaskTools(makeCtx(), baseOpts)), [SUBTASK_TOOL_NAME]);
+  });
+
+  it('subtaskTools 遵守 Bot 工具白名单和显式禁用配置', () => {
+    const baseOpts = { model: {} as LanguageModel, providerId: 'p', modelId: 'm', poolTools: fullPool };
+    const bot = makeCtx().bot;
+    for (const enabledTools of [[], ['read_file']]) {
+      assert.deepEqual(subtaskTools(makeCtx({ bot: { ...bot, enabledTools } }), baseOpts), {});
+    }
+    const enabled = { ...bot, enabledTools: ['read_file', SUBTASK_TOOL_NAME] };
+    assert.deepEqual(Object.keys(subtaskTools(makeCtx({ bot: enabled }), baseOpts)), [SUBTASK_TOOL_NAME]);
+    const blocked = { ...enabled, agentConfig: { mcpToolPolicy: { [SUBTASK_TOOL_NAME]: 'block' as const } } };
+    assert.deepEqual(subtaskTools(makeCtx({ bot: blocked }), baseOpts), {});
+  });
+
+  it('availableSubtaskProfiles 按工具池动态收窄可选档位，避免暴露不可用档位', () => {
+    assert.deepEqual(availableSubtaskProfiles({ read_file: stubTool(), web_search: stubTool() }), ['research']);
+    assert.deepEqual(availableSubtaskProfiles({ read_file: stubTool(), bash: stubTool() }), ['research', 'workspace']);
+    assert.deepEqual(availableSubtaskProfiles(fullPool), ['research', 'workspace', 'browser']);
+
+    const readOnlyTools = subtaskTools(makeCtx(), {
+      model: {} as LanguageModel,
+      providerId: 'p',
+      modelId: 'm',
+      poolTools: { read_file: stubTool() },
+    });
+    const schema = (readOnlyTools[SUBTASK_TOOL_NAME] as any).inputSchema as z.ZodType;
+    assert.equal(schema.safeParse({ goal: '读文件', profile: 'research' }).success, true);
+    assert.equal(schema.safeParse({ goal: '点网页', profile: 'browser' }).success, false);
+    assert.equal(schema.safeParse({ goal: '跑命令', profile: 'workspace' }).success, false);
+  });
+
+  it('并行 browser 子任务各自获得独立 browserOwner，结束后自动释放标签页', async () => {
+    const owners: string[] = [];
+    const closed: string[] = [];
+    const opts = {
+      model: {} as LanguageModel,
+      providerId: 'prov_1',
+      modelId: 'test-model',
+      poolTools: fullPool,
+      buildTools: (subCtx: RunContext) => {
+        owners.push(subCtx.browserOwner ?? '');
+        return { browser_snapshot: stubTool(), browser_run: stubTool() };
+      },
+      closeBrowserOwner: async (owner: string) => {
+        closed.push(owner);
+      },
+      executeModel: async ({ subCtx }: { subCtx: RunContext }) => ({
+        text: `完成（${subCtx.browserOwner}）`,
+        toolsUsed: ['browser_snapshot', 'browser_run'],
+      }),
+    };
+
+    const [r1, r2] = await Promise.all([
+      runSubtask(makeCtx(), opts, { goal: '查站点 A', profile: 'browser' }),
+      runSubtask(makeCtx(), opts, { goal: '查站点 B', profile: 'browser' }),
+    ]);
+
+    assert.equal(owners.length, 2);
+    assert.notEqual(owners[0], owners[1], '并行子任务必须拥有不同 browserOwner');
+    assert.match(owners[0], /^bot_1:sub:/);
+    assert.match(owners[1], /^bot_1:sub:/);
+    assert.deepEqual(closed.sort(), [...owners].sort(), '结束时应释放各自的浏览器标签页');
+    assert.match((r1 as any).result, /bot_1:sub:/);
+    assert.match((r2 as any).result, /bot_1:sub:/);
+  });
+
+  it('策略与名称：run_subtask 外层自动放行（内部工具各自审批）且有中文名称', () => {
+    const bot = makeCtx().bot;
+    const d = decide({ ...bot, approvalMode: 'always' }, SUBTASK_TOOL_NAME, { goal: '查日志' });
+    assert.equal(d.action, 'allow');
+    assert.equal(d.basis, 'safe');
+    assert.equal(toolTitle(SUBTASK_TOOL_NAME), '派出临时子任务');
+  });
+
+  after(async () => {
+    await Promise.allSettled([runQueue.close(), routineQueue.close(), deliveryQueue.close(), mailQueue.close(), pool.end()]);
+    (runQueue.opts.connection as any)?.disconnect?.();
+    redis.disconnect();
+  });
+});

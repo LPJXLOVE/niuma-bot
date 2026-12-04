@@ -64,7 +64,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
   };
   // owner：每个 Bot 用自己的标签页；profile：使用分配给这个 Bot 的云电脑浏览器身份（同网址多账号隔离）
   const browserProfile = ctx.bot.agentConfig?.browserProfileId || 'default';
-  const browser = (body: Record<string, unknown>) => browserCall(ctx.userId, { ...body, owner: ctx.bot.id, profile: browserProfile });
+  const browser = (body: Record<string, unknown>) => browserCall(ctx.userId, { ...body, owner: ctx.browserOwner || ctx.bot.id, profile: browserProfile });
   // 文件工具走 Bot 工作区：有云电脑在云电脑上，没有时模型 Bot 落在本机工作目录（lib/workspace.ts）
   const local = async () => {
     const { botWorkspace } = await import('../../lib/workspace.js');
@@ -339,7 +339,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         text: z.string().optional().describe('旧写法，等同于 until: [text]'),
         ms: z.number().int().optional(),
       }),
-      execute: (input) => browserCall(ctx.userId, { action: 'wait', ...input, owner: ctx.bot.id, profile: browserProfile }, ((input.timeoutSec ?? (input.ms ? input.ms / 1000 : 60)) + 60) * 1000),
+      execute: (input) => browserCall(ctx.userId, { action: 'wait', ...input, owner: ctx.browserOwner || ctx.bot.id, profile: browserProfile }, ((input.timeoutSec ?? (input.ms ? input.ms / 1000 : 60)) + 60) * 1000),
     }),
     browser_run: tool({
       description:
@@ -392,7 +392,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           const waitSec = steps.reduce((n, s) => n + (s.timeoutSec ?? (s.action === 'wait' || s.action === 'upload' ? 60 : 8)) + 15, 0);
           // 独立协议名：旧浏览器后端必须明确报不支持，不能把需要确认的批次当旧版 run 执行。
           const { run, ...snapshot } = await browserCall<{ run: RunResult; url?: string }>(ctx.userId, {
-            action: 'run_checked', steps, view: input.view, owner: ctx.bot.id, profile: browserProfile, confirmedAction,
+            action: 'run_checked', steps, view: input.view, owner: ctx.browserOwner || ctx.bot.id, profile: browserProfile, confirmedAction,
             approvalSteps: approvalSteps.filter((step) => step >= completed).map((step) => step - completed),
           }, (waitSec + 60) * 1000);
           const { confirmation, results, failed, ...summary } = run;
@@ -522,7 +522,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
         if (!text) return { error: `凭据 ${name} 没有 ${field} 字段` };
         // 安全边界：配置了适用网站（domain）时，服务端强制校验当前页面域名，防止钓鱼页或提示词注入跨站窃密
         if (s.row.domain?.trim()) {
-          const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => null);
+          const snap = await browserCall<{ url?: string }>(ctx.userId, { action: 'snapshot', owner: ctx.browserOwner || ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' }, 30_000).catch(() => null);
           const currentUrl = typeof snap?.url === 'string' ? snap.url : '';
           if (!currentUrl || !domainMatches(s.row.domain, currentUrl)) {
             let currentHost = currentUrl || '未知页面';
@@ -539,7 +539,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
           }
         }
         await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `把凭据 ${name} 的 ${field} 填入网页`, detail: { runId: ctx.runId } });
-        return browserCall(ctx.userId, { action: 'type', ref, text, submit, owner: ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' });
+        return browserCall(ctx.userId, { action: 'type', ref, text, submit, owner: ctx.browserOwner || ctx.bot.id, profile: ctx.bot.agentConfig?.browserProfileId || 'default' });
       },
     }),
   };

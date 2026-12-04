@@ -23,6 +23,8 @@ export interface RunContext {
   imagesInToolResults?: boolean;
   /** 巡视（只读，见 lib/patrol.ts） */
   patrol?: boolean;
+  /** 浏览器标签页隔离标识（临时子任务使用 `${bot.id}:sub:${subId}`，避免并发子任务互相抢页） */
+  browserOwner?: string;
 }
 
 export { decide } from '../lib/policy.js';

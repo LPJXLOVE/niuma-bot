@@ -11,8 +11,9 @@ import { decide, requestApproval, type RunContext } from './approval.js';
 import { skillMatchHint } from '../lib/skill-match.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
-import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, factoryTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools } from './tools/builtin.js';
+import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, factoryTools, sandboxTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
 import { modelCloudTools, modelMobileTools } from './cloud-tools.js';
+import { subtaskTools } from './subtask.js';
 import { registerFile } from '../lib/artifacts.js';
 import { addUserNames, afterGroupRun, completeFanoutTask, groupHistoryFor, groupMembers, groupPromptForAgent, renderBoard } from '../lib/groups.js';
 import { groupTools } from './group-tools.js';
@@ -538,6 +539,32 @@ export async function executeRun(runId: string) {
     }
     // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到
     for (const [k, v] of Object.entries(bot.agentConfig?.mcpToolPolicy ?? {})) if (v === 'block') delete tools[k];
+    // 临时子 Agent（run_subtask）：每个子任务使用独立 browserOwner 构造隔离的沙箱/浏览器工具（兼容 cloudDelegate 且并发不抢标签页）
+    const buildSubtaskSandboxTools = async (subCtx: RunContext): Promise<ToolSet> => {
+      let direct: ToolSet = { ...sandboxTools(subCtx), ...vaultTools(subCtx), ...deliveryTools(subCtx) };
+      if (workspace.kind === 'local') {
+        const { withoutCloudOnly } = await import('../lib/workspace.js');
+        direct = withoutCloudOnly(direct, cloud.local ?? { browser: false, commands: false });
+      }
+      if (bot.enabledTools) {
+        const allow = new Set(bot.enabledTools);
+        if (allow.has('bash')) allow.add('request_network_access');
+        allow.add('request_task_permissions');
+        direct = Object.fromEntries(Object.entries(direct).filter(([n]) => allow.has(n)));
+      }
+      return direct;
+    };
+    const subtaskPool: ToolSet = { ...tools, ...(cloud.delegated ? await buildSubtaskSandboxTools(ctx) : {}) };
+    tools = {
+      ...tools,
+      ...subtaskTools(ctx, {
+        model,
+        providerId: activeBot!.providerId ?? run.providerId ?? null,
+        modelId: activeBot!.modelId ?? run.modelId ?? null,
+        poolTools: subtaskPool,
+        buildTools: buildSubtaskSandboxTools,
+      }),
+    };
     // 按任务加载工具：浏览器、保险箱、团队协作按需加载（工具定义是每次请求最大的固定开销）
     const lastText = (() => {
       const c = (lastUser?.content as any)?.content;

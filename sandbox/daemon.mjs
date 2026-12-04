@@ -812,7 +812,8 @@ async function assertNotOthersPrivate(file, owner) {
     if (real === protectedDir || real.startsWith(protectedDir + path.sep)) throw new Error('不能访问浏览器的登录状态目录');
   }
   if (real === BOTS_DIR || real.startsWith(BOTS_DIR + path.sep)) {
-    const mine = owner ? path.join(BOTS_DIR, botDirName(owner)) : null;
+    const baseOwner = owner ? String(owner).split(':')[0] : '';
+    const mine = baseOwner ? path.join(BOTS_DIR, botDirName(baseOwner)) : null;
     if (!mine || !(real === mine || real.startsWith(mine + path.sep))) throw new Error('不能访问别的 Bot 的私有目录');
   }
 }
@@ -893,6 +894,14 @@ async function browser(body) {
     humanDialogs.delete(humanKey);
     if (human) await Promise.all([...human.pending].map((dialog) => dialog.dismiss().catch(() => {})));
     return { done: true };
+  }
+  if (body.action === 'close_owner') {
+    if (!owner) return { closed: 0 };
+    const pages = slot.ctx ? tabsOf(slot, owner) : [];
+    for (const pg of pages) await pg.close().catch(() => {});
+    slot.pages?.delete(owner);
+    actionSeq.delete(owner);
+    return { closed: pages.length };
   }
   const seq = (actionSeq.get(owner) ?? 0) + 1;
   actionSeq.set(owner, seq);
