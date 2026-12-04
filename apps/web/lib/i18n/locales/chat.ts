@@ -665,7 +665,7 @@ export const chatMessages = {
   'changeSet.colChange': { 'zh-CN': '改前 → 改后', en: 'Before → After' },
   'changeSet.colResult': { 'zh-CN': '结果', en: 'Result' },
   'changeSet.empty': { 'zh-CN': '（空）', en: '(empty)' },
-  'changeSet.hint': { 'zh-CN': '去掉不想改的条目，再点允许。批准后这些步骤不再逐条询问，但每一步都会对照这张清单复查；删除、付款照样会问。', en: 'Untick anything you do not want changed, then allow. Steps will not be asked one by one, but each is checked against this list; deletions and payments still ask.' },
+  'changeSet.hint': { 'zh-CN': '去掉不想改的条目，再点允许。批准后，本来要逐条问你的步骤（提交、发布这类）改成对照这张清单复查：清单里的直接做，清单外的照样问；删除、付款照样会问。', en: 'Untick anything you do not want changed, then allow. Steps that would normally ask you one by one (submit, publish and the like) are instead checked against this list: listed items go ahead, anything else still asks; deletions and payments still ask.' },
   'changeSet.approveSelected': { 'zh-CN': '允许勾选的 {n} 条', en: 'Allow {n} selected' },
   'changeSet.noneSelected': { 'zh-CN': '至少勾选一条；都不想改请点拒绝', en: 'Select at least one item, or deny' },
   'changeSet.status.pending': { 'zh-CN': '等你审批', en: 'Awaiting approval' },

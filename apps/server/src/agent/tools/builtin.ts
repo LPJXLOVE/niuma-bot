@@ -164,7 +164,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         title: z.string().min(1).max(120).describe('这张单子要做成什么，例如「双十一前把 37 件商品调到活动价」'),
         scope: z.object({
           kind: z.enum(['site_actions', 'connector_write']).describe('site_actions：在网站上改；connector_write：通过连接器改'),
-          where: z.string().min(1).max(120).describe('网站写域名（如 myseller.taobao.com），连接器写名字（如 Shopify）'),
+          where: z.string().min(1).max(120).describe('网站写域名（如 myseller.taobao.com；内网后台写 localhost、内网 IP 或主机名），连接器写名字（如 Shopify）'),
         }),
         items: z
           .array(z.object({
@@ -180,7 +180,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       execute: async ({ title, scope, items }) => {
         const cs = await import('../../lib/change-sets.js');
         const where = cs.normalizeScope(scope);
-        if (!where) return { error: '范围不可用：网站写具体的域名，连接器写名字，不接受 *' };
+        if (!where) return { error: '范围不可用：网站写具体的域名（内网后台写 localhost、内网 IP 或主机名，不带端口也行），连接器写名字，不接受 *' };
         const list = cs.normalizeItems(items);
         if (!list.length) return { error: '没有有效的条目：每条至少要写对象和改后的值' };
         const row = await cs.createChangeSet({ teamId: ctx.bot.teamId, botId: ctx.bot.id, conversationId: ctx.conversationId, runId: ctx.runId, title, scope: where, items: list });

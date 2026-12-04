@@ -43,7 +43,7 @@ export function normalizeGrants(list: unknown): { ok: TaskGrant[]; bad: string[]
       continue;
     }
     let where: string | null = whereRaw;
-    if (kind === 'site_actions') where = normalizeDomain(whereRaw);
+    if (kind === 'site_actions') where = normalizeSiteHost(whereRaw);
     else if (kind === 'connector_write') where = /^[\w.-]{1,64}$/.test(whereRaw) ? whereRaw.toLowerCase() : null;
     else if (kind === 'git_push') where = /^[\w.-]{1,64}$/.test(whereRaw) ? whereRaw : null;
     else if (kind === 'use_credential') where = /^[\w.-]{1,64}$/.test(whereRaw) ? whereRaw : null;
@@ -75,6 +75,30 @@ const hostOf = (url: string | undefined) => {
     return '';
   }
 };
+/**
+ * 任务授权、改动单的「网站」：公网域名同网络授权（normalizeDomain）；另外认内网地址——localhost、内网 IP、
+ * 单段主机名（erp）、.local/.lan 这类。它们只用来判断「当前页面在不在范围里」，不会放开网络访问（那边照样不认内网）
+ */
+export function normalizeSiteHost(input: string): string | null {
+  const domain = normalizeDomain(input);
+  if (domain) return domain;
+  const h = String(input ?? '').trim().toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/[/?#].*$/, '').replace(/^[^@]*@/, '').replace(/:\d+$/, '').replace(/\.$/, '');
+  if (h === 'localhost') return h;
+  // 容器看宿主机用的别名，不是谁的内网后台
+  if (h === 'host.docker.internal') return null;
+  const ip = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ip) {
+    const [a, b] = [Number(ip[1]), Number(ip[2])];
+    if (ip.slice(1).some((x) => Number(x) > 255)) return null;
+    const internal = a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    return internal ? h : null;
+  }
+  if (/^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$/.test(h)) return h;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(internal|local|localhost|lan|home\.arpa|intranet|corp)$/.test(h)) return h;
+  return null;
+}
+
 const siteCovered = (host: string, domain: string) => !!host && (domain.startsWith('*.') ? host.endsWith(domain.slice(1)) : host === domain || host.endsWith(`.${domain}`));
 
 /** 和推送一起出现也无害的 git 子命令（commit --amend、reset、clean、rebase 不在里面） */

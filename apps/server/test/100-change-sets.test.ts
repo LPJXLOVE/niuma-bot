@@ -35,6 +35,12 @@ describe('改动单：整理和预览', () => {
     assert.deepEqual(normalizeScope({ kind: 'site_actions', where: 'https://seller.example.com/items' }), { kind: 'site_actions', where: 'seller.example.com' });
     assert.equal(normalizeScope({ kind: 'site_actions', where: '*' }), null);
     assert.equal(normalizeScope({ kind: 'git_push', where: 'origin' }), null);
+    // 内网后台也能提单（真实测试里 localhost:8099 被拒，Bot 卡住）；公网 IP、容器的宿主机别名不收
+    assert.deepEqual(normalizeScope({ kind: 'site_actions', where: 'http://localhost:8099/' }), { kind: 'site_actions', where: 'localhost' });
+    assert.deepEqual(normalizeScope({ kind: 'site_actions', where: '192.168.1.20:8080' }), { kind: 'site_actions', where: '192.168.1.20' });
+    assert.deepEqual(normalizeScope({ kind: 'site_actions', where: 'erp' }), { kind: 'site_actions', where: 'erp' });
+    assert.equal(normalizeScope({ kind: 'site_actions', where: '8.8.8.8' }), null);
+    assert.equal(normalizeScope({ kind: 'site_actions', where: 'host.docker.internal' }), null);
     const items = normalizeItems([{ target: '商品A', field: '售价', before: '99', after: '89' }, { target: '', after: '1' }, { target: '商品B', after: '' }, { target: '商品C', after: '59' }]);
     assert.deepEqual(items.map((i) => [i.id, i.target]), [['c1', '商品A'], ['c2', '商品C']]);
     const text = describeChangeSet({ title: '调价', scope: { kind: 'site_actions', where: 'seller.example.com' }, items, rollbackOf: null });
@@ -145,6 +151,24 @@ describe('改动单：审批、复查、回报、回滚', () => {
     assert.deepEqual(original.rollbacks.map((x: any) => x.id), [r.rollbackId]);
     const d = await waitRun(c, conversationId);
     assert.ok(d.messages.some((m: any) => /【回滚单 /.test(JSON.stringify(m.content))), '回滚说明作为用户消息交给了 Bot');
+  });
+
+  it('内网后台：范围写 localhost，在 localhost 页面上照样按清单复查', async () => {
+    const run2 = `run_cs_lan_${Date.now()}`;
+    await redis.set(`run:page:${run2}`, 'http://localhost:8099/edit/A', 'EX', 600);
+    const ctx2 = async () => ({ ...(await ctx()), runId: run2 });
+    const tools = guardTools(await ctx2(), sandboxTools(await ctx2()), []);
+    const result = tools.propose_changes.execute({ title: '内网改价', scope: { kind: 'site_actions', where: 'localhost:8099' }, items: [{ target: '商品A', field: '售价', before: '99', after: '89' }] }, {} as any) as Promise<any>;
+    let a: any;
+    for (let i = 0; i < 100 && !a; i++) {
+      a = (await db.select().from(schema.approvals).where(eq(schema.approvals.runId, run2))).find((x) => x.status === 'pending');
+      if (!a) await sleep(100);
+    }
+    assert.match(a.reason ?? '', /在网站 localhost 上改 1 条/);
+    await c.ok('POST', `/api/approvals/${a.id}`, { decision: 'approve' });
+    assert.ok((await result).changeSetId);
+    const fake = { browser_click_xy: { description: 'x', inputSchema: z.object({ x: z.number(), y: z.number(), label: z.string() }), execute: async () => ({ clicked: true }) } } as any;
+    assert.deepEqual(await guardTools(await ctx2(), fake, []).browser_click_xy.execute({ x: 1, y: 1, label: '提交 商品A 的新售价' }, {} as any), { clicked: true }, '清单里的直接做');
   });
 
   it('别的团队看不到也回滚不了', async () => {
