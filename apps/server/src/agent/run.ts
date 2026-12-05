@@ -50,6 +50,8 @@ import { markPrivateData, markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { createProgressGuard, stallStep } from './progress.js';
+import { compactForWindow, isTruncated, learnedWindow, openPlanItems, truncationMessage } from './context-window.js';
+import { contextWindowOf, rememberWindow } from './context-window-store.js';
 import { inspectScreen } from './visual-check.js';
 import { progressAuditHooks } from './progress-audit.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
@@ -699,6 +701,8 @@ export async function executeRun(runId: string) {
     });
     const guardedTools = guardTools(ctx, tools, await sensitiveStrings(bot.teamId), mcp.toolAccess);
 
+    // 已知的模型窗口（Bot 设置里写明的，或以前被截断时学到的）；换了备用模型就不再按它处理
+    let ctxWindow = await contextWindowOf(activeBot ?? bot);
     const runStreamWithModel = async (activeModel: typeof model, priorMessages: ModelMessage[], modelTag: string) => {
       const res = streamText({
         experimental_steering: steering,
@@ -717,7 +721,9 @@ export async function executeRun(runId: string) {
         ],
         tools: guardedTools,
         prepareStep: async ({ stepNumber, messages, steps }) => {
-          const pruned = pruneOldBrowserSnapshots(messages);
+          // 上一步的输入已经接近模型窗口：先把较早的工具输出截短，免得下一步被窗口截断（见 context-window.ts）
+          const lastIn = (steps.at(-1) as any)?.usage?.inputTokens as number | undefined;
+          const pruned = compactForWindow(pruneOldBrowserSnapshots(messages), lastIn, ctxWindow);
           // 进展检测；第一次卡住时，能看图的模型再请一个独立观察者看一眼当前截图（换观察者，而不是让它再看仔细点）
           const { stall: _stall, ...stallResult } = await stallStep(progress, steps, messages, pruned, {
             inspect: ctx.imagesInToolResults ? (img) => inspectScreen(activeModel, img, { abortSignal: abort.signal, onLanguageModelCallEnd: usageRecorder({ runId }) }) : undefined,
@@ -815,8 +821,21 @@ export async function executeRun(runId: string) {
         status: `主模型暂时不可用，已自动切换至备用模型 ${fb.providerName} · ${fb.modelId}`,
       });
       preFallbackMessages = completedSteps.flat();
+      ctxWindow = null;
       ctx.imagesInToolResults = supportsImagesInToolResults(fb.model);
       result = await runStreamWithModel(fb.model, preFallbackMessages, `fallback:${fb.modelId}`);
+    }
+
+    // 输出被截断（多半是上下文窗口满了）不是正常结束：如实记为失败，并记下窗口大小供下次提前截短。
+    // 已完成的步骤由下面的失败处理写进记录
+    {
+      const finish = await result.finishReason;
+      if (isTruncated(finish)) {
+        const last = (await result.steps).at(-1) as any;
+        const learned = learnedWindow(last?.usage);
+        if (learned && !ctxWindow && !preFallbackMessages.length) await rememberWindow(activeBot ?? bot, learned);
+        throw new Error(truncationMessage(last?.usage, ctxWindow ?? learned));
+      }
     }
 
     // 等追加消息都有了结果（交给 Bot / 没来得及），再写记录
@@ -854,7 +873,8 @@ export async function executeRun(runId: string) {
       tools: (st.toolCalls ?? []).map((c: any) => c.toolName),
       resultChars: (st.toolResults ?? []).map((r: any) => JSON.stringify(r.output ?? '').length),
     }));
-    await db.update(schema.runs).set({ usage: { ...total, steps } as any, ...normalizeUsage(total) }).where(eq(schema.runs.id, runId));
+    const planOpen = openPlanItems(responseMessages as any);
+    await db.update(schema.runs).set({ usage: { ...total, steps, ...(planOpen?.length ? { planOpen: planOpen.length } : {}) } as any, ...normalizeUsage(total) }).where(eq(schema.runs.id, runId));
   } catch (e: any) {
     if (abort.signal.aborted) {
       status = 'cancelled';

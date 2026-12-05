@@ -1,0 +1,84 @@
+/**
+ * 上下文窗口：运行中的上下文不能撑满模型窗口。
+ *
+ * 真实案例（2026-12-05，抖音发布任务，本地 Ollama qwen4:35b-a3b，窗口 32768）：
+ * 53 个工具定义 + 系统提示一开始就占 1.5 万，每次浏览器操作再加 1～3 千，十几步后输入到 32711、32742，
+ * 剩下的空间只够生成一两句话，Ollama 以 finish_reason=length 收尾——没有工具调用。
+ * 表面上看是「说了要做下一步，却没做」，其实是被截断。三次「提前停止」最后一步的输入全部贴着窗口上限。
+ *
+ * 所以两件事：
+ * 1. 被截断（finishReason = length）不是正常结束，要如实标记为失败，并记下窗口大小（isTruncated / truncationMessage / learnedWindow）。
+ * 2. 接近窗口时提前把较早的工具输出截短，腾出空间（compactForWindow）。
+ */
+/** 上一步的输入超过窗口的这个比例，开始截短较早的工具输出 */
+export const COMPACT_AT = 0.7;
+/** 超过这个比例，截得更狠 */
+export const COMPACT_HARD_AT = 0.85;
+
+const MARK = '较早的工具输出已截断，为腾出上下文窗口';
+
+export function isTruncated(finishReason: string | undefined | null): boolean {
+  return finishReason === 'length';
+}
+
+export function truncationMessage(usage: { inputTokens?: number; outputTokens?: number } | undefined, window: number | null): string {
+  const used = usage?.inputTokens != null ? `，这一步输入 ${usage.inputTokens} + 输出 ${usage.outputTokens ?? 0} token` : '';
+  const win = window ? `（已知窗口 ${window}）` : '';
+  return `模型的输出被截断（finish_reason=length）${used}${win}：多半是上下文窗口已满。可以在 Bot 设置里换用窗口更大的模型，或把任务拆小后重试。`;
+}
+
+/** 从一次被截断的响应推断窗口：输入很大、输出只有寥寥几个 token，说明是被窗口挡住而不是输出长度上限 */
+export function learnedWindow(usage: { inputTokens?: number; outputTokens?: number } | undefined): number | null {
+  const i = usage?.inputTokens ?? 0;
+  const o = usage?.outputTokens ?? 0;
+  if (i < 4096 || o > 512) return null;
+  return i + o + 1;
+}
+
+/**
+ * 上一步的输入已经接近窗口时，把较早的工具输出截短（保留最近几条完整）。
+ * 返回的消息会作为后面步骤的输入（AI SDK 把 prepareStep 返回的 messages 延续下去），所以一次截到位，不会每步都动。
+ * 没到阈值 / 不知道窗口 → 原样返回，不影响大窗口的模型。
+ */
+export function compactForWindow<T extends { role: string; content: any }>(messages: T[], lastInputTokens: number | null | undefined, window: number | null): T[] {
+  if (!window || !lastInputTokens) return messages;
+  const ratio = lastInputTokens / window;
+  if (ratio < COMPACT_AT) return messages;
+  const hard = ratio >= COMPACT_HARD_AT;
+  const keepRecent = hard ? 1 : 3;
+  const limit = hard ? 200 : 500;
+  const toolIdx = messages.map((m, i) => (m.role === 'tool' ? i : -1)).filter((i) => i >= 0);
+  const old = new Set(toolIdx.slice(0, Math.max(0, toolIdx.length - keepRecent)));
+  if (!old.size) return messages;
+  let any = false;
+  const out = messages.map((m, i) => {
+    if (!old.has(i) || !Array.isArray(m.content)) return m;
+    let changed = false;
+    const content = m.content.map((p: any) => {
+      if (p?.type !== 'tool-result') return p;
+      const s = JSON.stringify(p.output?.value ?? p.output) ?? '';
+      const already = typeof p.output?.value === 'string' && p.output.value.includes(MARK);
+      if (s.length <= limit + (already ? 120 : 0)) return p;
+      changed = true;
+      const head = already ? String(p.output.value).slice(0, limit) : s.slice(0, limit);
+      return { ...p, output: { type: 'text', value: `${head}…（${MARK}；原长 ${s.length} 字符）` } };
+    });
+    if (!changed) return m;
+    any = true;
+    return { ...m, content } as T;
+  });
+  return any ? out : messages;
+}
+
+/** 最近一次 update_plan 里还没完成的项（没有计划返回 null）。只用来观察，不用来决定要不要继续 */
+export function openPlanItems(messages: Array<{ role: string; content: any }>): string[] | null {
+  let items: any[] | null = null;
+  for (const m of messages) {
+    if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
+    for (const p of m.content) {
+      if (p?.type === 'tool-call' && p.toolName === 'update_plan' && Array.isArray(p.input?.items) && p.input.items.length) items = p.input.items;
+    }
+  }
+  if (!items) return null;
+  return items.filter((i) => i?.status !== 'completed').map((i) => String(i?.title ?? '').trim()).filter(Boolean);
+}

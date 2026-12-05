@@ -41,6 +41,8 @@ export type McpServerConfig =
 /** 本机 Agent 引擎的配置 */
 export interface AgentConfig {
   webSearchEnabled?: boolean;
+  /** 模型的上下文窗口（token）。本地模型（Ollama 等）的窗口通常只有 3 万多，写明后运行中会提前截短较早的工具输出；留空则只在被截断后自动学习 */
+  contextWindow?: number | null;
   /** 工作目录（绝对路径），默认 data/agents/<botId> */
   cwd?: string;
   /** 同一时间只做一件事，其余任务排队。本机 Agent 始终如此；模型 Bot 可以单独开启 */
