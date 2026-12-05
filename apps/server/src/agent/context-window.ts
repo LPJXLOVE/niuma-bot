@@ -12,8 +12,9 @@
  */
 /** 上一步的输入超过窗口的这个比例，开始截短较早的工具输出 */
 export const COMPACT_AT = 0.7;
-/** 超过这个比例，截得更狠 */
-export const COMPACT_HARD_AT = 0.85;
+/** 触发后只留最近几条工具结果完整，其余截到 COMPACT_LIMIT 字符 */
+export const COMPACT_KEEP = 1;
+export const COMPACT_LIMIT = 200;
 
 const MARK = '较早的工具输出已截断，为腾出上下文窗口';
 
@@ -36,19 +37,22 @@ export function learnedWindow(usage: { inputTokens?: number; outputTokens?: numb
 }
 
 /**
- * 上一步的输入已经接近窗口时，把较早的工具输出截短（保留最近几条完整）。
- * 返回的消息会作为后面步骤的输入（AI SDK 把 prepareStep 返回的 messages 延续下去），所以一次截到位，不会每步都动。
+ * 上一步的输入已经接近窗口时，把较早的工具输出一次折到位：只留最近 COMPACT_KEEP 条完整，其余截到 COMPACT_LIMIT 字符。
+ * 返回的消息会作为后面步骤的输入（AI SDK 把 prepareStep 返回的 messages 延续下去）。
+ *
+ * 为什么必须一次折到位（2026-12-05 实测，Ollama，未命中的提示词只有约 280 token/秒）：
+ * 原来「留最近 3 条」是滚动的——输入一直在 70% 以上时，每走一步就有一条滑出最近 3 条、被截短一次，
+ * 被改的位置正是最近几页的起点，往后约 7～9k token 的缓存每步都作废，10 个步骤各多花 20～30 秒，占模型总耗时的一半以上。
+ * 只留 1 条，折叠后输入回到约 60%，之后要涨回 70% 才会再动，缓存失效的次数从每步一次降到每几步一次。
+ * 用录下的真实轨迹离线重放：重算量 74.6k → 39.9k token（-46%），大量未命中的步 8 → 1。
+ *
  * 没到阈值 / 不知道窗口 → 原样返回，不影响大窗口的模型。
  */
 export function compactForWindow<T extends { role: string; content: any }>(messages: T[], lastInputTokens: number | null | undefined, window: number | null): T[] {
   if (!window || !lastInputTokens) return messages;
-  const ratio = lastInputTokens / window;
-  if (ratio < COMPACT_AT) return messages;
-  const hard = ratio >= COMPACT_HARD_AT;
-  const keepRecent = hard ? 1 : 3;
-  const limit = hard ? 200 : 500;
+  if (lastInputTokens / window < COMPACT_AT) return messages;
   const toolIdx = messages.map((m, i) => (m.role === 'tool' ? i : -1)).filter((i) => i >= 0);
-  const old = new Set(toolIdx.slice(0, Math.max(0, toolIdx.length - keepRecent)));
+  const old = new Set(toolIdx.slice(0, Math.max(0, toolIdx.length - COMPACT_KEEP)));
   if (!old.size) return messages;
   let any = false;
   const out = messages.map((m, i) => {
@@ -57,11 +61,10 @@ export function compactForWindow<T extends { role: string; content: any }>(messa
     const content = m.content.map((p: any) => {
       if (p?.type !== 'tool-result') return p;
       const s = JSON.stringify(p.output?.value ?? p.output) ?? '';
-      const already = typeof p.output?.value === 'string' && p.output.value.includes(MARK);
-      if (s.length <= limit + (already ? 120 : 0)) return p;
+      // 已经截短过的（长度只比上限多出说明文字）不再动，保证重复执行不变
+      if (s.length <= COMPACT_LIMIT + 120) return p;
       changed = true;
-      const head = already ? String(p.output.value).slice(0, limit) : s.slice(0, limit);
-      return { ...p, output: { type: 'text', value: `${head}…（${MARK}；原长 ${s.length} 字符）` } };
+      return { ...p, output: { type: 'text', value: `${s.slice(0, COMPACT_LIMIT)}…（${MARK}；原长 ${s.length} 字符）` } };
     });
     if (!changed) return m;
     any = true;

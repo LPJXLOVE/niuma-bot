@@ -7,12 +7,12 @@
  *
  * 预测（写在改代码之前）：
  * 1. finish_reason=length 且输出只有几十 token，能推出窗口 32768；输出很长的 length（输出长度上限）不会被当成窗口；
- * 2. 输入逼近窗口时，较早的工具输出被截短、最近几条完整保留；没到阈值 / 不知道窗口 → 原样返回（不影响大窗口模型）；
- * 3. 截短后重复执行不再变化（一次到位，不会每步都动）。
+ * 2. 输入逼近窗口时，较早的工具输出一次折到位、只留最近 1 条完整；没到阈值 / 不知道窗口 → 原样返回（不影响大窗口模型）；
+ * 3. 缓存稳定：折叠之后到输入再涨回阈值之前，较早的消息不会再被改动（滚动式每步都改，这是 2026-12-05 实测拖慢模型一倍的原因）。
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { COMPACT_AT, COMPACT_HARD_AT, compactForWindow, isTruncated, learnedWindow, openPlanItems, truncationMessage } from '../src/agent/context-window.ts';
+import { COMPACT_AT, COMPACT_LIMIT, compactForWindow, isTruncated, learnedWindow, openPlanItems, truncationMessage } from '../src/agent/context-window.ts';
 
 const tool = (id: string, text: string) => ({
   role: 'tool' as const,
@@ -56,7 +56,7 @@ describe('被截断：回放真实响应', () => {
   });
 });
 
-describe('接近窗口时截短较早的工具输出', () => {
+describe('接近窗口时一次折到位', () => {
   it('不知道窗口、或没到阈值：原样返回同一个数组', () => {
     const h = history();
     assert.equal(compactForWindow(h, 32000, null), h);
@@ -64,28 +64,40 @@ describe('接近窗口时截短较早的工具输出', () => {
     assert.equal(compactForWindow(h, Math.floor(32768 * COMPACT_AT) - 1, 32768), h);
   });
 
-  it('到了阈值：较早的截短，最近 3 条工具结果完整保留', () => {
+  it('到了阈值：只留最近 1 条完整，之前的全部截短，其余消息不动', () => {
     const h = history();
     const out = compactForWindow(h, Math.ceil(32768 * COMPACT_AT), 32768);
     assert.notEqual(out, h);
-    assert.ok(textOf(out[1]).length < 800 && textOf(out[2]).length < 800);
-    for (const i of [3, 4, 5]) assert.equal(out[i], h[i]);
+    for (const i of [1, 2, 3, 4]) assert.ok(textOf(out[i]).length < COMPACT_LIMIT + 200, `第 ${i} 条应被截短`);
+    assert.equal(out[5], h[5]);
     assert.equal(out[0], h[0]);
     assert.equal(out[6], h[6]);
-  });
-
-  it('逼近上限（实测的 32711）：截得更狠，只留最近 1 条', () => {
-    const h = history();
-    const out = compactForWindow(h, 32711, 32768);
-    assert.ok(32711 / 32768 >= COMPACT_HARD_AT);
-    for (const i of [1, 2, 3, 4]) assert.ok(textOf(out[i]).length < 500);
-    assert.equal(out[5], h[5]);
   });
 
   it('一次到位：对结果再执行一次不再变化；工具调用的配对没被破坏', () => {
     const once = compactForWindow(history(), 32711, 32768);
     assert.equal(compactForWindow(once, 32711, 32768), once);
     assert.deepEqual(once.filter((m) => m.role === 'tool').map((m: any) => m.content[0].toolCallId), ['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('缓存稳定：折叠后输入回落，之后每步只追加整页，较早的消息不再被改动，直到输入再涨回阈值', () => {
+    // 模拟真实情形：固定部分约 1.55 万 token，每步追加一整页（约 8k 字符 ≈ 2.6k token）
+    const window = 32768, fixed = 15471, perChar = 0.33;
+    let msgs: any[] = [{ role: 'user', content: '发布视频' }];
+    let lastIn: number | null = null;
+    let rewrites = 0;
+    for (let step = 0; step < 24; step++) {
+      msgs = [...msgs, tool(`s${step}`, big(8000))];
+      const sent = compactForWindow(msgs, lastIn, window);
+      // 除了刚追加的这一条，较早的消息有没有被改
+      const touched = sent.slice(0, -1).some((m, i) => m !== msgs[i]);
+      if (touched) rewrites++;
+      msgs = sent;
+      lastIn = fixed + perChar * msgs.reduce((n, m) => n + JSON.stringify(m.content).length, 0);
+    }
+    // 滚动式折叠在这个场景里每步都会改（约 20 次）；一次折到位应当只在输入涨回阈值时才改
+    assert.ok(rewrites <= 8, `24 步里改写了 ${rewrites} 次，缓存会频繁失效`);
+    assert.ok(rewrites >= 1);
   });
 });
 
