@@ -51,6 +51,7 @@ import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './atta
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { createProgressGuard, stallStep } from './progress.js';
 import { compactForWindow, isTruncated, learnedWindow, openPlanItems, truncationMessage } from './context-window.js';
+import { stripNul } from '../lib/strip-nul.js';
 import { contextWindowOf, rememberWindow } from './context-window-store.js';
 import { inspectScreen } from './visual-check.js';
 import { progressAuditHooks } from './progress-audit.js';
@@ -436,7 +437,7 @@ export async function executeRun(runId: string) {
       }
       let seq = await nextSeq(conversationId);
       if (r.messages.length) {
-        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot!.id, content: m as any, seq: seq++ })));
+        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot!.id, content: stripNul(m) as any, seq: seq++ })));
       }
       await db.update(schema.runs).set({ usage: r.usage as any, ...normalizeUsage(r.usage) }).where(eq(schema.runs.id, runId));
       const results = new Map<string, boolean>();
@@ -853,14 +854,14 @@ export async function executeRun(runId: string) {
           const f = items.get(id);
           if (f) rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: seq++ });
         }
-        for (const m of st.response.messages) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: m as any, seq: seq++ });
+        for (const m of st.response.messages) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any, seq: seq++ });
       });
       if (rows.length) await db.insert(schema.messages).values(rows);
       await fu.removeFollowups(conversationId, [...deliveredByStep.values()].flat());
       persistedFollowups = true;
     } else if (responseMessages.length) {
       await db.insert(schema.messages).values(
-        responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: m as any, seq: seq++ })),
+        responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any, seq: seq++ })),
       );
     }
     persistedSteps = true;
@@ -898,7 +899,7 @@ export async function executeRun(runId: string) {
             placed.push(id);
             rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: seq++ });
           }
-          for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: run.botId, content: m as any, seq: seq++ });
+          for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: run.botId, content: stripNul(m) as any, seq: seq++ });
         });
         if (rows.length) await db.insert(schema.messages).values(rows);
         if (placed.length) await removeFollowups(conversationId, placed);
