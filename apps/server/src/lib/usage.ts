@@ -40,7 +40,7 @@ export async function monthTokens(teamId: string, reader: Pick<typeof db, 'execu
  * Replayed call IDs replace their snapshot instead of adding tokens twice. Writes are serialized.
  * Background calls reuse the existing reflect category and never count as user tasks.
  */
-export function usageRecorder(target: { runId: string } | { botId: string; conversationId: string; kind: string; parentRunId?: string }) {
+export function usageRecorder(target: { runId: string } | { botId: string; conversationId: string; kind: string; parentRunId?: string; providerId?: string; modelId?: string }) {
   const calls = new Map<string, ReturnType<typeof normalizeUsage>>();
   const id = 'runId' in target ? target.runId : newId('run');
   const startedAt = new Date();
@@ -56,7 +56,7 @@ export function usageRecorder(target: { runId: string } | { botId: string; conve
     const save = async () => {
       if ('runId' in target) await db.update(schema.runs).set({ ...totals, usage }).where(eq(schema.runs.id, id));
       else await db.insert(schema.runs).values({ id, botId: target.botId, conversationId: target.conversationId,
-        trigger: 'reflect', status: 'succeeded', ...totals, usage, createdAt: startedAt, finishedAt: new Date() })
+        trigger: 'reflect', status: 'succeeded', providerId: target.providerId, modelId: target.modelId, ...totals, usage, createdAt: startedAt, finishedAt: new Date() })
         .onConflictDoUpdate({ target: schema.runs.id, set: { ...totals, usage, finishedAt: new Date() } });
     };
     pending = pending.then(save);

@@ -119,7 +119,7 @@ export async function internalRoutes(app: FastifyInstance) {
     const [bot] = await db.select({ teamId: schema.bots.teamId }).from(schema.bots).where(eq(schema.bots.id, run.botId)).limit(1);
     if (!bot) return reply.code(404).send({ error: 'Bot 不存在' });
     const { recallMemories } = await import('../lib/memory-service.js');
-    return recallMemories(run.botId, bot.teamId, { ids: b.ids, query: b.query });
+    return recallMemories(run.botId, bot.teamId, { ids: b.ids, query: b.query, conversationId: run.conversationId, runId: run.id });
   });
 
   /** 本机 Agent 通过 MCP 工具 recall_history 检索跨会话情景摘要与交付物 */
@@ -144,6 +144,8 @@ export async function internalRoutes(app: FastifyInstance) {
       limit: b.limit,
       allBots: b.allBots,
       excludeConversationId: run.conversationId,
+      conversationId: run.conversationId,
+      runId: run.id,
     });
     return { episodes, ...(episodes.length ? {} : { note: '没有找到匹配的历史对话记录' }) };
   });

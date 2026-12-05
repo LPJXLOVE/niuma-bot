@@ -1,0 +1,38 @@
+/** Free, deterministic before/after checks. These measure pipeline contracts, NOT model accuracy or provider cache hits. */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { cleanMemory, renderMemories, type MemoryRow } from '../src/lib/memory.js';
+import { selectRelevantContext, shouldRunSelector } from '../src/lib/memory-selector.js';
+
+const arg = (name: string, fallback = '') => process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : fallback;
+const habit: MemoryRow = { id: 'mem_units', kind: 'feedback', title: '报表金额', content: '以后报表金额使用万元', trust: 'trusted' };
+const pending: MemoryRow = { ...habit, id: 'mem_pending', trust: 'pending' };
+const checks: { id: string; pass: boolean; observed: unknown }[] = [];
+const check = (id: string, pass: boolean, observed: unknown) => checks.push({ id, pass, observed });
+const solo = renderMemories([habit]);
+check('feedback-only-has-behavior-section', solo.includes('已确认的工作习惯'), solo);
+const mixed = renderMemories([habit, { id: 'mem_fact', kind: 'reference', content: '售后资料在知识库' }]);
+check('mixed-keeps-habit-and-fact', mixed.includes(habit.content) && mixed.includes('售后资料'), mixed);
+check('pending-never-injected', !renderMemories([pending]).includes(pending.content), renderMemories([pending]));
+check('short-followup-enters-recall', shouldRunSelector('继续', 1, 1), shouldRunSelector('继续', 1, 1));
+const empty = await selectRelevantContext({ query: '报表金额如何表达', overflowMemories: [habit], episodes: [], executeSelector: async () => ({ text: '{"memoryIds":[],"episodeIds":[]}' }) });
+check('explicit-no-match-is-respected', !empty.usedFallback && !empty.memories.length, { ids: empty.memories.map(m => m.id), usedFallback: empty.usedFallback });
+const failed = await selectRelevantContext({ query: '报表金额如何表达', overflowMemories: [habit], episodes: [], executeSelector: async () => { throw new Error('Offline fixture'); } });
+check('provider-error-still-falls-back', failed.usedFallback && failed.memories[0]?.id === habit.id, failed.memories.map(m => m.id));
+const long = `${'流程步骤和注意事项。'.repeat(90)}最后一步需要主管复核`;
+const stored = cleanMemory({ content: long });
+check('long-body-preserved', stored?.content === long, { inputLength: long.length, storedLength: stored?.content.length, tailPreserved: stored?.content.endsWith('主管复核') });
+const far = Array.from({ length: 80 }, (_, i): MemoryRow => ({ id: `mem_${i}`, title: `资料 ${i}`, kind: 'reference', content: i === 79 ? '水星合作方的对接人是李梅' : `其他资料第 ${i} 条` }));
+let catalog = '';
+await selectRelevantContext({ query: '水星合作方找谁', overflowMemories: far, episodes: [], executeSelector: async r => { catalog = JSON.parse(r.prompt).catalog; return { text: '{"memoryIds":[],"episodeIds":[]}' }; } });
+check('lexical-match-outside-recent-60-is-candidate', catalog.includes('mem_79 '), { containsTarget: catalog.includes('mem_79 ') });
+const prior = arg('compare');
+const baseline = prior ? JSON.parse(readFileSync(prior, 'utf8')) : null;
+const report = { label: arg('label', 'current'), at: new Date().toISOString(), commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), scope: 'Deterministic pipeline checks only; no real LLM calls, no provider cache measurements', passed: checks.filter(c => c.pass).length, total: checks.length, checks };
+const out = path.resolve('evals/results', `memory-regression-${report.label}.json`);
+mkdirSync(path.dirname(out), { recursive: true });
+writeFileSync(out, JSON.stringify(report, null, 2) + '\n');
+const lines = ['# 记忆管线对照', '', report.scope, '', '| 用例 | 修改前 | 修改后 |', '|---|---|---|', ...checks.map(c => `| ${c.id} | ${baseline ? (baseline.checks.find((b: any) => b.id === c.id)?.pass ? '通过' : '失败') : '—'} | ${c.pass ? '通过' : '失败'} |`), '', `结果：${report.passed}/${report.total}。未测真实回答准确率、实际缓存命中或费用。`, ''];
+writeFileSync(out.replace(/\.json$/, '.md'), lines.join('\n'));
+console.log(JSON.stringify({ out, passed: report.passed, total: report.total, failures: checks.filter(c => !c.pass).map(c => c.id) }, null, 2));

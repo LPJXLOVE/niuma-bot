@@ -13,6 +13,7 @@ const key = (botId: string) => `memtrash:${botId}`;
 
 export interface TrashedMemory {
   id: string;
+  ownerUserId?: string | null;
   content: string;
   title: string | null;
   kind: string | null;
@@ -29,10 +30,11 @@ export async function trashMemory(botId: string, m: Omit<TrashedMemory, 'at'>) {
   await redis.expire(key(botId), TRASH_TTL_SECONDS);
 }
 
-export async function listTrash(botId: string): Promise<TrashedMemory[]> {
+export async function listTrash(botId: string, ownerUserId?: string | null): Promise<TrashedMemory[]> {
   const all = await redis.hvals(key(botId));
   return all
     .map((x) => JSON.parse(x) as TrashedMemory)
+    .filter(m => ownerUserId === undefined || (!!ownerUserId && m.ownerUserId === ownerUserId))
     .sort((a, b) => b.at.localeCompare(a.at));
 }
 

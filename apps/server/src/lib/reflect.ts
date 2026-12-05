@@ -1,3 +1,4 @@
+import { ownedBy, soleTranscriptUser } from './memory-owner.js';
 /**
  * 复盘：对话告一段落后，从对话里提炼值得长期记住的东西（偏好、纠正、稳定的事实），
  * 新增 / 更新 / 删除记忆（解决新旧说法的冲突）；发现同类请求反复出现时，建议做成定时任务或技能。
@@ -18,15 +19,16 @@ import { audit } from './audit.js';
 import { newId } from './id.js';
 import { createRedis, redis } from './redis.js';
 import { usageRecorder } from './usage.js';
-import { cleanMemory, defaultExpiresAt, isKind, looksSensitive, normMemory, redactSecrets, trustFor } from './memory.js';
+import { isKind, redactSecrets } from './memory.js';
 import { recordEpisodeForConversation } from './episodes.js';
 import { taintedBy } from './auto-review.js';
 import { intentOf } from './auto-review-rules.js';
 import { groundedInUser } from './reflect-ground.js';
-import { fingerprint, trashMemory } from './memory-trash.js';
+import { fingerprint } from './memory-trash.js';
 import { PREFERENCE_CUES, REFLECT_PROMPT } from './reflect-prompt.js';
-import { backfillTeamEmbeddings, computeEmbedding } from './memory-embed.js';
-import { listUserProfile, saveUserProfileItem } from './user-profile.js';
+import { backfillTeamEmbeddings } from './memory-embed.js';
+import { forgetMemory, rememberMemory, updateMemory } from './memory-service.js';
+import { listUserProfile } from './user-profile.js';
 import { scrub, sensitiveStrings } from './vault.js';
 
 type Bot = typeof schema.bots.$inferSelect;
@@ -152,6 +154,8 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
     if (all.length >= 2) {
       await recordEpisodeForConversation(conversationId, bot.id, conv.contextSummary).catch((e) => console.error('[episodes]', e?.message ?? e));
     }
+    const ownerUserId = soleTranscriptUser(all);
+    if (!ownerUserId) return { added: [], updated: [], deleted: [], suggestion: null, skipped: true };
     // 门控：有用户评价，或非群聊命中偏好/纠正线索（去掉 !rememberedHere 短路，避免长对话记 1 条漏 2 条）
     const needMemory = freshFeedback.length > 0 || (!isGroup && PREFERENCE_CUES.test(userText));
     const [{ n: convCount }] = isGroup
@@ -204,14 +208,14 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
     let transcript = lines.join('\n\n');
     if (transcript.length > 12_000) transcript = `……\n${transcript.slice(-12_000)}`;
 
-    const memories = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'))).orderBy(desc(schema.memories.updatedAt)).limit(MAX_MEMORIES_SHOWN);
-    const userProfiles = await listUserProfile(bot.teamId).catch(() => []);
+    const memories = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'), ownedBy(schema.memories.ownerUserId, ownerUserId))).orderBy(desc(schema.memories.updatedAt)).limit(MAX_MEMORIES_SHOWN);
+    const userProfiles = await listUserProfile(bot.teamId, ownerUserId).catch(() => []);
     // 最近 30 天这个 Bot 收到的请求（每个对话第一条用户消息），用来发现重复的事
     const since = new Date(Date.now() - 30 * 86_400_000);
     const recent = (await db.execute(sql`
       select distinct on (m.conversation_id) m.content, m.created_at
       from messages m join conversations c on c.id = m.conversation_id
-      where c.bot_id = ${bot.id} and m.role = 'user' and m.created_at >= ${since} and c.kind = 'direct'
+      where c.bot_id = ${bot.id} and m.author_user_id = ${ownerUserId} and m.role = 'user' and m.created_at >= ${since} and c.kind = 'direct'
       order by m.conversation_id, m.seq asc`)) as any;
     const requests = ((recent.rows ?? recent) as any[])
       .sort((a, b) => +new Date(a.created_at) - +new Date(b.created_at))
@@ -239,7 +243,7 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
     const freshRunIds = [...new Set(fresh.map((m) => m.runId).filter((id): id is string => !!id))];
     const taintResults = await Promise.all(freshRunIds.map((rid) => taintedBy(rid).catch(() => null)));
     const taintedSource = taintResults.find(Boolean) ?? null;
-    const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => m.id), taintedSource, userTexts);
+    const applied = await applyPlan(bot, conversationId, plan, memories.map((m) => ({ id: m.id, version: m.version })), taintedSource, userTexts, ownerUserId);
 
     if (!isGroup) await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
     return applied;
@@ -248,75 +252,31 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
   }
 }
 
-async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan, knownIds: string[], taintedSource: string | null = null, userTexts: string[] = []) {
+async function applyPlan(bot: Bot, conversationId: string, plan: ReflectionPlan, knownMemories: { id: string; version: number }[], taintedSource: string | null = null, userTexts: string[] = [], ownerUserId?: string | null) {
   const applied = { added: [] as string[], updated: [] as string[], deleted: [] as string[], suggestion: null as string | null };
   const actor = { type: 'bot' as const, id: bot.id, name: bot.name };
-  const existing = await db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id));
-  const norm = normMemory;
-  // 读过外部内容的运行：能在用户原话里找到出处的记忆照常生效，找不到的才等用户确认
+  // All writes share validation, scope/taint checks, TTL, version checks, trash, and embedding invalidation.
+  const knownVersions = new Map(knownMemories.map(m => [m.id, m.version]));
+  const memoryActor = { botId: bot.id, teamId: bot.teamId, ownerUserId, conversationId, source: 'reflection' as const };
   const taintedFor = (content: string, evidence: unknown) => (taintedSource && !groundedInUser(content, evidence, userTexts) ? taintedSource : null);
   for (const op of plan.memories.slice(0, 10)) {
     if (op.op === 'add') {
-      const c = cleanMemory({ content: op.content, title: op.title, kind: op.type });
-      if (!c || looksSensitive(c.content)) continue;
-      const content = c.content;
-      const kind = c.kind ?? 'feedback';
-      const isUserScope = op.scope === 'user' || (!op.scope && kind === 'user');
-      if (isUserScope) {
-        const res = await saveUserProfileItem(bot.teamId, {
-          content,
-          title: c.title,
-          source: 'reflection',
-          taintedBy: taintedFor(content, op.evidence),
-        });
-        if (res.ok && !res.note?.includes('已经记过了')) applied.added.push(content);
-        continue;
-      }
-      if (existing.some((m) => norm(m.content) === norm(content))) continue;
-      const id = newId('mem');
-      await db.insert(schema.memories).values({
-        id,
-        botId: bot.id,
-        content,
-        title: c.title,
-        kind,
-        source: 'reflection',
-        conversationId,
-        expiresAt: defaultExpiresAt(kind),
-        ...trustFor(taintedFor(content, op.evidence)),
+      const kind = isKind(op.type) ? op.type : 'feedback';
+      const res = await rememberMemory({ ...memoryActor, taintedOverride: taintedFor(op.content, op.evidence) }, {
+        content: op.content, title: op.title, type: kind,
+        scope: op.scope === 'user' || (!op.scope && kind === 'user') ? 'user' : 'bot',
       });
-      void computeEmbedding(bot.teamId, `${c.title ?? ''}\n${content}`)
-        .then((vec) => (vec ? db.update(schema.memories).set({ embedding: vec }).where(eq(schema.memories.id, id)) : undefined))
-        .catch(() => {});
-      existing.push({ id, botId: bot.id, content } as any);
-      applied.added.push(content);
-    } else if (op.op === 'update' && knownIds.includes(op.id)) {
-      const c = cleanMemory({ content: op.content, title: op.title, kind: op.type });
-      if (!c || looksSensitive(c.content)) continue;
-      const content = c.content;
-      const old = existing.find((m) => m.id === op.id);
-      if (!old || old.source === 'user') continue;
-      const tainted = taintedFor(content, op.evidence);
-      if (tainted) {
-        if (existing.some((m) => norm(m.content) === norm(content))) continue;
-        const id = newId('mem');
-        await db.insert(schema.memories).values({ id, botId: bot.id, content, title: c.title ?? old.title, kind: c.kind ?? old.kind, source: 'reflection', conversationId, ...trustFor(tainted) });
-        existing.push({ id, botId: bot.id, content } as any);
-        applied.added.push(content);
-        continue;
-      }
-      await trashMemory(bot.id, { id: old.id, content: old.content, title: old.title ?? null, kind: old.kind ?? null, reason: 'reflect', how: 'rewrite' }).catch(() => {});
-      await db.update(schema.memories).set({ content, ...(c.title ? { title: c.title } : {}), ...(c.kind ? { kind: c.kind } : {}), source: 'reflection', conversationId, updatedAt: new Date(), version: sql`${schema.memories.version} + 1` }).where(and(eq(schema.memories.id, op.id), eq(schema.memories.botId, bot.id)));
-      applied.updated.push(content);
-    } else if (op.op === 'delete' && knownIds.includes(op.id)) {
-      if (taintedSource) continue;
-      const old = existing.find((m) => m.id === op.id);
-      if (!old || old.source === 'user') continue;
-      const [m] = await db.delete(schema.memories).where(and(eq(schema.memories.id, op.id), eq(schema.memories.botId, bot.id))).returning();
-      if (m) {
-        applied.deleted.push(m.content);
-        await trashMemory(bot.id, { id: m.id, content: m.content, title: m.title ?? null, kind: m.kind ?? null, reason: 'reflect', how: 'delete' }).catch(() => {});
-      }
+      if (res.ok && !res.note?.includes('已经记过了')) applied.added.push(op.content);
+    } else if (op.op === 'update' && knownVersions.has(op.id)) {
+      const res = await updateMemory({ ...memoryActor, taintedOverride: taintedFor(op.content, op.evidence) }, {
+        id: op.id, content: op.content, title: op.title, type: op.type, expectedVersion: knownVersions.get(op.id),
+      });
+      if (res.ok) (res.pending ? applied.added : applied.updated).push(op.content);
+    } else if (op.op === 'delete' && knownVersions.has(op.id) && !taintedSource) {
+      const [old] = await db.select().from(schema.memories).where(and(eq(schema.memories.id, op.id), eq(schema.memories.botId, bot.id)));
+      if (!old) continue;
+      const res = await forgetMemory({ ...memoryActor, taintedOverride: null }, op.id, knownVersions.get(op.id));
+      if (res.ok && !res.note) applied.deleted.push(old.content);
     }
   }
   if (applied.added.length || applied.updated.length || applied.deleted.length) {

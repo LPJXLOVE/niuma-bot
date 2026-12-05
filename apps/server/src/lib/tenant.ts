@@ -1,3 +1,4 @@
+import { ownedBy } from './memory-owner.js';
 /**
  * 多团队隔离：每个请求都带着当前团队；按 ID 读取资源时校验它属于这个团队。
  * 不属于时一律返回 404（不暴露别的团队的资源是否存在）。
@@ -71,7 +72,7 @@ export async function childOf<T extends typeof schema.memories | typeof schema.s
     .select({ x: table as any })
     .from(table as any)
     .innerJoin(schema.bots, eq(schema.bots.id, (table as any).botId))
-    .where(and(eq((table as any).id, id), eq(schema.bots.teamId, tenant(req).teamId)));
+    .where(and(eq((table as any).id, id), eq(schema.bots.teamId, tenant(req).teamId), ...(table === schema.memories ? [ownedBy(schema.memories.ownerUserId, tenant(req).userId)] : [])));
   if (!r) throw notFound(what);
   return (r as any).x as T['$inferSelect'];
 }

@@ -267,6 +267,13 @@
       "when": 1796355184033,
       "tag": "0037_approval_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796436880227,
+      "tag": "0038_memory_owner",
+      "breakpoints": true
     }
   ]
 }

@@ -1,9 +1,26 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildEmbedUrl, orderEmbedProviders } from '../src/lib/memory-embed.js';
+import { buildEmbedUrl, computeEmbedding, embeddingsEnabled, orderEmbedProviders } from '../src/lib/memory-embed.js';
 import { REFLECT_PROMPT } from '../src/lib/reflect-prompt.js';
 
 describe('记忆 P0：Embedding 多服务商兼容与复盘用户画像引导', () => {
+  it('向量默认关闭；只有显式开启才允许调用，禁用开关优先', async () => {
+    const enabled = process.env.MEMORY_EMBEDDING_ENABLED;
+    const disabled = process.env.MEMORY_EMBEDDING_DISABLED;
+    try {
+      delete process.env.MEMORY_EMBEDDING_ENABLED;
+      delete process.env.MEMORY_EMBEDDING_DISABLED;
+      assert.equal(embeddingsEnabled(), false);
+      assert.equal(await computeEmbedding('no-database-or-provider-needed', '金额单位'), null);
+      process.env.MEMORY_EMBEDDING_ENABLED = '1';
+      assert.equal(embeddingsEnabled(), true);
+      process.env.MEMORY_EMBEDDING_DISABLED = '1';
+      assert.equal(embeddingsEnabled(), false);
+    } finally {
+      if (enabled === undefined) delete process.env.MEMORY_EMBEDDING_ENABLED; else process.env.MEMORY_EMBEDDING_ENABLED = enabled;
+      if (disabled === undefined) delete process.env.MEMORY_EMBEDDING_DISABLED; else process.env.MEMORY_EMBEDDING_DISABLED = disabled;
+    }
+  });
   it('orderEmbedProviders 按 openai → openai-responses → openai-compatible 排序并过滤不支持的服务商', () => {
     const providers = [
       { id: 'p_ant', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', apiKeyEnc: 'enc' },

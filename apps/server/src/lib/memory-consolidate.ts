@@ -1,3 +1,4 @@
+import { memoryOwner, ownedBy } from './memory-owner.js';
 /**
  * 记忆整理：定期把一个 Bot 的记忆合并去重、清掉过时的、解决互相矛盾的。
  *
@@ -12,13 +13,13 @@
  * - 每次改动都写审计日志，被删掉的原文留在日志里，可以找回
  */
 import { generateText } from 'ai';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { audit } from './audit.js';
 import { cleanMemory, looksSensitive, redactSecrets, titleOf } from './memory.js';
-import { trashMemory } from './memory-trash.js';
 import { scrub, sensitiveStrings } from './vault.js';
 import { redis } from './redis.js';
+import { forgetMemory, updateMemory } from './memory-service.js';
 
 type Bot = typeof schema.bots.$inferSelect;
 type Row = typeof schema.memories.$inferSelect;
@@ -103,33 +104,38 @@ export interface ConsolidationResult {
 }
 
 /** 整理一个 Bot 的记忆。manual：用户点了按钮（不看 24 小时间隔和数量门槛，只要有 4 条以上） */
-export async function consolidateMemories(bot: Bot, opts: { manual?: boolean } = {}): Promise<ConsolidationResult> {
+export async function consolidateMemories(bot: Bot, opts: { manual?: boolean; ownerUserId?: string | null } = {}): Promise<ConsolidationResult> {
   const empty = (skipped: string, n = 0): ConsolidationResult => ({ skipped, merged: 0, updated: 0, deleted: 0, before: n, after: n });
-  const allRows = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted')));
+  const ownerUserId = await memoryOwner({ teamId: bot.teamId, ownerUserId: opts.ownerUserId });
+  if (!ownerUserId) return empty('没有明确的个人记忆归属');
+  const gateId = `${bot.id}:${ownerUserId}`;
+  const allRows = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'), ownedBy(schema.memories.ownerUserId, ownerUserId)));
 
   // 先自动归档已过期的非手动记忆（TTL 到期的 project 等易腐烂状态），无需浪费 LLM Token
   const nowMs = Date.now();
   const expired = allRows.filter((r) => r.source !== 'user' && r.expiresAt && +r.expiresAt <= nowMs);
   let expiredDeleted = 0;
+  const memoryActor = { botId: bot.id, teamId: bot.teamId, ownerUserId, source: 'bot' as const, taintedOverride: null, trashReason: 'consolidate' as const };
+  const removedExpired = new Set<string>();
   for (const r of expired) {
-    await trashMemory(bot.id, { id: r.id, content: r.content, title: r.title, kind: r.kind, reason: 'consolidate', how: 'delete' }).catch(() => {});
-    await db.delete(schema.memories).where(and(eq(schema.memories.id, r.id), eq(schema.memories.botId, bot.id)));
-    expiredDeleted++;
+    const res = await forgetMemory(memoryActor, r.id, r.version);
+    if (res.ok && !res.note) { expiredDeleted++; removedExpired.add(r.id); }
   }
-  const rows = expired.length ? allRows.filter((r) => !expired.some((e) => e.id === r.id)) : allRows;
+  const rows = allRows.filter(r => !removedExpired.has(r.id));
 
-  const editable = rows.filter((r) => r.source !== 'user');
+  // Long procedures are primary documents, not disposable summaries. Do not ask the model to compress them.
+  const editable = rows.filter((r) => r.source !== 'user' && r.content.length <= 500);
   if (rows.length < (opts.manual ? MIN_MEMORIES_MANUAL : MIN_MEMORIES) || editable.length < 2) {
     if (expiredDeleted > 0) return { merged: 0, updated: 0, deleted: expiredDeleted, before: allRows.length, after: rows.length };
     return empty('记忆太少，不需要整理', allRows.length);
   }
   if (!opts.manual) {
-    const last = Number((await redis.get(LAST(bot.id)).catch(() => null)) ?? 0);
+    const last = Number((await redis.get(LAST(gateId)).catch(() => null)) ?? 0);
     if (!rows.some((r) => +r.updatedAt > last || +r.createdAt > last)) {
       if (expiredDeleted > 0) return { merged: 0, updated: 0, deleted: expiredDeleted, before: allRows.length, after: rows.length };
       return empty('上次整理之后没有新的记忆', allRows.length);
     }
-    if ((await redis.set(GATE(bot.id), '1', 'EX', 86_400, 'NX')) !== 'OK') return empty('24 小时内整理过', allRows.length);
+    if ((await redis.set(GATE(gateId), '1', 'EX', 86_400, 'NX')) !== 'OK') return empty('24 小时内整理过', allRows.length);
   }
   const { reflectionModel } = await import('./reflect.js');
   const picked = await reflectionModel(bot).catch(() => null);
@@ -137,7 +143,7 @@ export async function consolidateMemories(bot: Bot, opts: { manual?: boolean } =
 
   const today = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' });
   // 消除 150 条天花板盲区：取最近更新的 100 条 + 最冷/最久未命中的 50 条（优先清理僵尸记忆）
-  const byRecent = [...rows].sort((a, b) => +b.updatedAt - +a.updatedAt);
+  const byRecent = rows.filter(r => r.content.length <= 500).sort((a, b) => +b.updatedAt - +a.updatedAt);
   const recentTop = byRecent.slice(0, 100);
   const recentIds = new Set(recentTop.map((r) => r.id));
   const coldTail = byRecent
@@ -165,7 +171,7 @@ export async function consolidateMemories(bot: Bot, opts: { manual?: boolean } =
   } catch {
     return empty('整理失败（模型不可用）', rows.length);
   }
-  await redis.set(LAST(bot.id), String(Date.now())).catch(() => {});
+  await redis.set(LAST(gateId), String(Date.now())).catch(() => {});
   if (!ops.length) return empty('没有需要整理的', rows.length);
 
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -174,32 +180,30 @@ export async function consolidateMemories(bot: Bot, opts: { manual?: boolean } =
   let merged = 0, updated = 0, deleted = 0;
   for (const o of ops) {
     if (o.op === 'delete') {
-      // 逐条删除（限定本 Bot；手动添加的在校验阶段已经排除）
       for (const id of o.ids) {
-        const r = byId.get(id)!;
-        await trashMemory(bot.id, { id, content: r.content, title: r.title, kind: r.kind, reason: 'consolidate', how: 'delete' }).catch(() => {});
-        await db.delete(schema.memories).where(and(eq(schema.memories.id, id), eq(schema.memories.botId, bot.id)));
+        const row = byId.get(id)!;
+        const res = await forgetMemory(memoryActor, id, row.version);
+        if (!res.ok || res.note) continue;
         deleted++;
-        log.push({ op: 'delete', reason: o.reason, removed: [id], chars: [r.content.length] });
+        log.push({ op: 'delete', reason: o.reason, removed: [id], chars: [row.content.length] });
       }
-    } else if (o.op === 'update') {
-      const r = byId.get(o.id)!;
-      await trashMemory(bot.id, { id: r.id, content: r.content, title: r.title, kind: r.kind, reason: 'consolidate', how: 'rewrite' }).catch(() => {});
-      await db.update(schema.memories).set({ content: o.content, ...(o.title ? { title: o.title } : {}), ...(o.kind ? { kind: o.kind } : {}), updatedAt: new Date(), version: sql`${schema.memories.version} + 1` }).where(and(eq(schema.memories.id, o.id), eq(schema.memories.botId, bot.id)));
-      updated++;
-      log.push({ op: 'update', reason: o.reason, removed: [r.id], chars: [r.content.length, o.content.length] });
     } else {
-      // 合并：改写第一条，其余删除
-      const [keep, ...rest] = o.ids;
-      for (const id of o.ids) {
-        const r = byId.get(id)!;
-        await trashMemory(bot.id, { id, content: r.content, title: r.title, kind: r.kind, reason: 'consolidate', how: id === keep ? 'rewrite' : 'delete' }).catch(() => {});
+      const keep = o.op === 'update' ? o.id : o.ids[0];
+      const row = byId.get(keep)!;
+      const res = await updateMemory(memoryActor, { id: keep, content: o.content, title: o.title, type: o.kind, expectedVersion: row.version });
+      if (!res.ok) continue;
+      if (o.op === 'update') {
+        updated++;
+        log.push({ op: 'update', reason: o.reason, removed: [keep], chars: [row.content.length, o.content.length] });
+      } else {
+        const removed: string[] = [];
+        for (const id of o.ids.slice(1)) {
+          const drop = await forgetMemory(memoryActor, id, byId.get(id)!.version);
+          if (drop.ok && !drop.note) { deleted++; removed.push(id); }
+        }
+        merged++;
+        log.push({ op: 'merge', reason: o.reason, removed, chars: [...o.ids.map(id => byId.get(id)!.content.length), o.content.length] });
       }
-      await db.update(schema.memories).set({ content: o.content, ...(o.title ? { title: o.title } : {}), ...(o.kind ? { kind: o.kind } : {}), updatedAt: new Date(), version: sql`${schema.memories.version} + 1` }).where(and(eq(schema.memories.id, keep), eq(schema.memories.botId, bot.id)));
-      for (const id of rest) await db.delete(schema.memories).where(and(eq(schema.memories.id, id), eq(schema.memories.botId, bot.id)));
-      merged++;
-      deleted += rest.length;
-      log.push({ op: 'merge', reason: o.reason, removed: o.ids, chars: [...o.ids.map((id) => byId.get(id)!.content.length), o.content.length] });
     }
   }
   const result = { merged, updated, deleted: deleted + expiredDeleted, before: allRows.length, after: allRows.length - deleted - expiredDeleted };
@@ -220,7 +224,10 @@ export async function maybeConsolidateForConversation(conversationId: string) {
     const [conv] = await db.select({ botId: schema.conversations.botId }).from(schema.conversations).where(eq(schema.conversations.id, conversationId));
     if (!conv) return;
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, conv.botId));
-    if (bot) await consolidateMemories(bot);
+    if (bot) {
+      const ownerUserId = await memoryOwner({ teamId: bot.teamId, conversationId });
+      if (ownerUserId) await consolidateMemories(bot, { ownerUserId });
+    }
   } catch (e: any) {
     console.error('[memory-consolidate]', e?.message ?? e);
   }

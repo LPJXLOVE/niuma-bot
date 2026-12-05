@@ -12,6 +12,8 @@ const OLD_TOOL_OUTPUT_LIMIT = 3000;
 export function estimateTokens(m: unknown): number {
   let images = 0;
   const json = JSON.stringify(m, (k, v) => {
+    // Internal snapshots/reference hashes are not sent to the model. Count only the replayed note and clock.
+    if (k === 'memoryContexts' && v && typeof v === 'object') return Object.values(v).map((event: any) => ({ at: event.at, note: event.note }));
     if ((k === 'image' || k === 'data') && typeof v === 'string' && v.length > 200) {
       images++;
       return '';

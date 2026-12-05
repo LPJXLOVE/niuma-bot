@@ -13,6 +13,8 @@ export interface RunContext {
   conversationId: string;
   bot: typeof schema.bots.$inferSelect;
   userId: string;
+  /** Personal memory identity; userId above is the sandbox/team namespace. */
+  memoryOwnerUserId?: string | null;
   delegationDepth?: number;
   /** 这次运行是怎么触发的（exchange：在回答别的 Bot 的问题，不能再去问别人或派活） */
   trigger?: string;

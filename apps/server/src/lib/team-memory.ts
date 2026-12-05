@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { audit } from './audit.js';
 import { newId } from './id.js';
-import { cleanMemory, looksSensitive } from './memory.js';
+import { cleanMemory, looksSensitive, MEMORY_CONTENT_ERROR } from './memory.js';
 
 const MAX_TEAM_MEMORIES = 50;
 
@@ -38,7 +38,7 @@ export async function saveTeamMemoryForBot(
   if (denied) return { ok: false, error: denied };
 
   const m = cleanMemory({ content: input.content, title: input.title, kind: input.type });
-  if (!m) return { ok: false, error: '内容不能为空' };
+  if (!m) return { ok: false, error: MEMORY_CONTENT_ERROR };
   if (looksSensitive(m.content)) {
     return { ok: false, error: '看起来包含密码或密钥，不能写进团队记忆。请让用户把它存进凭据保险箱。' };
   }
@@ -51,7 +51,7 @@ export async function saveTeamMemoryForBot(
     if (!target) return { ok: false, error: '要更新的团队记忆不存在，请先 recall 确认 ID' };
     await db
       .update(schema.teamMemories)
-      .set({ content: m.content, title: m.title, kind: m.kind, updatedAt: new Date() })
+      .set({ content: m.content, title: m.title, kind: m.kind, embedding: null, updatedAt: new Date() })
       .where(and(eq(schema.teamMemories.id, target.id), eq(schema.teamMemories.teamId, actor.teamId)));
     await audit({
       teamId: actor.teamId,
@@ -72,7 +72,7 @@ export async function saveTeamMemoryForBot(
     if (sameTitle) {
       await db
         .update(schema.teamMemories)
-        .set({ content: m.content, kind: m.kind, updatedAt: new Date() })
+        .set({ content: m.content, kind: m.kind, embedding: null, updatedAt: new Date() })
         .where(and(eq(schema.teamMemories.id, sameTitle.id), eq(schema.teamMemories.teamId, actor.teamId)));
       await audit({
         teamId: actor.teamId,
@@ -118,6 +118,7 @@ export async function deleteTeamMemoryForBot(
   if (!row) return { ok: true, note: '该团队记忆不存在或已删除' };
 
   await db.delete(schema.teamMemories).where(and(eq(schema.teamMemories.id, id), eq(schema.teamMemories.teamId, actor.teamId)));
+  await (await import('./memory-context-store.js')).purgeMemoryContextReferences(id);
   await audit({
     teamId: actor.teamId,
     actor: { type: 'bot', id: actor.botId, name: actor.botName },

@@ -24,6 +24,7 @@ let schema: typeof import('../src/db/index.js').schema;
 let redis: typeof import('../src/lib/redis.js').redis;
 
 let teamId = '';
+let ownerUserId = '';
 let botAId = '';
 let botBId = '';
 let directConvId = '';
@@ -57,7 +58,10 @@ describe('记忆系统 V2 真实 PostgreSQL + Redis 端到端测试', () => {
     groupConvId = newId('conv');
     newConvId = newId('conv');
 
+    ownerUserId = newId('usr');
+    await db.insert(schema.users).values({ id: ownerUserId, email: 'memory-v2@test.local', passwordHash: 'unused' });
     await db.insert(schema.teams).values({ id: teamId, name: 'Memory V2 E2E Team' });
+    await db.insert(schema.memberships).values({ teamId, userId: ownerUserId, role: 'owner' });
     await db.insert(schema.bots).values([
       { id: botAId, teamId, name: 'Bot Alpha', role: '财务分析助理', isPrimary: true },
       { id: botBId, teamId, name: 'Bot Beta', role: '产品写作助理', isPrimary: false },
@@ -73,6 +77,8 @@ describe('记忆系统 V2 真实 PostgreSQL + Redis 端到端测试', () => {
     try {
       const { reflectQueue } = await import('../src/lib/reflect.js');
       await reflectQueue.close();
+      // Queue receives an externally-owned ioredis connection; close() does not disconnect it.
+      (reflectQueue.opts.connection as any).disconnect();
     } catch {}
     try {
       await redis?.flushdb();
@@ -122,12 +128,16 @@ describe('记忆系统 V2 真实 PostgreSQL + Redis 端到端测试', () => {
     if (tainted.ok) assert.equal(tainted.pending, true);
 
     // 5. 原地更新：version 1 -> 2，原文进真实 Redis 回收站
+    await db.update(schema.memories).set({ embedding: [1, 0, 0] }).where(eq(schema.memories.id, r1.id));
     const upd = await updateMemory(actor, { id: r1.id, content: '对内财务报表金额统一用万元，对外保持元', title: '报表单位规范' });
     assert.equal(upd.ok, true);
     if (upd.ok) assert.equal(upd.updated, true);
 
     const [rowAfter] = await db.select().from(schema.memories).where(eq(schema.memories.id, r1.id));
     assert.equal(rowAfter.version, 2);
+    assert.equal(rowAfter.embedding, null);
+    assert.equal((await updateMemory(actor, { id: r1.id, content: '过期版本不能覆盖', expectedVersion: 1 })).ok, false);
+    assert.equal((await forgetMemory(actor, r1.id, 1)).ok, false);
     assert.equal(rowAfter.content, '对内财务报表金额统一用万元，对外保持元');
     const trash = await listTrash(botAId);
     assert.ok(trash.some((t) => t.id === r1.id && t.how === 'rewrite' && t.content.includes('老板不看零头')));
@@ -182,6 +192,7 @@ describe('记忆系统 V2 真实 PostgreSQL + Redis 端到端测试', () => {
     const expiredId = newId('mem');
     await db.insert(schema.memories).values({
       id: expiredId,
+      ownerUserId,
       botId: botAId,
       content: '已过期的双十一活动倒计时',
       title: '双十一倒计时',
@@ -236,6 +247,7 @@ describe('记忆系统 V2 真实 PostgreSQL + Redis 端到端测试', () => {
         id: newId('msg'),
         conversationId: directConvId,
         role: 'user',
+        authorUserId: ownerUserId,
         content: { role: 'user', content: '帮我做一份 SaaS 竞品定价策略分析，临时测试密码是 hunter2222' },
         seq: 1,
       },

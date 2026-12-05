@@ -1,3 +1,4 @@
+import { ownedBy, soleTeamUser } from './memory-owner.js';
 /**
  * 记忆文件：让 Bot 在云电脑里像用笔记一样用自己的长期记忆。
  *
@@ -16,16 +17,17 @@
  * 每次回写写审计日志，被改写和被删除的原文留在日志里。
  */
 import { createHash } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { botTaintKey, taintedBy } from './auto-review.js';
 import { audit } from './audit.js';
 import { newId } from './id.js';
 import { cleanMemory, defaultExpiresAt, isKind, KIND_LABEL, looksSensitive, MAX_CONTENT, normMemory, titleOf, type MemoryKind } from './memory.js';
-import { fingerprint, trashMemory } from './memory-trash.js';
+import { fingerprint } from './memory-trash.js';
 import { botDirName, privateDirOf } from './bot-dir.js';
 import { redis } from './redis.js';
 import { sandboxCall } from '../sandbox/index.js';
+import { forgetMemory, rememberMemory, updateMemory } from './memory-service.js';
 
 type Row = typeof schema.memories.$inferSelect;
 type Bot = typeof schema.bots.$inferSelect;
@@ -124,6 +126,7 @@ export function planSync(opts: { rows: Row[]; snapshot: Snapshot; files: { path:
   const plan: SyncPlan = { create: [], update: [], remove: [], rejected: [] };
   const byId = new Map(rows.map((r) => [r.id, r]));
   const seenIds = new Set<string>();
+  const fileIds = new Set<string>();
   const known = new Set(rows.map((r) => norm(r.content)));
   const pendingNote = (what: string) => `读过「${tainted}」的内容之后${what}`;
   let total = rows.filter((r) => r.trust === 'trusted').length;
@@ -132,11 +135,17 @@ export function planSync(opts: { rows: Row[]; snapshot: Snapshot; files: { path:
     // 目录里的两个说明文件（索引、上次回写的结果）不是记忆
     if (RESERVED.has(f.path)) continue;
     const p = parseFile(f.path, f.content);
+    // An invalid edit must not look like a deleted file during the removal pass.
+    if (p.id && snapshot[p.id]) {
+      if (fileIds.has(p.id)) { plan.rejected.push({ path: f.path, reason: `和另一个文件用了同一个 id（${p.id}）` }); continue; }
+      fileIds.add(p.id);
+      seenIds.add(p.id);
+    }
     if (p.error) { plan.rejected.push({ path: f.path, reason: p.error }); continue; }
     const dirKind = f.path.split('/')[0];
     const kind = isKind(p.type) ? p.type : isKind(dirKind) ? dirKind : null;
     const c = cleanMemory({ content: p.body, title: p.title, kind });
-    if (!c) { plan.rejected.push({ path: f.path, reason: '内容为空' }); continue; }
+    if (!c) { plan.rejected.push({ path: f.path, reason: `内容为空或超过 ${MAX_CONTENT} 字，没有保存` }); continue; }
     if (looksSensitive(c.content)) { plan.rejected.push({ path: f.path, reason: '看起来包含密码或密钥，没有保存' }); continue; }
     if (p.body.length > MAX_CONTENT) { plan.rejected.push({ path: f.path, reason: `内容太长（每条最多 ${MAX_CONTENT} 字），没有保存` }); continue; }
 
@@ -144,8 +153,6 @@ export function planSync(opts: { rows: Row[]; snapshot: Snapshot; files: { path:
     const row = p.id ? byId.get(p.id) : undefined;
 
     if (p.id && snap) {
-      if (seenIds.has(p.id)) { plan.rejected.push({ path: f.path, reason: `和另一个文件用了同一个 id（${p.id}）` }); continue; }
-      seenIds.add(p.id);
       if (!row) continue; // 导出之后在别处被删了：不复活
       if (hashOf(c.kind, c.title, c.content) === snap.hash) continue; // 没改
       if (row.source === 'user') { plan.rejected.push({ path: f.path, reason: '这是用户手动添加的记忆，只读，改动没有生效' }); continue; }
@@ -246,29 +253,32 @@ async function syncBack(bot: Bot, teamId: string, taint: string | null, runId?: 
   if (!raw) return null;
   const snapshot: Snapshot = JSON.parse(raw);
   const read = await sandboxCall<{ files: { path: string; content: string }[]; skipped: { path: string; reason: string }[] }>(teamId, '/fs/read-dir', { path: memoryDirOf(bot.id), as: bot.id }, 60_000);
-  const rows = await db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id));
+  const ownerUserId = await soleTeamUser(teamId);
+  const rows = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), ownedBy(schema.memories.ownerUserId, ownerUserId)));
   const plan = planSync({ rows, snapshot, files: read.files, tainted: taint });
   for (const s of read.skipped) plan.rejected.push(s);
 
+  const [run] = runId ? await db.select({ conversationId: schema.runs.conversationId }).from(schema.runs).where(eq(schema.runs.id, runId)) : [];
+  const actor = { botId: bot.id, teamId: bot.teamId, runId, conversationId: run?.conversationId, source: 'bot' as const, taintedOverride: taint, trashReason: 'sync' as const };
+  const created: typeof plan.create = [], updated: typeof plan.update = [], removed: typeof plan.remove = [];
   for (const c of plan.create) {
-    await db.insert(schema.memories).values({
-      id: newId('mem'), botId: bot.id, content: c.content, title: c.title, kind: c.kind, source: 'bot',
-      trust: c.pending ? 'pending' : 'trusted', trustNote: c.note,
-      expiresAt: defaultExpiresAt(c.kind),
-    });
+    const res = await rememberMemory({ ...actor, pendingNote: c.note }, { content: c.content, title: c.title, type: c.kind });
+    if (!res.ok) plan.rejected.push({ path: c.path, reason: res.error });
+    else if (!res.note?.includes('已经记过了')) created.push(c);
   }
   for (const u of plan.update) {
-    const old = rows.find((r) => r.id === u.id);
-    if (old) await trashMemory(bot.id, { id: old.id, content: old.content, title: old.title, kind: old.kind, reason: 'sync', how: 'rewrite' }).catch(() => {});
-    await db.update(schema.memories)
-      .set({ content: u.content, title: u.title, kind: u.kind, updatedAt: new Date(), version: sql`${schema.memories.version} + 1` })
-      .where(and(eq(schema.memories.id, u.id), eq(schema.memories.botId, bot.id)));
+    const res = await updateMemory(actor, { id: u.id, content: u.content, title: u.title, type: u.kind, expectedVersion: snapshot[u.id].version });
+    if (!res.ok) plan.rejected.push({ path: u.path, reason: res.error });
+    else updated.push(u);
   }
   for (const r of plan.remove) {
-    const old = rows.find((x) => x.id === r.id);
-    if (old) await trashMemory(bot.id, { id: old.id, content: old.content, title: old.title, kind: old.kind, reason: 'sync', how: 'delete' }).catch(() => {});
-    await db.delete(schema.memories).where(and(eq(schema.memories.id, r.id), eq(schema.memories.botId, bot.id)));
+    const res = await forgetMemory(actor, r.id, snapshot[r.id].version);
+    if (!res.ok) plan.rejected.push({ path: r.id, reason: res.error });
+    else if (!res.note) removed.push(r);
   }
+  plan.create = created;
+  plan.update = updated;
+  plan.remove = removed;
 
   const report: SyncReport = {
     created: plan.create.filter((c) => !c.pending).length,
@@ -311,14 +321,25 @@ async function currentTaint(botId: string, runId: string): Promise<string | null
  */
 const started = new Map<string, Promise<void>>();
 const EXPORT_WAIT_MS = 8_000;
-export function ensureMemoryFiles(bot: Bot, teamId: string, runId: string): Promise<void> {
+export async function ensureMemoryFiles(bot: Bot, teamId: string, runId: string): Promise<void> {
+  if (!(await soleTeamUser(teamId))) {
+    // The computer is shared per Bot. Do not place personal memories in it.
+    // Await removal before executing a shell/file tool; a timeout must not bypass it.
+    await withLock(bot.id, async () => {
+      await redis.del(reportKey(bot.id));
+      await exportFiles(bot, teamId, []);
+      await redis.del(exportedKey(runId));
+    });
+    return;
+  }
   let p = started.get(runId);
   if (!p) {
     p = withLock(bot.id, async () => {
       const taint = await currentTaint(bot.id, runId);
       await syncBack(bot, teamId, taint, runId).catch((e) => console.error('[memory-files] 回写', e?.message ?? e));
       if (taint) await redis.del(botTaintKey(bot.id)).catch(() => {});
-      const rows = await db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id));
+      const ownerUserId = await soleTeamUser(teamId);
+      const rows = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), ownedBy(schema.memories.ownerUserId, ownerUserId)));
       await exportFiles(bot, teamId, rows, { consumeReport: true });
       await redis.set(exportedKey(runId), '1', 'EX', 6 * 3600);
     }).catch((e) => console.error('[memory-files] 导出', e?.message ?? e));
@@ -331,13 +352,15 @@ export function ensureMemoryFiles(bot: Bot, teamId: string, runId: string): Prom
 
 /** 运行结束：把 Bot 在记忆目录里做的改动校验后回写，再导出一份最新的（让下一次运行和并行的运行看到一致的状态） */
 export async function syncMemoryAtRunEnd(bot: Bot, teamId: string, runId: string): Promise<SyncReport | null> {
+  if (!(await soleTeamUser(teamId))) return null;
   if (!(await redis.get(exportedKey(runId)))) return null;
   try {
     return await withLock(bot.id, async () => {
       const taint = await currentTaint(bot.id, runId);
       const report = await syncBack(bot, teamId, taint, runId);
       if (taint) await redis.del(botTaintKey(bot.id)).catch(() => {});
-      const rows = await db.select().from(schema.memories).where(eq(schema.memories.botId, bot.id));
+      const ownerUserId = await soleTeamUser(teamId);
+      const rows = await db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), ownedBy(schema.memories.ownerUserId, ownerUserId)));
       await exportFiles(bot, teamId, rows);
       return report;
     });

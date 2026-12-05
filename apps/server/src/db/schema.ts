@@ -72,6 +72,9 @@ export interface AgentConfig {
   imageModel?: { providerId: string; modelId: string } | null;
   /** 主模型连续不可用（限流/5xx/断网/超时）时自动切换的备用对话模型 */
   fallbackModel?: { providerId: string; modelId: string } | null;
+  /** 记忆查询改写与重排：默认自动选择已登记的低价模型；可手动指定或禁用。 */
+  memoryAuxiliaryEnabled?: boolean;
+  memoryAuxiliaryModel?: { providerId: string; modelId: string } | null;
   /** 通用 ACP 引擎的可执行命令（如 opencode、cursor-agent、dsh、kiro-cli 等） */
   acpCommand?: string;
   /** 通用 ACP 引擎的启动参数（如 ['acp'] 或 ['--profile', 'acp']） */
@@ -323,6 +326,8 @@ export const approvals = pgTable('approvals', {
 export const memories = pgTable('memories', {
   id: id(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  /** 真实成员身份；无法归属的历史记录不自动注入或召回。 */
+  ownerUserId: text('owner_user_id'),
   content: text('content').notNull(),
   /** user：用户手动添加；bot：Bot 在对话里用 remember 记的；reflection：对话结束后复盘提炼的 */
   source: text('source', { enum: ['user', 'bot', 'reflection'] }).notNull().default('bot'),
@@ -367,6 +372,8 @@ export const teamMemories = pgTable('team_memories', {
 export const userProfiles = pgTable('user_profiles', {
   id: id(),
   teamId: teamId(),
+  /** 真实成员身份；无法归属的历史记录不自动注入或召回。 */
+  ownerUserId: text('owner_user_id'),
   content: text('content').notNull(),
   title: text('title'),
   kind: text('kind', { enum: ['identity', 'preference', 'style', 'workflow'] }).notNull().default('preference'),
@@ -386,6 +393,8 @@ export const conversationEpisodes = pgTable('conversation_episodes', {
   teamId: teamId(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  /** 真实成员身份；无法归属的历史记录不自动注入或召回。 */
+  ownerUserId: text('owner_user_id'),
   title: text('title').notNull(),
   summary: text('summary').notNull(),
   deliverables: jsonb('deliverables').$type<string[]>().notNull().default([]),

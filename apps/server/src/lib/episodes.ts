@@ -1,3 +1,4 @@
+import { ownedBy, memoryOwner, soleTranscriptUser } from './memory-owner.js';
 /**
  * 情景记忆层（Episodic Memory）：按对话沉淀滚动摘要与交付物索引，支持跨会话 recall_history。
  *
@@ -16,7 +17,7 @@ const MAX_EXCERPTS = 3;
 const MAX_EXCERPT_LEN = 300;
 
 /** 轻量召回候选：只读近期摘要，不加载原始消息或计算向量。 */
-export async function listRecentEpisodes(botId: string, limit = 20) {
+export async function listRecentEpisodes(botId: string, limit = 20, ownerUserId?: string | null) {
   return db
     .select({
       id: schema.conversationEpisodes.id,
@@ -26,7 +27,7 @@ export async function listRecentEpisodes(botId: string, limit = 20) {
       updatedAt: schema.conversationEpisodes.updatedAt,
     })
     .from(schema.conversationEpisodes)
-    .where(eq(schema.conversationEpisodes.botId, botId))
+    .where(and(eq(schema.conversationEpisodes.botId, botId), ownedBy(schema.conversationEpisodes.ownerUserId, ownerUserId)))
     .orderBy(desc(schema.conversationEpisodes.updatedAt))
     .limit(limit);
 }
@@ -86,6 +87,7 @@ export async function recordEpisodeForConversation(
   ]);
   if (!botRow || !msgs.length) return null;
 
+  const ownerUserId = soleTranscriptUser(msgs);
   const deliverables = arts.map((a) => (a.path ? `${a.title} (${a.path})` : `${a.title} [${a.kind}]`)).slice(0, 12);
   const quick = buildQuickEpisodeSummary(msgs, deliverables);
   const summary = redactSecrets((summaryOverride?.trim() || quick.summary).slice(0, MAX_EPISODE_SUMMARY));
@@ -107,6 +109,7 @@ export async function recordEpisodeForConversation(
     await db
       .update(schema.conversationEpisodes)
       .set({
+        ownerUserId,
         title,
         summary,
         deliverables,
@@ -121,6 +124,7 @@ export async function recordEpisodeForConversation(
     await db.insert(schema.conversationEpisodes).values({
       id: episodeId,
       teamId: botRow.teamId,
+      ownerUserId,
       botId,
       conversationId,
       title,
@@ -186,13 +190,14 @@ export function pickExcerpts(messages: { role: string; content: any }[], query: 
 export async function searchEpisodes(
   botId: string,
   teamId: string,
-  opts: { query?: string; days?: number; limit?: number; allBots?: boolean; excludeConversationId?: string },
+  opts: { query?: string; days?: number; limit?: number; allBots?: boolean; excludeConversationId?: string; ownerUserId?: string | null; conversationId?: string; runId?: string },
 ): Promise<EpisodeSearchResult[]> {
+  const ownerUserId = await memoryOwner({ teamId, ...opts });
   const days = Math.max(1, Math.min(365, opts.days ?? 90));
   const since = new Date(Date.now() - days * 86_400_000);
   const limit = Math.max(1, Math.min(10, opts.limit ?? 5));
 
-  const conds = [eq(schema.conversationEpisodes.teamId, teamId), gte(schema.conversationEpisodes.lastMessageAt, since)];
+  const conds = [ownedBy(schema.conversationEpisodes.ownerUserId, ownerUserId), eq(schema.conversationEpisodes.teamId, teamId), gte(schema.conversationEpisodes.lastMessageAt, since)];
   if (!opts.allBots) conds.push(eq(schema.conversationEpisodes.botId, botId));
 
   const [rows, queryEmbedding] = await Promise.all([

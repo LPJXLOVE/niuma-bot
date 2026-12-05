@@ -1,3 +1,5 @@
+import { MAX_SELECTOR_MEMORIES, contextualRecallQuery } from '../lib/memory-selector.js';
+import { memoryOwner, ownedBy } from '../lib/memory-owner.js';
 import { stepCountIs, streamText, type ModelMessage, type ToolSet, experimental_createSteering as createSteering } from 'ai';
 import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
@@ -28,10 +30,10 @@ import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
 import { flushReflections, scheduleReflection } from '../lib/reflect.js';
 import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
-import { splitMemories } from '../lib/memory.js';
 import { touchMemories } from '../lib/memory-service.js';
 import { listRecentEpisodes } from '../lib/episodes.js';
-import { injectRecalledContext, selectRelevantContext } from '../lib/memory-selector.js';
+import { selectRelevantContext } from '../lib/memory-selector.js';
+import { attachMemoryContext, deduplicateMemoryContext, makeMemoryContext, memorySnapshot, recentRecallContext, replayMemoryContexts } from '../lib/memory-context.js';
 import { normalizeResources } from '../lib/collab.js';
 import { runExternalAgent } from './external.js';
 import { engineLabel } from './adapters/types.js';
@@ -290,12 +292,14 @@ export async function executeRun(runId: string) {
 
     // 上次在别的对话里学到的东西，这次就要用上：先把还没复盘的对话复盘完
     if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
+    const ownerUserId = await memoryOwner({ teamId: bot.teamId, conversationId, runId });
+    ctx.memoryOwnerUserId = ownerUserId;
     const [history, rawMemories, teamMemories, userProfile, skills, roster] = await Promise.all([
       db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
-      // 最多取 300 条；提示词里按预算放全文或只放标题，其余用 recall 读
-      db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'))).orderBy(desc(schema.memories.updatedAt)).limit(300),
+      // 最多取 1000 条；提示词里按预算放全文或只放标题，其余用 recall 读
+      db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'), ownedBy(schema.memories.ownerUserId, ownerUserId))).orderBy(desc(schema.memories.updatedAt)).limit(MAX_SELECTOR_MEMORIES),
       db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, bot.teamId)).orderBy(desc(schema.teamMemories.updatedAt)).limit(100),
-      (await import('../lib/user-profile.js')).listUserProfile(bot.teamId).catch(() => []),
+      (await import('../lib/user-profile.js')).listUserProfile(bot.teamId, ownerUserId).catch(() => []),
       db.select().from(schema.skills).where(eq(schema.skills.botId, bot.id)),
       teamRoster(bot),
     ]);
@@ -310,7 +314,7 @@ export async function executeRun(runId: string) {
       return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
     })();
     const queryEmbedding = hasEmbeddedMemory && queryForEmbed.trim()
-      ? await (await import('../lib/memory-embed.js')).computeEmbedding(bot.teamId, queryForEmbed).catch(() => null)
+      ? await (await import('../lib/memory-embed.js')).computeEmbedding(bot.teamId, contextualRecallQuery(queryForEmbed, recentRecallContext(history.slice(0, -1)))).catch(() => null)
       : null;
     // 自动标注记忆中指向已删除成员的 bot_xxx ID，防止盲调 delegate_task 报「Bot 不存在」
     const activeBotIds = new Set([bot.id, ...roster.map((r) => r.id)]);
@@ -477,13 +481,18 @@ export async function executeRun(runId: string) {
     });
     ctx.imagesInToolResults = supportsImagesInToolResults(model);
 
-    // 选择器与工作区/附件准备并行；动态召回只放在最后一条 user 消息，保留此前的缓存前缀。
+    // 选择器与工作区/附件准备并行；快照固定，召回作为独立事件追加并在后续轮次重放。
+    const memoryState = memorySnapshot(history.map(m => m.content as ModelMessage), bot.id, memories, teamMemories, userProfile);
     const useMemorySelector = run.trigger === 'user' || run.trigger === 'group';
     const recalledContext = useMemorySelector
-      ? listRecentEpisodes(bot.id, 20).catch(() => []).then((episodes) => selectRelevantContext({
+      ? listRecentEpisodes(bot.id, 20, ownerUserId).catch(() => []).then((episodes) => selectRelevantContext({
           bot: activeBot!,
+          runId,
+          conversationId,
           query: queryForEmbed,
-          overflowMemories: splitMemories(memories, undefined, undefined).indexed,
+          recentContext: recentRecallContext(history.slice(0, -1)),
+          queryEmbedding,
+          overflowMemories: memories.filter(m => !memoryState.inlineIds.includes(m.id)),
           episodes,
         }))
       : Promise.resolve(null);
@@ -509,9 +518,19 @@ export async function executeRun(runId: string) {
       if (older.length) await copyToDir(workspace.root, older, { skipExisting: true });
     }
     const { supportsPdfInput } = await import('../models/registry.js');
-    const resolvedMessages = await resolveForModel(fitted.messages, workspace.kind === 'local' ? { localRoot: workspace.root, nativePdf: supportsPdfInput(model) } : {});
     const recalled = await recalledContext;
-    const modelMessages = injectRecalledContext(resolvedMessages, recalled?.note ?? '');
+    // Persist the exact context alongside the anchor message. Later turns replay it instead of removing last turn's recall.
+    const event = deduplicateMemoryContext(makeMemoryContext(run.createdAt, recalled?.note ?? '', recalled?.memories ?? [], ownerUserId), fitted.messages, bot.id, [...memories, ...teamMemories, ...userProfile]);
+    // Store a snapshot only when it changes; repeating it on every user row inflates storage and context estimates.
+    if (!history.some(m => (m.content as any).memoryContexts?.[bot.id]?.snapshot === memoryState)) event.snapshot = memoryState;
+    if (lastUserForQuery) {
+      await db.update(schema.messages).set({
+        content: sql`jsonb_set(${schema.messages.content}, '{memoryContexts}', coalesce(${schema.messages.content}->'memoryContexts', '{}'::jsonb) || ${JSON.stringify({ [bot.id]: event })}::jsonb)`,
+      }).where(and(eq(schema.messages.id, lastUserForQuery.id), eq(schema.messages.conversationId, conversationId)));
+    }
+    const anchored = attachMemoryContext(fitted.messages, bot.id, event);
+    const withContext = replayMemoryContexts(anchored, bot.id, [...memories, ...teamMemories, ...userProfile], ownerUserId);
+    const modelMessages = await resolveForModel(withContext, workspace.kind === 'local' ? { localRoot: workspace.root, nativePdf: supportsPdfInput(model) } : {});
     if (recalled?.memories.length) touchMemories({ bot: recalled.memories.map((m) => m.id) });
 
     // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
@@ -658,6 +677,7 @@ export async function executeRun(runId: string) {
       teamMemories,
       userProfile,
       queryEmbedding,
+      memoryText: memoryState.text,
       skills,
       mcpErrors: mcp.errors,
       trigger: run.trigger,

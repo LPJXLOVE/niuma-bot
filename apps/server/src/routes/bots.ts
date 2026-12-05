@@ -1,6 +1,8 @@
+import { ownedBy } from '../lib/memory-owner.js';
 import { ALL_ENGINES } from '../agent/adapters/types.js';
 import type { McpServerConfig } from '../db/schema.js';
-import { cleanMemory, looksSensitive } from '../lib/memory.js';
+import { cleanMemory, looksSensitive, MAX_CONTENT, MEMORY_CONTENT_ERROR } from '../lib/memory.js';
+import { rememberMemory, updateMemory } from '../lib/memory-service.js';
 import { randomBytes } from 'node:crypto';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -68,6 +70,8 @@ const botBody = z.object({
       oneAtATime: z.boolean().optional(),
       notifyOnUpdates: z.boolean().optional(),
       imageModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),
+      memoryAuxiliaryEnabled: z.boolean().optional(),
+      memoryAuxiliaryModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),
       fallbackModel: z.object({ providerId: z.string().min(1), modelId: z.string().trim().min(1).max(120) }).nullish(),
       mcpToolPolicy: z.record(z.string().max(120), z.enum(['allow', 'ask', 'block'])).refine((r) => Object.keys(r).length <= 500, '最多 500 个工具').nullish(),
       acpCommand: z.string().trim().max(300).optional(),
@@ -216,7 +220,7 @@ export async function botRoutes(app: FastifyInstance) {
           updatedAt: schema.memories.updatedAt,
         })
         .from(schema.memories)
-        .where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted')))
+        .where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'), ownedBy(schema.memories.ownerUserId, tenant(req).userId)))
         .orderBy(desc(schema.memories.updatedAt))
         .limit(6),
       db
@@ -281,6 +285,10 @@ export async function botRoutes(app: FastifyInstance) {
     if (b.agentConfig?.cloudDelegate) await providerOf(req, b.agentConfig.cloudDelegate.providerId);
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
     if (b.agentConfig?.fallbackModel) await providerOf(req, b.agentConfig.fallbackModel.providerId);
+    if (b.agentConfig?.memoryAuxiliaryModel) {
+      const p = await providerOf(req, b.agentConfig.memoryAuxiliaryModel.providerId);
+      if (!p.models.includes(b.agentConfig.memoryAuxiliaryModel.modelId)) throw Object.assign(new Error('辅助模型未登记在该服务商中'), { statusCode: 400 });
+    }
     const { bot } = await createBot(teamId, b);
     await auditReq(req, { action: 'bot.create', target: { type: 'bot', id: bot.id }, summary: `创建 Bot「${bot.name}」` });
     return bot;
@@ -291,7 +299,7 @@ export async function botRoutes(app: FastifyInstance) {
 
   app.get<{ Params: { id: string }; Querystring: { memories?: string } }>('/api/bots/:id/export', async (req, reply) => {
     const bot = await botOf(req, req.params.id);
-    const t = await exportBot(bot.id, { memories: req.query.memories === '1' });
+    const t = await exportBot(bot.id, { ownerUserId: tenant(req).userId, memories: req.query.memories === '1' });
     await auditReq(req, { action: 'bot.export', target: { type: 'bot', id: bot.id }, summary: `导出 Bot「${bot.name}」为模板${req.query.memories === '1' ? '（含记忆）' : ''}` });
     reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${bot.name}.openbot.json`)}`);
     // 模板只含技能文字，附带的文件不会导出
@@ -305,7 +313,7 @@ export async function botRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/bots/:id/share-template', async (req) => {
     const bot = await botOf(req, req.params.id);
     const b = z.object({ memories: z.boolean().default(false) }).parse(req.body ?? {});
-    const t = await exportBot(bot.id, { memories: b.memories });
+    const t = await exportBot(bot.id, { memories: b.memories, ownerUserId: tenant(req).userId });
     const old = await getSetting<{ token: string }>(`tpl_share_bot:${bot.id}`);
     const token = old?.token ?? randomBytes(9).toString('base64url');
     await setSetting(`tpl_share:${token}`, { template: t, botId: bot.id, teamId: bot.teamId, updatedAt: new Date().toISOString() });
@@ -341,9 +349,9 @@ export async function botRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/bots/:id/memories/import', async (req) => {
     const bot = await botOf(req, req.params.id);
     const b = z.object({ items: z.array(z.string().trim().min(2).max(2000)).min(1).max(200) }).parse(req.body);
-    const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(eq(schema.memories.botId, bot.id))).map((m) => m.content));
+    const have = new Set((await db.select({ content: schema.memories.content }).from(schema.memories).where(and(eq(schema.memories.botId, bot.id), ownedBy(schema.memories.ownerUserId, tenant(req).userId)))).map((m) => m.content));
     const fresh = [...new Set(b.items)].filter((x) => !have.has(x));
-    if (fresh.length) await db.insert(schema.memories).values(fresh.map((content) => ({ id: newId('mem'), botId: bot.id, content, source: 'user' as const })));
+    if (fresh.length) await db.insert(schema.memories).values(fresh.map((content) => ({ id: newId('mem'), botId: bot.id, content, ownerUserId: tenant(req).userId, source: 'user' as const })));
     await auditReq(req, { action: 'memory.import', target: { type: 'bot', id: bot.id }, summary: `给「${bot.name}」导入 ${fresh.length} 条记忆` });
     return { added: fresh.length, skipped: b.items.length - fresh.length };
   });
@@ -393,7 +401,7 @@ export async function botRoutes(app: FastifyInstance) {
       migrationNotes = [...migrationNotes, ...c.notes];
     }
     const count = await db.$count(schema.bots, eq(schema.bots.teamId, teamId));
-    const r = await importTemplate(teamId, t, b);
+    const r = await importTemplate(teamId, t, { ...b, ownerUserId: tenant(req).userId });
     if (count === 0) await clearOtherPrimary(r.botId, teamId);
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, r.botId));
     await auditReq(req, { action: 'bot.import', target: { type: 'bot', id: bot.id }, summary: `从模板「${t.name}」创建 Bot「${bot.name}」` });
@@ -414,6 +422,10 @@ export async function botRoutes(app: FastifyInstance) {
     }
     if (b.agentConfig?.imageModel) await checkImageModel(req, b.agentConfig.imageModel);
     if (b.agentConfig?.fallbackModel) await providerOf(req, b.agentConfig.fallbackModel.providerId);
+    if (b.agentConfig?.memoryAuxiliaryModel) {
+      const p = await providerOf(req, b.agentConfig.memoryAuxiliaryModel.providerId);
+      if (!p.models.includes(b.agentConfig.memoryAuxiliaryModel.modelId)) throw Object.assign(new Error('辅助模型未登记在该服务商中'), { statusCode: 400 });
+    }
     const { isPrimary, ...rest } = b;
     // 切换引擎或更新模型时，自动清洗明显跨引擎残留的 agentConfig.model（例如 claude-code 残留 gpt-*）
     const engineChanged = b.engine !== undefined && b.engine !== current.engine;
@@ -467,24 +479,29 @@ export async function botRoutes(app: FastifyInstance) {
     return { days, ...summarizeApprovals(rows) };
   });
 
+  app.get<{ Params: { id: string } }>('/api/bots/:id/memory-model', async req => {
+    const bot = await botOf(req, req.params.id);
+    return (await import('../lib/memory-auxiliary.js')).memoryAuxiliaryStatus(bot);
+  });
+
   // ---------- 记忆 ----------
   app.get<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) => {
     await botOf(req, req.params.id);
-    return db.select().from(schema.memories).where(eq(schema.memories.botId, req.params.id)).orderBy(desc(schema.memories.updatedAt));
+    return db.select().from(schema.memories).where(and(eq(schema.memories.botId, req.params.id), ownedBy(schema.memories.ownerUserId, tenant(req).userId))).orderBy(desc(schema.memories.updatedAt));
   });
   app.post<{ Params: { id: string } }>('/api/bots/:id/memories', async (req) => {
-    await botOf(req, req.params.id);
-    const b = z.object({ content: z.string().min(1), kind: z.enum(['user', 'feedback', 'project', 'reference']).optional(), title: z.string().max(100).optional() }).parse(req.body);
-    const clean = cleanMemory({ content: b.content, title: b.title, kind: b.kind });
-    if (!clean) throw Object.assign(new Error('内容不能为空'), { statusCode: 400 });
-    const [m] = await db.insert(schema.memories).values({ id: newId('mem'), botId: req.params.id, content: clean.content, title: clean.title, kind: clean.kind, source: 'user' }).returning();
+    const bot = await botOf(req, req.params.id);
+    const b = z.object({ content: z.string().min(1).max(MAX_CONTENT), kind: z.enum(['user', 'feedback', 'project', 'reference']).optional(), title: z.string().max(100).optional() }).parse(req.body);
+    const res = await rememberMemory({ botId: bot.id, teamId: bot.teamId, ownerUserId: tenant(req).userId, source: 'user' }, { content: b.content, title: b.title, type: b.kind, ttlDays: 0 });
+    if (!res.ok) throw Object.assign(new Error(res.error), { statusCode: 400 });
+    const [m] = await db.select().from(schema.memories).where(and(eq(schema.memories.id, res.id), eq(schema.memories.botId, bot.id)));
     return m;
   });
   /** 手动整理记忆：合并重复、清掉过时的（手动添加的不动）；改动写进审计日志 */
   app.post<{ Params: { id: string } }>('/api/bots/:id/memories/consolidate', async (req) => {
     const bot = await botOf(req, req.params.id);
     const { consolidateMemories } = await import('../lib/memory-consolidate.js');
-    return consolidateMemories(bot, { manual: true });
+    return consolidateMemories(bot, { manual: true, ownerUserId: tenant(req).userId });
   });
   /** 用户确认一条「读过外部内容之后写的」记忆，从此生效（支持顺手编辑正文或标题后生效） */
   app.post<{ Params: { mid: string } }>('/api/memories/:mid/approve', async (req, reply) => {
@@ -492,12 +509,12 @@ export async function botRoutes(app: FastifyInstance) {
     const body = z.object({ content: z.string().optional(), title: z.string().optional() }).parse(req.body ?? {});
     if (body.content !== undefined || body.title !== undefined) {
       const clean = cleanMemory({ content: body.content ?? existing.content, title: body.title ?? existing.title, kind: existing.kind });
-      if (!clean) return reply.code(400).send({ error: '内容不能为空' });
+      if (!clean) return reply.code(400).send({ error: MEMORY_CONTENT_ERROR });
       if (looksSensitive(clean.content)) return reply.code(400).send({ error: '看起来包含密码或密钥，不能写进长期记忆' });
-      await db
-        .update(schema.memories)
-        .set({ content: clean.content, title: clean.title, trust: 'trusted', trustNote: null, updatedAt: new Date(), version: sql`${schema.memories.version} + 1` })
-        .where(eq(schema.memories.id, req.params.mid));
+      const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, existing.botId));
+      const res = await updateMemory({ botId: existing.botId, teamId: bot.teamId, ownerUserId: tenant(req).userId, source: 'user' }, { id: existing.id, content: clean.content, title: clean.title, expectedVersion: existing.version });
+      if (!res.ok) return reply.code(409).send({ error: res.error });
+      await db.update(schema.memories).set({ trust: 'trusted', trustNote: null }).where(eq(schema.memories.id, req.params.mid));
     } else {
       await db.update(schema.memories).set({ trust: 'trusted', trustNote: null, updatedAt: new Date() }).where(eq(schema.memories.id, req.params.mid));
     }
@@ -506,6 +523,7 @@ export async function botRoutes(app: FastifyInstance) {
   app.delete<{ Params: { mid: string } }>('/api/memories/:mid', async (req) => {
     const m = await childOf(req, schema.memories, req.params.mid, '记忆');
     await db.delete(schema.memories).where(eq(schema.memories.id, req.params.mid));
+    await (await import('../lib/memory-context-store.js')).purgeMemoryContextReferences(m.id);
     // 用户自己删除 = 真的忘记：回收站里这条记忆的副本一并清掉
     const { purgeTrash } = await import('../lib/memory-trash.js');
     await purgeTrash(m.botId, m.id).catch(() => {});
@@ -515,7 +533,7 @@ export async function botRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/bots/:id/memories/trash', async (req) => {
     await botOf(req, req.params.id);
     const { listTrash } = await import('../lib/memory-trash.js');
-    return listTrash(req.params.id);
+    return listTrash(req.params.id, tenant(req).userId);
   });
   /** 把一条 Bot 私有记忆一键提升为全团队共享共识 */
   app.post<{ Params: { mid: string } }>('/api/memories/:mid/promote', async (req) => {
@@ -540,7 +558,7 @@ export async function botRoutes(app: FastifyInstance) {
     const { teamId } = tenant(req);
     const body = z.object({ content: z.string().min(1), kind: z.enum(['user', 'feedback', 'project', 'reference']).optional(), title: z.string().optional() }).parse(req.body);
     const clean = cleanMemory(body);
-    if (!clean) throw Object.assign(new Error('内容不能为空'), { statusCode: 400 });
+    if (!clean) throw Object.assign(new Error(MEMORY_CONTENT_ERROR), { statusCode: 400 });
     if (looksSensitive(clean.content)) throw Object.assign(new Error('看起来包含密码或密钥，请存进保险箱而不是共享记忆'), { statusCode: 400 });
     const existing = await db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, teamId));
     const dup = existing.find((x) => x.content.trim() === clean.content);
@@ -555,11 +573,11 @@ export async function botRoutes(app: FastifyInstance) {
     const { teamId } = tenant(req);
     const body = z.object({ content: z.string().min(1), kind: z.enum(['user', 'feedback', 'project', 'reference']).nullable().optional(), title: z.string().nullable().optional() }).parse(req.body);
     const clean = cleanMemory({ content: body.content, kind: body.kind ?? undefined, title: body.title ?? undefined });
-    if (!clean) throw Object.assign(new Error('内容不能为空'), { statusCode: 400 });
+    if (!clean) throw Object.assign(new Error(MEMORY_CONTENT_ERROR), { statusCode: 400 });
     if (looksSensitive(clean.content)) throw Object.assign(new Error('看起来包含密码或密钥，请存进保险箱而不是共享记忆'), { statusCode: 400 });
     const [updated] = await db
       .update(schema.teamMemories)
-      .set({ content: clean.content, title: clean.title, kind: clean.kind, updatedAt: new Date() })
+      .set({ content: clean.content, title: clean.title, kind: clean.kind, embedding: null, updatedAt: new Date() })
       .where(and(eq(schema.teamMemories.id, req.params.mid), eq(schema.teamMemories.teamId, teamId)))
       .returning();
     if (!updated) throw Object.assign(new Error('团队共享记忆不存在'), { statusCode: 404 });
@@ -567,7 +585,8 @@ export async function botRoutes(app: FastifyInstance) {
   });
   app.delete<{ Params: { mid: string } }>('/api/team-memories/:mid', async (req) => {
     const { teamId } = tenant(req);
-    await db.delete(schema.teamMemories).where(and(eq(schema.teamMemories.id, req.params.mid), eq(schema.teamMemories.teamId, teamId)));
+    const removed = await db.delete(schema.teamMemories).where(and(eq(schema.teamMemories.id, req.params.mid), eq(schema.teamMemories.teamId, teamId))).returning({ id: schema.teamMemories.id });
+    if (removed.length) await (await import('../lib/memory-context-store.js')).purgeMemoryContextReferences(req.params.mid);
     return { ok: true };
   });
 

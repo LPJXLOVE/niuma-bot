@@ -23,6 +23,12 @@ const cacheKey = (model: string, text: string) => `mememb:v1:${createHash('sha1'
 const disabledProviderKey = (providerId: string) => `mememb:off:prov:${providerId}`;
 const goodProviderKey = (teamId: string) => `mememb:good:${teamId}`;
 
+/** Opt-in: ordinary memory use must not silently make paid embedding calls. */
+export function embeddingsEnabled(): boolean {
+  return process.env.MEMORY_EMBEDDING_DISABLED !== '1' &&
+    (process.env.MEMORY_EMBEDDING_ENABLED === '1' || process.env.MEMORY_EMBEDDING_DISABLED === '0');
+}
+
 export interface EmbedTarget {
   providerId?: string;
   url: string;
@@ -64,7 +70,7 @@ export function buildEmbedUrl(p: Pick<EmbedProviderRow, 'kind' | 'baseUrl'>): st
 }
 
 async function resolveEmbedTargets(teamId: string): Promise<EmbedTarget[]> {
-  if (process.env.MEMORY_EMBEDDING_DISABLED === '1') return [];
+  if (!embeddingsEnabled()) return [];
   if (process.env.MEMORY_EMBEDDING_URL && process.env.MEMORY_EMBEDDING_MODEL) {
     return [
       {
@@ -99,6 +105,7 @@ async function resolveEmbedTargets(teamId: string): Promise<EmbedTarget[]> {
 
 /** 计算单段文本的语义向量；支持多服务商自动降级尝试，失败或未配置时返回 null */
 export async function computeEmbedding(teamId: string, text: string): Promise<number[] | null> {
+  if (!embeddingsEnabled()) return null;
   const clean = text.trim().slice(0, 1500);
   if (!clean) return null;
   try {
@@ -153,7 +160,7 @@ export async function backfillTeamEmbeddings(teamId: string, limit = 30): Promis
   let remaining = Math.max(0, limit);
   let updated = 0;
   let attempted = 0;
-  if (!remaining) return { updated, attempted };
+  if (!remaining || !embeddingsEnabled()) return { updated, attempted };
 
   const bots = await db.select({ id: schema.bots.id }).from(schema.bots).where(eq(schema.bots.teamId, teamId));
   const botIds = bots.map((b) => b.id);

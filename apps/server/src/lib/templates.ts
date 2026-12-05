@@ -1,3 +1,4 @@
+import { memoryOwner, ownedBy } from './memory-owner.js';
 import { ALL_ENGINES } from '../agent/adapters/types.js';
 /**
  * Bot 模板：把一个 Bot 的角色、技能、定时任务、（可选）记忆打包成 JSON，
@@ -60,11 +61,12 @@ function stripMcp(list: any[]): BotTemplate['mcpServers'] {
   return list.map((m) => (m.type === 'stdio' ? { ...m, env: blank(m.env) } : { ...m, headers: blank(m.headers) }));
 }
 
-export async function exportBot(botId: string, opts: { memories?: boolean } = {}): Promise<BotTemplate> {
+export async function exportBot(botId: string, opts: { memories?: boolean; ownerUserId?: string | null } = {}): Promise<BotTemplate> {
   const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, botId));
   const skills = await db.select().from(schema.skills).where(eq(schema.skills.botId, botId)).orderBy(schema.skills.name);
   const routines = await db.select().from(schema.routines).where(eq(schema.routines.botId, botId)).orderBy(schema.routines.createdAt);
-  const memories = opts.memories ? await db.select().from(schema.memories).where(eq(schema.memories.botId, botId)).orderBy(schema.memories.createdAt) : [];
+  const ownerUserId = await memoryOwner({ teamId: bot.teamId, ownerUserId: opts.ownerUserId });
+  const memories = opts.memories ? await db.select().from(schema.memories).where(and(eq(schema.memories.botId, botId), ownedBy(schema.memories.ownerUserId, ownerUserId))).orderBy(schema.memories.createdAt) : [];
   const { model, sandbox } = bot.agentConfig ?? {};
   return {
     format: TEMPLATE_FORMAT,
@@ -94,7 +96,8 @@ export interface ImportResult { botId: string; skills: number; routines: number;
  * 按模板新建 Bot。定时任务导入后先不开启，避免还没检查就开始跑；
  * 需要密钥的 MCP 配置会提示去填。
  */
-export async function importTemplate(teamId: string, t: BotTemplate, opts: { name?: string; providerId?: string | null; modelId?: string | null }): Promise<ImportResult> {
+export async function importTemplate(teamId: string, t: BotTemplate, opts: { ownerUserId?: string | null; name?: string; providerId?: string | null; modelId?: string | null }): Promise<ImportResult> {
+  const ownerUserId = await memoryOwner({ teamId, ownerUserId: opts.ownerUserId });
   const botId = newId('bot');
   const notes: string[] = [];
   await db.transaction(async (tx) => {
@@ -132,7 +135,7 @@ export async function importTemplate(teamId: string, t: BotTemplate, opts: { nam
     });
     if (t.skills.length) await tx.insert(schema.skills).values(t.skills.map((s) => ({ id: newId('skill'), botId, ...s })));
     if (t.routines.length) await tx.insert(schema.routines).values(t.routines.map((r) => ({ id: newId('rtn'), botId, ...r, emailFilter: r.emailFilter ?? null, githubFilter: r.githubFilter ?? null, enabled: false })));
-    if (t.memories.length) await tx.insert(schema.memories).values(t.memories.map((content) => ({ id: newId('mem'), botId, content })));
+    if (t.memories.length) await tx.insert(schema.memories).values(t.memories.map((content) => ({ id: newId('mem'), botId, ownerUserId, content })));
   });
   if (t.routines.length) notes.push(`导入了 ${t.routines.length} 个定时任务，默认未开启，检查后在「定时任务」里打开`);
   const stdio = t.mcpServers.filter((m) => m.type === 'stdio').map((m) => m.name);

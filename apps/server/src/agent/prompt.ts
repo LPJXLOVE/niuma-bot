@@ -60,15 +60,16 @@ export function buildTaskContext(opts: {
   query?: string;
   /** 可选：当前问题的语义向量，用于混合召回 */
   queryEmbedding?: number[] | null;
+  /** Already rendered session memory snapshot; current facts are validated before reuse. */
+  memoryText?: string;
   /** 群聊说明、看板、较早对话的摘要等 */
   extra?: string[];
 }) {
   const { bot, memories, teamMemories = [], userProfile = [], skills } = opts;
-  const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
   return [
-    `# 本次任务的背景\n你是「${bot.name}」。当前时间：${now}（Asia/Shanghai）。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
+    `# 本次任务的背景\n你是「${bot.name}」。当前时间见最新一轮运行上下文。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
     `## 你的角色\n${bot.role?.trim() ? bot.role.trim() : `你是「${bot.name}」（通用 AI 助理，当前未设置固定岗位职责；请不要把下方其他团队成员的职责当成你自己的身份）。`}`,
-    renderMemories(memories, opts.query, undefined, teamMemories, { userProfile, queryEmbedding: opts.queryEmbedding }),
+    opts.memoryText ?? renderMemories(memories, opts.query, undefined, teamMemories, { userProfile, queryEmbedding: opts.queryEmbedding }),
     skills.length ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     opts.mcpErrors.length ? `## 注意\n${opts.mcpErrors.join('\n')}` : '',
     ...(opts.extra ?? []),

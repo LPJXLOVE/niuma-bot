@@ -1,7 +1,7 @@
 import './unit-env.js';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanMemory, looksSensitive, renderMemories, searchMemories, splitMemories, titleOf } from '../src/lib/memory.js';
+import { cleanMemory, MAX_CONTENT, looksSensitive, renderMemories, searchMemories, splitMemories, titleOf } from '../src/lib/memory.js';
 
 const mk = (id: string, content: string, kind: string | null, day: number, title?: string) => ({ id, content, kind, title, updatedAt: new Date(2026, 10, day) });
 
@@ -53,7 +53,8 @@ test('写入清理：类型白名单、长度、敏感信息', () => {
   assert.equal(cleanMemory({ content: '  ' }), null);
   assert.equal(cleanMemory({ content: 'x', kind: 'bogus' })!.kind, null);
   assert.equal(cleanMemory({ content: 'x', kind: 'feedback' })!.kind, 'feedback');
-  assert.equal(cleanMemory({ content: 'x'.repeat(900) })!.content.length, 500);
+  assert.equal(cleanMemory({ content: 'x'.repeat(900) })!.content.length, 900);
+  assert.equal(cleanMemory({ content: 'x'.repeat(MAX_CONTENT + 1) }), null);
   assert.equal(cleanMemory({ content: 'x', title: 't'.repeat(90) })!.title!.length, 40);
   assert.ok(looksSensitive('我的密码是 hunter2222'));
   assert.ok(looksSensitive('key sk-abcdefghijklmnopqrstuvwxyz'));
@@ -194,7 +195,7 @@ test('回写计划：敏感信息、超长、重复、数量上限、误删保�
     files: [
       ...keep,
       { path: 'user/a.md', content: '---\ntype: user\n---\n我的密码是 hunter2222\n' },
-      { path: 'user/b.md', content: `---\ntype: user\n---\n${'长'.repeat(600)}\n` },
+      { path: 'user/b.md', content: `---\ntype: user\n---\n${'长'.repeat(MAX_CONTENT + 1)}\n` },
       { path: 'user/c.md', content: '---\ntype: user\n---\n记忆内容 0\n' },
     ],
   });
@@ -217,6 +218,14 @@ test('回写计划：目录里的 MEMORY.md 和 SYNC-REPORT.md 不是记忆（�
     ],
   });
   assert.deepEqual([plan.create.length, plan.update.length, plan.remove.length, plan.rejected.length], [0, 0, 0, 0]);
+});
+
+test('超限文件编辑不能被误判成删除已有记忆', () => {
+  const row = mrow({ id: 'mem_invalid_edit', content: '必须保留的原文' });
+  const plan = planSync({ rows: [row], snapshot: snapOf([row]), tainted: null, files: [fileOf({ ...row, content: '长'.repeat(MAX_CONTENT + 1) })] });
+  assert.equal(plan.remove.length, 0);
+  assert.equal(plan.update.length, 0);
+  assert.ok(plan.rejected.some(r => /超过/.test(r.reason)));
 });
 
 import { decide } from '../src/lib/policy.js';
