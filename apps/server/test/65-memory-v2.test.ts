@@ -155,6 +155,26 @@ it('阶段 3：用户画像跨 Bot 共享渲染 & 情景记忆摘要自动脱敏
   assert.match(ep.summary, /\[已隐藏\]/);
 });
 
+it('情景摘要：回复和它回答的用户消息配对；最新的问题还没回复时不拿旧答案顶替', () => {
+  const user = (t: string) => ({ role: 'user', content: { content: t } });
+  const bot = (t: string) => ({ role: 'assistant', content: { content: t } });
+  const toolOnly = { role: 'assistant', content: { content: [{ type: 'tool-call', toolName: 'browser_run' }] } };
+  // 一轮进行中被复盘：最新的问题（httpbin 测试）后面还没有文字回复
+  const mid = buildQuickEpisodeSummary([user('测试上传抖音'), bot('标题已填，现在设置可见范围'), user('冒烟测试 browser_run'), toolOnly]);
+  assert.match(mid.summary, /后续补充：冒烟测试 browser_run/);
+  assert.match(mid.summary, /尚未回复/);
+  assert.match(mid.summary, /上一轮（针对「测试上传抖音」）的结论：标题已填/);
+  assert.doesNotMatch(mid.summary, /结论\/进展：标题已填/, '旧答案不能挂在新问题的结论上');
+  // 这一轮有了回复：配成一对
+  const done = buildQuickEpisodeSummary([user('测试上传抖音'), bot('标题已填'), user('冒烟测试 browser_run'), toolOnly, bot('4 步全部通过')]);
+  assert.match(done.summary, /结论\/进展：4 步全部通过/);
+  assert.doesNotMatch(done.summary, /尚未回复|上一轮/);
+  // 只有第一个问题还没回复：没有旧答案可引用
+  const first = buildQuickEpisodeSummary([user('你好')]);
+  assert.match(first.summary, /尚未回复/);
+  assert.doesNotMatch(first.summary, /上一轮/);
+});
+
 it('污点溯源免误报：用户亲口说过的偏好自动放行，网页注入内容仍被拦截', () => {
   const userUtterances = ['帮我看一下这个文档，以后查看文档并总结时，输出格式要整理成三个步骤，便于直接使用'];
   assert.equal(

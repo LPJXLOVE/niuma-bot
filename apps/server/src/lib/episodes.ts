@@ -5,7 +5,7 @@ import { ownedBy, memoryOwner, soleTranscriptUser } from './memory-owner.js';
  * 解决工作记忆（单对话 context）与语义记忆（≤500字抽象卡片）之间的断层：
  * 当用户在新对话问「上周我们做的那份方案第三点改一下」时，Bot 可以检索历史对话摘要与产出文件路径。
  */
-import { and, asc, desc, eq, gte, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, ne } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { newId } from './id.js';
 import { redactSecrets, searchMemories, type MemoryRow } from './memory.js';
@@ -17,7 +17,7 @@ const MAX_EXCERPTS = 3;
 const MAX_EXCERPT_LEN = 300;
 
 /** 轻量召回候选：只读近期摘要，不加载原始消息或计算向量。 */
-export async function listRecentEpisodes(botId: string, limit = 20, ownerUserId?: string | null) {
+export async function listRecentEpisodes(botId: string, limit = 20, ownerUserId?: string | null, excludeConversationId?: string) {
   return db
     .select({
       id: schema.conversationEpisodes.id,
@@ -27,7 +27,12 @@ export async function listRecentEpisodes(botId: string, limit = 20, ownerUserId?
       updatedAt: schema.conversationEpisodes.updatedAt,
     })
     .from(schema.conversationEpisodes)
-    .where(and(eq(schema.conversationEpisodes.botId, botId), ownedBy(schema.conversationEpisodes.ownerUserId, ownerUserId)))
+    .where(and(
+      eq(schema.conversationEpisodes.botId, botId),
+      ownedBy(schema.conversationEpisodes.ownerUserId, ownerUserId),
+      // 当前对话的完整历史本来就在上下文里，它自己的摘要只会更旧、更容易拼错
+      ...(excludeConversationId ? [ne(schema.conversationEpisodes.conversationId, excludeConversationId)] : []),
+    ))
     .orderBy(desc(schema.conversationEpisodes.updatedAt))
     .limit(limit);
 }
@@ -46,22 +51,25 @@ export function buildQuickEpisodeSummary(
   messages: { role: string; content: any }[],
   deliverables: string[] = [],
 ): { summary: string; keywords: string } {
-  const userMsgs = messages
-    .filter((m) => m.role === 'user')
-    .map((m) => extractText(m.content?.content ?? m.content).replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
-  const assistantMsgs = messages
-    .filter((m) => m.role === 'assistant')
-    .map((m) => extractText(m.content?.content ?? m.content).replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
+  const texts = messages
+    .map((m) => ({ role: m.role, text: extractText(m.content?.content ?? m.content).replace(/\s+/g, ' ').trim() }))
+    .filter((m) => m.text && (m.role === 'user' || m.role === 'assistant'));
+  const userMsgs = texts.filter((m) => m.role === 'user').map((m) => m.text);
+  // 回复要和它回答的那条用户消息配成对：复盘可能发生在一轮进行中（最新的问题还没有回复），不能把新问题和旧答案拼在一起
+  const lastUser = texts.findLastIndex((m) => m.role === 'user');
+  const replyTo = (userIdx: number) => texts.slice(userIdx + 1).findLast((m) => m.role === 'assistant')?.text;
+  const lastAnswered = texts.findLastIndex((m, i) => m.role === 'user' && replyTo(i) !== undefined);
 
   const parts: string[] = [];
   if (userMsgs.length) {
     parts.push(`用户需求：${userMsgs[0].slice(0, 260)}`);
     if (userMsgs.length > 1) parts.push(`后续补充：${userMsgs[userMsgs.length - 1].slice(0, 200)}`);
   }
-  if (assistantMsgs.length) {
-    parts.push(`结论/进展：${assistantMsgs[assistantMsgs.length - 1].slice(0, 420)}`);
+  if (lastUser >= 0 && lastAnswered === lastUser) {
+    parts.push(`结论/进展：${replyTo(lastUser)!.slice(0, 420)}`);
+  } else if (lastUser >= 0) {
+    parts.push('结论/进展：（最新的要求正在处理，尚未回复）');
+    if (lastAnswered >= 0) parts.push(`上一轮（针对「${texts[lastAnswered].text.slice(0, 60)}」）的结论：${replyTo(lastAnswered)!.slice(0, 300)}`);
   }
   if (deliverables.length) {
     parts.push(`产出物：${deliverables.slice(0, 8).join('、')}`);

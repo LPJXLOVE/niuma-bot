@@ -126,6 +126,14 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
     const resolvedBotId = targetBotId ?? conv.botId;
     const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, resolvedBotId));
     if (!bot) return null;
+    // 对话里还有任务在跑：这时的记录停在半路（最新的问题没有回复），现在复盘会把半截内容沉淀下来。
+    // 不处理、也不清除待办：这一轮结束时会重新安排。超过 30 分钟还没结束的当作卡死，不再等
+    const [busy] = await db.select({ id: schema.runs.id }).from(schema.runs).where(and(
+      eq(schema.runs.conversationId, conversationId),
+      inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']),
+      gte(schema.runs.createdAt, new Date(Date.now() - 30 * 60_000)),
+    )).limit(1);
+    if (busy) return null;
     await redis.hdel(PENDING(bot.id), conversationId);
 
     const all = await db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq));
@@ -147,6 +155,8 @@ export async function reflectConversation(conversationId: string, targetBotId?: 
       return { added: [], updated: [], deleted: [], suggestion: null, skipped: true };
     }
     if (!isGroup && !userText && !freshFeedback.length) {
+      // 没有新的用户消息，只有新的回复：不需要提炼记忆（省模型调用），但情景摘要要跟上
+      if (all.length >= 2 && fresh.length) await recordEpisodeForConversation(conversationId, bot.id, conv.contextSummary).catch((e) => console.error('[episodes]', e?.message ?? e));
       await db.update(schema.conversations).set({ reflectedSeq: lastSeq }).where(eq(schema.conversations.id, conversationId));
       return null;
     }

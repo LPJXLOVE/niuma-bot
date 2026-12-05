@@ -485,7 +485,7 @@ export async function executeRun(runId: string) {
     const memoryState = memorySnapshot(history.map(m => m.content as ModelMessage), bot.id, memories, teamMemories, userProfile);
     const useMemorySelector = run.trigger === 'user' || run.trigger === 'group';
     const recalledContext = useMemorySelector
-      ? listRecentEpisodes(bot.id, 20, ownerUserId).catch(() => []).then((episodes) => selectRelevantContext({
+      ? listRecentEpisodes(bot.id, 20, ownerUserId, conversationId).catch(() => []).then((episodes) => selectRelevantContext({
           bot: activeBot!,
           runId,
           conversationId,

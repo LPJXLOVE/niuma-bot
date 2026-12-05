@@ -93,6 +93,7 @@ describe('个人记忆归属与跨成员隔离', () => {
     ]);
     await recordEpisodeForConversation(convId, botId);
     assert.equal((await listRecentEpisodes(botId, 20, userA)).length, 1);
+    assert.deepEqual(await listRecentEpisodes(botId, 20, userA, convId), [], '当前对话自己的摘要不作为历史召回候选');
     assert.deepEqual(await listRecentEpisodes(botId, 20, userB), []);
     assert.ok((await searchEpisodes(botId, teamId, { ownerUserId: userA, query: '复诊', allBots: true }))[0]?.excerpts?.join('').includes('北辰医院') || (await searchEpisodes(botId, teamId, { ownerUserId: userA, query: '复诊' }))[0]?.summary.includes('北辰医院'));
     assert.deepEqual(await searchEpisodes(botId, teamId, { ownerUserId: userB, query: '复诊', allBots: true }), []);
