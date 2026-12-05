@@ -28,10 +28,46 @@ export function windowFromPs(ps: unknown, modelId: string): number | null {
   return typeof n === 'number' && n > 0 ? n : null;
 }
 
-/** 按根地址缓存 /api/ps：加载中的模型几秒内不会变；不是 Ollama 的地址记一小时，免得每次运行都去问 */
-const psCache = new Map<string, { at: number; ps: unknown | null }>();
-const PS_TTL_MS = 15_000;
-const NOT_OLLAMA_TTL_MS = 3_600_000;
+/**
+ * 只探测本机和局域网地址。云端服务商（DeepSeek、Kimi、通义等）也是 OpenAI 兼容接口，
+ * 但探测它们每次约 1.25 秒（2026-12-05 实测 api.deepseek.com/api/ps 返回 401），而且它们不会悄悄截断，没有必要。
+ * 部署在公网上的 Ollama 需要在 Bot 设置里填写窗口（agentConfig.contextWindow）。
+ */
+export function isLocalHost(baseUrl: string | null | undefined): boolean {
+  let host: string;
+  try {
+    host = new URL(baseUrl ?? '').hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  if (host === 'localhost' || host.endsWith('.local') || host === 'host.docker.internal' || host === '::1') return true;
+  if (/^(fc|fd)[0-9a-f]{2}:/.test(host) || host.startsWith('fe80:')) return true;
+  const m = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
+}
+
+/** 按根地址缓存探测结果：加载中的模型几秒内不会变；确认不是 Ollama 的记一小时；连不上的记一分钟，免得每次运行都等超时 */
+type Probe = { at: number; kind: 'ollama' | 'other' | 'down'; ps?: unknown };
+const psCache = new Map<string, Probe>();
+const TTL_MS: Record<Probe['kind'], number> = { ollama: 15_000, other: 3_600_000, down: 60_000 };
+
+async function probe(root: string, fetchImpl: typeof fetch): Promise<Probe> {
+  const hit = psCache.get(root);
+  const now = Date.now();
+  if (hit && now - hit.at < TTL_MS[hit.kind]) return hit;
+  let res: Probe;
+  try {
+    const r = await fetchImpl(`${root}/api/ps`, { signal: AbortSignal.timeout(1500) });
+    const j = r.ok ? await r.json().catch(() => null) : null;
+    res = Array.isArray((j as any)?.models) ? { at: now, kind: 'ollama', ps: j } : { at: now, kind: 'other' };
+  } catch {
+    res = { at: now, kind: 'down' };
+  }
+  psCache.set(root, res);
+  return res;
+}
 
 /**
  * Ollama 运行时的实际窗口（模型加载时的 num_ctx）。
@@ -41,23 +77,16 @@ const NOT_OLLAMA_TTL_MS = 3_600_000;
  */
 export async function liveOllamaWindow(baseUrl: string | null | undefined, modelId: string, fetchImpl: typeof fetch = fetch): Promise<number | null> {
   const root = ollamaRoot(baseUrl);
-  if (!root) return null;
-  const hit = psCache.get(root);
-  const now = Date.now();
-  if (hit && now - hit.at < (hit.ps === null ? NOT_OLLAMA_TTL_MS : PS_TTL_MS)) return windowFromPs(hit.ps, modelId);
-  let ps: unknown | null = null;
-  try {
-    const res = await fetchImpl(`${root}/api/ps`, { signal: AbortSignal.timeout(1500) });
-    if (res.ok) {
-      const j = await res.json().catch(() => null);
-      ps = Array.isArray((j as any)?.models) ? j : null;
-    }
-  } catch {
-    // 连不上：不当成「不是 Ollama」，下次再问
-    return hit ? windowFromPs(hit.ps, modelId) : null;
-  }
-  psCache.set(root, { at: now, ps });
-  return windowFromPs(ps, modelId);
+  if (!root || !isLocalHost(root)) return null;
+  const p = await probe(root, fetchImpl);
+  return p.kind === 'ollama' ? windowFromPs(p.ps, modelId) : null;
+}
+
+/** 这个地址是不是 Ollama（/api/ps 返回了模型列表；和模型有没有加载无关） */
+export async function isOllamaServer(baseUrl: string | null | undefined, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const root = ollamaRoot(baseUrl);
+  if (!root || !isLocalHost(root)) return false;
+  return (await probe(root, fetchImpl)).kind === 'ollama';
 }
 
 /** 测试用 */
@@ -83,14 +112,14 @@ export async function contextWindowOf(bot: { providerId?: string | null; modelId
 }
 
 /**
- * 这个 Bot 的服务商会不会在超窗时悄悄丢消息：只有 OpenAI 兼容接口（Ollama、llama.cpp 等本地服务）会。
- * Anthropic / OpenAI Responses 超窗直接报错；而且 Anthropic 开启思考时，遇到新的用户消息会去掉之前的思考内容，
- * 输入本来就会变少，用「输入变少」判断截断会误杀正常运行。
+ * 这个 Bot 的服务商会不会在超窗时悄悄丢消息：只认确认是 Ollama 的（目前只在它上面实测到）。
+ * 按证据开启，而不是按服务商类型排除：DeepSeek 等云端服务也是 OpenAI 兼容接口，超窗时报错；
+ * 它们和 Anthropic 的思考模式在新的用户消息之后可能不再计入之前的思考内容，输入会变少，用「输入变少」判断截断会误杀正常运行。
  */
-export async function mayTruncateSilently(bot: { providerId?: string | null }): Promise<boolean> {
+export async function mayTruncateSilently(bot: { providerId?: string | null }, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   if (!bot.providerId) return false;
-  const [p] = await db.select({ kind: schema.providers.kind }).from(schema.providers).where(eq(schema.providers.id, bot.providerId)).catch(() => []);
-  return p?.kind === 'openai-compatible';
+  const [p] = await db.select({ kind: schema.providers.kind, baseUrl: schema.providers.baseUrl }).from(schema.providers).where(eq(schema.providers.id, bot.providerId)).catch(() => []);
+  return p?.kind === 'openai-compatible' && (await isOllamaServer(p.baseUrl, fetchImpl));
 }
 
 export async function rememberWindow(bot: { providerId?: string | null; modelId?: string | null }, window: number) {

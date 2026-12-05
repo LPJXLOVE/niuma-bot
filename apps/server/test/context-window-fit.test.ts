@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIT_AT, calibrateCharsPerToken, charsOf, compactForWindow, dropOldHistory, predictInput, silentlyTruncated, truncateNewestToolResult } from '../src/agent/context-window.ts';
-import { clearPsCache, liveOllamaWindow, ollamaRoot, windowFromPs } from '../src/agent/context-window-store.ts';
+import { clearPsCache, isLocalHost, isOllamaServer, liveOllamaWindow, ollamaRoot, windowFromPs } from '../src/agent/context-window-store.ts';
 
 // 2026-12-05 实测 Ollama 0.40.21 的 /api/ps（qwen4:35b-a3b 加载后）
 const PS = { models: [{ name: 'qwen4:35b-a3b', model: 'qwen4:35b-a3b', size: 22288091052, context_length: 32768, runner: 'llamacpp' }] };
@@ -16,20 +16,42 @@ test('窗口：Ollama 根地址去掉 /v1；/api/ps 里找运行时窗口', () =
   assert.equal(windowFromPs({ error: 'not found' }, 'qwen4:35b-a3b'), null);
 });
 
-test('窗口：不是 Ollama 的地址记住结果，不每次都去问；连不上下次再问', async () => {
+test('窗口：云端服务商一次都不探测；局域网里不是 Ollama 的记住结果；连不上也缓存', async () => {
   clearPsCache();
   let calls = 0;
-  const notOllama = (async () => { calls++; return new Response('not found', { status: 404 }); }) as typeof fetch;
-  assert.equal(await liveOllamaWindow('https://api.deepseek.com/v1', 'deepseek-chat', notOllama), null);
-  assert.equal(await liveOllamaWindow('https://api.deepseek.com/v1', 'deepseek-chat', notOllama), null);
-  assert.equal(calls, 1);
+  const spy = (async () => { calls++; return new Response(JSON.stringify(PS), { status: 200 }); }) as typeof fetch;
+  for (const url of ['https://api.deepseek.com/v1', 'https://api.moonshot.cn/v1', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'https://api.openai.com/v1', 'http://8.8.8.8:11434/v1']) {
+    assert.equal(await liveOllamaWindow(url, 'qwen4:35b-a3b', spy), null, url);
+    assert.equal(await isOllamaServer(url, spy), false, url);
+  }
+  assert.equal(calls, 0, '云端地址不发任何请求');
+
   let calls2 = 0;
-  const down = (async () => { calls2++; throw new Error('ECONNREFUSED'); }) as typeof fetch;
+  const notOllama = (async () => { calls2++; return new Response('not found', { status: 404 }); }) as typeof fetch;
+  assert.equal(await liveOllamaWindow('http://10.0.0.5:8000/v1', 'm', notOllama), null);
+  assert.equal(await isOllamaServer('http://10.0.0.5:8000/v1', notOllama), false);
+  assert.equal(calls2, 1, '局域网里不是 Ollama 的服务只问一次');
+
+  let calls3 = 0;
+  const down = (async () => { calls3++; throw new Error('timeout'); }) as typeof fetch;
   assert.equal(await liveOllamaWindow('http://10.0.0.9:11434/v1', 'm', down), null);
   assert.equal(await liveOllamaWindow('http://10.0.0.9:11434/v1', 'm', down), null);
-  assert.equal(calls2, 2);
+  assert.equal(calls3, 1, '连不上也缓存，不每次等超时');
+
   const ok = (async () => new Response(JSON.stringify(PS), { status: 200 })) as typeof fetch;
   assert.equal(await liveOllamaWindow('http://192.168.0.104:11434/v1', 'qwen4:35b-a3b', ok), 32768);
+  assert.equal(await isOllamaServer('http://192.168.0.104:11434/v1', ok), true);
+  clearPsCache();
+  const empty = (async () => new Response(JSON.stringify({ models: [] }), { status: 200 })) as typeof fetch;
+  assert.equal(await isOllamaServer('http://localhost:11434/v1', empty), true, '模型没加载也认得出是 Ollama');
+  assert.equal(await liveOllamaWindow('http://localhost:11434/v1', 'qwen4:35b-a3b', empty), null);
+});
+
+test('本机和局域网地址', () => {
+  for (const u of ['http://localhost:11434', 'http://127.0.0.1:11434', 'http://10.1.2.3', 'http://172.16.0.1', 'http://172.31.9.9', 'http://192.168.0.104:11434/v1', 'http://ollama.local:11434', 'http://host.docker.internal:11434', 'http://[::1]:11434'])
+    assert.equal(isLocalHost(u), true, u);
+  for (const u of ['https://api.deepseek.com/v1', 'http://172.32.0.1', 'http://8.8.8.8', 'http://192.169.0.1', 'not a url', null])
+    assert.equal(isLocalHost(u), false, String(u));
 });
 
 // 复现今天的超窗：一段很长的历史 + 本次任务。窗口 32768，固定部分（工具定义 + 系统提示）按抖音 Bot 实测 36129 字符
