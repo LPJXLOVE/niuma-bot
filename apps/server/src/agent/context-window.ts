@@ -108,3 +108,144 @@ export function openPlanItems(messages: Array<{ role: string; content: any }>): 
   if (!items) return null;
   return items.filter((i) => i?.status !== 'completed').map((i) => String(i?.title ?? '').trim()).filter(Boolean);
 }
+
+// ---------------- 发送前保证放得下（2026-12-05） ----------------
+//
+// 请求超过窗口时 Ollama 不报错：只留系统提示和最后一条消息，其余全部丢掉，done_reason 仍是 stop。
+// 实测约 4 万 token 的请求只计入 57 个，模型照常回答（答案是编的）。对 Agent 来说就是任务说明和之前的步骤全没了，运行照样记成成功。
+// 上面的 compactForWindow 只看上一步的输入，挡不住「这一步新加的内容一下子撑爆」和「一开始历史就太长」，所以每一步发送前再算一次。
+
+/**
+ * 预计输入超过窗口的这个比例：先强制截短较早的工具输出，再丢最早的历史，再截短最新的工具结果。
+ * 0.85 而不是 0.9：估算在校准前会少算（2026-12-05 真实运行：第一步 -7%，第一次遇到密集的数字输出 -10%），
+ * 卡在 0.9 时实际会到窗口的约 99%；0.85 时最坏约 94%。
+ */
+export const FIT_AT = 0.85;
+/** 新增内容按偏多的 token 估算：纯中文约 1.3～1.5 字符 / token，英文和 JSON 约 3～4 */
+export const CHARS_PER_TOKEN_NEW = 1.5;
+/** 工具定义和系统提示：实测 42892 字符 ≈ 15912 token（2.7）。删掉的内容也按这个算，宁可少算腾出的空间 */
+export const CHARS_PER_TOKEN_FIXED = 2.7;
+/** 一张图片按这么多 token 算 */
+const IMAGE_TOKENS = 1500;
+
+/** 消息的「字符量」：图片的 base64 不按长度算，换算成同等 token 的字符 */
+export function charsOf(messages: unknown): number {
+  let images = 0;
+  const json = JSON.stringify(messages, (k, v) => {
+    if ((k === 'image' || k === 'data') && typeof v === 'string' && v.length > 200) {
+      images++;
+      return '';
+    }
+    return v;
+  }) ?? '';
+  return json.length + Math.round(images * IMAGE_TOKENS * CHARS_PER_TOKEN_NEW);
+}
+
+/**
+ * 预计这一步的输入 token。有上一步的真实输入时以它为基准，只估算变化的部分（误差不会逐步累积）；
+ * 第一步没有真实值：工具定义和系统提示按 2.7、消息按 1.5 字符 / token。
+ */
+export function predictInput(o: { chars: number; fixedChars: number; last?: { inputTokens?: number | null; chars: number; fixedChars: number } | null; charsPerToken?: number }): number {
+  const cpt = o.charsPerToken ?? CHARS_PER_TOKEN_NEW;
+  const lastIn = o.last?.inputTokens;
+  if (o.last && lastIn) {
+    const delta = o.chars + o.fixedChars - (o.last.chars + o.last.fixedChars);
+    return Math.round(lastIn + (delta > 0 ? delta / cpt : delta / CHARS_PER_TOKEN_FIXED));
+  }
+  return Math.round(o.fixedChars / CHARS_PER_TOKEN_FIXED + o.chars / cpt);
+}
+
+/** 新增内容实测的密度下限：再密也按 1 字符 1 token 算 */
+export const CHARS_PER_TOKEN_MIN = 1.0;
+
+/**
+ * 用本次运行的实测校准新增内容的密度：两步之间新增的字符 ÷ 实际多出的 token。
+ * 只在新增够多（≥ 2000 字符）、而且这一步我们没删内容时才算；返回到目前为止见过的最密值（只往小调，不超过 1.5）。
+ * 为什么要校准（2026-12-05 真实运行）：seq 输出的纯数字约 1.26 字符 / token，按 1.5 估少算了约 10%，只剩窗口 90% 这一道余量。
+ */
+export function calibrateCharsPerToken(current: number, prev: { inputTokens: number; chars: number; fixedChars: number } | null, cur: { inputTokens: number; chars: number; fixedChars: number } | null, weRemovedContent: boolean): number {
+  if (!prev || !cur || weRemovedContent) return current;
+  const dChars = cur.chars + cur.fixedChars - (prev.chars + prev.fixedChars);
+  const dTokens = cur.inputTokens - prev.inputTokens;
+  if (dChars < 2000 || dTokens <= 0) return current;
+  return Math.max(CHARS_PER_TOKEN_MIN, Math.min(current, dChars / dTokens));
+}
+
+const CUT_NOTE = '输出过长，为放进模型的上下文窗口已截短';
+
+/**
+ * 最新一条工具消息里过大的结果：截到刚好放得下（fits 判定），保留开头和结尾（结尾常是结论、报错或最后一行）。
+ * 放不下时最少留 600 字符；那样还放不下就返回 null，由调用方报错。
+ * 是在源头限制单条工具输出（Claude Code、Codex 等的做法），而不是因为一条结果太大就让整个运行失败。
+ */
+export function truncateNewestToolResult<T extends { role: string; content: any }>(messages: T[], fits: (ms: T[]) => boolean): T[] | null {
+  const idx = messages.map((m) => m.role).lastIndexOf('tool');
+  if (idx < 0 || !Array.isArray(messages[idx].content)) return null;
+  const parts = messages[idx].content as any[];
+  const sizes = parts.map((p) => (p?.type === 'tool-result' ? (JSON.stringify(p.output?.value ?? p.output) ?? '').length : 0));
+  const biggest = sizes.indexOf(Math.max(...sizes));
+  if (biggest < 0 || sizes[biggest] <= 600) return null;
+  const full = JSON.stringify(parts[biggest].output?.value ?? parts[biggest].output) ?? '';
+  const build = (keep: number) => {
+    const head = Math.ceil(keep * 0.6);
+    const tail = keep - head;
+    const value = `${full.slice(0, head)}\n…（${CUT_NOTE}：原长 ${full.length} 字符，中间省略 ${full.length - keep} 字符；需要中间的内容时请分段读取或缩小范围）…\n${full.slice(full.length - tail)}`;
+    const content = parts.map((p, j) => (j === biggest ? { ...p, output: { type: 'text', value } } : p));
+    return messages.map((m, i) => (i === idx ? ({ ...m, content } as T) : m));
+  };
+  // 二分找能放下的最大保留长度
+  let lo = 600;
+  let hi = full.length - 1;
+  if (!fits(build(lo))) return null;
+  while (hi - lo > 200) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (fits(build(mid))) lo = mid;
+    else hi = mid;
+  }
+  return build(lo);
+}
+
+const DROP_NOTE = '为放进模型的上下文窗口，较早的对话已省略';
+
+/**
+ * 丢掉最早的对话历史，直到 fits 判定放得下：只在用户消息处切（不拆开工具调用和结果），
+ * 系统消息和本次任务（keepFrom 及之后）不动。从最早的切点往后试，取第一个放得下的，尽量多留最近的历史；
+ * 都放不下就切到 keepFrom 为止。没有可切的位置时原样返回。
+ *
+ * 用调用方的同一个估算函数判断，而不是先算出「要腾出多少字符」：第一版那样做，腾出量按 2.7 字符 / token 折算、
+ * 请求大小却按 1.5 估，单位不一致，真实验证（2026-12-05，约 5.8 万字符的中文历史）把历史整段丢光了。
+ */
+export function dropOldHistory<T extends { role: string; content: any }>(messages: T[], keepFrom: number, fits: (ms: T[]) => boolean): { messages: T[]; dropped: number } {
+  const start = messages.findIndex((m) => m.role !== 'system');
+  if (start < 0 || keepFrom <= start) return { messages, dropped: 0 };
+  const build = (cut: number) => {
+    const dropped = cut - start;
+    const note = { role: 'system', content: `（${DROP_NOTE}：省略了 ${dropped} 条消息。需要其中的内容时可以用 recall_history 检索，或请用户重新说明。）` } as unknown as T;
+    return { messages: [...messages.slice(0, start), note, ...messages.slice(cut)], dropped };
+  };
+  let last: ReturnType<typeof build> | null = null;
+  for (let i = start + 1; i <= keepFrom && i < messages.length; i++) {
+    if (messages[i].role !== 'user') continue;
+    last = build(i);
+    if (fits(last.messages)) return last;
+  }
+  return last ?? { messages, dropped: 0 };
+}
+
+/**
+ * 运行中被悄悄截断：消息只会往后追加，我们没删内容时，这一步的真实输入不该比上一步少。
+ * 明显变少（< 90%），说明服务端丢掉了消息（Ollama 超窗时的行为）。不需要知道窗口。
+ * 第一步就超窗的情况看不出来（没有上一步可比），只能靠发送前的估算挡住。
+ */
+export function silentlyTruncated(prevInput: number | null | undefined, input: number | null | undefined, weRemovedContent: boolean): boolean {
+  if (weRemovedContent || !prevInput || !input || prevInput < 4000) return false;
+  return input < prevInput * 0.9;
+}
+
+export function silentTruncationMessage(prevInput: number, input: number, window: number | null): string {
+  return `模型这一步实际只收到了 ${input} token 的输入，上一步是 ${prevInput}${window ? `（窗口 ${window}）` : ''}：请求超过了模型的上下文窗口，服务端悄悄丢掉了之前的消息（Ollama 超窗时不报错）。模型已看不到任务说明，为避免继续盲目操作，运行已停止。可以在 Bot 设置里填写模型窗口（agentConfig.contextWindow）或换用窗口更大的模型。`;
+}
+
+export function overWindowMessage(predicted: number, window: number): string {
+  return `这一步的请求预计约 ${predicted} token，压缩工具输出、省略较早的对话、截短最新的工具结果之后仍超过模型窗口 ${window}。发出去模型会看不到任务说明，所以没有发送，运行已停止。可以换用窗口更大的模型，或把任务拆小后重试。`;
+}

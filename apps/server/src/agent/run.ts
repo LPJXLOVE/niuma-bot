@@ -1,6 +1,6 @@
 import { MAX_SELECTOR_MEMORIES, contextualRecallQuery } from '../lib/memory-selector.js';
 import { memoryOwner, ownedBy } from '../lib/memory-owner.js';
-import { stepCountIs, streamText, type ModelMessage, type ToolSet, experimental_createSteering as createSteering } from 'ai';
+import { asSchema, stepCountIs, streamText, type ModelMessage, type ToolSet, experimental_createSteering as createSteering } from 'ai';
 import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
@@ -50,9 +50,9 @@ import { markPrivateData, markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { createProgressGuard, stallStep } from './progress.js';
-import { compactForWindow, isTruncated, learnedWindow, openPlanItems, truncationMessage } from './context-window.js';
+import { CHARS_PER_TOKEN_NEW, FIT_AT, calibrateCharsPerToken, charsOf, truncateNewestToolResult, compactForWindow, dropOldHistory, isTruncated, learnedWindow, openPlanItems, overWindowMessage, predictInput, silentTruncationMessage, silentlyTruncated, truncationMessage } from './context-window.js';
 import { stripNul } from '../lib/strip-nul.js';
-import { contextWindowOf, rememberWindow } from './context-window-store.js';
+import { contextWindowOf, mayTruncateSilently, rememberWindow } from './context-window-store.js';
 import { inspectScreen } from './visual-check.js';
 import { progressAuditHooks } from './progress-audit.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
@@ -704,7 +704,35 @@ export async function executeRun(runId: string) {
 
     // 已知的模型窗口（Bot 设置里写明的，或以前被截断时学到的）；换了备用模型就不再按它处理
     let ctxWindow = await contextWindowOf(activeBot ?? bot);
+    const watchSilentTruncation = await mayTruncateSilently(activeBot ?? bot);
+    // 工具定义的字符量（发送前估算请求大小用）：zod 写的工具要先转成 JSON Schema 才量得准
+    const toolCharsCache = new Map<string, number>();
+    const fixedCharsOf = (active: string[] | undefined) => {
+      let n = STABLE_PROMPT.length;
+      for (const name of active ?? Object.keys(guardedTools)) {
+        let c = toolCharsCache.get(name);
+        if (c === undefined) {
+          const t: any = (guardedTools as any)[name];
+          let size = name.length + (typeof t?.description === 'string' ? t.description.length : 0);
+          try { size += JSON.stringify(asSchema(t?.inputSchema).jsonSchema ?? {}).length; } catch {}
+          toolCharsCache.set(name, size);
+          c = size;
+        }
+        n += c ?? 0;
+      }
+      return n;
+    };
+    // 每一步发送前的预计输入、丢掉的历史条数：记进用量明细，和真实输入对照估算准不准
+    const windowTrace: { predicted?: number; dropped?: number; cutNewest?: boolean }[] = [];
     const runStreamWithModel = async (activeModel: typeof model, priorMessages: ModelMessage[], modelTag: string) => {
+      // 发送前估算用：上一步实际发出的量；每一步是否删过内容（判断「输入变少」是不是我们自己删的）
+      let lastSent: { chars: number; fixedChars: number } | null = null;
+      const sentLog: { chars: number; fixedChars: number }[] = [];
+      let charsPerToken = CHARS_PER_TOKEN_NEW;
+      const removedAt: boolean[] = [];
+      let keepFrom = -1;
+      let windowRechecked = false;
+      windowTrace.length = 0;
       const res = streamText({
         experimental_steering: steering,
         onLanguageModelCallEnd: usageRecorder({ runId }),
@@ -722,15 +750,64 @@ export async function executeRun(runId: string) {
         ],
         tools: guardedTools,
         prepareStep: async ({ stepNumber, messages, steps }) => {
-          // 上一步的输入已经接近模型窗口：先把较早的工具输出截短，免得下一步被窗口截断（见 context-window.ts）
           const lastIn = (steps.at(-1) as any)?.usage?.inputTokens as number | undefined;
-          const pruned = compactForWindow(pruneOldBrowserSnapshots(messages), lastIn, ctxWindow);
+          // 运行中被服务端悄悄截断（Ollama 超窗时不报错，只留系统提示和最后一条消息）：模型已看不到任务说明，立刻停下
+          const prevIn = (steps.at(-2) as any)?.usage?.inputTokens as number | undefined;
+          if (watchSilentTruncation && modelTag === 'primary' && steps.length >= 2 && silentlyTruncated(prevIn, lastIn, removedAt[steps.length - 1] ?? false)) {
+            throw new Error(silentTruncationMessage(prevIn!, lastIn!, ctxWindow));
+          }
+          // 第一步之后模型已经加载，Ollama 这时才报得出运行时窗口
+          if (!ctxWindow && !windowRechecked && stepNumber >= 1 && modelTag === 'primary') {
+            windowRechecked = true;
+            ctxWindow = await contextWindowOf(activeBot ?? bot);
+          }
+          if (keepFrom < 0) keepFrom = messages.map((m) => m.role).lastIndexOf('user');
+          // 上一步的输入已经接近模型窗口：先把较早的工具输出截短，免得下一步被窗口截断（见 context-window.ts）
+          let pruned = compactForWindow(pruneOldBrowserSnapshots(messages), lastIn, ctxWindow);
+          // 发送前再算一次这一步的请求有多大：放不下就先强制截短工具输出，再丢掉最早的历史；还是放不下就不发
+          const fixedChars = fixedCharsOf(loading.activeTools());
+          // 用前两步的实测校准新增内容的密度（纯数字、生僻字比网页文字密得多）
+          if (steps.length >= 2 && prevIn && lastIn && sentLog[steps.length - 2] && sentLog[steps.length - 1]) {
+            charsPerToken = calibrateCharsPerToken(charsPerToken, { inputTokens: prevIn, ...sentLog[steps.length - 2] }, { inputTokens: lastIn, ...sentLog[steps.length - 1] }, removedAt[steps.length - 1] ?? false);
+          }
+          if (ctxWindow) {
+            const last = lastSent && lastIn ? { inputTokens: lastIn, ...lastSent } : null;
+            const predict = (ms: typeof messages) => predictInput({ chars: charsOf(ms), fixedChars, last, charsPerToken });
+            let p = predict(pruned);
+            if (p > ctxWindow * FIT_AT) {
+              pruned = compactForWindow(pruned, ctxWindow, ctxWindow);
+              p = predict(pruned);
+            }
+            if (p > ctxWindow * FIT_AT) {
+              const target = ctxWindow * 0.7;
+              const r = dropOldHistory(pruned, keepFrom, (ms) => predict(ms) <= target);
+              if (r.dropped) {
+                windowTrace[stepNumber] = { ...windowTrace[stepNumber], dropped: r.dropped };
+                pruned = r.messages;
+                keepFrom = keepFrom - r.dropped + 1;
+                p = predict(pruned);
+              }
+            }
+            // 还放不下：多半是这一步新来的一条结果特别大，把它截到刚好放得下，而不是让整个运行失败
+            if (p > ctxWindow * FIT_AT) {
+              const cut = truncateNewestToolResult(pruned, (ms) => predict(ms) <= ctxWindow! * FIT_AT);
+              if (cut) {
+                pruned = cut;
+                p = predict(pruned);
+                windowTrace[stepNumber] = { ...windowTrace[stepNumber], cutNewest: true };
+              }
+            }
+            windowTrace[stepNumber] = { ...windowTrace[stepNumber], predicted: p };
+            if (p > ctxWindow) throw new Error(overWindowMessage(p, ctxWindow));
+          }
+          removedAt[stepNumber] = pruned !== messages && charsOf(pruned) < charsOf(messages);
           // 进展检测；第一次卡住时，能看图的模型再请一个独立观察者看一眼当前截图（换观察者，而不是让它再看仔细点）
           const { stall: _stall, ...stallResult } = await stallStep(progress, steps, messages, pruned, {
             inspect: ctx.imagesInToolResults ? (img) => inspectScreen(activeModel, img, { abortSignal: abort.signal, onLanguageModelCallEnd: usageRecorder({ runId }) }) : undefined,
           });
           // 到了步数上限的最后一步：不能再调用工具，必须给出最终回复。否则运行会停在半路——没有结论，却被记为「成功」
           if (bot.maxSteps > 0 && stepNumber >= bot.maxSteps - 1) {
+            lastSent = sentLog[stepNumber] = { chars: charsOf(pruned), fixedChars };
             return {
               activeTools: loading.activeTools() as any,
               toolChoice: 'none' as const,
@@ -738,6 +815,7 @@ export async function executeRun(runId: string) {
             };
           }
           // 提示只在升级的那一步追加一次：返回的 messages 会延续到后面的步骤
+          lastSent = sentLog[stepNumber] = { chars: charsOf((stallResult as any).messages ?? pruned), fixedChars };
           return {
             activeTools: loading.activeTools() as any,
             ...stallResult,
@@ -867,7 +945,8 @@ export async function executeRun(runId: string) {
     persistedSteps = true;
     const total = await result.totalUsage;
     // 每一步的用量（分析 token 花在哪一步、哪个工具结果上）
-    const steps = (await result.steps).map((st: any) => ({
+    const steps = (await result.steps).map((st: any, i: number) => ({
+      ...(windowTrace[i] ?? {}),
       in: st.usage?.inputTokens ?? 0,
       cached: st.usage?.inputTokenDetails?.cacheReadTokens ?? 0,
       out: st.usage?.outputTokens ?? 0,
