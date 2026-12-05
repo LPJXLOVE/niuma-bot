@@ -6,7 +6,7 @@ import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as stat
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
-import { collect, fillField, locateRef, newLines, readPage, runSteps, uploadToElement, waitUntil } from './browser-dom.mjs';
+import { collect, fillField, locateRef, newLines, readPage, runSteps, selectOn, uploadToElement, waitUntil } from './browser-dom.mjs';
 import { acceptsBrowserDialog } from './browser-run.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
@@ -959,9 +959,11 @@ async function browser(body) {
       return snapshot(p, {}, slot);
     case 'select': {
       const loc = await locateRef(p, body.ref);
-      const values = [].concat(body.values ?? body.value ?? []);
-      // 先按显示文字匹配，不行再按 value
-      await loc.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => loc.selectOption(values, { timeout: 10_000 }));
+      const values = [].concat(body.values ?? body.value ?? []).map(String);
+      // 原生下拉框先按显示文字匹配，不行再按 value；单选框、勾选框、开关确保选中（和 browser_run 的 select 同一套判断）
+      const before = count();
+      const toggled = await selectOn(p, loc, values);
+      if (toggled) return snapshot(await settle(p, before, owner, slot), {}, slot);
       await p.waitForTimeout(400);
       return snapshot(p, {}, slot);
     }

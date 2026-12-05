@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
 // @ts-ignore Shared implementation used by the sandbox daemon.
-import { collect, runSteps } from '../../../sandbox/browser-dom.mjs';
+import { collect, locateRef, runSteps, selectOn } from '../../../sandbox/browser-dom.mjs';
 // @ts-ignore Shared implementation used by the sandbox daemon and Chrome extension.
 import { acceptsBrowserDialog, runSteps as runEngine } from '../../../sandbox/browser-run.mjs';
 
@@ -272,6 +272,130 @@ describe('browser_run：一次执行一串动作，逐步核对期望', () => {
     const ref = d.elements.find((l: string) => l.includes('"下一步"')).match(/^\[(\d+)\]/)[1];
     const r = await runSteps(page, [{ action: 'click', target: { ref }, expect: { text: '第二步' } }], hooks());
     assert.equal(r.ok, true, JSON.stringify(r.failed));
+  });
+
+  describe('select 用在单选框、勾选框、开关上：确保选中', () => {
+    // 和 httpbin 的表单一样：一组选项放在 fieldset 里，标题是 legend
+    const FORM = `<form>
+      <p><label>Customer name: <input name="custname"></label></p>
+      <fieldset><legend>Pizza Size</legend>
+        <p><label><input type="radio" name="size" value="small"> Small</label></p>
+        <p><label><input type="radio" name="size" value="medium"> Medium</label></p>
+      </fieldset>
+      <fieldset><legend>Pizza Toppings</legend>
+        <p><label><input type="checkbox" name="topping" value="bacon"> Bacon</label></p>
+        <p><label><input type="checkbox" name="topping" value="cheese"> Extra Cheese</label></p>
+      </fieldset>
+      <fieldset><legend>Need cutlery</legend>
+        <label><input type="radio" name="cut" value="y"> Yes</label><label><input type="radio" name="cut" value="n"> No</label>
+      </fieldset>
+      <fieldset><legend>Gift wrap</legend>
+        <label><input type="radio" name="gift" value="y"> Yes</label><label><input type="radio" name="gift" value="n"> No</label>
+      </fieldset>
+      <div role="radiogroup" aria-label="Crust"><div role="radio" aria-checked="false" tabindex="0">Thin</div><div role="radio" aria-checked="false" tabindex="0">Thick</div></div>
+      <label class="pretty"><input type="radio" name="spice" value="hot" style="display:none"><span>Hot</span></label>
+      <div role="combobox" aria-haspopup="listbox" aria-label="City" tabindex="0">请选择</div>
+      <button type="submit">Submit order</button>
+    </form>
+    <script>
+      for (const g of document.querySelectorAll('[role=radiogroup]')) g.addEventListener('click', (e) => {
+        for (const r of g.querySelectorAll('[role=radio]')) r.setAttribute('aria-checked', String(r === e.target));
+      });
+      window.submitted = false;
+      document.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); window.submitted = true; });
+    </script>`;
+    beforeEach(async () => {
+      await page.setContent(FORM);
+      await page.evaluate(collect, { prefix: '', max: 300 });
+    });
+
+    it('模型那次的写法：目标就是单选框 Medium，value 也写 Medium（原来报「不是 <select>」）', async () => {
+      const r = await runSteps(page, [
+        { action: 'type', target: { label: 'Customer name:' }, text: '测试员', expect: { changed: true } },
+        { action: 'select', target: { label: 'Medium' }, value: ['Medium'], expect: { changed: true } },
+        { action: 'click', target: { label: 'Bacon' }, expect: { changed: true } },
+      ], hooks());
+      assert.equal(r.ok, true, JSON.stringify(r.failed));
+      assert.equal(await page.isChecked('input[value=medium]'), true);
+      assert.equal(await page.isChecked('input[value=bacon]'), true);
+      assert.equal(await page.evaluate(() => (window as any).submitted), false);
+    });
+
+    it('目标写这组的标题（legend 文字或标签），按值在组里找选项；勾选框可以一次选多个', async () => {
+      const r = await runSteps(page, [
+        { action: 'select', target: { text: 'Pizza Size' }, value: 'Small' },
+        { action: 'select', target: { label: 'Pizza Toppings' }, value: ['Bacon', 'Extra Cheese'] },
+      ], hooks());
+      assert.equal(r.ok, true, JSON.stringify(r.failed));
+      assert.equal(await page.isChecked('input[value=small]'), true);
+      assert.equal(await page.isChecked('input[value=bacon]'), true);
+      assert.equal(await page.isChecked('input[value=cheese]'), true);
+    });
+
+    it('值也可以写选项的 value（medium）', async () => {
+      const r = await runSteps(page, [{ action: 'select', target: { label: 'Pizza Size' }, value: 'medium' }], hooks());
+      assert.equal(r.ok, true, JSON.stringify(r.failed));
+      assert.equal(await page.isChecked('input[value=medium]'), true);
+    });
+
+    it('已经勾上的勾选框再「选」一次：保持勾选，不会被点掉', async () => {
+      await page.check('input[value=bacon]');
+      const r = await runSteps(page, [{ action: 'select', target: { label: 'Bacon' }, value: 'Bacon' }], hooks());
+      assert.equal(r.ok, true, JSON.stringify(r.failed));
+      assert.equal(await page.isChecked('input[value=bacon]'), true);
+    });
+
+    it('同名的「Yes」在两组里：按组标题只选这一组的，不碰另一组', async () => {
+      const r = await runSteps(page, [{ action: 'select', target: { label: 'Gift wrap' }, value: 'Yes' }], hooks());
+      assert.equal(r.ok, true, JSON.stringify(r.failed));
+      assert.equal(await page.isChecked('input[name=gift][value=y]'), true);
+      assert.equal(await page.isChecked('input[name=cut][value=y]'), false);
+    });
+
+    it('ARIA 写的单选组（role=radiogroup / radio）', async () => {
+      const r = await runSteps(page, [{ action: 'select', target: { label: 'Crust' }, value: 'Thick' }], hooks());
+      assert.equal(r.ok, true, JSON.stringify(r.failed));
+      assert.equal(await page.getAttribute('text=Thick', 'aria-checked'), 'true');
+    });
+
+    it('美化过、原生 input 被藏起来的单选框：点它的 label', async () => {
+      const r = await runSteps(page, [{ action: 'select', target: { text: 'Hot' }, value: 'Hot' }], hooks());
+      assert.equal(r.ok, true, JSON.stringify(r.failed));
+      assert.equal(await page.isChecked('input[value=hot]'), true);
+    });
+
+    it('目标是选项 Small，值却是 Medium：不猜，报错', async () => {
+      const r = await runSteps(page, [{ action: 'select', target: { label: 'Small' }, value: 'Medium' }], hooks());
+      assert.equal(r.ok, false);
+      assert.match(r.failed.reason, /目标本身是选项「Small」/);
+      assert.equal(await page.isChecked('input[value=medium]'), false);
+    });
+
+    it('组里没有这个值：报错，什么都不点', async () => {
+      const r = await runSteps(page, [{ action: 'select', target: { label: 'Pizza Size' }, value: 'Large' }], hooks());
+      assert.equal(r.ok, false);
+      assert.match(r.failed.reason, /找不到选项「Large」/);
+      assert.equal(await page.locator('input[name=size]:checked').count(), 0);
+    });
+
+    it('网页自己做的下拉框：不猜，告诉模型先点开再点选项', async () => {
+      const r = await runSteps(page, [{ action: 'select', target: { ref: await refOf('City') }, value: '上海' }], hooks());
+      assert.equal(r.ok, false);
+      assert.match(r.failed.reason, /先 click 打开/);
+    });
+
+    it('单独的 browser_select（按编号）走同一套判断', async () => {
+      await selectOn(page, await locateRef(page, await refOf('Medium')), ['Medium']);
+      assert.equal(await page.isChecked('input[value=medium]'), true);
+      await page.check('input[value=bacon]');
+      await selectOn(page, await locateRef(page, await refOf('Bacon')), ['Bacon']);
+      assert.equal(await page.isChecked('input[value=bacon]'), true);
+    });
+
+    const refOf = async (name: string) => {
+      const d = await page.evaluate(collect, { prefix: '', max: 300 });
+      return d.elements.find((l: string) => l.includes(`"${name}"`)).match(/^\[(\d+)\]/)[1];
+    };
   });
 
   it('不认识的动作、超过 20 步：报错', async () => {

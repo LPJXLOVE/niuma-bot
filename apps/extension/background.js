@@ -5,8 +5,8 @@
 //   用户在弹窗里逐个网站点「允许」，浏览器才会真正放行；没授权的网站，脚本注入会被浏览器直接拒绝。
 // - Bot 只在自己的标签页里操作（归入「Niuma Bot」标签组），不碰你正在看的其他标签页。
 // - 操作记录只保存「做了什么、哪个网站」，不保存输入的文字、页面内容。
-import { actionContext, collect, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './dom.js';
-import { acceptsBrowserDialog, newLines, runSteps, sameActionTarget } from './run.js';
+import { actionContext, choiceTargets, collect, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './dom.js';
+import { acceptsBrowserDialog, newLines, runSteps, sameActionTarget, selectChoice } from './run.js';
 
 const HEARTBEAT_MS = 20_000;
 const MAX_LOG = 40;
@@ -192,6 +192,12 @@ async function inPage(tabId, func, args = []) {
   const r = res?.result;
   if (r && typeof r === 'object' && r.__error) throw new Error(r.__error);
   return r;
+}
+
+/** select 的目标分类（dom.js 的 choiceTargets）；一组选项时，每个值对应的选项登记成编号 */
+async function choicesIn(h, values) {
+  const r = await inPage(h.tabId, choiceTargets, [h.ref, { values }]);
+  return r.kind === 'group' ? { kind: 'group', options: r.refs.map((ref) => ({ tabId: h.tabId, ref })) } : r;
 }
 
 const REF = /^\d+$/;
@@ -621,6 +627,7 @@ async function runBatch(owner, b, seq) {
       keyTab = undefined;
       await doPress(id, key);
     },
+    choices: (h, values) => choicesIn(h, values),
     select: async (h, values) => {
       await doSelect(h.tabId, h.ref, values);
       return inPage(h.tabId, selectedOptions, [h.ref]);
@@ -700,7 +707,22 @@ async function runAction(b) {
       return snapshot(tabId);
     }
     case 'type': await doType(tabId, b.ref, String(b.text ?? ''), !!b.submit); return snapshot(await settle(owner));
-    case 'select': await doSelect(tabId, b.ref, [].concat(b.values ?? b.value ?? []).map(String)); await sleep(400); return snapshot(tabId);
+    case 'select': {
+      // 和 browser_run 的 select 同一套判断：原生下拉框按下拉框选；单选框、勾选框、开关确保选中
+      badRef(b.ref);
+      const h = { tabId, ref: String(b.ref) };
+      const toggled = await selectChoice({
+        choices: choicesIn,
+        toggle: (x) => inPage(x.tabId, toggleState, [x.ref]),
+        click: (x) => doClick(x.tabId, x.ref),
+        select: async (x, values) => { await doSelect(x.tabId, x.ref, values); return inPage(x.tabId, selectedOptions, [x.ref]); },
+        settle: () => sleep(300),
+        sleep,
+      }, h, [].concat(b.values ?? b.value ?? []).map(String));
+      if (toggled) return snapshot(await settle(owner));
+      await sleep(400);
+      return snapshot(tabId);
+    }
     case 'scroll': await inPage(tabId, pScroll, [b.direction === 'up' ? -700 : 700]); await sleep(400); return snapshot(tabId);
     case 'press': await doPress(tabId, String(b.key ?? '')); return snapshot(await settle(owner));
     case 'back': await chrome.tabs.goBack(tabId); return snapshot(await settle(owner));

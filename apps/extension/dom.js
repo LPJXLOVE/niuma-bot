@@ -159,6 +159,77 @@ export function fieldValue(x) {
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement ? el.value : el.innerText ?? el.textContent ?? '';
 }
 
+/**
+ * 「选择」的目标是哪一种（select 动作用）：
+ * - 原生下拉框（或包着它的 label）→ { kind: 'select' }，按下拉框选；
+ * - 本身就是单选框、勾选框、开关 → { kind: 'toggle' }，要的值写了就必须是它自己的名字；
+ * - 一组选项的标题或容器（fieldset、radiogroup、写着「尺寸」的那段字）→ 从它往外一层层找，在最近一层里按名字找每个值对应的单选框、勾选框、开关，
+ *   找到多个同名的不猜；返回 { kind: 'group', count }（mark：选中的打上 data-ob-choice="mark-序号"）或 { kind: 'group', refs }（扩展：登记编号）；
+ * - 自定义下拉框（combobox、listbox、带弹出层的）→ 报错，告诉模型先点开再点选项：选项常挂在页面别处，猜不准。
+ */
+export function choiceTargets(x, { values = [], mark } = {}) {
+  const el0 = typeof x === 'string' ? window.__obResolve?.(x) : x;
+  if (!el0) return { __error: '要选择的元素已经不在页面上了，请重新获取页面快照' };
+  const el = el0 instanceof HTMLLabelElement && el0.control ? el0.control : el0;
+  if (el instanceof HTMLSelectElement) return { kind: 'select' };
+  const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  const labelText = (l) => {
+    const c = l.cloneNode(true);
+    for (const n of c.querySelectorAll('input,select,textarea,button,option')) n.remove();
+    return c.textContent;
+  };
+  const TOGGLE_ROLES = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
+  const isToggle = (e) => (e instanceof HTMLInputElement && (e.type === 'checkbox' || e.type === 'radio'))
+    || (TOGGLE_ROLES.includes(e.getAttribute?.('role')) && e.hasAttribute('aria-checked'));
+  // 选项的名字：aria-label、aria-labelledby、label 文字、ARIA 控件自己的文字，以及原生的 value（「m」也认）
+  const namesOf = (e) => {
+    const byIds = (e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map((id) => e.getRootNode().getElementById?.(id)?.innerText ?? '').join(' ');
+    const own = e instanceof HTMLInputElement ? [...(e.labels ?? [])].map(labelText) : [e.innerText];
+    return [e.getAttribute('aria-label'), byIds, ...own, e instanceof HTMLInputElement ? e.value : null].map(norm).filter(Boolean);
+  };
+  const want = values.map(norm).filter(Boolean);
+  if (isToggle(el)) {
+    const own = namesOf(el);
+    const other = want.filter((v) => !own.includes(v));
+    if (other.length) return { __error: `目标本身是选项「${own[0] ?? ''}」，要选的却是「${other.join('、')}」：目标写这组选项的标题，或者直接写要选的那一项` };
+    return { kind: 'toggle' };
+  }
+  const role = el.getAttribute?.('role');
+  if (role === 'combobox' || role === 'listbox' || role === 'option' || el.hasAttribute?.('aria-haspopup')) {
+    return { __error: '这是网页自己做的下拉框，不是原生下拉框：先 click 打开它，等选项出现后再 click 要选的那一项' };
+  }
+  if (!want.length) return { __error: '没有写要选的值' };
+  const visible = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const picked = [];
+  for (const v of want) {
+    let found = null;
+    // 从目标往外最多 6 层，停在第一层有这个名字的选项的地方：不跨到远处另一组同名的「是 / 否」
+    for (let scope = el, depth = 0; scope && depth < 6 && !found; scope = scope.parentElement, depth++) {
+      const hits = [...scope.querySelectorAll('input[type=radio],input[type=checkbox],[role=radio],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]')]
+        .filter((e) => isToggle(e) && namesOf(e).includes(v));
+      if (hits.length > 1) return { __error: `这组里不止一个「${v}」，分不清是哪一个：改用快照里的 ref 直接点那一项` };
+      if (hits.length === 1) found = hits[0];
+    }
+    if (!found) return { __error: `在这里找不到选项「${v}」。原生下拉框之外，选择只认单选框、勾选框和开关；网页自己做的下拉框请先 click 打开，再 click 选项` };
+    // 美化过的单选框常把原生 input 藏起来（宽高为 0、display:none），点它的 label
+    const label = found instanceof HTMLInputElement && !visible(found) ? found.labels?.[0] : null;
+    picked.push(label ?? found);
+  }
+  if (mark) {
+    for (const old of document.querySelectorAll('[data-ob-choice]')) old.removeAttribute('data-ob-choice');
+    picked.forEach((e, i) => e.setAttribute('data-ob-choice', `${mark}-${i}`));
+    return { kind: 'group', count: picked.length };
+  }
+  const reg = window.__obRegistry;
+  if (!reg) return { __error: '页面编号还没建立，请先 browser_snapshot' };
+  const refs = picked.map((e) => {
+    let id = reg.byEl.get(e);
+    if (!id) { id = String(++reg.next); reg.byEl.set(e, id); reg.byId.set(id, new WeakRef(e)); }
+    return id;
+  });
+  return { kind: 'group', refs };
+}
+
 /** 下拉框现在选中的选项：每项的 label 和 value */
 export function selectedOptions(x) {
   const el = typeof x === 'string' ? window.__obResolve?.(x) : x;
@@ -284,6 +355,11 @@ export function findTarget({ target, loose, mark }) {
     const texts = (el) => (kind === 'label' ? labelsOf(el) : [norm(el.getAttribute('placeholder'))].filter(Boolean));
     tiers.push(fields.filter((el) => texts(el).some((t) => t === want)));
     if (loose) tiers.push(fields.filter((el) => texts(el).some((t) => t.includes(want))));
+    // 一组单选框、勾选框的标题（fieldset 的 legend、radiogroup 的 aria-label）：输入控件里没有这个标签时才用，给「选择」按组找选项
+    if (kind === 'label') {
+      const legend = (el) => el.tagName === 'FIELDSET' ? norm(el.querySelector(':scope > legend')?.innerText) : '';
+      tiers.push(deep('fieldset,[role=radiogroup],[role=group]').filter((el) => [norm(el.getAttribute('aria-label')), byIds(el), legend(el)].includes(want)));
+    }
   }
   for (const tier of tiers) {
     const found = tier.filter(visible);

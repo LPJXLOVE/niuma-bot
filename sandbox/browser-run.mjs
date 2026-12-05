@@ -10,6 +10,7 @@
  *   resolve(target, { loose }) → h：找不到、不唯一时抛错
  *   inspect(h | null) → 当前控件与页面的身份和状态，null 表示检查焦点
  *   toggle(h) → { kind, checked } | null；value(h) → 输入框当前的值 | null
+ *   choices(h, values) → select 的目标是原生下拉框、单个选项还是一组选项（见 selectChoice），一组时给出每个值对应选项的句柄
  *   click(h) / hover(h) / type(h, text, submit) / press(key) / select(h, values) → 选中项的 label 和 value / upload(h, paths) / navigate(url) / scroll(direction)
  *   mark() 每个动作之前；settle({ enter }) 动作后等页面稳定；dialog() 这次运行里新弹出的对话框内容或 null；cancelled()（可以是异步）；sleep(ms)
  */
@@ -103,6 +104,55 @@ async function checkExpect(driver, before, expect, { timeoutMs, target, value })
   }
 }
 
+/** 确保这一项是选中的：已经选中就不点（勾选框再点一次会取消），没选中才点，点完核对确实选中了 */
+async function ensureChecked(driver, h) {
+  const was = await driver.toggle(h).catch(() => null);
+  if (!was) throw new Error('要选的不是单选框、勾选框或开关');
+  if (was.checked) return;
+  await driver.click(h);
+  await driver.settle({});
+  let now = null;
+  for (let k = 0; k < 8 && !now?.checked; k++) {
+    if (k) await driver.sleep(125);
+    now = await driver.toggle(h).catch(() => null);
+  }
+  if (!now) throw new Error('点击后找不到这个选项了');
+  if (!now.checked) throw new Error('点击后这个选项没有被选中');
+}
+
+/**
+ * select：「让这些值处于选中状态」。原生下拉框按下拉框选；目标本身是单选框、勾选框、开关，或者是一组这样的选项（标题、fieldset），
+ * 就确保对应的选项被选中（不取消别的勾选）。网页自己做的下拉框不猜，报错让模型先点开再点选项。
+ * driver.choices(h, values) → { kind: 'select' | 'toggle' } 或 { kind: 'group', options: [句柄] }；没有这个方法的 driver 只认原生下拉框。
+ * step 给了（browser_run 里）：组里找到的选项点之前也按实际控件核对一遍，像「同意并提交」这种不在选择里顺手点掉。
+ * 返回 true 表示按单选框、勾选框处理的（已核对选中状态）。
+ */
+export async function selectChoice(driver, target, values, { step } = {}) {
+  const choice = driver.choices ? await driver.choices(target, values) : { kind: 'select' };
+  if (choice.kind === 'select') {
+    // 核对选中的是不是要的（本来就选着也算成功，不要求页面变化）
+    const picked = await driver.select(target, values);
+    const miss = values.filter((v) => !picked.includes(v));
+    if (miss.length) throw new Error(`选择后选中的不是${miss.map((v) => `「${v}」`).join('、')}`);
+    return false;
+  }
+  const options = choice.kind === 'toggle' ? [target] : choice.options;
+  for (const [i, h] of options.entries()) {
+    if (h !== target && step && driver.inspect) {
+      const live = await driver.inspect(h);
+      if (!live) throw new Error('无法核对要选的选项，请重新获取页面快照');
+      const reason = approvalReason(step, live);
+      if (reason) throw new Error(`选项「${values[i]}」${reason}：请单独用 click 操作它`);
+    }
+    try {
+      await ensureChecked(driver, h);
+    } catch (e) {
+      throw new Error(options.length > 1 || choice.kind === 'group' ? `「${values[i]}」：${e.message}` : e.message);
+    }
+  }
+  return true;
+}
+
 /**
  * 依次执行 steps，每步做完核对期望；不符合就停下，返回这一步的原因和页面上新出现的文字。
  * 点击默认要求页面有变化（点空了、没点上会立刻发现）；明知不会有变化时写 expect: { changed: false }。
@@ -183,14 +233,9 @@ export async function runSteps(steps, driver, { confirmedAction, approvalSteps =
           await driver.press(String(s.key));
           if (ENTER.test(String(s.key))) await driver.settle({ enter: true });
           break;
-        case 'select': {
-          const values = list(s.values ?? s.value);
-          // 核对选中的是不是要的（本来就选着也算成功，不要求页面变化）
-          const picked = await driver.select(target, values);
-          const miss = values.filter((v) => !picked.includes(v));
-          if (miss.length) throw new Error(`选择后选中的不是${miss.map((v) => `「${v}」`).join('、')}`);
+        case 'select':
+          if (await selectChoice(driver, target, list(s.values ?? s.value), { step: s })) toggled = true;
           break;
-        }
         case 'upload':
           await driver.upload(target, list(s.paths));
           break;

@@ -303,7 +303,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       execute: (input) => browser({ action: 'type', ...input }),
     }),
     browser_select: tool({
-      description: '在下拉框（select）里选择选项，传选项的显示文字；多选框传多个',
+      description: '在原生下拉框（select）里选择选项，传选项的显示文字，多选传多个；ref 是单选框、勾选框、开关时确保它被选中（已选中不会被点掉）。网页自己做的下拉框请先 browser_click 打开再点选项',
       inputSchema: z.object({ ref: z.string(), values: z.array(z.string()).min(1) }),
       execute: (input) => browser({ action: 'select', ...input }),
     }),
@@ -348,6 +348,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         + '每步：action = click / type / press / select / upload / navigate / scroll / hover / wait；'
         + 'target = { ref }（快照编号）或 { text }（按钮、链接上完整的文字，页面上必须只有一个，后面步骤里新出现的元素也能这样指定）或 { label } / { placeholder }（输入框），重名时加 nth（从 0 数）；只写其中一种。点击、选择、回车提交时文字要和页面上完全一致（只填字时标签可以只写一部分），文字只是某个按钮的一部分时会报错，改用 ref 或写全。'
         + 'type 带 text（可加 submit），press 带 key，select 带 value，upload 带 paths，navigate 带 url。'
+        + 'select 用于原生下拉框和单选框、勾选框、开关（确保 value 对应的项被选中，已选中的不会被点掉）：target 写要选的那一项，或写这组选项的标题；网页自己做的下拉框要先 click 打开，再 click 选项。'
         + 'expect（期望，满足才算这步做成）：text 新出现其中任意一段；gone 这些文字全部消失；failOn 新出现其中任意一段就判失败（建议带上「失败」「错误」这类）；url 网址包含；changed 页面是否必须有变化。'
         + 'type 会自动核对输入框里的值，select 会自动核对选中的选项，点勾选框、单选框、开关会自动核对点完后的选中状态（不用写期望）；其他 click 默认要求页面有变化（点空了会立刻发现），明知不会变化时写 changed: false。'
         + 'timeoutSec：这一步最多等多久（默认 8 秒，wait 和 upload 默认 60，最多 600），上传、转码这类慢操作把期望写在 upload 步骤上并加大 timeoutSec。'

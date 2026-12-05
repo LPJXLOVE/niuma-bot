@@ -1,6 +1,6 @@
 /** 云电脑浏览器（Playwright）这一侧：按编号找元素、上传、等待、browser_run 的 driver。在页面里执行的函数在 browser-page.mjs。 */
-import { actionContext, controlName, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './browser-page.mjs';
-import { runSteps as runEngine, sameActionTarget } from './browser-run.mjs';
+import { actionContext, choiceTargets, controlName, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './browser-page.mjs';
+import { runSteps as runEngine, sameActionTarget, selectChoice } from './browser-run.mjs';
 
 export { collect, deepText, pageState } from './browser-page.mjs';
 export { newLines, RUN_MAX_STEPS } from './browser-run.mjs';
@@ -187,6 +187,35 @@ export async function resolveTarget(page, target, { loose = false } = {}) {
   throw new Error(`页面上找不到「${what}」`);
 }
 
+/** select 的目标分类（browser-page.mjs 的 choiceTargets）；一组选项时，把每个值对应的选项变成同一框架里的定位器 */
+async function choicesOn(element, values) {
+  const mark = Math.random().toString(36).slice(2, 10);
+  const r = await element.evaluate(choiceTargets, { values, mark });
+  if (r?.__error) throw new Error(r.__error);
+  if (r.kind !== 'group') return r;
+  const handle = typeof element.elementHandle === 'function' ? await element.elementHandle({ timeout: 5000 }) : element;
+  const frame = await handle.ownerFrame();
+  if (handle !== element) await handle.dispose().catch(() => {});
+  if (!frame) throw new Error('找不到选项所在的页面框架，请重新获取页面快照');
+  return { kind: 'group', options: Array.from({ length: r.count }, (_, i) => frame.locator(`[data-ob-choice="${mark}-${i}"]`).first()) };
+}
+
+/** 单独的 browser_select：和 browser_run 里的 select 同一套判断（原生下拉框 / 单选框、勾选框、开关 / 一组选项） */
+export async function selectOn(page, loc, values) {
+  const driver = {
+    choices: (h, v) => choicesOn(h, v),
+    toggle: (h) => h.evaluate(toggleState),
+    click: (h) => h.click({ timeout: 10_000 }),
+    select: async (h, v) => {
+      await h.selectOption(v.map((label) => ({ label })), { timeout: 10_000 }).catch(() => h.selectOption(v, { timeout: 10_000 }));
+      return h.evaluate(selectedOptions);
+    },
+    settle: () => page.waitForTimeout(300),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  };
+  return selectChoice(driver, loc, values);
+}
+
 /**
  * browser_run 在云电脑上执行：Playwright 的 driver + 共用引擎（browser-run.mjs）。
  * hooks：mark(page) 每个动作之前调用；settle(page, { enter }) 动作后等页面稳定（可能切到新标签页，返回当前页面）；adopt(page) 晚开的新标签页；
@@ -247,6 +276,7 @@ export async function runSteps(page, steps, hooks = {}) {
       keyPage = undefined;
       await pg.keyboard.press(key);
     },
+    choices: (h, values) => choicesOn(inspected.get(h)?.element ?? h, values),
     select: async (h, values) => {
       const element = inspected.get(h)?.element ?? h;
       await element.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => element.selectOption(values, { timeout: 10_000 }));
