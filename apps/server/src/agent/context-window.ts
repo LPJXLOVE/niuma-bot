@@ -10,8 +10,18 @@
  * 1. 被截断（finishReason = length）不是正常结束，要如实标记为失败，并记下窗口大小（isTruncated / truncationMessage / learnedWindow）。
  * 2. 接近窗口时提前把较早的工具输出截短，腾出空间（compactForWindow）。
  */
-/** 上一步的输入超过窗口的这个比例，开始截短较早的工具输出 */
+/** 上一步的输入超过窗口的这个比例，开始截短较早的工具输出（小窗口用；大窗口见 compactLine） */
 export const COMPACT_AT = 0.7;
+/**
+ * 留给「下一步新增的内容 + 模型输出」的空间最多这么多。这部分大小和窗口无关（实测单步最多涨约 2.3 万），
+ * 按比例留的话，100 万的窗口要空出 30 万，远超需要；所以小窗口按比例，大窗口按固定量，取小的那个。
+ * 21.3 万以下的窗口和原来完全一样。
+ */
+export const COMPACT_HEADROOM_MAX = 64_000;
+/** 开始压缩的线：窗口 − min(窗口 × 30%, 6.4 万) */
+export function compactLine(window: number): number {
+  return window - Math.min(window * (1 - COMPACT_AT), COMPACT_HEADROOM_MAX);
+}
 /** 触发后只留最近几条工具结果完整，其余截到 COMPACT_LIMIT 字符 */
 export const COMPACT_KEEP = 1;
 export const COMPACT_LIMIT = 200;
@@ -72,7 +82,7 @@ const isCompacted = (p: any): boolean => p?.output?.type === 'text' && typeof p.
  */
 export function compactForWindow<T extends { role: string; content: any }>(messages: T[], lastInputTokens: number | null | undefined, window: number | null): T[] {
   if (!window || !lastInputTokens) return messages;
-  if (lastInputTokens / window < COMPACT_AT) return messages;
+  if (lastInputTokens < compactLine(window)) return messages;
   const toolIdx = messages.map((m, i) => (m.role === 'tool' ? i : -1)).filter((i) => i >= 0);
   const old = new Set(toolIdx.slice(0, Math.max(0, toolIdx.length - COMPACT_KEEP)));
   if (!old.size) return messages;
@@ -121,6 +131,15 @@ export function openPlanItems(messages: Array<{ role: string; content: any }>): 
  * 卡在 0.9 时实际会到窗口的约 99%；0.85 时最坏约 94%。
  */
 export const FIT_AT = 0.85;
+/**
+ * 发送上限的余量最多这么多。它防的是估算误差，而估算以上一步的真实输入为基准、只估新增的部分，
+ * 误差跟着新增内容走，不跟着窗口走；按比例留，100 万的窗口要空出 15 万，没有必要。
+ */
+export const FIT_HEADROOM_MAX = 32_000;
+/** 发送上限：窗口 − min(窗口 × 15%, 3.2 万)。总在 compactLine 之上 */
+export function fitLine(window: number): number {
+  return window - Math.min(window * (1 - FIT_AT), FIT_HEADROOM_MAX);
+}
 /** 新增内容按偏多的 token 估算：纯中文约 1.3～1.5 字符 / token，英文和 JSON 约 3～4 */
 export const CHARS_PER_TOKEN_NEW = 1.5;
 /** 工具定义和系统提示：实测 42892 字符 ≈ 15912 token（2.7）。删掉的内容也按这个算，宁可少算腾出的空间 */

@@ -169,3 +169,32 @@ test('最新一条工具结果太大：截到刚好放得下，保留开头和�
   // 连 600 字符都放不下 → null（调用方报错）
   assert.equal(truncateNewestToolResult(ms, () => false), null);
 });
+
+test('余量：21.3 万以下的窗口和原来一样按比例；大窗口留固定的量', async () => {
+  const { compactLine, fitLine, COMPACT_AT, COMPACT_HEADROOM_MAX, FIT_HEADROOM_MAX } = await import('../src/agent/context-window.ts');
+  for (const w of [8192, 32768, 131072, 200_000]) {
+    assert.ok(Math.abs(compactLine(w) - w * COMPACT_AT) < 1e-6, `${w}`);
+    assert.ok(Math.abs(fitLine(w) - w * FIT_AT) < 1e-6, `${w}`);
+  }
+  assert.equal(compactLine(272_000), 272_000 - COMPACT_HEADROOM_MAX);
+  assert.equal(fitLine(272_000), 272_000 - FIT_HEADROOM_MAX);
+  assert.equal(compactLine(1_048_576), 984_576);
+  assert.equal(fitLine(1_048_576), 1_016_576);
+  for (let w = 4096; w <= 2_000_000; w = Math.ceil(w * 1.37)) assert.ok(compactLine(w) < fitLine(w) && fitLine(w) < w, `${w}`);
+});
+
+test('100 万的窗口：到 70% 不再压缩，到压缩线才压缩', async () => {
+  const { compactLine } = await import('../src/agent/context-window.ts');
+  const W = 1_048_576;
+  const big = 'x'.repeat(5000);
+  const h: any[] = [
+    { role: 'user', content: '任务' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'a', toolName: 'bash', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'a', toolName: 'bash', output: { type: 'text', value: big } }] },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'b', toolName: 'bash', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'b', toolName: 'bash', output: { type: 'text', value: big } }] },
+  ];
+  assert.equal(compactForWindow(h, Math.ceil(W * 0.7), W), h, '73 万时不动');
+  assert.equal(compactForWindow(h, Math.floor(compactLine(W)) - 1, W), h);
+  assert.notEqual(compactForWindow(h, Math.ceil(compactLine(W)), W), h, '到压缩线就压缩');
+});

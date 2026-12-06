@@ -51,7 +51,7 @@ import { markPrivateData, markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { createProgressGuard, stallStep } from './progress.js';
-import { CHARS_PER_TOKEN_NEW, FIT_AT, MAX_OVERFLOW_RECOVERIES, windowAfterOverflow, calibrateCharsPerToken, charsOf, truncateNewestToolResult, compactForWindow, dropOldHistory, isTruncated, learnedWindow, openPlanItems, overWindowMessage, predictInput, silentTruncationMessage, silentlyTruncated, truncationMessage } from './context-window.js';
+import { CHARS_PER_TOKEN_NEW, compactLine, fitLine, MAX_OVERFLOW_RECOVERIES, windowAfterOverflow, calibrateCharsPerToken, charsOf, truncateNewestToolResult, compactForWindow, dropOldHistory, isTruncated, learnedWindow, openPlanItems, overWindowMessage, predictInput, silentTruncationMessage, silentlyTruncated, truncationMessage } from './context-window.js';
 import { stripNul } from '../lib/strip-nul.js';
 import { contextWindowOf, mayTruncateSilently, rememberWindow } from './context-window-store.js';
 import { inspectScreen } from './visual-check.js';
@@ -823,12 +823,13 @@ export async function executeRun(runId: string) {
             const last = lastSent && lastIn ? { inputTokens: lastIn, ...lastSent } : null;
             const predict = (ms: typeof messages) => predictInput({ chars: charsOf(ms), fixedChars, last, charsPerToken });
             let p = predict(pruned);
-            if (p > ctxWindow * FIT_AT) {
+            const fit = fitLine(ctxWindow);
+            if (p > fit) {
               pruned = compactForWindow(pruned, ctxWindow, ctxWindow);
               p = predict(pruned);
             }
-            if (p > ctxWindow * FIT_AT) {
-              const target = ctxWindow * 0.7;
+            if (p > fit) {
+              const target = compactLine(ctxWindow);
               const r = dropOldHistory(pruned, keepFrom, (ms) => predict(ms) <= target);
               if (r.dropped) {
                 windowTrace[stepNumber] = { ...windowTrace[stepNumber], dropped: r.dropped };
@@ -838,8 +839,8 @@ export async function executeRun(runId: string) {
               }
             }
             // 还放不下：多半是这一步新来的一条结果特别大，把它截到刚好放得下，而不是让整个运行失败
-            if (p > ctxWindow * FIT_AT) {
-              const cut = truncateNewestToolResult(pruned, (ms) => predict(ms) <= ctxWindow! * FIT_AT);
+            if (p > fit) {
+              const cut = truncateNewestToolResult(pruned, (ms) => predict(ms) <= fit);
               if (cut) {
                 pruned = cut;
                 p = predict(pruned);
