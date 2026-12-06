@@ -92,3 +92,35 @@ test('撑爆后学到的窗口', () => {
   assert.deepEqual(windowAfterOverflow({ parsed: null, lastOkInput: 125000, failedPredicted: 140000, current: 131000 }), { window: 125000, source: 'shrink' });
   assert.equal(windowAfterOverflow({ parsed: null, lastOkInput: null, failedPredicted: null, current: null }), null);
 });
+
+test('猜出来的窗口 24 小时后过期，报错里写明的不过期；旧格式（数字）照常读', async () => {
+  const { readStoredWindow, GUESSED_WINDOW_TTL_MS } = await import('../src/agent/context-window-store.ts');
+  const now = 1_800_000_000_000;
+  assert.equal(readStoredWindow(32768, now), 32768);
+  assert.equal(readStoredWindow({ window: 29792, guess: true, at: now - 1000 }, now), 29792);
+  assert.equal(readStoredWindow({ window: 29792, guess: true, at: now - GUESSED_WINDOW_TTL_MS - 1 }, now), null);
+  assert.equal(readStoredWindow({ window: 29792, guess: true }, now), null, '没有时间的猜测值不用');
+  assert.equal(readStoredWindow({ window: 1048575 }, now), 1048575);
+  for (const bad of [null, 0, -5, 'x', {}, { window: 0 }]) assert.equal(readStoredWindow(bad, now), null);
+});
+
+test('存下再读回：猜测值带标记和时间，准确值存成数字', async () => {
+  const { rememberWindow, contextWindowOf } = await import('../src/agent/context-window-store.ts');
+  const { getSetting } = await import('../src/lib/settings.ts');
+  const { db, schema } = await import('../src/db/index.ts');
+  const { like } = await import('drizzle-orm');
+  const bot = { providerId: 'prov_test_window_roundtrip', modelId: 'm' };
+  try {
+    await rememberWindow(bot, 29792, { guess: true });
+    const v = await getSetting<any>('ctxwin:prov_test_window_roundtrip:m');
+    assert.equal(v.window, 29792);
+    assert.equal(v.guess, true);
+    assert.ok(Math.abs(v.at - Date.now()) < 60_000);
+    assert.equal(await contextWindowOf(bot), 29792);
+    await rememberWindow(bot, 1048575);
+    assert.equal(await getSetting('ctxwin:prov_test_window_roundtrip:m'), 1048575);
+    assert.equal(await contextWindowOf(bot), 1048575);
+  } finally {
+    await db.delete(schema.settings).where(like(schema.settings.key, 'ctxwin:prov_test_window_roundtrip:%'));
+  }
+});

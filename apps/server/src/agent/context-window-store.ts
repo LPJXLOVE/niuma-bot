@@ -107,8 +107,25 @@ export async function contextWindowOf(bot: { providerId?: string | null; modelId
     const live = await liveOllamaWindow(p.baseUrl, bot.modelId);
     if (live) return live;
   }
-  const v = await getSetting<number>(windowKey(bot.providerId, bot.modelId)).catch(() => null);
-  return typeof v === 'number' && v > 0 ? v : null;
+  const v = await getSetting<unknown>(windowKey(bot.providerId, bot.modelId)).catch(() => null);
+  return readStoredWindow(v, Date.now());
+}
+
+/**
+ * 猜出来的窗口过多久不再用。撑爆时报错里没写窗口，只能拿「上一步成功的输入」等当窗口，它比真实窗口小；
+ * 记下之后发送前的检查会把每次请求压在它的 85% 以下，再也看不到更大的请求成功，这个值就永远长不回去。
+ * 过期后按窗口未知处理，再撑爆一次就按最新的情况重新学（多一次被拒的请求和一次压缩）。报错里写明的窗口不过期。
+ */
+export const GUESSED_WINDOW_TTL_MS = 24 * 3600_000;
+
+/** 存的值：旧格式是数字（准确值）；新格式 { window, guess, at } */
+export function readStoredWindow(v: unknown, now: number): number | null {
+  if (typeof v === 'number') return v > 0 ? v : null;
+  if (!v || typeof v !== 'object') return null;
+  const o = v as { window?: unknown; guess?: unknown; at?: unknown };
+  if (typeof o.window !== 'number' || o.window <= 0) return null;
+  if (o.guess && !(typeof o.at === 'number' && now - o.at < GUESSED_WINDOW_TTL_MS)) return null;
+  return o.window;
 }
 
 /**
@@ -122,7 +139,7 @@ export async function mayTruncateSilently(bot: { providerId?: string | null }, f
   return p?.kind === 'openai-compatible' && (await isOllamaServer(p.baseUrl, fetchImpl));
 }
 
-export async function rememberWindow(bot: { providerId?: string | null; modelId?: string | null }, window: number) {
+export async function rememberWindow(bot: { providerId?: string | null; modelId?: string | null }, window: number, opts: { guess?: boolean } = {}) {
   if (!bot.providerId || !bot.modelId) return;
-  await setSetting(windowKey(bot.providerId, bot.modelId), window).catch(() => {});
+  await setSetting(windowKey(bot.providerId, bot.modelId), opts.guess ? { window, guess: true, at: Date.now() } : window).catch(() => {});
 }

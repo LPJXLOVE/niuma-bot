@@ -288,8 +288,34 @@ export async function executeRun(runId: string) {
   // 排查卡在哪里、下一轮接着做时都要用到；没做完的那一步不写（工具调用没有结果，历史会不合法）
   const completedSteps: ModelMessage[][] = [];
   let persistedSteps = false;
-  // 追加消息是在第几步之前交给 Bot 的：写记录时插在那一步前面
+  // 追加消息是在第几步之前交给 Bot 的：写记录时插在那一步前面。
+  // 步数按整次运行算（切换备用模型、撑爆后接着做会再调一次模型，新一次的步数从 0 开始，要加上之前完成的步数）
   const deliveredByStep = new Map<number, string[]>();
+  const steeredText = new Map<string, string>();
+  const deliveredIds = new Set<string>();
+  let stepOffset = 0;
+  let awaitSteering: () => Promise<void> = async () => {};
+  /**
+   * 再调一次模型时带上的已完成部分：模型自己的步骤，加上当时交给它的追加消息（放回原来的位置）。
+   * AI SDK 把追加消息放进请求就算「已送达」，哪怕那次请求失败了：这样的消息不在任何完成的步骤里，
+   * 不补上的话新的一次调用看不到它，它也不会再发。补在最后，记录里也放在新一次的第一步前面。
+   */
+  const resumeMessages = async (): Promise<ModelMessage[]> => {
+    await awaitSteering();
+    const n = completedSteps.length;
+    const placed = new Set<string>();
+    for (const [i, ids] of [...deliveredByStep]) {
+      if (i < n) ids.forEach((id) => placed.add(id));
+      else deliveredByStep.delete(i);
+    }
+    const orphans = [...deliveredIds].filter((id) => !placed.has(id) && steeredText.has(id));
+    if (orphans.length) deliveredByStep.set(n, orphans);
+    const userMsg = (id: string) => ({ role: 'user', content: steeredText.get(id)! }) as ModelMessage;
+    return [
+      ...completedSteps.flatMap((msgs, i) => [...(deliveredByStep.get(i) ?? []).filter((id) => steeredText.has(id)).map(userMsg), ...msgs]),
+      ...orphans.map(userMsg),
+    ];
+  };
 
   try {
     if (!bot) throw new Error('Bot 已被删除');
@@ -632,6 +658,10 @@ export async function executeRun(runId: string) {
     let steeringUsed = false;
     const outcomes: Promise<void>[] = [];
     let steerChain = Promise.resolve();
+    awaitSteering = async () => {
+      await steerChain;
+      await Promise.race([Promise.all(outcomes), new Promise((r) => setTimeout(r, 3000))]);
+    };
     const steerPending = () => {
       steerChain = steerChain.then(async () => {
         if (!steering) return;
@@ -640,7 +670,9 @@ export async function executeRun(runId: string) {
           // 带附件的等这一轮结束后再处理；为了保持顺序，它后面的也一起等
           if (f.attachments.length) break;
           await fu.updateFollowup(conversationId, f.id, { status: 'sending', runId });
+          steeredText.set(f.id, f.text);
           outcomes.push(steering.steer(f.text, { id: f.id }).then(async (o) => {
+            if (o.type === 'delivered') deliveredIds.add(f.id);
             await fu.updateFollowup(conversationId, f.id, o.type === 'delivered' ? { status: 'delivered', step: o.stepNumber, runId } : { status: 'queued', runId: undefined });
           }));
         }
@@ -732,8 +764,14 @@ export async function executeRun(runId: string) {
     let lastOkInput: number | null = null;
     let lastPredicted: number | null = null;
     const runStreamWithModel = async (activeModel: typeof model, priorMessages: ModelMessage[], modelTag: string) => {
-      if (steering && steeringUsed) steering = createSteering();
+      if (steering && steeringUsed) {
+        // 上一次调用没送达的追加消息，会被标成「未送达」放回队列；这个标记是异步写的，
+        // 先等它写完再开始，不然新的一次会看到它还在「发送中」而跳过，之后再也没人发它
+        await awaitSteering();
+        steering = createSteering();
+      }
       steeringUsed = true;
+      stepOffset = completedSteps.length;
       // 发送前估算用：上一步实际发出的量；每一步是否删过内容（判断「输入变少」是不是我们自己删的）
       let lastSent: { chars: number; fixedChars: number } | null = null;
       const sentLog: { chars: number; fixedChars: number }[] = [];
@@ -852,7 +890,8 @@ export async function executeRun(runId: string) {
         switch (part.type) {
           case 'steering-message': {
             const p = part as any;
-            deliveredByStep.set(p.stepNumber, [...(deliveredByStep.get(p.stepNumber) ?? []), p.id]);
+            const at = stepOffset + p.stepNumber;
+            deliveredByStep.set(at, [...(deliveredByStep.get(at) ?? []), p.id]);
             break;
           }
           case 'text-delta':
@@ -912,8 +951,8 @@ export async function executeRun(runId: string) {
           const learned = windowAfterOverflow({ parsed: windowFromOverflowError(err), lastOkInput, failedPredicted: lastPredicted, current: ctxWindow });
           if (!learned) throw err;
           ctxWindow = learned.window;
-          await rememberWindow(activeBot ?? bot, learned.window);
-          preFallbackMessages = completedSteps.flat();
+          await rememberWindow(activeBot ?? bot, learned.window, { guess: learned.source !== 'error' });
+          preFallbackMessages = await resumeMessages();
           overflowLog.push({ afterStep: completedSteps.length, window: learned.window, source: learned.source });
           console.warn(`[run ${runId}] context overflow after ${completedSteps.length} steps, window ${learned.window} (${learned.source}); compacting and continuing`);
           await publish(conversationId, { type: 'run-status', runId, status: `上下文超过了模型窗口，已记下窗口约 ${learned.window} token，压缩后继续` });
@@ -932,7 +971,7 @@ export async function executeRun(runId: string) {
         runId,
         status: `主模型暂时不可用，已自动切换至备用模型 ${fb.providerName} · ${fb.modelId}`,
       });
-      preFallbackMessages = completedSteps.flat();
+      preFallbackMessages = await resumeMessages();
       ctxWindow = null;
       ctx.imagesInToolResults = supportsImagesInToolResults(fb.model);
       result = await runStreamWithModel(fb.model, preFallbackMessages, `fallback:${fb.modelId}`);
@@ -960,12 +999,13 @@ export async function executeRun(runId: string) {
       // 追加消息按交给 Bot 的位置插进这一轮的记录：第 N 步之前
       const items = new Map((await fu.listFollowups(conversationId)).map((f) => [f.id, f]));
       const rows: (typeof schema.messages.$inferInsert)[] = [];
-      (await result.steps).forEach((st, i) => {
+      // 整次运行的所有步骤（含切换备用模型、撑爆接着做之前完成的），不只是最后一次调用的
+      completedSteps.forEach((msgs, i) => {
         for (const id of deliveredByStep.get(i) ?? []) {
           const f = items.get(id);
           if (f) rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: seq++ });
         }
-        for (const m of st.response.messages) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any, seq: seq++ });
+        for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any, seq: seq++ });
       });
       if (rows.length) await db.insert(schema.messages).values(rows);
       await fu.removeFollowups(conversationId, [...deliveredByStep.values()].flat());

@@ -221,6 +221,12 @@ http
       mkdirSync(process.env.MOCK_DUMP_DIR, { recursive: true });
       writeFileSync(`${process.env.MOCK_DUMP_DIR}/req-${Date.now()}.json`, raw);
     }
+    // 模拟主模型故障（测试切换备用模型）：mock-down 一直 503；mock-flaky 第一步正常，从第二步（已有工具结果）起 503
+    const hasToolResult = (body.messages ?? []).some((m) => m.role === 'tool');
+    if (body.model === 'mock-down' || (body.model === 'mock-flaky' && hasToolResult)) {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      return res.end('{"error":{"message":"upstream unavailable","type":"server_error"}}');
+    }
     const d = decide(body.messages ?? [], body.tools ?? []);
     if (d.delay) await new Promise((r) => setTimeout(r, d.delay));
     const base = { id: 'mock-' + Date.now(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: body.model };
