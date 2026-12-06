@@ -65,6 +65,56 @@ function statusCodeOf(err: any): number | null {
 }
 
 /**
+ * 请求超过模型的上下文窗口。状态码靠不住，只能看报错文字（2026-12-05 实测，超窗 15%）：
+ * - DeepSeek：400，「This model's maximum context length is 1048576 tokens. However, you requested 1200035 tokens (1200034 in the messages, 1 in the completion)」
+ * - OpenAI Responses 中转（gpt-6.1-sol）：**502、标为可重试**，「Your input exceeds the context window of this model」
+ * - Anthropic 中转（claude-opus-5-5）：400，「Input exceeds the model's context window」
+ * - Anthropic 官方（未实测）：「prompt is too long: N tokens > M maximum」
+ * 不收「too many tokens」：限流报错也会这么说（tokens per minute）。
+ */
+const CONTEXT_OVERFLOW_RE = /maximum context length|exceeds? (?:the )?(?:model'?s? )?context (?:window|length)|context[_ ]length[_ ]exceeded|prompt is too long/i;
+
+export function isContextOverflowText(s: string | null | undefined): boolean {
+  return !!s && CONTEXT_OVERFLOW_RE.test(s);
+}
+
+function errorTexts(err: any): string[] {
+  const out: string[] = [];
+  const add = (e: any) => {
+    if (!e || typeof e !== 'object') return;
+    if (typeof e.message === 'string') out.push(e.message);
+    if (typeof e.responseBody === 'string') out.push(e.responseBody);
+  };
+  add(err);
+  add(err?.lastError);
+  add(err?.cause);
+  if (Array.isArray(err?.errors)) err.errors.forEach(add);
+  return out;
+}
+
+export function isContextOverflowError(err: unknown): boolean {
+  return errorTexts(err).some(isContextOverflowText);
+}
+
+/**
+ * 从超窗报错里读出能放下的输入上限。只有部分服务商会写数字（DeepSeek、Anthropic 官方），中转站一般不写。
+ * DeepSeek 把输出的预留也算进窗口（「N in the completion」），所以减掉它。
+ */
+export function windowFromOverflowError(err: unknown): number | null {
+  for (const t of errorTexts(err)) {
+    const m = t.match(/maximum context length is (\d+)/i);
+    if (m) {
+      const w = Number(m[1]);
+      const c = Number(t.match(/(\d+) in the completion/i)?.[1] ?? 0);
+      return c > 0 && c < w / 2 ? w - c : w;
+    }
+    const a = t.match(/(\d+) tokens? > (\d+) maximum/i);
+    if (a) return Number(a[2]);
+  }
+  return null;
+}
+
+/**
  * 判断主模型失败后是否适合自动切换备用模型（Fallback）：
  * - 网络瞬断 / 超时 / 流假死
  * - 上游限流、欠费、5xx 不可用、或 AI SDK 重试耗尽的 RetryError
@@ -74,6 +124,8 @@ export function isFallbackWorthyError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as any;
   if (e.name === 'AbortError' && !e._isInternalTimeout) return false;
+  // 超窗不是服务不可用：换模型、重试都发同样大的请求。由运行压缩上下文后接着做（见 agent/run.ts）
+  if (isContextOverflowError(e)) return false;
   if (isTransientNetworkError(e)) return true;
   if (e.name === 'AI_RetryError' || e.name === 'RetryError') return true;
   const status = statusCodeOf(e);
@@ -232,6 +284,15 @@ export function createResilientFetch(opts: ResilientFetchOptions = {}): typeof f
 
         // 对 429/5xx 响应：由 AI SDK 负责指数退避重试，但我们这里可以提前向前端发出一条轻量状态提示
         if (!res.ok && RETRYABLE_HTTP_STATUS.has(res.status)) {
+          // 有的中转站把超窗报成 502：交给 AI SDK 会重试 3 次（每次都注定失败），用完后还会切换备用模型、提示「主模型不可用」。
+          // 改成 400 交出去：不重试，由运行压缩后接着做
+          const body = await res.clone().text().catch(() => '');
+          if (isContextOverflowText(body)) {
+            const headers = new Headers(res.headers);
+            headers.delete('content-encoding');
+            headers.delete('content-length');
+            return new Response(body, { status: 400, statusText: 'Context Window Exceeded', headers });
+          }
           opts.onRetry?.({
             attempt: attempt + 1,
             maxAttempts: maxNetworkRetries + 1,

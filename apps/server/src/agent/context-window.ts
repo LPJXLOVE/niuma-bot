@@ -249,3 +249,23 @@ export function silentTruncationMessage(prevInput: number, input: number, window
 export function overWindowMessage(predicted: number, window: number): string {
   return `这一步的请求预计约 ${predicted} token，压缩工具输出、省略较早的对话、截短最新的工具结果之后仍超过模型窗口 ${window}。发出去模型会看不到任务说明，所以没有发送，运行已停止。可以换用窗口更大的模型，或把任务拆小后重试。`;
 }
+
+// ---------------- 撑爆后自动修复（2026-12-05） ----------------
+
+/**
+ * 云端超窗时整个请求被拒，那一步没有执行，没有副作用，可以压缩后安全地重做。这里决定学到的窗口：
+ * - 报错里有数字就用数字（DeepSeek、Anthropic 官方）。
+ * - 原来就知道窗口、还是撑爆了：说明记的值偏大，缩小 10%，但不低于上一步成功的输入（真实窗口一定比它大）。
+ *   不直接降到上一步的输入：压缩后的那一步可能只有窗口的 60%，会把窗口永久记小；多撑爆几次就会逼近真实值。
+ * - 不知道窗口：用上一步成功的输入（保守）；第一步就撑爆、没有成功过的步骤时，用这一步预计大小的 75%。
+ */
+export function windowAfterOverflow(o: { parsed: number | null; lastOkInput: number | null; failedPredicted: number | null; current: number | null }): { window: number; source: 'error' | 'shrink' | 'last-ok' | 'predicted' } | null {
+  if (o.parsed) return { window: o.parsed, source: 'error' };
+  if (o.current) return { window: Math.max(o.lastOkInput ?? 0, Math.round(o.current * 0.9)), source: 'shrink' };
+  if (o.lastOkInput) return { window: o.lastOkInput, source: 'last-ok' };
+  if (o.failedPredicted) return { window: Math.round(o.failedPredicted * 0.75), source: 'predicted' };
+  return null;
+}
+
+/** 撑爆后最多自动修复几次：还放不下说明压缩已经腾不出空间，如实失败 */
+export const MAX_OVERFLOW_RECOVERIES = 2;

@@ -207,6 +207,11 @@ http
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ data: [{ id: 'mock-1' }, { id: 'mock-2' }] }));
     }
+    // 只认聊天接口：别的路径（比如运行时探测本地 Ollama 的 GET /api/ps）返回 404，和真实服务一样，不要当成聊天请求解析而崩溃
+    if (!/\/chat\/completions$/.test(req.url.split('?')[0])) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      return res.end('{"error":"not found"}');
+    }
     let raw = '';
     for await (const c of req) raw += c;
     const body = JSON.parse(raw || '{}');

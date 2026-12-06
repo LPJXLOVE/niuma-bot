@@ -7,6 +7,7 @@ import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { redis, createRedis } from '../lib/redis.js';
 import { getFallbackModelForBot, getModelForBot } from '../models/registry.js';
+import { isContextOverflowError, windowFromOverflowError } from '../models/resilient-fetch.js';
 import { isFallbackWorthyError, type RetryNotice } from '../models/resilient-fetch.js';
 import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
 import { decide, requestApproval, type RunContext } from './approval.js';
@@ -50,7 +51,7 @@ import { markPrivateData, markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { createProgressGuard, stallStep } from './progress.js';
-import { CHARS_PER_TOKEN_NEW, FIT_AT, calibrateCharsPerToken, charsOf, truncateNewestToolResult, compactForWindow, dropOldHistory, isTruncated, learnedWindow, openPlanItems, overWindowMessage, predictInput, silentTruncationMessage, silentlyTruncated, truncationMessage } from './context-window.js';
+import { CHARS_PER_TOKEN_NEW, FIT_AT, MAX_OVERFLOW_RECOVERIES, windowAfterOverflow, calibrateCharsPerToken, charsOf, truncateNewestToolResult, compactForWindow, dropOldHistory, isTruncated, learnedWindow, openPlanItems, overWindowMessage, predictInput, silentTruncationMessage, silentlyTruncated, truncationMessage } from './context-window.js';
 import { stripNul } from '../lib/strip-nul.js';
 import { contextWindowOf, mayTruncateSilently, rememberWindow } from './context-window-store.js';
 import { inspectScreen } from './visual-check.js';
@@ -625,7 +626,10 @@ export async function executeRun(runId: string) {
 
     // 追加消息：Bot 工作时你又发的话，下一步开始前交给它（只有模型 API 的单聊支持）
     const fu = await import('../lib/followups.js');
-    const steering = group ? undefined : createSteering();
+    // 一个 steering 只能给一次 streamText 用：撑爆后接着做、切换备用模型时都要再调一次，换一个新的。
+    // 旧的上面没送达的消息，AI SDK 在流出错时会标成「未送达」，下面的处理会把它放回队列，新的 steering 开始时重新发送
+    let steering = group ? undefined : createSteering();
+    let steeringUsed = false;
     const outcomes: Promise<void>[] = [];
     let steerChain = Promise.resolve();
     const steerPending = () => {
@@ -724,7 +728,12 @@ export async function executeRun(runId: string) {
     };
     // 每一步发送前的预计输入、丢掉的历史条数：记进用量明细，和真实输入对照估算准不准
     const windowTrace: { predicted?: number; dropped?: number; cutNewest?: boolean }[] = [];
+    // 撑爆后学窗口用：最近一步成功的真实输入；最近一步发送前的预计大小（撑爆的那一步没有真实值）
+    let lastOkInput: number | null = null;
+    let lastPredicted: number | null = null;
     const runStreamWithModel = async (activeModel: typeof model, priorMessages: ModelMessage[], modelTag: string) => {
+      if (steering && steeringUsed) steering = createSteering();
+      steeringUsed = true;
       // 发送前估算用：上一步实际发出的量；每一步是否删过内容（判断「输入变少」是不是我们自己删的）
       let lastSent: { chars: number; fixedChars: number } | null = null;
       const sentLog: { chars: number; fixedChars: number }[] = [];
@@ -738,6 +747,8 @@ export async function executeRun(runId: string) {
         onLanguageModelCallEnd: usageRecorder({ runId }),
         onStepEnd: (st) => {
           completedSteps.push(st.response.messages as ModelMessage[]);
+          const used = (st as any).usage?.inputTokens;
+          if (typeof used === 'number' && used > 0) lastOkInput = used;
         },
         model: activeModel,
         // 固定的提示词在前、每次不同的背景作为第二条系统消息：让工具定义能命中服务商的提示词缓存（见 prompt.ts）
@@ -801,6 +812,7 @@ export async function executeRun(runId: string) {
             if (p > ctxWindow) throw new Error(overWindowMessage(p, ctxWindow));
           }
           removedAt[stepNumber] = pruned !== messages && charsOf(pruned) < charsOf(messages);
+          lastPredicted = predictInput({ chars: charsOf(pruned), fixedChars, last: lastSent && lastIn ? { inputTokens: lastIn, ...lastSent } : null, charsPerToken });
           // 进展检测；第一次卡住时，能看图的模型再请一个独立观察者看一眼当前截图（换观察者，而不是让它再看仔细点）
           const { stall: _stall, ...stallResult } = await stallStep(progress, steps, messages, pruned, {
             inspect: ctx.imagesInToolResults ? (img) => inspectScreen(activeModel, img, { abortSignal: abort.signal, onLanguageModelCallEnd: usageRecorder({ runId }) }) : undefined,
@@ -883,9 +895,30 @@ export async function executeRun(runId: string) {
     };
 
     let preFallbackMessages: ModelMessage[] = [];
-    let result: Awaited<ReturnType<typeof runStreamWithModel>>;
+    let result!: Awaited<ReturnType<typeof runStreamWithModel>>;
+    // 撑爆后的自动修复：云端超窗时整个请求被拒、那一步没有执行，可以学到窗口、从已完成的步骤接着做，
+    // 这时发送前的压缩（截旧输出、丢最早历史、截最新结果）会自动接上。学到的窗口记下来，下次运行一开始就知道
+    const overflowLog: { afterStep: number; window: number; source: string }[] = [];
     try {
-      result = await runStreamWithModel(model, [], 'primary');
+      for (let attempt = 0; ; attempt++) {
+        try {
+          result = await runStreamWithModel(model, preFallbackMessages, 'primary');
+          break;
+        } catch (err: any) {
+          if (abort.signal.aborted || !isContextOverflowError(err)) throw err;
+          if (attempt >= MAX_OVERFLOW_RECOVERIES) {
+            throw new Error(`上下文超过了模型窗口，已自动压缩后重试 ${MAX_OVERFLOW_RECOVERIES} 次仍然放不下（目前记下的窗口约 ${ctxWindow} token）。可以换用窗口更大的模型，或把任务拆小后重试。服务商的报错：${String(err?.message ?? err).slice(0, 200)}`);
+          }
+          const learned = windowAfterOverflow({ parsed: windowFromOverflowError(err), lastOkInput, failedPredicted: lastPredicted, current: ctxWindow });
+          if (!learned) throw err;
+          ctxWindow = learned.window;
+          await rememberWindow(activeBot ?? bot, learned.window);
+          preFallbackMessages = completedSteps.flat();
+          overflowLog.push({ afterStep: completedSteps.length, window: learned.window, source: learned.source });
+          console.warn(`[run ${runId}] context overflow after ${completedSteps.length} steps, window ${learned.window} (${learned.source}); compacting and continuing`);
+          await publish(conversationId, { type: 'run-status', runId, status: `上下文超过了模型窗口，已记下窗口约 ${learned.window} token，压缩后继续` });
+        }
+      }
     } catch (primaryErr: any) {
       if (abort.signal.aborted || !isFallbackWorthyError(primaryErr)) throw primaryErr;
       const fb = await getFallbackModelForBot(activeBot!, {
@@ -954,7 +987,7 @@ export async function executeRun(runId: string) {
       resultChars: (st.toolResults ?? []).map((r: any) => JSON.stringify(r.output ?? '').length),
     }));
     const planOpen = openPlanItems(responseMessages as any);
-    await db.update(schema.runs).set({ usage: { ...total, steps, ...(planOpen?.length ? { planOpen: planOpen.length } : {}) } as any, ...normalizeUsage(total) }).where(eq(schema.runs.id, runId));
+    await db.update(schema.runs).set({ usage: { ...total, steps, ...(planOpen?.length ? { planOpen: planOpen.length } : {}), ...(overflowLog.length ? { overflow: overflowLog } : {}) } as any, ...normalizeUsage(total) }).where(eq(schema.runs.id, runId));
   } catch (e: any) {
     if (abort.signal.aborted) {
       status = 'cancelled';
