@@ -109,11 +109,29 @@ export async function waitUntil(page, { until = [], failOn = [], gone, ref, time
 }
 
 /**
- * 往输入框里填文字。Playwright 的 fill 只触发 input 事件；有的网站只在 change 时才记下输入（Vue 的 v-model.lazy，比如 B站投稿页的标题），
- * 只 fill 的话输入框里看着变了，网站记的还是旧值，提交出去就是旧标题。所以填完再补一个 change（和浏览器扩展的 pType 一致）。
- * 不模拟离开输入框（blur）：标签、话题这类带下拉建议的输入框一失去焦点，建议列表就关了。
+ * 往输入框里填文字。
+ * - 普通 input/textarea：Playwright 的 fill 只触发 input 事件；有的网站只在 change 时才记下输入（Vue 的 v-model.lazy，比如 B站投稿页的标题），
+ *   所以填完再补一个 change（和浏览器扩展的 pType 一致）。不模拟离开输入框（blur），避免关闭标签/话题的下拉建议。
+ * - contenteditable 富文本（如抖音/小红书正文区，Draft.js / Slate.js / Lexical）：
+ *   loc.fill() 直接改 DOM 容易被编辑器内部 state 覆盖清空；改为真实点击聚焦 + 全选清空 + keyboard.insertText 写入。
  */
 export async function fillField(loc, text) {
+  const isEditable = await loc.evaluate((el) => !!el.isContentEditable, undefined, { timeout: 5000 }).catch(() => false);
+  if (isEditable) {
+    const page = loc.page();
+    await loc.click({ timeout: 10_000 });
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await page.keyboard.press(`${mod}+a`);
+    await page.keyboard.press('Backspace');
+    if (text) {
+      const lines = String(text).split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0) await page.keyboard.press('Enter');
+        if (lines[i]) await page.keyboard.insertText(lines[i]);
+      }
+    }
+    return;
+  }
   await loc.fill(text, { timeout: 10_000 });
   await loc.evaluate((el) => {
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) el.dispatchEvent(new Event('change', { bubbles: true }));

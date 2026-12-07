@@ -12,6 +12,7 @@ const PAGE = `<!doctype html><body>
 <input id="title" value="mug_classifier_final"><span id="count">20/80</span>
 <input id="tag" placeholder="按回车键Enter创建标签"><ul id="suggest" hidden><li>人工智能</li></ul>
 <textarea id="desc"></textarea><span id="desc-count">0/2000</span>
+<div id="rich" contenteditable="true">旧文本</div><span id="rich-events"></span>
 <script>
   const title = document.getElementById('title');
   title.addEventListener('change', () => { document.getElementById('count').textContent = title.value.length + '/80'; });
@@ -20,6 +21,8 @@ const PAGE = `<!doctype html><body>
   tag.addEventListener('blur', () => { suggest.hidden = true; });
   const desc = document.getElementById('desc');
   desc.addEventListener('change', () => { document.getElementById('desc-count').textContent = desc.value.length + '/2000'; });
+  const rich = document.getElementById('rich'), richEvents = document.getElementById('rich-events');
+  rich.addEventListener('beforeinput', (e) => { if (e.data) richEvents.textContent += e.data; });
 </script></body>`;
 
 let browser: Browser, page: Page;
@@ -46,5 +49,12 @@ describe('浏览器输入：网站要真正记下输入的值', () => {
     await fillField(page.locator('#tag'), '人工');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'tag');
     assert.equal(await page.isHidden('#suggest'), false);
+  });
+
+  it('contenteditable 富文本区：通过真实键盘插入触发 beforeinput 并替换旧文本', async () => {
+    await fillField(page.locator('#rich'), '第一行简介 #脑洞实验室');
+    assert.equal((await page.textContent('#rich'))?.trim(), '第一行简介 #脑洞实验室');
+    assert.match(await page.textContent('#rich-events') ?? '', /第一行简介 #脑洞实验室/);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'rich');
   });
 });

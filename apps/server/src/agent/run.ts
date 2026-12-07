@@ -51,7 +51,7 @@ import { markPrivateData, markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
 import { fitContext, pruneOldBrowserSnapshots } from './context.js';
 import { createProgressGuard, stallStep } from './progress.js';
-import { CHARS_PER_TOKEN_NEW, compactLine, fitLine, MAX_OVERFLOW_RECOVERIES, windowAfterOverflow, calibrateCharsPerToken, charsOf, truncateNewestToolResult, compactForWindow, dropOldHistory, isTruncated, learnedWindow, openPlanItems, overWindowMessage, predictInput, silentTruncationMessage, silentlyTruncated, truncationMessage } from './context-window.js';
+import { CHARS_PER_TOKEN_NEW, compactLine, fitLine, MAX_OVERFLOW_RECOVERIES, windowAfterOverflow, calibrateCharsPerToken, charsOf, truncateNewestToolResult, compactForWindow, dropOldHistory, dropOldStepsInTurn, isTruncated, learnedWindow, openPlanItems, overWindowMessage, predictInput, silentTruncationMessage, silentlyTruncated, truncationMessage } from './context-window.js';
 import { stripNul } from '../lib/strip-nul.js';
 import { contextWindowOf, mayTruncateSilently, rememberWindow } from './context-window-store.js';
 import { inspectScreen } from './visual-check.js';
@@ -759,7 +759,7 @@ export async function executeRun(runId: string) {
       return n;
     };
     // 每一步发送前的预计输入、丢掉的历史条数：记进用量明细，和真实输入对照估算准不准
-    const windowTrace: { predicted?: number; dropped?: number; cutNewest?: boolean }[] = [];
+    const windowTrace: { predicted?: number; dropped?: number; droppedSteps?: number; cutNewest?: boolean }[] = [];
     // 撑爆后学窗口用：最近一步成功的真实输入；最近一步发送前的预计大小（撑爆的那一步没有真实值）
     let lastOkInput: number | null = null;
     let lastPredicted: number | null = null;
@@ -845,6 +845,16 @@ export async function executeRun(runId: string) {
                 pruned = cut;
                 p = predict(pruned);
                 windowTrace[stepNumber] = { ...windowTrace[stepNumber], cutNewest: true };
+              }
+            }
+            // 单轮超长运行仍放不下：保留系统提示、本轮原始任务和最近 2 步，按完整步骤成对省略本轮最早的已完成步骤
+            if (p > fit) {
+              const target = compactLine(ctxWindow);
+              const s = dropOldStepsInTurn(pruned, keepFrom, (ms) => predict(ms) <= target);
+              if (s.droppedSteps) {
+                pruned = s.messages;
+                p = predict(pruned);
+                windowTrace[stepNumber] = { ...windowTrace[stepNumber], droppedSteps: s.droppedSteps };
               }
             }
             windowTrace[stepNumber] = { ...windowTrace[stepNumber], predicted: p };

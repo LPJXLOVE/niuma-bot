@@ -25,8 +25,14 @@ export function compactLine(window: number): number {
 /** 触发后只留最近几条工具结果完整，其余截到 COMPACT_LIMIT 字符 */
 export const COMPACT_KEEP = 1;
 export const COMPACT_LIMIT = 200;
+/** 旧 tool-call 里超长字符串入参的折叠上限（如反复粘贴的长文案/脚本） */
+export const COMPACT_INPUT_LIMIT = 300;
+/** 单轮内裁剪较早步骤时，至少保留最近这么多组完整 assistant+tool */
+export const KEEP_RECENT_STEPS = 2;
 
 const MARK = '较早的工具输出已截断，为腾出上下文窗口';
+const INPUT_MARK = '较早的调用入参已截断';
+const IMG_OMITTED = '[图片已省略，请改用纯文本快照]';
 
 /** 报错类结果的原因常出现在很靠后的位置（browser_run 的入参校验错误在第 380～680 个字符），截断后保留这一小段 */
 export const COMPACT_REASON_LIMIT = 160;
@@ -65,8 +71,41 @@ export function learnedWindow(usage: { inputTokens?: number; outputTokens?: numb
 /** 已经折叠过的结果：折叠结果会随消息带到后面的步骤，再遇到时不能重复截 */
 const isCompacted = (p: any): boolean => p?.output?.type === 'text' && typeof p.output.value === 'string' && p.output.value.includes(MARK);
 
+/** 带服务端签名的加密推理块不能删除，否则云端 API 会校验失败 */
+const isProtectedReasoning = (p: any): boolean =>
+  Boolean(p?.providerOptions?.anthropic?.signature || p?.providerOptions?.openai?.reasoningEncryptedContent);
+
+/** 递归折叠 tool-call 入参中过长的字符串，保持幂等 */
+function compactInputValue(val: unknown): { value: unknown; changed: boolean } {
+  if (typeof val === 'string') {
+    if (val.length <= COMPACT_INPUT_LIMIT + 80 || val.includes(INPUT_MARK)) return { value: val, changed: false };
+    return { value: `${val.slice(0, COMPACT_INPUT_LIMIT)}…（${INPUT_MARK}；原长 ${val.length} 字符）`, changed: true };
+  }
+  if (Array.isArray(val)) {
+    let changed = false;
+    const out = val.map((item) => {
+      const r = compactInputValue(item);
+      if (r.changed) changed = true;
+      return r.value;
+    });
+    return changed ? { value: out, changed: true } : { value: val, changed: false };
+  }
+  if (val && typeof val === 'object') {
+    let changed = false;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      const r = compactInputValue(v);
+      if (r.changed) changed = true;
+      out[k] = r.value;
+    }
+    return changed ? { value: out, changed: true } : { value: val, changed: false };
+  }
+  return { value: val, changed: false };
+}
+
 /**
- * 上一步的输入已经接近窗口时，把较早的工具输出一次折到位：只留最近 COMPACT_KEEP 条完整，其余截到 COMPACT_LIMIT 字符。
+ * 上一步的输入已经接近窗口时，把较早的工具输出一次折到位：只留最近 COMPACT_KEEP 条完整，其余截到 COMPACT_LIMIT 字符；
+ * 同时顺手剥离较早 assistant 消息中的普通 reasoning 块，并截短旧 tool-call 中的超长字符串入参（同一刀完成，不额外破坏 KV Cache）。
  * 返回的消息会作为后面步骤的输入（AI SDK 把 prepareStep 返回的 messages 延续下去）。
  *
  * 为什么必须一次折到位（2026-12-05 实测，Ollama，未命中的提示词只有约 280 token/秒）：
@@ -84,24 +123,50 @@ export function compactForWindow<T extends { role: string; content: any }>(messa
   if (!window || !lastInputTokens) return messages;
   if (lastInputTokens < compactLine(window)) return messages;
   const toolIdx = messages.map((m, i) => (m.role === 'tool' ? i : -1)).filter((i) => i >= 0);
-  const old = new Set(toolIdx.slice(0, Math.max(0, toolIdx.length - COMPACT_KEEP)));
-  if (!old.size) return messages;
+  const oldTools = toolIdx.slice(0, Math.max(0, toolIdx.length - COMPACT_KEEP));
+  if (!oldTools.length) return messages;
+  const old = new Set(oldTools);
+  const lastOldTool = oldTools[oldTools.length - 1];
   let any = false;
   const out = messages.map((m, i) => {
-    if (!old.has(i) || !Array.isArray(m.content)) return m;
-    let changed = false;
-    const content = m.content.map((p: any) => {
-      if (p?.type !== 'tool-result' || isCompacted(p)) return p;
-      const s = JSON.stringify(p.output?.value ?? p.output) ?? '';
-      // 已经截短过的（长度只比上限多出说明文字）不再动，保证重复执行不变
-      if (s.length <= COMPACT_LIMIT + 120) return p;
-      changed = true;
-      const reason = errorReasonBeyond(s, COMPACT_LIMIT);
-      return { ...p, output: { type: 'text', value: `${s.slice(0, COMPACT_LIMIT)}…${reason ? `［报错原因：${reason}］` : ''}（${MARK}；原长 ${s.length} 字符）` } };
-    });
-    if (!changed) return m;
-    any = true;
-    return { ...m, content } as T;
+    if (old.has(i) && Array.isArray(m.content)) {
+      let changed = false;
+      const content = m.content.map((p: any) => {
+        if (p?.type !== 'tool-result' || isCompacted(p)) return p;
+        const s = JSON.stringify(p.output?.value ?? p.output) ?? '';
+        // 已经截短过的（长度只比上限多出说明文字）不再动，保证重复执行不变
+        if (s.length <= COMPACT_LIMIT + 120) return p;
+        changed = true;
+        const reason = errorReasonBeyond(s, COMPACT_LIMIT);
+        return { ...p, output: { type: 'text', value: `${s.slice(0, COMPACT_LIMIT)}…${reason ? `［报错原因：${reason}］` : ''}（${MARK}；原长 ${s.length} 字符）` } };
+      });
+      if (!changed) return m;
+      any = true;
+      return { ...m, content } as T;
+    }
+    if (m.role === 'assistant' && i < lastOldTool && Array.isArray(m.content)) {
+      let changed = false;
+      const filtered: any[] = [];
+      for (const p of m.content) {
+        if (p?.type === 'reasoning' && !isProtectedReasoning(p)) {
+          changed = true;
+          continue;
+        }
+        if (p?.type === 'tool-call' && p.input !== undefined) {
+          const r = compactInputValue(p.input);
+          if (r.changed) {
+            changed = true;
+            filtered.push({ ...p, input: r.value });
+            continue;
+          }
+        }
+        filtered.push(p);
+      }
+      if (!changed || !filtered.length) return m;
+      any = true;
+      return { ...m, content: filtered } as T;
+    }
+    return m;
   });
   return any ? out : messages;
 }
@@ -201,19 +266,30 @@ export function truncateNewestToolResult<T extends { role: string; content: any 
   const idx = messages.map((m) => m.role).lastIndexOf('tool');
   if (idx < 0 || !Array.isArray(messages[idx].content)) return null;
   const parts = messages[idx].content as any[];
-  const sizes = parts.map((p) => (p?.type === 'tool-result' ? (JSON.stringify(p.output?.value ?? p.output) ?? '').length : 0));
+  const sizes = parts.map((p) => (p?.type === 'tool-result' ? charsOf(p.output?.value ?? p.output) : 0));
   const biggest = sizes.indexOf(Math.max(...sizes));
   if (biggest < 0 || sizes[biggest] <= 600) return null;
-  const full = JSON.stringify(parts[biggest].output?.value ?? parts[biggest].output) ?? '';
+  // 序列化时先剥离内嵌图片的 base64，既释放 1500 token 又不挤掉有效文本
+  let strippedImages = 0;
+  const full = JSON.stringify(parts[biggest].output?.value ?? parts[biggest].output, (k, v) => {
+    if ((k === 'image' || k === 'data') && typeof v === 'string' && v.length > 200) {
+      strippedImages++;
+      return IMG_OMITTED;
+    }
+    return v;
+  }) ?? '';
   const build = (keep: number) => {
-    const head = Math.ceil(keep * 0.6);
-    const tail = keep - head;
-    const value = `${full.slice(0, head)}\n…（${CUT_NOTE}：原长 ${full.length} 字符，中间省略 ${full.length - keep} 字符；需要中间的内容时请分段读取或缩小范围）…\n${full.slice(full.length - tail)}`;
+    const value =
+      keep >= full.length
+        ? full
+        : `${full.slice(0, Math.ceil(keep * 0.6))}\n…（${CUT_NOTE}：原长 ${full.length} 字符，中间省略 ${full.length - keep} 字符；需要中间的内容时请分段读取或缩小范围）…\n${full.slice(full.length - (keep - Math.ceil(keep * 0.6)))}`;
     const content = parts.map((p, j) => (j === biggest ? { ...p, output: { type: 'text', value } } : p));
     return messages.map((m, i) => (i === idx ? ({ ...m, content } as T) : m));
   };
+  // 若仅剥离图片就放得下，优先保留完整文本
+  if (strippedImages > 0 && fits(build(full.length))) return build(full.length);
   // 二分找能放下的最大保留长度
-  let lo = 600;
+  let lo = Math.min(600, full.length);
   let hi = full.length - 1;
   if (!fits(build(lo))) return null;
   while (hi - lo > 200) {
@@ -249,6 +325,57 @@ export function dropOldHistory<T extends { role: string; content: any }>(message
     if (fits(last.messages)) return last;
   }
   return last ?? { messages, dropped: 0 };
+}
+
+const DROP_STEPS_NOTE = '为放进模型的上下文窗口，已省略本轮较早的步骤';
+
+/**
+ * 单轮超长运行兜底：在保留系统提示、本轮原始任务（0..keepFrom）和最近 KEEP_RECENT_STEPS 组完整 assistant+tool 的前提下，
+ * 按完整步骤边界成对丢弃本轮最早的已完成步骤，并插入一条确定性进度摘要（含工具统计与最近一次 update_plan 的未完成项）。
+ */
+export function dropOldStepsInTurn<T extends { role: string; content: any }>(
+  messages: T[],
+  keepFrom: number,
+  fits: (ms: T[]) => boolean,
+  keepRecent = KEEP_RECENT_STEPS,
+): { messages: T[]; droppedSteps: number } {
+  if (keepFrom < 0 || keepFrom >= messages.length - 1) return { messages, droppedSteps: 0 };
+  // 找出本轮（keepFrom 之后）每一组完整步骤的起点（每个 assistant 消息）
+  const stepStarts: number[] = [];
+  for (let i = keepFrom + 1; i < messages.length; i++) {
+    if (messages[i].role === 'assistant') stepStarts.push(i);
+  }
+  if (stepStarts.length <= keepRecent) return { messages, droppedSteps: 0 };
+  const plan = openPlanItems(messages);
+  const maxDrop = stepStarts.length - keepRecent;
+
+  const summarizeDropped = (from: number, to: number, droppedSteps: number) => {
+    const counts = new Map<string, number>();
+    for (let i = from; i < to; i++) {
+      const m = messages[i];
+      if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
+      for (const p of m.content) {
+        if (p?.type === 'tool-call' && p.toolName) counts.set(p.toolName, (counts.get(p.toolName) ?? 0) + 1);
+      }
+    }
+    const toolsText = counts.size ? `（${[...counts.entries()].map(([k, v]) => `${k} ×${v}`).join('、')}）` : '';
+    const planText = plan?.length ? `；当前未完成计划：${plan.join('、')}` : '';
+    return {
+      role: 'system',
+      content: `（${DROP_STEPS_NOTE}：共 ${droppedSteps} 步${toolsText}${planText}。请直接基于下方最近步骤的结果继续完成任务，避免重复已做过或反复失败的操作。）`,
+    } as unknown as T;
+  };
+
+  const head = messages.slice(0, keepFrom + 1);
+  let last: { messages: T[]; droppedSteps: number } | null = null;
+  for (let dropCount = 1; dropCount <= maxDrop; dropCount++) {
+    const cutIdx = stepStarts[dropCount];
+    const note = summarizeDropped(keepFrom + 1, cutIdx, dropCount);
+    const candidate = [...head, note, ...messages.slice(cutIdx)];
+    last = { messages: candidate, droppedSteps: dropCount };
+    if (fits(candidate)) return last;
+  }
+  return last ?? { messages, droppedSteps: 0 };
 }
 
 /**
