@@ -261,6 +261,9 @@ export const shellMessages = {
     en: 'Adding members, managing roles, email triggers, and other team settings have moved to Team Settings.',
   },
   'account.logout': { 'zh-CN': '退出登录', en: 'Sign Out' },
+  'account.version': { 'zh-CN': '版本', en: 'Version' },
+  'account.versionWeb': { 'zh-CN': '网页', en: 'Web' },
+  'account.versionServer': { 'zh-CN': '服务端', en: 'Server' },
   'account.quickChatTitle': { 'zh-CN': '快捷对话', en: 'Quick Chat' },
   'account.quickChatDescPrefix': { 'zh-CN': '在 Niuma Bot 里任何页面按 ', en: 'Press ' },
   'account.quickChatDescSuffix': {

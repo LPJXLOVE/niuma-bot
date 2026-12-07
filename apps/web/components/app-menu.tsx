@@ -8,6 +8,8 @@ import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { ChartIcon, ChevronDownIcon, ChipIcon, CommandIcon, GridIcon, ListIcon, LogoutIcon, MonitorIcon, MoreIcon, UserIcon, UsersIcon } from './icons';
 
+const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '';
+
 type ShellKey = keyof typeof shellMessages & string;
 interface Item { href: string; labelKey: ShellKey; icon: ReactNode; match?: string[]; adminOnly?: boolean }
 const GROUPS: { titleKey: ShellKey; items: Item[] }[] = [
@@ -110,9 +112,10 @@ export function AppMenu({ me, auth, mobile = false }: { me: SessionUser; auth: A
               {t('menu.logout')}
             </button>
           </div>
-          {!branding.hidePoweredBy && (
-            <div className="mt-1 border-t border-line px-2.5 pt-1.5 pb-0.5 text-[10px] text-muted">
-              Powered by Niuma Bot · AGPL-3.0
+          {(!branding.hidePoweredBy || APP_VERSION) && (
+            <div className="mt-1 flex items-center justify-between border-t border-line px-2.5 pt-1.5 pb-0.5 text-[10px] text-muted">
+              <span>{branding.hidePoweredBy ? '' : 'Powered by Niuma Bot · AGPL-3.0'}</span>
+              {APP_VERSION && <span className="font-mono">v{APP_VERSION}</span>}
             </div>
           )}
         </div>

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
@@ -78,7 +81,20 @@ app.setErrorHandler((err: any, _req, reply) => {
   reply.code(code).send({ error: err.message });
 });
 
-app.get('/api/health', async () => ({ ok: true }));
+function readAppVersion(): string {
+  if (process.env.APP_VERSION) return process.env.APP_VERSION;
+  const dir = dirname(fileURLToPath(import.meta.url));
+  for (const rel of ['../package.json', '../../../package.json']) {
+    try {
+      const pkg = JSON.parse(readFileSync(resolve(dir, rel), 'utf8')) as { version?: string };
+      if (pkg.version) return pkg.version;
+    } catch { /* ignore */ }
+  }
+  return '0.0.0';
+}
+const APP_VERSION = readAppVersion();
+
+app.get('/api/health', async () => ({ ok: true, version: APP_VERSION }));
 await app.register(authRoutes);
 await app.register(providerRoutes);
 await app.register(botRoutes);

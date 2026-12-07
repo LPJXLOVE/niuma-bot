@@ -9,12 +9,16 @@ import { formatDate, useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { CopyButton } from '@/components/tool-card';
 
+const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '';
+
 export default function AccountPage() {
   const { locale } = useI18n();
   const t = useMessages(shellMessages);
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
   useEffect(() => {
     api<{ user: SessionUser | null }>('/api/auth/state').then((s) => setUser(s.user));
+    api<{ ok: boolean; version?: string }>('/api/health').then((h) => setServerVersion(h.version ?? null)).catch(() => {});
   }, []);
 
   return (
@@ -37,6 +41,16 @@ export default function AccountPage() {
             <div className="text-xs text-muted">{t('account.teamLinkDesc')}</div>
           </a>
           <button className="btn-danger w-full" onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); window.location.href = '/login'; }}>{t('account.logout')}</button>
+          {(APP_VERSION || serverVersion) && (
+            <div className="card flex items-center justify-between px-4 py-3 text-sm">
+              <span className="text-muted">{t('account.version')}</span>
+              <span className="font-mono text-xs text-muted">
+                {APP_VERSION && serverVersion && APP_VERSION !== serverVersion
+                  ? `${t('account.versionWeb')} v${APP_VERSION} · ${t('account.versionServer')} v${serverVersion}`
+                  : `v${APP_VERSION || serverVersion}`}
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>
