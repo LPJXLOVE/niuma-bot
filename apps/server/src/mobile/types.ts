@@ -38,6 +38,7 @@ export interface MobileSnapshot {
 
 export interface DiscoveredAdbDevice {
   serial: string;
+  hardwareSerial?: string;
   state: string;
   model?: string;
   product?: string;
@@ -47,6 +48,9 @@ export interface DiscoveredAdbDevice {
 export interface MobileDeviceStatus {
   online: boolean;
   state: string;
+  /** 自愈后实际生效的序列号/地址（无线调试换端口或换 IP 后可能与库里旧 serial 不同） */
+  resolvedSerial?: string;
+  hardwareSerial?: string;
   model?: string;
   androidVersion?: string;
   width?: number;

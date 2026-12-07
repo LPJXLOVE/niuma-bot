@@ -126,8 +126,16 @@ async function execAdbBuffer(args: string[], timeoutMs = 15_000): Promise<Buffer
   return stdout as unknown as Buffer;
 }
 
-/** 扫描当前本机已连接的 ADB 设备（USB + 已连接的无线/远程设备） */
-export async function discoverAdbDevices(): Promise<DiscoveredAdbDevice[]> {
+export interface MdnsWirelessService {
+  instance: string;
+  ip: string;
+  port: number;
+  endpoint: string;
+  model?: string;
+}
+
+/** 仅读取当前 adb daemon 已知设备列表 */
+async function listRawAdbDevices(): Promise<DiscoveredAdbDevice[]> {
   const out = await execAdbText(['devices', '-l'], 8000);
   const lines = out.split('\n').slice(1);
   const devices: DiscoveredAdbDevice[] = [];
@@ -157,43 +165,157 @@ export async function discoverAdbDevices(): Promise<DiscoveredAdbDevice[]> {
   return devices;
 }
 
-/** macOS 局域网 mDNS 自动探测无线调试新端口（解决 Android 11+ 断网/跨天后随机端口变化导致离线） */
-async function discoverMdnsWirelessEndpoints(): Promise<string[]> {
-  if (process.platform !== 'darwin') return [];
+/** 读取 adb 自带 openscreen mDNS 发现的无线连接端点（可绕过 macOS mDNSResponder 旧缓存） */
+async function listAdbBuiltInMdnsConnect(): Promise<MdnsWirelessService[]> {
   try {
-    const script = `
-import subprocess, time, re
-p = subprocess.Popen(['dns-sd', '-B', '_adb-tls-connect._tcp'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-time.sleep(1.2)
-p.terminate()
-out = p.stdout.read()
-insts = list(dict.fromkeys(m.strip() for m in re.findall(r'_adb-tls-connect\\._tcp\\.\\s+(.+)', out)))
-endpoints = []
-for inst in insts:
-    p2 = subprocess.Popen(['dns-sd', '-L', inst, '_adb-tls-connect._tcp', 'local.'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    time.sleep(1.0)
-    p2.terminate()
-    o2 = p2.stdout.read()
-    m = re.search(r'can be reached at (\\S+):(\\d+)', o2)
-    if not m: continue
-    host, port = m.group(1), m.group(2)
-    p3 = subprocess.Popen(['dns-sd', '-G', 'v4', host], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    time.sleep(0.8)
-    p3.terminate()
-    o3 = p3.stdout.read()
-    m2 = re.search(r'(\\d+\\.\\d+\\.\\d+\\.\\d+)', o3)
-    ip = m2.group(1) if m2 else host
-    endpoints.append(f'{ip}:{port}')
-print('\\n'.join(endpoints))
-`;
-    const { stdout } = await execFileAsync('python3', ['-c', script], { timeout: 10_000 });
-    return stdout
-      .split('\n')
-      .map((s) => s.trim())
-      .filter((s) => /^\d+\.\d+\.\d+\.\d+:\d+$/.test(s));
+    const out = await execAdbText(['mdns', 'services'], 4000);
+    const items: MdnsWirelessService[] = [];
+    for (const raw of out.split('\n').slice(1)) {
+      const line = raw.trim();
+      if (!line || !line.includes('_adb-tls-connect._tcp')) continue;
+      const m = line.match(/^(.+?)\s+_adb-tls-connect\._tcp\s+(\d+\.\d+\.\d+\.\d+):(\d+)$/);
+      if (!m) continue;
+      items.push({
+        instance: m[1].trim(),
+        ip: m[2],
+        port: Number(m[3]),
+        endpoint: `${m[2]}:${m[3]}`,
+      });
+    }
+    return items;
   } catch {
     return [];
   }
+}
+
+/** 局域网并发 mDNS 探测无线调试设备（优先合并 adb 内置 mDNS + macOS dns-sd 并发解析） */
+export async function discoverMdnsWirelessServices(): Promise<MdnsWirelessService[]> {
+  const adbMdns = await listAdbBuiltInMdnsConnect();
+  let darwinMdns: MdnsWirelessService[] = [];
+  if (process.platform === 'darwin') {
+    try {
+      const script = `
+import subprocess, time, re, json
+from concurrent.futures import ThreadPoolExecutor
+
+p = subprocess.Popen(['dns-sd', '-B', '_adb-tls-connect._tcp'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+time.sleep(1.0)
+p.terminate()
+out = p.stdout.read()
+insts = list(dict.fromkeys(m.strip() for m in re.findall(r'_adb-tls-connect\\._tcp\\.\\s+(.+)', out)))
+
+def resolve_one(inst):
+    p2 = subprocess.Popen(['dns-sd', '-L', inst, '_adb-tls-connect._tcp', 'local.'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(0.9)
+    p2.terminate()
+    o2 = p2.stdout.read()
+    m = re.search(r'can be reached at (\\S+):(\\d+)', o2)
+    if not m:
+        return None
+    host, port = m.group(1), int(m.group(2))
+    name_m = re.search(r'name=([^\\n]+?)\\s+v=', o2)
+    model = name_m.group(1).replace('\\\\ ', ' ').strip() if name_m else None
+    p3 = subprocess.Popen(['dns-sd', '-G', 'v4', host], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(0.6)
+    p3.terminate()
+    o3 = p3.stdout.read()
+    m2 = re.search(r'(\\d+\\.\\d+\\.\\d+\\.\\d+)', o3)
+    if not m2:
+        return None
+    ip = m2.group(1)
+    return {'instance': inst, 'ip': ip, 'port': port, 'endpoint': f'{ip}:{port}', 'model': model}
+
+results = []
+if insts:
+    with ThreadPoolExecutor(max_workers=min(8, len(insts))) as ex:
+        for r in ex.map(resolve_one, insts):
+            if r:
+                results.append(r)
+
+# 同一个设备有旧缓存和新 (2)/(3) 实例时，序号更大的排在前面优先尝试
+def rank(item):
+    m = re.search(r'\\((\\d+)\\)$', item['instance'])
+    return int(m.group(1)) if m else 0
+
+results.sort(key=rank, reverse=True)
+print(json.dumps(results))
+`;
+      const { stdout } = await execFileAsync('python3', ['-c', script], { timeout: 8000 });
+      const parsed = JSON.parse(stdout.trim() || '[]');
+      if (Array.isArray(parsed)) darwinMdns = parsed;
+    } catch {}
+  }
+
+  // 合并去重：adb 内置 mDNS 排在前面，避免被 macOS 过期缓存抢先
+  const merged: MdnsWirelessService[] = [];
+  const seen = new Set<string>();
+  for (const item of [...adbMdns, ...darwinMdns]) {
+    if (seen.has(item.endpoint)) continue;
+    seen.add(item.endpoint);
+    merged.push(item);
+  }
+  return merged;
+}
+
+/** 扫描当前本机已连接的 ADB 设备（USB + 已连接无线 + 局域网 mDNS 无线自动发现，并清理 offline 僵尸条目） */
+export async function discoverAdbDevices(opts: { includeMdns?: boolean } = {}): Promise<DiscoveredAdbDevice[]> {
+  let devices = await listRawAdbDevices();
+
+  // 清理残留的 offline TCP 僵尸连接，避免阻塞后续重连
+  const staleOffline = devices.filter((d) => d.state === 'offline' && d.serial.includes(':'));
+  if (staleOffline.length) {
+    await Promise.all(staleOffline.map((d) => disconnectRemoteAdb(d.serial).catch(() => {})));
+    devices = await listRawAdbDevices();
+  }
+
+  // 自动发现入口（默认开启）：尝试连接局域网 mDNS 广播的已配对无线调试设备
+  if (opts.includeMdns !== false && process.platform === 'darwin') {
+    const mdns = await discoverMdnsWirelessServices();
+    const knownOnline = new Set(devices.filter((d) => d.state === 'device').map((d) => d.serial));
+    let connectedAny = false;
+    await Promise.all(
+      mdns.map(async (svc) => {
+        if (knownOnline.has(svc.endpoint)) return;
+        try {
+          await connectRemoteAdb(svc.endpoint);
+          connectedAny = true;
+        } catch {}
+      }),
+    );
+    if (connectedAny) {
+      devices = await listRawAdbDevices();
+    }
+  }
+
+  // 解析每台在线设备的永久硬件序列号（ro.serialno）并去重：
+  // 同一台无线 Android 手机常同时以 "IP:port" 和 "adb-<serial>-xxx._adb-tls-connect._tcp" 两条出现
+  await Promise.all(
+    devices.map(async (d) => {
+      const mdnsMatch = d.serial.match(/^adb-([A-Za-z0-9]+)-/);
+      if (mdnsMatch) {
+        d.hardwareSerial = mdnsMatch[1];
+        return;
+      }
+      if (d.state === 'device') {
+        const hw = await execAdbText(['-s', d.serial, 'shell', 'getprop ro.serialno'], 3000).catch(() => '');
+        if (hw.trim()) d.hardwareSerial = hw.trim();
+      }
+    }),
+  );
+
+  // 优先级：USB > IP:端口 > mDNS 实例名，避免同一台手机在发现列表重复出现
+  const rank = (d: DiscoveredAdbDevice) =>
+    d.transport === 'usb' ? 3 : d.serial.includes(':') ? 2 : 1;
+  const deduped = new Map<string, DiscoveredAdbDevice>();
+  for (const d of devices) {
+    const key = d.hardwareSerial || d.serial;
+    const prev = deduped.get(key);
+    if (!prev || (d.state === 'device' && prev.state !== 'device') || (d.state === prev.state && rank(d) > rank(prev))) {
+      deduped.set(key, d);
+    }
+  }
+
+  return [...deduped.values()];
 }
 
 /** 连接远程 / 局域网 TCP ADB（如 192.168.1.20:5555 或云真机 ADB 端口） */
@@ -206,6 +328,106 @@ export async function connectRemoteAdb(endpoint: string): Promise<string> {
 
 export async function disconnectRemoteAdb(endpoint: string): Promise<string> {
   return (await execAdbText(['disconnect', endpoint.trim()], 8000)).trim();
+}
+
+/** 扫描局域网内正在等待配对码配对的 Android 设备（_adb-tls-pairing._tcp） */
+async function discoverMdnsPairingEndpoints(): Promise<{ instance: string; ip: string; port: number; endpoint: string }[]> {
+  if (process.platform !== 'darwin') return [];
+  try {
+    const script = `
+import subprocess, time, re, json
+from concurrent.futures import ThreadPoolExecutor
+
+p = subprocess.Popen(['dns-sd', '-B', '_adb-tls-pairing._tcp'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+time.sleep(1.0)
+p.terminate()
+out = p.stdout.read()
+insts = list(dict.fromkeys(m.strip() for m in re.findall(r'_adb-tls-pairing\\._tcp\\.\\s+(.+)', out)))
+
+def resolve_one(inst):
+    p2 = subprocess.Popen(['dns-sd', '-L', inst, '_adb-tls-pairing._tcp', 'local.'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(0.9)
+    p2.terminate()
+    o2 = p2.stdout.read()
+    m = re.search(r'can be reached at (\\S+):(\\d+)', o2)
+    if not m: return None
+    host, port = m.group(1), int(m.group(2))
+    p3 = subprocess.Popen(['dns-sd', '-G', 'v4', host], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(0.6)
+    p3.terminate()
+    o3 = p3.stdout.read()
+    m2 = re.search(r'(\\d+\\.\\d+\\.\\d+\\.\\d+)', o3)
+    if not m2: return None
+    ip = m2.group(1)
+    return {'instance': inst, 'ip': ip, 'port': port, 'endpoint': f'{ip}:{port}'}
+
+results = []
+if insts:
+    with ThreadPoolExecutor(max_workers=min(8, len(insts))) as ex:
+        for r in ex.map(resolve_one, insts):
+            if r: results.append(r)
+print(json.dumps(results))
+`;
+    const { stdout } = await execFileAsync('python3', ['-c', script], { timeout: 8000 });
+    const parsed = JSON.parse(stdout.trim() || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Android 11+ 无线调试配对码配对（adb pair + 自动连接）：
+ * - pairingEndpoint 留空时在 macOS 自动通过 mDNS 发现正在等待配对的手机
+ * - 配对成功后自动尝试连接 connectEndpoint 或同 IP 的无线调试连接端口
+ */
+export async function pairWirelessAdb(opts: {
+  code: string;
+  pairingEndpoint?: string;
+  connectEndpoint?: string;
+}): Promise<{ ip: string; pairedEndpoint: string; connectedEndpoint: string | null; output: string }> {
+  const code = opts.code.trim();
+  if (!/^\d{6}$/.test(code)) throw new Error('配对码应为 6 位数字');
+
+  let target = opts.pairingEndpoint?.trim() || '';
+  if (!target) {
+    const found = await discoverMdnsPairingEndpoints();
+    if (!found.length) {
+      throw new Error('未自动发现等待配对的手机，请确认手机停留在「使用配对码配对设备」弹窗，或手动填写配对 IP:端口');
+    }
+    target = found[found.length - 1].endpoint;
+  }
+
+  const pairOut = (await execAdbText(['pair', target, code], 15_000)).trim();
+  if (!/Successfully paired/i.test(pairOut)) {
+    throw new Error(pairOut || `配对失败（${target}）`);
+  }
+
+  const ip = target.split(':')[0];
+  let connectedEndpoint: string | null = null;
+
+  // 1. 优先连接用户指定的连接端口
+  if (opts.connectEndpoint?.trim()) {
+    try {
+      await connectRemoteAdb(opts.connectEndpoint.trim());
+      connectedEndpoint = opts.connectEndpoint.trim();
+    } catch {}
+  }
+
+  // 2. 否则自动发现同 IP 的无线调试连接端口并连接
+  if (!connectedEndpoint) {
+    await new Promise((r) => setTimeout(r, 800));
+    const svcs = await discoverMdnsWirelessServices();
+    for (const s of svcs.filter((x) => x.ip === ip)) {
+      try {
+        await connectRemoteAdb(s.endpoint);
+        connectedEndpoint = s.endpoint;
+        break;
+      } catch {}
+    }
+  }
+
+  return { ip, pairedEndpoint: target, connectedEndpoint, output: pairOut };
 }
 
 function unescapeXml(s: string): string {
@@ -368,9 +590,11 @@ export function formatTextTree(elements: MobileElement[], meta: { width: number;
 /** Android 真机 / 远程 ADB / DroidRun Portal 统一驱动 */
 export class AdbPortalDriver implements MobileDriver {
   private activeSerial: string;
+  private readonly hardwareSerial?: string;
 
-  constructor(public readonly serial: string) {
+  constructor(public readonly serial: string, opts?: { hardwareSerial?: string }) {
     this.activeSerial = serial;
+    this.hardwareSerial = opts?.hardwareSerial;
   }
 
   private adb(args: string[], timeoutMs = 15_000) {
@@ -382,27 +606,47 @@ export class AdbPortalDriver implements MobileDriver {
   }
 
   private async ensureTcpConnected() {
-    if (!this.serial.includes(':')) return;
-    const devs = await discoverAdbDevices().catch(() => []);
-    if (devs.some((d) => d.serial === this.activeSerial && d.state === 'device')) return;
-    try {
-      await connectRemoteAdb(this.activeSerial);
-      return;
-    } catch {}
+    if (!this.serial.includes(':') && !this.serial.includes('_adb-tls-connect')) return;
+    const devs = await listRawAdbDevices().catch(() => []);
+    const cur = devs.find((d) => d.serial === this.activeSerial);
+    if (cur?.state === 'device') return;
+    // 先清理 offline 僵尸状态，再尝试重连
+    if (cur?.state === 'offline' && this.activeSerial.includes(':')) {
+      await disconnectRemoteAdb(this.activeSerial).catch(() => {});
+    }
+    if (this.activeSerial.includes(':')) {
+      try {
+        await connectRemoteAdb(this.activeSerial);
+        return;
+      } catch {}
+    }
 
-    // 端口失效时，自动按同 IP 自愈（先查已在线设备，再走 macOS mDNS 发现新随机端口）
-    const ip = this.serial.split(':')[0];
-    const sameIpOnline = devs.find((d) => d.state === 'device' && d.serial.startsWith(`${ip}:`));
-    if (sameIpOnline) {
-      this.activeSerial = sameIpOnline.serial;
+    // 端口或 IP 失效时自动自愈：
+    // 1. 优先在已在线列表里找同 IP 或同硬件序列号（mDNS GUID 含 ro.serialno）
+    const ip = this.serial.includes(':') ? this.serial.split(':')[0] : '';
+    const sameOnline = devs.find(
+      (d) =>
+        d.state === 'device' &&
+        ((this.hardwareSerial && d.serial.includes(this.hardwareSerial)) || (ip && d.serial.startsWith(`${ip}:`))),
+    );
+    if (sameOnline) {
+      this.activeSerial = sameOnline.serial;
       return;
     }
-    const mdnsList = await discoverMdnsWirelessEndpoints();
-    for (const ep of mdnsList.reverse()) {
-      if (!ep.startsWith(`${ip}:`) || ep === this.activeSerial) continue;
+
+    // 2. 走并发 mDNS 探测：优先匹配永久硬件序列号（跨 IP 也生效），其次匹配同 IP
+    const mdnsList = await discoverMdnsWirelessServices();
+    const candidates = [
+      ...(this.hardwareSerial ? mdnsList.filter((s) => s.instance.includes(this.hardwareSerial!)) : []),
+      ...(ip ? mdnsList.filter((s) => s.ip === ip) : []),
+    ];
+    const seen = new Set<string>();
+    for (const svc of candidates) {
+      if (seen.has(svc.endpoint) || svc.endpoint === this.activeSerial) continue;
+      seen.add(svc.endpoint);
       try {
-        await connectRemoteAdb(ep);
-        this.activeSerial = ep;
+        await connectRemoteAdb(svc.endpoint);
+        this.activeSerial = svc.endpoint;
         return;
       } catch {}
     }
@@ -436,7 +680,7 @@ export class AdbPortalDriver implements MobileDriver {
   async status(): Promise<MobileDeviceStatus> {
     try {
       await this.ensureTcpConnected();
-      const devs = await discoverAdbDevices();
+      const devs = await listRawAdbDevices();
       const match = devs.find((d) => d.serial === this.activeSerial);
       if (!match) return { online: false, state: 'disconnected', error: '设备未连接' };
       if (match.state !== 'device') {
@@ -447,16 +691,19 @@ export class AdbPortalDriver implements MobileDriver {
           error: match.state === 'unauthorized' ? '请在手机屏幕上点击「允许 USB 调试」' : `设备状态异常：${match.state}`,
         };
       }
-      const [size, modelOut, verOut, portal, screenOn] = await Promise.all([
+      const [size, modelOut, verOut, hwOut, portal, screenOn] = await Promise.all([
         this.getScreenSize(),
         this.shell('getprop ro.product.model', 5000).catch(() => ''),
         this.shell('getprop ro.build.version.release', 5000).catch(() => ''),
+        this.shell('getprop ro.serialno', 5000).catch(() => ''),
         this.checkPortal(),
         this.isScreenAwake().catch(() => undefined),
       ]);
       return {
         online: true,
         state: 'device',
+        resolvedSerial: this.activeSerial,
+        hardwareSerial: hwOut.trim() || this.hardwareSerial,
         model: modelOut.trim() || match.model,
         androidVersion: verOut.trim() || undefined,
         width: size.width,

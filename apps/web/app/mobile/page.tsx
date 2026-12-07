@@ -1,5 +1,5 @@
 'use client';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { api, type BrowserProfile } from '@/lib/api';
 import { Field, Section, Segmented } from '@/components/settings-ui';
@@ -11,6 +11,7 @@ import { MonitorIcon, RefreshIcon, SmartphoneIcon } from '@/components/icons';
 
 interface DiscoveredDevice {
   serial: string;
+  hardwareSerial?: string;
   state: string;
   model?: string;
   product?: string;
@@ -44,7 +45,7 @@ interface SandboxStatusResponse {
 }
 
 type MainTab = 'cloud' | 'mobile';
-type AddMode = 'discover' | 'android' | 'ios';
+type AddMode = 'discover' | 'pair' | 'android' | 'ios';
 
 export default function DevicesCenterPage() {
   return (
@@ -73,9 +74,26 @@ function DevicesCenter() {
   const [error, setError] = useState<string | null>(null);
 
   const [addMode, setAddMode] = useState<AddMode>('discover');
+  const [addOpen, setAddOpen] = useState<boolean | null>(null);
   const [remoteName, setRemoteName] = useState('');
   const [remoteSerial, setRemoteSerial] = useState('');
+  const [pairCode, setPairCode] = useState('');
+  const [pairEndpoint, setPairEndpoint] = useState('');
+  const [pairConnectEndpoint, setPairConnectEndpoint] = useState('');
+  const [rePairTarget, setRePairTarget] = useState<{ id: string; name: string } | null>(null);
+  const [pairing, setPairing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const pairInputRef = useRef<HTMLInputElement>(null);
+
+  const jumpToPair = (target?: { id: string; name: string }) => {
+    setAddOpen(true);
+    setRePairTarget(target ?? null);
+    setAddMode('pair');
+    window.setTimeout(() => {
+      pairInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      pairInputRef.current?.focus();
+    }, 60);
+  };
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [previewControl, setPreviewControl] = useState(true);
 
@@ -131,6 +149,46 @@ function DevicesCenter() {
     }
   };
 
+  const pairWireless = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = pairCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setError('请输入手机上显示的 6 位数字配对码');
+      return;
+    }
+    setPairing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api<{ message: string; ip?: string; connectedEndpoint?: string | null }>('/api/mobile/pair', {
+        method: 'POST',
+        body: {
+          code: cleanCode,
+          deviceId: rePairTarget?.id || undefined,
+          name: rePairTarget?.name || undefined,
+          pairingEndpoint: pairEndpoint.trim() || undefined,
+          connectEndpoint: pairConnectEndpoint.trim() || undefined,
+        },
+      });
+      setNotice(res.message);
+      setPairCode('');
+      setPairEndpoint('');
+      setPairConnectEndpoint('');
+      if (!res.connectedEndpoint && res.ip) {
+        setAddMode('android');
+        setRemoteName(rePairTarget?.name || 'Android 手机');
+        setRemoteSerial(`${res.ip}:`);
+      } else {
+        setRePairTarget(null);
+      }
+      await load();
+    } catch (e: any) {
+      setError(e?.message ?? '无线配对失败');
+    } finally {
+      setPairing(false);
+    }
+  };
+
   const removeDevice = async (d: MobileDeviceItem) => {
     setBusyId(d.id);
     setError(null);
@@ -183,11 +241,16 @@ function DevicesCenter() {
   const devices = data?.devices ?? [];
   const onlineCount = devices.filter((d) => d.status?.online).length;
   const savedSerials = new Set(devices.map((d) => d.serial));
-  const discoveredAndroid = data?.discovered ?? [];
-  const discoveredIos = data?.discoveredIos ?? [];
-  const unaddedCount =
-    discoveredAndroid.filter((d) => !savedSerials.has(d.serial)).length +
-    discoveredIos.filter((d) => !savedSerials.has(d.udid) && !savedSerials.has(d.wdaUrl)).length;
+  const savedHwSerials = new Set(devices.map((d) => d.meta?.hardwareSerial).filter((x): x is string => !!x));
+  const isAndroidAdded = (d: DiscoveredDevice) =>
+    savedSerials.has(d.serial) ||
+    (!!d.hardwareSerial && savedHwSerials.has(d.hardwareSerial)) ||
+    [...savedHwSerials].some((hw) => d.serial.includes(hw));
+  const isIosAdded = (d: DiscoveredIosDevice) => savedSerials.has(d.udid) || savedSerials.has(d.wdaUrl);
+  const unaddedAndroid = (data?.discovered ?? []).filter((d) => !isAndroidAdded(d));
+  const unaddedIos = (data?.discoveredIos ?? []).filter((d) => !isIosAdded(d));
+  const unaddedCount = unaddedAndroid.length + unaddedIos.length;
+  const showAddPanel = addOpen ?? devices.length === 0;
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -356,6 +419,15 @@ function DevicesCenter() {
                               >
                                 {isPreviewing ? '预览中' : '实时画面'}
                               </button>
+                              {!isIos && !online && d.serial.includes(':') && (
+                                <button
+                                  type="button"
+                                  className="btn-primary text-xs"
+                                  onClick={() => jumpToPair({ id: d.id, name: d.name })}
+                                >
+                                  重新配对
+                                </button>
+                              )}
                               {!isIos && !portalOk && (
                                 <button
                                   type="button"
@@ -397,8 +469,45 @@ function DevicesCenter() {
                 )}
               </Section>
 
-              {/* 二、添加新设备 */}
-              <Section title="添加手机设备" desc="支持自动发现本机 USB / 无线真机与模拟器，或手动接入局域网与云真机。">
+              {/* 二、接入新设备（已有设备时默认折叠为轻入口，0 台设备时自动展开） */}
+              {!showAddPanel ? (
+                <button
+                  type="button"
+                  onClick={() => setAddOpen(true)}
+                  className="flex w-full items-center justify-between rounded-2xl border border-dashed border-line bg-panel/60 px-4 py-3 text-left text-xs transition hover:border-accent/50 hover:bg-panel"
+                >
+                  <span className="flex items-center gap-2 font-medium text-fg">
+                    <span className="text-base leading-none text-accent">＋</span>
+                    接入新设备
+                    {unaddedCount > 0 && (
+                      <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
+                        发现 {unaddedCount} 台新设备
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-muted">USB · 无线配对 · 云真机 ›</span>
+                </button>
+              ) : (
+              <Section
+                title="接入新设备"
+                desc={
+                  <span className="flex items-center justify-between gap-2">
+                    <span>支持 USB 直连、Android 无线配对与远程云真机</span>
+                    {devices.length > 0 && (
+                      <button
+                        type="button"
+                        className="shrink-0 text-xs text-muted hover:text-fg"
+                        onClick={() => {
+                          setAddOpen(false);
+                          setRePairTarget(null);
+                        }}
+                      >
+                        收起
+                      </button>
+                    )}
+                  </span>
+                }
+              >
                 <Segmented
                   value={addMode}
                   onChange={(v) => {
@@ -407,17 +516,17 @@ function DevicesCenter() {
                     if (v === 'android' && remoteSerial === 'http://127.0.0.1:8100') setRemoteSerial('');
                   }}
                   options={[
-                    { value: 'discover', label: `本机自动发现${unaddedCount > 0 ? ` (${unaddedCount})` : ''}` },
-                    { value: 'android', label: 'Android 远程 / 无线' },
-                    { value: 'ios', label: 'iOS / 云 iPhone' },
+                    { value: 'discover', label: `自动发现${unaddedCount > 0 ? ` (${unaddedCount})` : ''}` },
+                    { value: 'pair', label: '无线配对' },
+                    { value: 'android', label: 'Android 直连' },
+                    { value: 'ios', label: 'iOS 连接' },
                   ]}
                 />
 
                 {addMode === 'discover' && (
-                  discoveredAndroid.length > 0 || discoveredIos.length > 0 ? (
+                  unaddedAndroid.length > 0 || unaddedIos.length > 0 ? (
                     <div className="space-y-2">
-                      {discoveredAndroid.map((d) => {
-                        const added = savedSerials.has(d.serial);
+                      {unaddedAndroid.map((d) => {
                         const displayName = d.model || d.product || d.serial;
                         return (
                           <div key={`adb-${d.serial}`} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-2.5">
@@ -431,61 +540,140 @@ function DevicesCenter() {
                                 {d.serial} · {d.state === 'device' ? '已授权在线' : d.state === 'unauthorized' ? '请在手机上允许 USB 调试' : d.state}
                               </div>
                             </div>
-                            {added ? (
-                              <span className="text-xs text-muted">已接入</span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn-primary text-xs"
-                                disabled={adding || d.state !== 'device'}
-                                onClick={() => addDevice({ name: displayName, serial: d.serial, os: 'android', driver: 'adb' })}
-                              >
-                                接入设备
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className="btn-primary text-xs"
+                              disabled={adding || d.state !== 'device'}
+                              onClick={() => addDevice({ name: displayName, serial: d.serial, os: 'android', driver: 'adb' })}
+                            >
+                              接入
+                            </button>
                           </div>
                         );
                       })}
-                      {discoveredIos.map((d) => {
-                        const added = savedSerials.has(d.udid) || savedSerials.has(d.wdaUrl);
-                        return (
-                          <div key={`ios-${d.udid}`} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-2.5">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 text-sm font-medium">
-                                <span className={`size-2 rounded-full ${data?.ios?.wdaReachable ? 'bg-ok' : 'bg-warn'}`} />
-                                <span className="truncate">{d.name}</span>
-                                <span className="rounded-full bg-hover px-2 py-0.5 text-[10px] text-muted">
-                                  iOS · {d.kind === 'simulator' ? '模拟器' : '真机'}
-                                </span>
-                              </div>
-                              <div className="mt-0.5 text-xs text-muted">
-                                {d.iosVersion ? `iOS ${d.iosVersion} · ` : ''}WDA {d.wdaUrl}
-                              </div>
+                      {unaddedIos.map((d) => (
+                        <div key={`ios-${d.udid}`} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-2.5">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-sm font-medium">
+                              <span className={`size-2 rounded-full ${data?.ios?.wdaReachable ? 'bg-ok' : 'bg-warn'}`} />
+                              <span className="truncate">{d.name}</span>
+                              <span className="rounded-full bg-hover px-2 py-0.5 text-[10px] text-muted">
+                                iOS · {d.kind === 'simulator' ? '模拟器' : '真机'}
+                              </span>
                             </div>
-                            {added ? (
-                              <span className="text-xs text-muted">已接入</span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn-primary text-xs"
-                                disabled={adding}
-                                onClick={() => addDevice({ name: d.name, serial: d.udid, os: 'ios', driver: 'wda', wdaUrl: d.wdaUrl })}
-                              >
-                                接入设备
-                              </button>
-                            )}
+                            <div className="mt-0.5 text-xs text-muted">
+                              {d.iosVersion ? `iOS ${d.iosVersion} · ` : ''}WDA {d.wdaUrl}
+                            </div>
                           </div>
-                        );
-                      })}
+                          <button
+                            type="button"
+                            className="btn-primary text-xs"
+                            disabled={adding}
+                            onClick={() => addDevice({ name: d.name, serial: d.udid, os: 'ios', driver: 'wda', wdaUrl: d.wdaUrl })}
+                          >
+                            接入
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   ) : (
                     <div className="rounded-xl border border-dashed border-line px-4 py-4 text-xs leading-relaxed text-muted">
-                      暂未发现本机连接的设备。将 Android 真机开启「USB 调试」连线，或启动 iOS 模拟器 / 连接 iPhone 后点右上角「刷新状态」。
+                      <p>
+                        {(data?.discovered?.length ?? 0) + (data?.discoveredIos?.length ?? 0) > 0
+                          ? '本机已连接的设备均已接入。如需添加其他手机，可选择：'
+                          : '未检测到新的本机 USB 或已配对设备。请连接数据线并开启调试，或直接选用：'}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-3">
+                        <button type="button" className="text-accent hover:underline" onClick={() => jumpToPair()}>
+                          Android 无线配对 →
+                        </button>
+                        <button type="button" className="text-accent hover:underline" onClick={() => setAddMode('android')}>
+                          填写远程 ADB 地址 →
+                        </button>
+                        <button type="button" className="text-accent hover:underline" onClick={() => { setAddMode('ios'); if (!remoteSerial) setRemoteSerial('http://127.0.0.1:8100'); }}>
+                          连接 iOS WDA →
+                        </button>
+                      </div>
                     </div>
                   )
                 )}
 
-                {addMode !== 'discover' && (
+                {addMode === 'pair' && (
+                  <form className="space-y-3" onSubmit={pairWireless}>
+                    {rePairTarget && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft px-3 py-2 text-xs">
+                        <span>
+                          正在为 <b>{rePairTarget.name}</b> 重新配对，成功后将原地恢复连接
+                        </span>
+                        <button
+                          type="button"
+                          className="shrink-0 text-muted hover:text-fg"
+                          onClick={() => setRePairTarget(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    )}
+
+                    <ol className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+                      <li><span className="mr-1 font-medium text-fg">1.</span>手机打开「无线调试 → 使用配对码配对设备」</li>
+                      <li><span className="mr-1 font-medium text-fg">2.</span>保持弹窗，在下方输入 6 位配对码</li>
+                    </ol>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <input
+                        ref={pairInputRef}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        aria-label="6 位无线配对码"
+                        className="input h-10 w-44 text-center font-mono text-base tracking-[0.35em]"
+                        placeholder="6 位配对码"
+                        maxLength={6}
+                        value={pairCode}
+                        onChange={(e) => setPairCode(e.target.value.replace(/\D/g, ''))}
+                      />
+                      <button
+                        type="submit"
+                        className="btn-primary h-10 shrink-0 px-4 text-xs"
+                        disabled={pairing || pairCode.trim().length !== 6}
+                      >
+                        {pairing ? '配对中…' : '开始配对'}
+                      </button>
+                      <span className="text-[11px] text-muted">同一 Wi-Fi 下自动发现并连接</span>
+                    </div>
+
+                    <details className="group text-xs text-muted">
+                      <summary className="cursor-pointer list-none select-none hover:text-fg">
+                        <span className="mr-1 inline-block transition group-open:rotate-90">›</span>
+                        手动填写 IP 和端口（跨网段或未自动发现时）
+                      </summary>
+                      <div className="mt-2.5 grid gap-3 rounded-xl border border-line/70 bg-bg/40 p-3 sm:grid-cols-2">
+                        <Field label="配对地址（IP:端口）">
+                          <input
+                            className="input w-full font-mono"
+                            placeholder="192.168.0.106:41234"
+                            value={pairEndpoint}
+                            onChange={(e) => setPairEndpoint(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="连接地址（选填）">
+                          <input
+                            className="input w-full font-mono"
+                            placeholder="192.168.0.106:37497"
+                            value={pairConnectEndpoint}
+                            onChange={(e) => setPairConnectEndpoint(e.target.value)}
+                          />
+                        </Field>
+                      </div>
+                    </details>
+
+                    <p className="text-[11px] text-muted">
+                      提示：在手机开发者选项中开启「停用 ADB 授权超时」，可避免 7 天未连接后证书自动过期。
+                    </p>
+                  </form>
+                )}
+
+                {(addMode === 'android' || addMode === 'ios') && (
                   <div className="space-y-3">
                     <form
                       className="grid gap-3 sm:grid-cols-2"
@@ -504,39 +692,46 @@ function DevicesCenter() {
                       <Field label="设备名称">
                         <input
                           className="input w-full"
-                          placeholder={addMode === 'ios' ? '例如：iPhone 16 / 云 iPhone' : '例如：Pixel 5 / 云真机 01'}
+                          placeholder={addMode === 'ios' ? 'iPhone 16 / 云 iPhone' : 'Pixel 5 / 云真机 01'}
                           value={remoteName}
                           onChange={(e) => setRemoteName(e.target.value)}
                         />
                       </Field>
-                      <Field label={addMode === 'ios' ? 'WebDriverAgent 地址' : 'ADB 地址（IP:端口）'}>
+                      <Field label={addMode === 'ios' ? 'WDA 地址' : 'ADB 地址（IP:端口）'}>
                         <input
-                          className="input w-full"
-                          placeholder={addMode === 'ios' ? 'http://127.0.0.1:8100' : '192.168.1.20:5555'}
+                          className="input w-full font-mono"
+                          placeholder={addMode === 'ios' ? 'http://127.0.0.1:8100' : '192.168.0.106:5555'}
                           value={remoteSerial}
                           onChange={(e) => setRemoteSerial(e.target.value)}
                         />
                       </Field>
-                      <div className="sm:col-span-2">
-                        <button type="submit" className="btn-primary text-xs" disabled={adding || !remoteName.trim() || !remoteSerial.trim()}>
-                          {adding ? '连接中…' : '连接并接入'}
+                      <div className="flex items-center justify-between gap-2 sm:col-span-2">
+                        <span className="text-[11px] text-muted">
+                          {addMode === 'ios' ? '填写本机转发或云 iPhone 的 WebDriverAgent 地址' : '适用于已配对的无线真机、局域网设备或云真机'}
+                        </span>
+                        <button type="submit" className="btn-primary shrink-0 text-xs" disabled={adding || !remoteName.trim() || !remoteSerial.trim()}>
+                          {adding ? '连接中…' : '连接设备'}
                         </button>
                       </div>
                     </form>
 
                     {addMode === 'ios' && (
-                      <details className="rounded-xl border border-line/70 bg-bg/40 px-3.5 py-2.5 text-xs text-muted">
-                        <summary className="cursor-pointer select-none font-medium text-fg/80">查看本地 iPhone / 模拟器 WDA 配置步骤</summary>
-                        <ol className="mt-2 list-decimal space-y-1 pl-4 leading-relaxed">
+                      <details className="group text-xs text-muted">
+                        <summary className="cursor-pointer list-none select-none hover:text-fg">
+                          <span className="mr-1 inline-block transition group-open:rotate-90">›</span>
+                          查看本地 iPhone / 模拟器 WDA 启动步骤
+                        </summary>
+                        <ol className="mt-2 list-decimal space-y-1 rounded-xl border border-line/70 bg-bg/40 py-2.5 pr-3 pl-7 leading-relaxed">
                           <li>iPhone 打开「设置 → 隐私与安全性 → 开发者模式」并连上 Mac；</li>
-                          <li>用 Xcode 打开 <code>WebDriverAgent</code> 工程，为 <code>WebDriverAgentRunner</code> 选好签名并运行到真机或模拟器；</li>
-                          <li>真机需做端口转发（<code>iproxy 8100 8100</code>），随后在上方填写 <code>http://127.0.0.1:8100</code> 接入。</li>
+                          <li>用 Xcode 打开 <code>WebDriverAgent</code>，为 <code>WebDriverAgentRunner</code> 配置签名并运行；</li>
+                          <li>真机转发端口（<code>iproxy 8100 8100</code>）后，上方填 <code>http://127.0.0.1:8100</code> 即可连接。</li>
                         </ol>
                       </details>
                     )}
                   </div>
                 )}
               </Section>
+              )}
             </div>
           )}
         </div>

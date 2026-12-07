@@ -10,6 +10,7 @@ import {
   getTeamMobileDevice,
   iosToolchainAvailable,
   listTeamMobileDevices,
+  pairWirelessAdb,
   probeMobileDevice,
   registerMobileDevice,
 } from '../mobile/index.js';
@@ -62,6 +63,63 @@ export async function mobileRoutes(app: FastifyInstance) {
     });
     const status = await probeMobileDevice(created);
     return { ...created, status };
+  });
+
+  /** Android 11+ 无线调试配对码配对（adb pair），配对后原地更新或自动接入团队 */
+  app.post('/api/mobile/pair', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const body = z
+      .object({
+        code: z.string().trim().regex(/^\d{6}$/, '请输入 6 位数字配对码'),
+        pairingEndpoint: z.string().trim().max(160).optional(),
+        connectEndpoint: z.string().trim().max(160).optional(),
+        deviceId: z.string().trim().max(80).optional(),
+        name: z.string().trim().max(60).optional(),
+      })
+      .parse(req.body);
+
+    const paired = await pairWirelessAdb({
+      code: body.code,
+      pairingEndpoint: body.pairingEndpoint || undefined,
+      connectEndpoint: body.connectEndpoint || undefined,
+    });
+
+    let device: any = null;
+    if (paired.connectedEndpoint) {
+      // 先探测型号与永久硬件序列号，再按 deviceId 或 hardwareSerial 原地更新，避免重复建设备
+      const probe = await createMobileDriver({
+        driver: 'adb',
+        os: 'android',
+        serial: paired.connectedEndpoint,
+        meta: {},
+      }).status();
+      const saved = await registerMobileDevice(teamId, {
+        deviceId: body.deviceId || undefined,
+        name: body.name || probe.model || paired.connectedEndpoint,
+        serial: paired.connectedEndpoint,
+        driver: 'adb',
+        os: 'android',
+        meta: {
+          model: probe.model,
+          hardwareSerial: probe.hardwareSerial,
+          androidVersion: probe.androidVersion,
+          width: probe.width,
+          height: probe.height,
+          portalInstalled: probe.portalInstalled,
+          portalEnabled: probe.portalEnabled,
+        },
+      });
+      device = { ...saved, status: probe };
+    }
+
+    return {
+      ok: true,
+      ...paired,
+      device,
+      message: paired.connectedEndpoint
+        ? `配对成功并已连接 ${paired.connectedEndpoint}`
+        : `配对成功（${paired.pairedEndpoint}），未自动发现连接端口，请在「Android 直连」补填端口完成连接`,
+    };
   });
 
   /** 删除手机设备 */

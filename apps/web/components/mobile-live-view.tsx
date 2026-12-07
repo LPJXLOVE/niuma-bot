@@ -24,6 +24,7 @@ export interface MobileDeviceItem {
   serial: string;
   meta?: {
     model?: string;
+    hardwareSerial?: string;
     androidVersion?: string;
     iosVersion?: string;
     width?: number;

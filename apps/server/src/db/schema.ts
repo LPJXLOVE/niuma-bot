@@ -807,6 +807,8 @@ export const reviews = pgTable('reviews', {
 
 export interface MobileDeviceMeta {
   model?: string;
+  /** 手机永久硬件序列号（Android ro.serialno），用于无线调试换 IP/换端口时跨 IP 自动匹配自愈 */
+  hardwareSerial?: string;
   androidVersion?: string;
   iosVersion?: string;
   width?: number;
