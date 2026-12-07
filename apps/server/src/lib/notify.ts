@@ -17,7 +17,7 @@ export type GlobalEvent =
         rootGroupId?: string | null;
       };
     }
-  | { type: 'bots-changed' }
+  | { type: 'bots-changed'; botId?: string; conversationId?: string }
   | { type: 'groups-changed' }
   /** 有通知被标为已读：各个页面刷新红点 */
   | { type: 'notifications-read' };

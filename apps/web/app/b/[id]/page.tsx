@@ -170,6 +170,31 @@ function BotChatPage({ botId }: { botId: string }) {
     return () => window.removeEventListener('openbot:skills', onSkillsChanged);
   }, [botId]);
 
+  // 定时任务 / Webhook / 委派新开对话时，通过 Shell 的全局 SSE 静默刷新历史列表（不切走当前对话）
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReload = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { loadConvs().catch(() => {}); }, 300);
+    };
+    const onTeamEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string; botId?: string }>).detail;
+      if (detail?.type === 'reconnect' || (detail?.type === 'bots-changed' && (!detail.botId || detail.botId === botId))) {
+        scheduleReload();
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') scheduleReload(); };
+    window.addEventListener('openbot:team-event', onTeamEvent);
+    window.addEventListener('focus', scheduleReload);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('openbot:team-event', onTeamEvent);
+      window.removeEventListener('focus', scheduleReload);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [botId, loadConvs]);
+
   // ?draft=：试运行技能时预填输入框（只用一次）
   useEffect(() => {
     if (!ready || !draftRef.current) return;

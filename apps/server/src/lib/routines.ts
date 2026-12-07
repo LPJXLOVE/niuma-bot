@@ -366,6 +366,8 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
     .set({ lastRunAt: new Date(), ...(freshConv ? {} : { conversationId: res.conversationId }), ...(r.triggerType === 'once' && opts.source === 'cron' ? { enabled: false } : {}) })
     .where(eq(schema.routines.id, r.id));
   await pruneHistory(r.id);
+  const { publishTeam } = await import('./notify.js');
+  await publishTeam(bot.teamId, { type: 'bots-changed', botId: r.botId, conversationId: res.conversationId }).catch(() => {});
   return res;
 }
 

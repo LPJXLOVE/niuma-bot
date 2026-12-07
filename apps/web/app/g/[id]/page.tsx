@@ -139,6 +139,26 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     void loadTopics();
   }, [loadTopics, boardKey]);
 
+  // 定时任务在群里新开话题时，通过 Shell 的全局 SSE 静默刷新话题列表（不打断当前查看）
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReload = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void loadTopics(); }, 300);
+    };
+    const onTeamEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string }>).detail;
+      if (detail?.type === 'reconnect' || detail?.type === 'groups-changed') scheduleReload();
+    };
+    window.addEventListener('openbot:team-event', onTeamEvent);
+    window.addEventListener('focus', scheduleReload);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('openbot:team-event', onTeamEvent);
+      window.removeEventListener('focus', scheduleReload);
+    };
+  }, [loadTopics]);
+
   // 规范化子话题 URL：如果直接访问 /g/<topicId>，自动归正到 /g/<rootId>?t=<topicId>，保证侧栏高亮和通知已读一致
   useEffect(() => {
     if (d?.isTopic && d.rootGroupId && routeGroupId !== d.rootGroupId) {

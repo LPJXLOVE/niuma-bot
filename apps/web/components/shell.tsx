@@ -143,13 +143,19 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
     load();
     // 实时：通知和 Bot 状态变化；轮询只作为兜底
     const es = openEvents(globalEventsUrl());
-    // Pub/sub 不回放断线期间的事件，重连时读取一次数据库状态。
-    es.onopen = load;
+    // Pub/sub 不回放断线期间的事件，重连时读取一次数据库状态，并通知打开中的聊天页同步历史列表。
+    es.onopen = () => {
+      load();
+      window.dispatchEvent(new CustomEvent('openbot:team-event', { detail: { type: 'reconnect' } }));
+    };
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       if (e.type === 'notification') setIncoming(e.notification);
       // 别处（这个页面、其他标签页、其他设备）标了已读：红点跟着刷新
       if (e.type === 'notifications-read') window.dispatchEvent(new Event('openbot:notifications-read'));
+      if (e.type === 'bots-changed' || e.type === 'groups-changed') {
+        window.dispatchEvent(new CustomEvent('openbot:team-event', { detail: e }));
+      }
       load();
     };
     const t = setInterval(load, 60_000);

@@ -108,7 +108,7 @@ export async function interruptStalledRun(runId: string) {
   await publish(run.conversationId, { type: 'run-end', runId, status: 'failed', error });
   if (alreadySent.length) await removeFollowups(run.conversationId, alreadySent.map((f) => f.id));
   await drainFollowups(run.conversationId).catch((e) => console.error('[followup]', e));
-  if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
+  if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId: run.conversationId });
   if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, error, startRun);
   else if (bot) await deliverDelegation(run, bot.name, 'failed', error);
   return true;
@@ -275,7 +275,7 @@ export async function executeRun(runId: string) {
       boardText = await renderBoard(parentConv, pNames, { readOnly: true, members: pMembers }).catch(() => '');
     }
   }
-  if (activeBot) await publishTeam(activeBot.teamId, { type: 'bots-changed' });
+  if (activeBot) await publishTeam(activeBot.teamId, { type: 'bots-changed', botId: activeBot.id, conversationId: run.conversationId });
 
   // 本机 Agent 自己管理 MCP；只有模型引擎需要我们连接
   const connectors = activeBot && activeBot.engine === 'model' ? await connectorsForBot(activeBot).catch(() => []) : [];
@@ -1108,7 +1108,7 @@ export async function executeRun(runId: string) {
     import('../lib/factories.js').then((m) => m.onConversationRunEnded(conversationId, status)).catch((e) => console.error('[factory]', e));
     // 还没交给 Bot 的追加消息：这一轮结束了，接着处理
     import('../lib/followups.js').then((m) => m.drainFollowups(conversationId)).catch((e) => console.error('[followup]', e));
-    if (bot) await publishTeam(bot.teamId, { type: 'bots-changed' });
+    if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId: run.conversationId });
     if (bot && status === 'cancelled') {
       if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));
       else await deliverDelegation(run, bot.name, status, '任务已停止').catch((e) => console.error('[deliver]', e));
