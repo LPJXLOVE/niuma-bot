@@ -4,6 +4,7 @@ import { api, type BrowserProfile } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useDeleteConfirmation } from './delete-confirmation';
 import { Dialog } from './dialog';
+import { PlusIcon } from './icons';
 
 interface ProxyForm {
   server: string;
@@ -178,54 +179,23 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
   if (!list.length) return null;
 
   return (
-    <div className="card space-y-3 p-4">
-      <div className="flex items-center justify-between gap-3">
+    <section className="card space-y-4 p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-sm font-medium">{isEn ? 'Cloud Browser Profiles' : '云电脑浏览器身份'}</div>
-          <div className="mt-0.5 text-xs text-muted">
+          <h2 className="font-semibold">{isEn ? 'Browser Profiles' : '浏览器身份'}</h2>
+          <p className="mt-0.5 text-xs text-muted">
             {isEn
-              ? 'Create isolated browser profiles with optional dedicated HTTP/SOCKS5 proxies for multi-store anti-association or intranet access.'
-              : '创建多个隔离的浏览器身份，支持按身份绑定独立 HTTP / SOCKS5 代理 IP（适合多店铺防关联、跨境访问或企业内网出口）。'}
-          </div>
+              ? 'Isolate cookies and logins by account, with optional dedicated HTTP / SOCKS5 proxy per profile.'
+              : '按账号隔离登录态，可为每个身份绑定独立 HTTP / SOCKS5 代理 IP。'}
+          </p>
         </div>
-        {!creating && (
-          <button className="btn h-8 shrink-0 px-3 text-xs" onClick={() => { setCreating(true); setErr(null); }}>
-            {isEn ? 'New profile' : '新建身份'}
-          </button>
-        )}
+        <button type="button" className="btn h-8 shrink-0 px-3 text-xs" onClick={() => { setCreating(true); setErr(null); }}>
+          <PlusIcon className="size-3.5" />
+          {isEn ? 'New profile' : '新建身份'}
+        </button>
       </div>
 
-      {err && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{err}</div>}
-
-      {creating && (
-        <form onSubmit={create} className="space-y-2 rounded-xl border border-line bg-sidebar/50 p-3">
-          <div className="flex flex-wrap gap-2">
-            <input
-              autoFocus
-              className="input min-w-40 flex-1 text-sm"
-              placeholder={isEn ? 'Profile name (e.g. Store A, XHS Main)' : '身份名称（如：抖店-1号店、小红书主号）'}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={40}
-            />
-            <input
-              className="input min-w-44 flex-1 text-sm"
-              placeholder={isEn ? 'Optional note' : '备注（可选）'}
-              value={desc}
-              onChange={(e) => setDesc(e.target.value)}
-              maxLength={120}
-            />
-          </div>
-          <div className="flex gap-2">
-            <button type="submit" className="btn-primary h-8 px-3 text-xs" disabled={!name.trim() || busy}>
-              {busy ? tc('saving') : tc('save')}
-            </button>
-            <button type="button" className="btn h-8 px-3 text-xs" onClick={() => { setCreating(false); setName(''); setDesc(''); setErr(null); }}>
-              {tc('cancel')}
-            </button>
-          </div>
-        </form>
-      )}
+      {err && !creating && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{err}</div>}
 
       <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
         {list.map((p) => (
@@ -286,6 +256,66 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
           </div>
         ))}
       </div>
+
+      {creating && (
+        <Dialog
+          title={isEn ? 'New Browser Profile' : '新建浏览器身份'}
+          description={
+            isEn
+              ? 'Each profile keeps its own cookies and login sessions. You can bind a dedicated proxy after creating it.'
+              : '每个身份拥有独立的 Cookie 与登录态，创建后可在列表中为其绑定独立代理 IP。'
+          }
+          className="max-w-md"
+          busy={busy}
+          dismissOnBackdrop
+          onClose={() => { setCreating(false); setName(''); setDesc(''); setErr(null); }}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn h-8 px-3 text-xs"
+                disabled={busy}
+                onClick={() => { setCreating(false); setName(''); setDesc(''); setErr(null); }}
+              >
+                {tc('cancel')}
+              </button>
+              <button
+                type="submit"
+                form="new-browser-profile-form"
+                className="btn-primary h-8 px-3 text-xs"
+                disabled={!name.trim() || busy}
+              >
+                {busy ? tc('saving') : tc('save')}
+              </button>
+            </>
+          }
+        >
+          <form id="new-browser-profile-form" onSubmit={create} className="space-y-3">
+            {err && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{err}</div>}
+            <label className="block">
+              <span className="label">{isEn ? 'Profile name' : '身份名称'}</span>
+              <input
+                data-dialog-focus
+                className="input w-full text-sm"
+                placeholder={isEn ? 'e.g. Store A, XHS Main' : '如：抖店-1号店、小红书主号'}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={40}
+              />
+            </label>
+            <label className="block">
+              <span className="label">{isEn ? 'Note (optional)' : '备注（可选）'}</span>
+              <input
+                className="input w-full text-sm"
+                placeholder={isEn ? 'Usage or account note' : '用途或账号说明'}
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+                maxLength={120}
+              />
+            </label>
+          </form>
+        </Dialog>
+      )}
 
       {proxyTarget && (
         <Dialog
@@ -405,6 +435,6 @@ export function BrowserProfiles({ onChange }: { onChange?: (list: BrowserProfile
           </div>
         </Dialog>
       )}
-    </div>
+    </section>
   );
 }
