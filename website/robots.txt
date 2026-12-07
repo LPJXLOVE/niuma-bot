@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://niumabots.com/sitemap.xml
