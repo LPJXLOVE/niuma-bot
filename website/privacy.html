@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Privacy Policy / 隐私政策 — Niuma Bot</title>
-  <meta name="description" content="Niuma Bot Google Workspace 连接器与 Chrome 扩展隐私政策 / Privacy policy for Niuma Bot’s Google Workspace connectors and Chrome extension." />
+  <title>Privacy Policy — Niuma Bot</title>
+  <meta name="description" content="Official Privacy Policy for Niuma Bot, including Google API Services User Data Policy (Limited Use) compliance for Google Workspace connectors and the Niuma Bot Chrome Extension." />
   <link rel="icon" type="image/png" href="./assets/icon-192.png" />
   <style>
     :root {
@@ -100,86 +100,79 @@
 <body>
   <div class="wrap">
     <header>
-      <a class="brand" href="./index.html">
+      <a class="brand" href="./en/index.html">
         <img src="./assets/logo.png" alt="Niuma Bot" />
         <span>Niuma Bot</span>
       </a>
       <nav class="lang-nav" aria-label="Language jump">
-        <a href="#zh">简体中文</a>
         <a href="#en">English</a>
-        <a href="./index.html">返回官网</a>
+        <a href="#zh">简体中文</a>
+        <a href="./en/index.html">Home</a>
       </nav>
     </header>
 
-    <section id="zh">
-      <h1 id="google-workspace-zh">Google Workspace 连接器隐私政策</h1>
-      <p class="meta">更新日期：2026 年 12 月 3 日 · 适用对象：Niuma Bot 的 Google Workspace 连接器</p>
-      <div class="card">
-        <h2>访问的数据和用途</h2>
-        <p>管理员可为团队连接 Gmail、Google Drive、Docs、Sheets、Slides 或 Calendar。Google 的授权页面显示各服务请求的权限。授权后，Bot 可在团队允许的工具和用户所发起的任务范围内，读取或操作邮件、云端文件、文档、表格、演示文稿或日历事件。连接器用于在 Niuma Bot 中完成这些工作任务。</p>
-        <h2>数据处理和存储</h2>
-        <p>您的 Niuma Bot 部署实例会在数据库中加密保存 Google OAuth 客户端密钥和令牌。执行任务时，实例会通过 HTTPS 向 Google 发送工具请求。任务所需的返回内容可能会进入团队会话、运行记录及 Bot 所配置的模型服务。管理员应选择符合 Google 有限使用要求的模型服务，确保其不会用这些内容训练通用模型，并将连接器工具开放给获准使用相应数据的 Bot。</p>
-        <p>Niuma Bot 根据 <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Google Workspace 用户数据与开发者政策</a>的有限使用要求处理 Google Workspace 数据。该数据用于提供用户请求的功能，不用于广告、出售数据或训练通用模型。</p>
-        <h2>断开连接和删除数据</h2>
-        <p>团队管理员可在 Niuma Bot 的「连接器」页面删除连接，以移除该实例保存的连接令牌。Google 账号所有者也可以在 <a href="https://myaccount.google.com/connections">Google 账号连接管理</a>页面撤销授权。之前写入会话、运行记录或备份的内容依据部署实例的保留设置处理。如需删除这些内容或咨询隐私问题，请联系您的部署管理员或 <a href="mailto:jasonai888888@gmail.com">Niuma Bot 联系邮箱</a>。</p>
-      </div>
-      <h1>Niuma Bot Chrome 扩展隐私政策</h1>
-      <p class="meta">生效日期：2026 年 12 月 2 日 · 适用对象：Niuma Bot Chrome 浏览器扩展</p>
-
-      <div class="card">
-        <h2>1. 核心原则</h2>
-        <p>Niuma Bot 是一款开源可自部署的 AI 数字员工平台。Niuma Bot Chrome 扩展仅在您明确配对并授权的情况下，将您指定的 Niuma Bot 服务端与您本地 Chrome 浏览器连接，协助您完成网页自动化操作。</p>
-        <ul>
-          <li><strong>零第三方追踪：</strong>本扩展不包含任何广告、第三方分析 SDK 或遥测上报，不会向开发者或任何第三方服务器发送您的数据。</li>
-          <li><strong>仅连接您指定的服务器：</strong>扩展只与您在弹窗中手动配置并配对的 Niuma Bot 服务端地址通信（例如您的本机、公司内网或自部署服务器）。</li>
-          <li><strong>默认零网站权限：</strong>扩展在安装时没有任何网站的主机访问权限（仅声明 <code>optional_host_permissions</code>）。只有您在弹窗中针对特定网站点击「允许」后，浏览器才会授予对应站点的访问权限。</li>
-        </ul>
-
-        <h2>2. 扩展处理的数据类型</h2>
-        <ul>
-          <li><strong>本地配置与配对凭据：</strong>您填写的服务器地址、配对后生成的扩展令牌（Token）及暂停状态，仅保存在浏览器本地 <code>chrome.storage.local</code> 中；点击「断开连接并清除配对」即可立即删除。</li>
-          <li><strong>已授权网页的交互结构与操作指令：</strong>当您授权 Bot 访问某个网站并执行任务时，扩展仅在专用的「Niuma Bot」标签组内读取页面可交互元素的结构快照（以及您开启可选「完整操作」权限时的当前标签页截图），并通过您配置的加密通道（WebSocket）返回给您的 Niuma Bot 服务端以完成当前任务。</li>
-          <li><strong>敏感输入框保护：</strong>密码框、一次性验证码（<code>one-time-code</code>）、银行卡号（<code>cc-*</code>）及类似敏感输入字段的值会被自动屏蔽，不会进入页面快照。</li>
-          <li><strong>本地操作记录：</strong>弹窗中显示的「最近的操作」仅在本地保留最近 40 条的动作类型与目标域名，不保存您输入的文本内容或网页正文。</li>
-        </ul>
-
-        <h2>3. 权限使用说明</h2>
-        <ul>
-          <li><code>tabs</code> / <code>tabGroups</code> / <code>webNavigation</code>：仅用于在专属「Niuma Bot」标签组内创建、切换和追踪 Bot 操作的标签页，不触碰您正在浏览的其他个人标签页。</li>
-          <li><code>scripting</code>：仅在您明确授权的网站上注入页面元素编号与交互脚本。</li>
-          <li><code>storage</code>：在浏览器本地保存服务器地址、配对令牌、待授权域名队列及简要操作日志。</li>
-          <li><code>alarms</code>：用于在 Chrome Manifest V3 后台服务休眠时维持与您自部署服务器的心跳重连。</li>
-          <li><code>notifications</code>：当 Bot 请求访问新网站，或您触发急停暂停扩展时，向您发送桌面通知提醒。</li>
-          <li><code>optional_host_permissions</code>（<code>http://*/*</code>、<code>https://*/*</code>）：按网站逐一由您手动授权，默认全部关闭。</li>
-          <li><code>optional_permissions</code>（<code>debugger</code>）：可选权限，仅在您主动开启「完整操作」时申请，用于通过 Chrome DevTools Protocol 发送真实的点击、键盘输入、拖拽事件与页面截图；空闲 20 秒后自动断开，点击浏览器顶部「正在调试」提示条的「取消」可随时急停。</li>
-        </ul>
-
-        <h2>4. 数据共享与合规承诺</h2>
-        <p>本扩展绝不出售、出租或向任何第三方披露用户数据，不将用户数据用于广告投放、信用评估或任何与用户当前任务无关的用途。本扩展的数据使用严格遵守 <a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use/" target="_blank" rel="noopener noreferrer">Chrome Web Store 用户数据政策（含有限使用要求）</a>。</p>
-
-        <h2>5. 联系我们</h2>
-        <p>如您对本隐私政策或数据安全有任何疑问，请通过邮箱 <a href="mailto:jasonai888888@gmail.com">jasonai888888@gmail.com</a> 或 <a href="https://github.com/LPJXLOVE/niuma-bot/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> 联系我们。</p>
-      </div>
-    </section>
-
     <section id="en">
-      <h1 id="google-workspace-en">Google Workspace Connector Privacy Policy</h1>
-      <p class="meta">Updated December 3, 2026 · Applies to Niuma Bot’s Google Workspace connectors</p>
+      <h1 id="google-workspace-en">Niuma Bot Privacy Policy</h1>
+      <p class="meta">Last Updated: December 7, 2026 · Applies to Niuma Bot (https://niumabots.com), Niuma Bot Google Workspace Connectors, and the Niuma Bot Chrome Extension</p>
+
       <div class="card">
-        <h2>Data accessed and why</h2>
-        <p>Team administrators can connect Gmail, Google Drive, Docs, Sheets, Slides, or Calendar. Google shows the requested permissions for each service during authorization. Once authorized, a bot can read or act on email, Drive files, documents, spreadsheets, presentations, or calendar events within the tools available to the team and the tasks users initiate in Niuma Bot.</p>
-        <h2>Data processing and storage</h2>
-        <p>Your Niuma Bot instance encrypts Google OAuth client secrets and tokens in its database. It sends tool requests to Google over HTTPS. Results needed for a task may appear in team conversations or run records and may be passed to the model provider configured for the bot. Administrators must choose providers that meet Google’s Limited Use requirements, ensure they do not use this data to train generalized models, and grant connector access to bots authorized to use the relevant data.</p>
-        <p>Niuma Bot handles Google Workspace data in accordance with the Limited Use requirements of the <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Google Workspace User Data and Developer Policy</a>. This data is used for user-requested features. Niuma Bot does not use it for advertising, sell it, or use it to train generalized models.</p>
-        <h2>Disconnecting and deleting data</h2>
-        <p>A team administrator can remove a connector in Niuma Bot settings to delete its stored connection tokens from the instance. The Google account owner can also revoke access in <a href="https://myaccount.google.com/connections">Google Account connections</a>. Content already written to conversations, run records, or backups follows the instance’s retention settings. For deletion requests or privacy questions, contact your deployment administrator or <a href="mailto:jasonai888888@gmail.com">Niuma Bot</a>.</p>
+        <h2>1. Overview &amp; Application Purpose</h2>
+        <p><strong>Niuma Bot</strong> is an open-source, self-hostable AI coworker and workflow automation platform designed for enterprise and team office productivity. This Privacy Policy explains what data Niuma Bot accesses, how that data is used, stored, and protected, and how users and administrators can revoke access or delete their data.</p>
+
+        <h2>2. Google User Data Accessed &amp; Why</h2>
+        <p>Team administrators or individual users may optionally connect Google Workspace services to their Niuma Bot instance using Google OAuth 2.0. Google’s consent screen displays the exact permissions requested for each service prior to authorization. Depending on the connectors you explicitly enable, Niuma Bot may access:</p>
+        <ul>
+          <li><strong>Gmail:</strong> Read, search, draft, or send work emails only when initiated by a user task (outgoing emails require human-in-the-loop approval when configured).</li>
+          <li><strong>Google Drive, Docs, Sheets &amp; Slides:</strong> Search, read, create, and update documents, spreadsheets, presentations, and files to complete user-requested office workflows.</li>
+          <li><strong>Google Calendar:</strong> View, create, update, or organize calendar events and meeting schedules requested by the user.</li>
+          <li><strong>Basic Profile Information:</strong> Account email address and connection status used solely to identify the connected Google account inside your Niuma Bot workspace.</li>
+        </ul>
+
+        <h2>3. How We Use Google User Data &amp; Google API Limited Use Compliance</h2>
+        <p>Google user data accessed through Niuma Bot is used exclusively to provide and execute the user-requested productivity features inside your Niuma Bot workspace.</p>
+        <p><strong>Google API Services User Data Policy (Limited Use):</strong> Niuma Bot’s use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy#additional_requirements_for_specific_api_scopes" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements, as well as the <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy" target="_blank" rel="noopener noreferrer">Google Workspace API User Data and Developer Policy</a>.</p>
+        <ul>
+          <li><strong>No Advertising or Data Sales:</strong> Niuma Bot never sells, rents, or uses Google user data for targeted advertising, marketing profiles, or creditworthiness assessments.</li>
+          <li><strong>No Generalized AI/ML Model Training:</strong> Niuma Bot does <strong>not</strong> use Google Workspace API data to develop, improve, or train generalized or non-personalized AI or machine learning models.</li>
+          <li><strong>Prohibited Content &amp; Safety:</strong> Using Niuma Bot, its Google Workspace connectors, or any data retrieved from Google APIs to generate, store, or distribute non-consensual intimate imagery (AI NCII) or other unlawful content is strictly prohibited.</li>
+        </ul>
+
+        <h2>4. Data Storage, Security &amp; Encryption</h2>
+        <ul>
+          <li><strong>Self-Hosted &amp; User-Controlled Storage:</strong> Niuma Bot runs in your own self-hosted server, local machine, or dedicated cloud instance. The Niuma Bot developers do not operate a central server that collects or harvests your Google Workspace data.</li>
+          <li><strong>Encryption at Rest &amp; in Transit:</strong> Google OAuth client secrets, access tokens, and refresh tokens are encrypted at rest in your instance’s database (AES-256). All communication with Google APIs occurs strictly over encrypted HTTPS/TLS connections.</li>
+          <li><strong>Access Controls &amp; Human Approvals:</strong> Administrators control which bots can use each connector, and sensitive write actions (such as sending emails) can be gated behind explicit human approval cards.</li>
+        </ul>
+
+        <h2>5. Data Sharing &amp; Third-Party Disclosure</h2>
+        <p>Niuma Bot does not share or disclose Google user data to third parties except as strictly necessary to execute the task you explicitly initiated:</p>
+        <ul>
+          <li><strong>User-Configured AI Model Providers:</strong> Task-relevant snippets returned by a Google Workspace tool may be passed to the LLM provider configured by your deployment administrator (such as a private local model or an enterprise API endpoint) solely to generate the requested output. Administrators must select model providers that do not train generalized models on API inputs and comply with Google’s Limited Use requirements.</li>
+          <li><strong>Legal Compliance:</strong> Because data resides on your own deployment instance, Niuma Bot developers do not possess your workspace data and cannot disclose it to third parties.</li>
+        </ul>
+
+        <h2>6. Data Retention, Disconnecting &amp; Deletion</h2>
+        <ul>
+          <li><strong>Revoking Access in Niuma Bot:</strong> A team administrator or user can remove any Google connector at any time in Niuma Bot’s <strong>Connectors</strong> settings, which immediately deletes the stored OAuth tokens from the instance database.</li>
+          <li><strong>Revoking Access via Google:</strong> You can also revoke Niuma Bot’s access at any time from your <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Google Account Third-Party Connections</a> page.</li>
+          <li><strong>Deleting Workspace Records:</strong> Conversation history, run logs, and backups are governed by your deployment instance’s retention settings and can be deleted at any time by your workspace administrator. For data deletion assistance or privacy inquiries, contact us at <a href="mailto:jasonai888888@gmail.com">jasonai888888@gmail.com</a>.</li>
+        </ul>
+
+        <h2>7. Contact Us</h2>
+        <p>If you have any questions about this Privacy Policy, our Google API data practices, or a data deletion request, please contact the Niuma Bot team:</p>
+        <ul>
+          <li><strong>Email:</strong> <a href="mailto:jasonai888888@gmail.com">jasonai888888@gmail.com</a></li>
+          <li><strong>Website:</strong> <a href="https://niumabots.com/en/">https://niumabots.com</a></li>
+          <li><strong>Source &amp; Issue Tracker:</strong> <a href="https://github.com/LPJXLOVE/niuma-bot/issues" target="_blank" rel="noopener noreferrer">https://github.com/LPJXLOVE/niuma-bot/issues</a></li>
+        </ul>
       </div>
+
       <h1>Niuma Bot Chrome Extension Privacy Policy</h1>
       <p class="meta">Effective Date: December 2, 2026 · Applies to: Niuma Bot Chrome Extension</p>
 
       <div class="card">
         <h2>1. Core Principles</h2>
-        <p>Niuma Bot is an open-source, self-hostable AI digital employee platform. The Niuma Bot Chrome Extension connects your local Chrome browser exclusively to the Niuma Bot server you explicitly configure and pair with, enabling user-authorized browser automation.</p>
+        <p>The Niuma Bot Chrome Extension connects your local Chrome browser exclusively to the Niuma Bot server you explicitly configure and pair with, enabling user-authorized browser automation.</p>
         <ul>
           <li><strong>Zero Third-Party Tracking:</strong> The extension contains no ads, analytics SDKs, or telemetry. We never collect or transmit your data to the extension developers or any third party.</li>
           <li><strong>User-Configured Server Only:</strong> The extension communicates solely with the Niuma Bot server URL you manually enter and pair with (e.g., localhost, corporate intranet, or your self-hosted instance).</li>
@@ -207,15 +200,57 @@
 
         <h2>4. Data Sharing &amp; Limited Use Compliance</h2>
         <p>We do not sell, transfer, or disclose user data to third parties, nor use it for advertising, profiling, or creditworthiness. The use of information received from Google APIs and browser permissions strictly adheres to the <a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use/" target="_blank" rel="noopener noreferrer">Chrome Web Store User Data Policy</a>, including the Limited Use requirements.</p>
+      </div>
+    </section>
 
-        <h2>5. Contact Us</h2>
-        <p>If you have questions about this Privacy Policy, please contact us at <a href="mailto:jasonai888888@gmail.com">jasonai888888@gmail.com</a> or via <a href="https://github.com/LPJXLOVE/niuma-bot/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</p>
+    <section id="zh" lang="zh-CN">
+      <h1 id="google-workspace-zh">Niuma Bot 隐私政策（简体中文）</h1>
+      <p class="meta">更新日期：2026 年 12 月 7 日 · 适用对象：Niuma Bot（https://niumabots.com）、Google Workspace 连接器与 Chrome 扩展</p>
+      <div class="card">
+        <h2>1. 访问的数据和用途</h2>
+        <p>管理员或用户可按需为 Niuma Bot 实例连接 Gmail、Google Drive、Docs、Sheets、Slides 或 Calendar。Google 的授权页面会清晰显示各服务请求的权限。授权后，Bot 仅在团队允许的工具和用户明确发起的办公任务范围内，读取或操作邮件、云端文件、文档、表格、演示文稿或日历事件。</p>
+
+        <h2>2. Google API 有限使用合规与安全声明</h2>
+        <p>Niuma Bot 对通过 Google API 获取的信息的使用与传输，严格遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy#additional_requirements_for_specific_api_scopes" target="_blank" rel="noopener noreferrer">Google API 服务用户数据政策（含有限使用要求）</a>及 <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy" target="_blank" rel="noopener noreferrer">Google Workspace 用户数据与开发者政策</a>。</p>
+        <ul>
+          <li>数据仅用于执行用户主动请求的功能，绝不用于广告投放、出售数据或训练通用 AI/ML 模型。</li>
+          <li>严禁使用 Niuma Bot、Google 连接器或取得的任何数据生成、存储或传播未经同意的私密影像（AI NCII）或其他违法内容。</li>
+        </ul>
+
+        <h2>3. 数据处理、加密与存储</h2>
+        <p>您的 Niuma Bot 部署实例会在数据库中采用 AES-256 加密保存 Google OAuth 客户端密钥和令牌，并通过 HTTPS/TLS 与 Google 通信。执行任务所需的返回内容仅在您的实例内处理，并可能按配置传递至管理员选定的模型服务（管理员应确保所选模型服务符合 Google 有限使用要求，不用输入内容训练通用模型）。</p>
+
+        <h2>4. 断开连接和删除数据</h2>
+        <p>团队管理员可在 Niuma Bot 的「连接器」页面删除连接，以立即移除保存的 OAuth 令牌。Google 账号所有者也可以随时在 <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Google 账号连接管理</a>页面撤销授权。如需删除会话记录或咨询隐私问题，请联系您的部署管理员或发送邮件至 <a href="mailto:jasonai888888@gmail.com">jasonai888888@gmail.com</a>。</p>
+      </div>
+
+      <h1>Niuma Bot Chrome 扩展隐私政策</h1>
+      <p class="meta">生效日期：2026 年 12 月 2 日 · 适用对象：Niuma Bot Chrome 浏览器扩展</p>
+
+      <div class="card">
+        <h2>1. 核心原则</h2>
+        <p>Niuma Bot Chrome 扩展仅在您明确配对并授权的情况下，将您指定的 Niuma Bot 服务端与您本地 Chrome 浏览器连接，协助您完成网页自动化操作。</p>
+        <ul>
+          <li><strong>零第三方追踪：</strong>本扩展不包含任何广告、第三方分析 SDK 或遥测上报，不会向开发者或任何第三方服务器发送您的数据。</li>
+          <li><strong>仅连接您指定的服务器：</strong>扩展只与您在弹窗中手动配置并配对的 Niuma Bot 服务端地址通信。</li>
+          <li><strong>默认零网站权限：</strong>扩展安装时没有任何网站主机访问权限（仅声明 <code>optional_host_permissions</code>），仅在您针对特定网站点击「允许」后才授予对应站点权限。</li>
+        </ul>
+
+        <h2>2. 扩展处理的数据类型与权限说明</h2>
+        <ul>
+          <li><strong>本地配置与配对凭据：</strong>保存在浏览器本地 <code>chrome.storage.local</code> 中，点击「断开连接并清除配对」立即清除。</li>
+          <li><strong>已授权网页交互与敏感字段屏蔽：</strong>仅在专用「Niuma Bot」标签组内操作，密码框、验证码、银行卡号等敏感输入框自动屏蔽。</li>
+          <li><strong>权限用途：</strong><code>tabs</code>/<code>tabGroups</code>/<code>webNavigation</code>/<code>scripting</code>/<code>storage</code>/<code>alarms</code>/<code>notifications</code>/<code>optional_host_permissions</code>/<code>optional_permissions (debugger)</code> 均严格用于受控自动化任务与状态通知。</li>
+        </ul>
+
+        <h2>3. 联系我们</h2>
+        <p>如有隐私或数据安全疑问，请联系 <a href="mailto:jasonai888888@gmail.com">jasonai888888@gmail.com</a> 或 <a href="https://github.com/LPJXLOVE/niuma-bot/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>。</p>
       </div>
     </section>
 
     <footer>
       <span>© 2026 Niuma Bot · Open Source AI Digital Employee Platform</span>
-      <span><a href="./index.html">Home</a> · <a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer">GitHub</a></span>
+      <span><a href="./en/index.html">Home (EN)</a> · <a href="./index.html">首页 (中文)</a> · <a href="https://github.com/LPJXLOVE/niuma-bot" target="_blank" rel="noopener noreferrer">GitHub</a></span>
     </footer>
   </div>
 </body>
