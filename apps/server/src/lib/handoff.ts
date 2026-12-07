@@ -60,10 +60,10 @@ export async function handoffFiles(giver: Bot, receiver: Bot, paths: string[], t
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.length > MAX) { out.push({ from: p, to: p, copied: false, error: '文件超过 50 MB' }); continue; }
         if (!local(receiver)) {
-          // 私有文件 → 共享区（服务端写入，守护进程的 umask 让它组可写，别的 Bot 能读）
-          const shared = `/workspace/handoff/${safe(tag)}/${name}`;
-          await sandboxCall(receiver.teamId, '/fs/write', { path: shared, content: buf.toString('base64'), encoding: 'base64' }, 120_000);
-          out.push({ from: p, to: shared, copied: true });
+          // 私有文件 → 投递到接收方自己的私有收件箱（物理隔离，第三方 Bot 不可见）
+          const dest = `${privateDirOf(receiver.id)}/inbox/${safe(tag)}/${name}`;
+          await sandboxCall(receiver.teamId, '/fs/write', { as: receiver.id, path: dest, content: buf.toString('base64'), encoding: 'base64' }, 120_000);
+          out.push({ from: p, to: dest, copied: true });
           continue;
         }
         const dest = path.join(agentRoot(receiver), 'handoff', safe(tag), name);
@@ -76,8 +76,8 @@ export async function handoffFiles(giver: Bot, receiver: Bot, paths: string[], t
         const st = await stat(src.path);
         if (!st.isFile()) { out.push({ from: p, to: p, copied: false, error: '不是文件' }); continue; }
         if (st.size > MAX) { out.push({ from: p, to: p, copied: false, error: '文件超过 50 MB' }); continue; }
-        const dest = `/workspace/handoff/${safe(tag)}/${name}`;
-        const body = { path: dest, content: (await readFile(src.path)).toString('base64'), encoding: 'base64' };
+        const dest = `${privateDirOf(receiver.id)}/inbox/${safe(tag)}/${name}`;
+        const body = { as: receiver.id, path: dest, content: (await readFile(src.path)).toString('base64'), encoding: 'base64' };
         // 云电脑刚好在启动、一时没起来：再试一次
         await sandboxCall(receiver.teamId, '/fs/write', body, 120_000).catch((e) => (/启动超时/.test(String(e?.message)) ? sandboxCall(receiver.teamId, '/fs/write', body, 120_000) : Promise.reject(e)));
         out.push({ from: p, to: dest, copied: true });
