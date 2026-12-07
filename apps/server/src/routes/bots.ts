@@ -145,7 +145,8 @@ export async function botRoutes(app: FastifyInstance) {
     const rows = await db.execute(sql`
       select b.*, c.id as conv_id, c.updated_at as conv_updated_at, m.content as last_content, m.role as last_role,
         g.title as group_title, g.updated_at as group_updated_at,
-        exists(select 1 from runs r where r.bot_id = b.id and r.status in ('queued','running','waiting_approval')) as busy,
+        ar.conversation_id as active_conv_id, ar.conv_kind as active_conv_kind, ar.root_group_id as active_root_group_id,
+        (ar.conversation_id is not null) as busy,
         exists(select 1 from approvals a join runs r on r.id = a.run_id
           where r.bot_id = b.id and r.status in ('queued','running','waiting_approval') and a.status = 'pending') as waiting,
         (select count(*)::int from notifications n where n.bot_id = b.id and n.read = false) as unread
@@ -153,6 +154,13 @@ export async function botRoutes(app: FastifyInstance) {
       left join lateral (select id, updated_at from conversations where bot_id = b.id and kind = 'direct' order by updated_at desc limit 1) c on true
       left join lateral (select content, role from messages where conversation_id = c.id and role <> 'tool' order by seq desc limit 1) m on true
       left join lateral (select title, updated_at from conversations where kind = 'group' and parent_conversation_id is null and members @> jsonb_build_array(b.id) order by updated_at desc limit 1) g on true
+      left join lateral (
+        select r.conversation_id, ac.kind as conv_kind, coalesce(ac.parent_conversation_id, ac.id) as root_group_id
+        from runs r
+        join conversations ac on ac.id = r.conversation_id
+        where r.bot_id = b.id and r.status in ('queued','running','waiting_approval')
+        order by r.created_at desc limit 1
+      ) ar on true
       where b.team_id = ${teamId}
       order by coalesce(c.updated_at, g.updated_at, b.created_at) desc`);
     // 预览里去掉 markdown 符号和代码块
@@ -189,6 +197,9 @@ export async function botRoutes(app: FastifyInstance) {
         waiting: r.waiting,
         unread: r.unread,
         lastConversationId: r.conv_id,
+        activeConversationId: r.active_conv_id ?? null,
+        activeConversationKind: r.active_conv_kind ?? null,
+        activeRootGroupId: r.active_root_group_id ?? null,
         lastActivityAt: r.conv_updated_at ?? r.group_updated_at ?? r.created_at,
         preview: directPreview,
         // 只在群里协作、没有单聊时，前端用这个群名拼本地化的说明（不在服务端写死中文）

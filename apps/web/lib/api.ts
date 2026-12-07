@@ -272,8 +272,23 @@ export const toolLabel = (n: string, locale: Locale = getLocale()) => {
 export interface BotOverview {
   id: string; name: string; avatar: string; isPrimary: boolean; modelId: string | null; engine: Engine; busy: boolean; waiting: boolean; unread: number;
   lastConversationId: string | null; lastActivityAt: string; preview: string;
+  /** 正在运行中的对话（定时任务、委派任务或群聊）：点击侧栏 Bot 时直达该对话 */
+  activeConversationId?: string | null;
+  activeConversationKind?: string | null;
+  activeRootGroupId?: string | null;
   /** 没有单聊消息、只在群里协作时的群名，用来显示「在群聊「X」协作」 */
   groupTitle?: string | null;
+}
+
+/** 侧栏点击 Bot 时的目标链接：正在执行任务时直达运行中的那条对话 */
+export function botHref(b: Pick<BotOverview, 'id' | 'busy' | 'activeConversationId' | 'activeConversationKind' | 'activeRootGroupId'>): string {
+  if (b.busy && b.activeConversationId) {
+    if (b.activeConversationKind === 'group') {
+      return groupTopicHref(b.activeRootGroupId || b.activeConversationId, b.activeConversationId);
+    }
+    return `/b/${b.id}?c=${encodeURIComponent(b.activeConversationId)}`;
+  }
+  return `/b/${b.id}`;
 }
 
 /** 通知侧栏刷新（发送消息、任务结束、修改 Bot 后调用） */

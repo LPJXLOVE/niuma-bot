@@ -4,7 +4,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from '@/lib/push';
 import { MeContext, TeamIdContext } from './me';
-import { api, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
+import { api, botHref, botReady, globalEventsUrl, openEvents, relTime, type AppNotification, type AuthState, type BotOverview, type GroupInfo, type SessionUser } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { TeamSwitcher } from './team-switcher';
@@ -203,7 +203,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
         const b = filtered?.[Number(e.code.slice(5)) - 1];
         if (b) {
           e.preventDefault();
-          router.push(`/b/${b.id}`);
+          router.push(botHref(b));
         }
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o' && !target?.closest?.('[role=dialog]')) {

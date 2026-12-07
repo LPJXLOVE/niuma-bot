@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import type { useRouter } from 'next/navigation';
-import { api, botReady, groupTopicHref, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
+import { api, botHref, botReady, groupTopicHref, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { Avatar } from './avatar';
@@ -146,7 +146,7 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
   return (
     <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
       <Link
-        href={`/b/${b.id}`}
+        href={botHref(b)}
         aria-current={active ? 'page' : undefined}
         className={`sidebar-bot-row flex items-center gap-3 rounded-xl px-2.5 py-2 pr-14 transition select-none md:pr-2.5 ${active ? 'bg-active' : 'hover:bg-hover'}`}
         onPointerMove={(event) => {
