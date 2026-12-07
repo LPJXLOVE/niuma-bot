@@ -5,6 +5,7 @@ import {
   charsOf,
   compactForWindow,
   compactLine,
+  dropOldHistory,
   dropOldStepsInTurn,
   fitLine,
   predictInput,
@@ -173,5 +174,23 @@ describe('单轮超长运行上下文压缩（reasoning/入参折叠 + 去图 + 
     }
     assert.ok(peak <= WINDOW);
     assert.ok(droppedStepsTotal >= 0);
+  });
+
+  it('dropOldHistory：断点续跑时保留对话第一条原始任务消息（Webhook），只丢弃中间失败轮次', () => {
+    const msgs: any[] = [
+      { role: 'system', content: '系统提示' },
+      { role: 'user', content: '【定时任务：发布抖音视频】{"episode":"EP-21","title":"如果人类造出100公里高的摩天大楼"}' },
+      asstStep('f1', 'browser_run', { text: '长失败日志'.repeat(300) }),
+      toolStep('f1', 'browser_run', { text: '页面输出'.repeat(600) }),
+      asstStep('f2', 'browser_snapshot', {}),
+      toolStep('f2', 'browser_snapshot', { text: '页面输出'.repeat(600) }),
+      { role: 'user', content: '上一轮任务中途中断，请从断点继续完成剩余工作' },
+    ];
+    const keepFrom = msgs.length - 1;
+    const r = dropOldHistory(msgs, keepFrom, (ms) => charsOf(ms) < 2000);
+    assert.equal(r.dropped, 4);
+    assert.equal(r.messages[1], msgs[1], '原始 Webhook 任务消息必须保留');
+    assert.equal(r.messages.at(-1), msgs[keepFrom], '断点继续指令必须保留');
+    assert.equal(keepFrom - r.dropped + 1, r.messages.length - 1, 'keepFrom 偏移保持精确对齐');
   });
 });

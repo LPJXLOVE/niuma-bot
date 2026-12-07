@@ -302,17 +302,34 @@ export function truncateNewestToolResult<T extends { role: string; content: any 
 
 const DROP_NOTE = '为放进模型的上下文窗口，较早的对话已省略';
 
+const RESUME_RE = /上一轮任务中途中断|从断点继续/;
+
+function messageText(m: { content: any } | undefined): string {
+  if (!m) return '';
+  if (typeof m.content === 'string') return m.content;
+  if (Array.isArray(m.content)) return m.content.filter((p: any) => p?.type === 'text').map((p: any) => String(p.text ?? '')).join('\n');
+  return '';
+}
+
 /**
  * 丢掉最早的对话历史，直到 fits 判定放得下：只在用户消息处切（不拆开工具调用和结果），
  * 系统消息和本次任务（keepFrom 及之后）不动。从最早的切点往后试，取第一个放得下的，尽量多留最近的历史；
  * 都放不下就切到 keepFrom 为止。没有可切的位置时原样返回。
  *
- * 用调用方的同一个估算函数判断，而不是先算出「要腾出多少字符」：第一版那样做，腾出量按 2.7 字符 / token 折算、
- * 请求大小却按 1.5 估，单位不一致，真实验证（2026-12-05，约 5.8 万字符的中文历史）把历史整段丢光了。
+ * 特殊保护：当 keepFrom 是「断点继续」消息时，优先保留对话第一条原始 user 任务消息（如 Webhook 载荷），
+ * 只丢弃中间失败轮次的步骤，避免续跑时丢失原始标题/参数而去猜其他目录的文件。
  */
 export function dropOldHistory<T extends { role: string; content: any }>(messages: T[], keepFrom: number, fits: (ms: T[]) => boolean): { messages: T[]; dropped: number } {
   const start = messages.findIndex((m) => m.role !== 'system');
   if (start < 0 || keepFrom <= start) return { messages, dropped: 0 };
+
+  const preserveFirstUser = messages[start]?.role === 'user' && RESUME_RE.test(messageText(messages[keepFrom]));
+  if (preserveFirstUser && keepFrom > start + 1) {
+    const note = { role: 'system', content: `（${DROP_NOTE}：省略了中间失败轮次的 ${keepFrom - (start + 1)} 条消息，已保留原始任务说明。）` } as unknown as T;
+    const candidate = [...messages.slice(0, start + 1), note, ...messages.slice(keepFrom)];
+    if (fits(candidate)) return { messages: candidate, dropped: keepFrom - (start + 1) };
+  }
+
   const build = (cut: number) => {
     const dropped = cut - start;
     const note = { role: 'system', content: `（${DROP_NOTE}：省略了 ${dropped} 条消息。需要其中的内容时可以用 recall_history 检索，或请用户重新说明。）` } as unknown as T;
