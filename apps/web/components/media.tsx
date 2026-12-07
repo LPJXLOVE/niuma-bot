@@ -929,14 +929,14 @@ export function MediaPreview({
   const [zoom, setZoom] = useState(false);
   const [broken, setBroken] = useState(false);
   // 聊天里的相对路径可能只是 ZIP 内的文件名，存在后再生成预览。
-  const exists = useFileExists(src, !!source && (verifyPath || k === 'markdown' || k === 'html' || k === 'file'));
+  const exists = useFileExists(src, !!source && (verifyPath || k === 'markdown' || k === 'text' || k === 'html' || k === 'file'));
   if (exists === false || (verifyPath && exists !== true)) return null;
 
-  if (k === 'markdown')
+  if (k === 'markdown' || k === 'text')
     return (
       <>
-        <FileChip name={name} onOpen={() => setZoom(true)} note={tc('media.previewMarkdown')} />
-        {zoom && <MarkdownPreview name={name} src={src} downloadSrc={downloadSrc ?? src} source={source} onClose={() => setZoom(false)} />}
+        <FileChip name={name} onOpen={() => setZoom(true)} note={tc(k === 'text' ? 'media.previewText' : 'media.previewMarkdown')} />
+        {zoom && <MarkdownPreview name={name} src={src} downloadSrc={downloadSrc ?? src} source={source} plain={k === 'text'} onClose={() => setZoom(false)} />}
       </>
     );
   if (k === 'html')

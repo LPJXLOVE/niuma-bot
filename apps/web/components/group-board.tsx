@@ -472,7 +472,7 @@ function GroupBoardContent({
       );
     }
 
-    if (o.botId && o.path && k === 'markdown') {
+    if (o.botId && o.path && (k === 'markdown' || k === 'text')) {
       const src = mediaUrl(o.botId, o.path);
       const dl = mediaUrl(o.botId, o.path, true);
       return (

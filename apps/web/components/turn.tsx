@@ -101,7 +101,7 @@ const LIVE_TAIL = 6;
 type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string; meta?: { summary?: string } };
 const basename = (path: string) => path.split('/').pop() || path;
 const deliveryKey = ({ botId, path }: DeliveryFile) => `${botId}:${path}`;
-const deliveryOrder = { video: 0, image: 1, html: 2, audio: 2, markdown: 3, pdf: 3, file: 5 };
+const deliveryOrder = { video: 0, image: 1, html: 2, audio: 2, markdown: 3, text: 3, pdf: 3, file: 5 };
 const deliveryRank = (path: string) => /\.zip$/i.test(path) ? 4 : deliveryOrder[kindOf(path)];
 
 function turnFiles(process: Step[], final: Step[], botId: string | null, copies: ReadonlyMap<string, CloudCopy>) {
@@ -536,7 +536,7 @@ function RunEnded({ error }: { error?: string }) {
 }
 
 const INLINE_FILE_LIMIT = 3;
-const VIEWABLE_OUTPUT = /\.(?:html?|pdf|md|markdown|docx?|xlsx?|pptx?|mp4|mov|webm|mp3|wav|png|jpe?g|gif|webp|svg|zip)$/i;
+const VIEWABLE_OUTPUT = /\.(?:html?|pdf|md|markdown|txt|docx?|xlsx?|pptx?|mp4|mov|webm|mp3|wav|png|jpe?g|gif|webp|svg|zip)$/i;
 
 /** 工具记录里的文件包含交付物和中间文件，先展示更适合直接查看的格式。 */
 function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boolean }) {
@@ -562,7 +562,7 @@ function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boole
       {shown.length > 0 && <div className="flex flex-wrap items-start gap-1.5">
         {shown.map((path) => {
           const name = path.split('/').pop() || path;
-          if (/\.(?:md|markdown)$/i.test(name)) return <BotFile key={path} path={path} compact />;
+          if (/\.(?:md|markdown|txt)$/i.test(name)) return <BotFile key={path} path={path} compact />;
           const opens = /\.html?$/i.test(name);
           return <FileChip key={path} name={name} href={mediaUrl(botId, path, !opens)} note={opens ? tc('turn.openWebpage') : undefined} />;
         })}

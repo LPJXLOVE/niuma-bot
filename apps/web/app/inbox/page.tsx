@@ -175,7 +175,7 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function decide(decision: 'approve' | 'changes') {
+  async function decide(decision: 'approve' | 'changes' | 'cancel') {
     if (decision === 'changes' && !feedback.trim()) {
       setError(t('inbox.changesRequired'));
       return;
@@ -239,9 +239,14 @@ function ReviewItem({ r, onDone }: { r: InboxReview; onDone: () => void }) {
           {busy ? t('inbox.submitting') : t('inbox.approve')}
         </button>
         {!askChanges ? (
-          <button type="button" className="btn h-8 px-3 text-xs" disabled={busy} onClick={() => setAskChanges(true)}>
-            {t('inbox.requestChanges')}
-          </button>
+          <>
+            <button type="button" className="btn h-8 px-3 text-xs" disabled={busy} onClick={() => setAskChanges(true)}>
+              {t('inbox.requestChanges')}
+            </button>
+            <button type="button" className="btn h-8 px-3 text-xs text-muted" disabled={busy} onClick={() => decide('cancel')}>
+              {tc('cancel')}
+            </button>
+          </>
         ) : (
           <>
             <button type="button" className="btn-danger h-8 px-3 text-xs" disabled={busy} onClick={() => decide('changes')}>
@@ -273,7 +278,7 @@ const deliveryPriority = (d: InboxDelivery) => {
   if (k === 'video') return 1;
   if (k === 'html') return 2;
   if (k === 'image') return 2;
-  if (k === 'markdown') return 3;
+  if (k === 'markdown' || k === 'text') return 3;
   if (k === 'audio') return 4;
   return 5;
 };

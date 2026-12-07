@@ -83,4 +83,22 @@ describe('审阅卡片 & 群聊里区分是谁说的', () => {
     });
     assert.ok(d);
   });
+
+  it('审阅取消：结案为 cancelled 且不唤醒 Bot', async () => {
+    const r = await chat(c, bot, `调用工具 request_review ${JSON.stringify({ title: '待放弃选题' })}`);
+    await waitRun(c, r.conversationId);
+    const [rev] = await c.ok('GET', `/api/reviews?conversationId=${r.conversationId}`);
+    assert.equal(rev.status, 'pending');
+    const before = await c.ok('GET', `/api/conversations/${r.conversationId}`);
+
+    const done = await member.ok('POST', `/api/reviews/${rev.id}`, { decision: 'cancel' });
+    assert.equal(done.status, 'cancelled');
+    assert.equal(done.decidedByName, 'reviewer-bob');
+    assert.equal((await c.req('POST', `/api/reviews/${rev.id}`, { decision: 'approve' })).status, 409, '取消后不可再审批');
+
+    await sleep(600);
+    const after = await c.ok('GET', `/api/conversations/${r.conversationId}`);
+    assert.equal(after.activeRun, null);
+    assert.equal(after.messages.length, before.messages.length);
+  });
 });

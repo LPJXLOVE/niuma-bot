@@ -58,9 +58,10 @@ function documentUrl(url: string, source?: BotFileSource) {
   }
 }
 
-export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLabel, source, onClose }: {
-  name: string; src: string; downloadSrc: string; downloadLabel?: string; backLabel?: string; source?: BotFileSource; onClose: () => void;
+export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLabel, source, plain, onClose }: {
+  name: string; src: string; downloadSrc: string; downloadLabel?: string; backLabel?: string; source?: BotFileSource; plain?: boolean; onClose: () => void;
 }) {
+  const isPlain = plain ?? /\.txt$/i.test(name);
   const tc = useMessages(chatMessages);
   const resolvedDownloadLabel = downloadLabel ?? tc('preview.downloadFile');
   const resolvedBackLabel = backLabel ?? tc('preview.backToChat');
@@ -115,7 +116,10 @@ export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLab
           <article className="mx-auto max-w-3xl">
             {!result ? <p role="status" className="text-sm text-muted">{tc('preview.loadingFile')}</p> :
               'error' in result ? <p role="alert" className="text-sm text-err">{result.error}</p> :
-              !result.text.trim() ? <p className="text-sm text-muted">{tc('preview.emptyFile')}</p> : (
+              !result.text.trim() ? <p className="text-sm text-muted">{tc('preview.emptyFile')}</p> :
+              isPlain ? (
+                <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-relaxed text-fg">{result.text}</pre>
+              ) : (
                 <div className="prose-chat [&_h1]:text-2xl [&_h2]:text-xl [&_h3]:text-lg [&_img]:max-w-full [&_table]:max-w-full">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}

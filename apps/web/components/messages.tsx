@@ -434,8 +434,9 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
                     {userAttachments(m.content.content).map((a) => {
                       const src = uploadUrl(a.id, a.name);
-                      const k = kindOf(a.name) === 'markdown' ? 'markdown' : kindOf(a.mediaType || a.name);
-                      return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} downloadSrc={k === 'markdown' ? uploadUrl(a.id, a.name, true) : undefined} compact />;
+                      const byName = kindOf(a.name);
+                      const k = byName === 'markdown' || byName === 'text' ? byName : kindOf(a.mediaType || a.name);
+                      return k === 'file' ? <FileChip key={a.id} name={a.name} href={src} /> : <MediaPreview key={a.id} src={src} name={a.name} kind={k} downloadSrc={k === 'markdown' || k === 'text' ? uploadUrl(a.id, a.name, true) : undefined} compact />;
                     })}
                   </div>
                 )}
@@ -495,7 +496,8 @@ export function UserBubble({ text, attachments = [], localPreviews }: { text: st
         <div className="flex max-w-[80%] flex-wrap justify-end gap-2">
           {attachments.map((a) => {
             const src = localPreviews?.[a.id] ?? uploadUrl(a.id, a.name);
-            const k = kindOf(a.name) === 'markdown' ? 'markdown' : kindOf(a.mediaType || a.name);
+            const byName = kindOf(a.name);
+            const k = byName === 'markdown' || byName === 'text' ? byName : kindOf(a.mediaType || a.name);
             const imgIdx = k === 'image' ? imageAtts.findIndex((x) => x.id === a.id) : -1;
             return k === 'file' ? (
               <FileChip key={a.id} name={a.name} href={src} size={a.size || undefined} />

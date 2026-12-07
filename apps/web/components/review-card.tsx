@@ -2,12 +2,13 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { BotFile } from './media';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 
 interface Review {
   id: string; botId: string; title: string; summary: string; pageId: string | null; path: string | null; url: string | null;
-  status: 'pending' | 'approved' | 'changes_requested'; feedback: string | null; decidedByName: string | null;
+  status: 'pending' | 'approved' | 'changes_requested' | 'cancelled'; feedback: string | null; decidedByName: string | null;
 }
 
 /** 「请你审阅」卡片：通过，或写下修改意见退回给 Bot */
@@ -22,7 +23,7 @@ export function ReviewCard({ id }: { id: string }) {
   const load = useCallback(() => api<Review>(`/api/reviews/${id}`).then(setR).catch(() => {}), [id]);
   useEffect(() => { load(); }, [load]);
 
-  const decide = async (decision: 'approve' | 'changes') => {
+  const decide = async (decision: 'approve' | 'changes' | 'cancel') => {
     setBusy(true);
     setErr(null);
     try {
@@ -42,8 +43,8 @@ export function ReviewCard({ id }: { id: string }) {
       <div className="flex items-center gap-2">
         <span className="text-xs font-medium text-accent">{tc('review.badge')}</span>
         {done && (
-          <span className={`ml-auto rounded-full px-2 py-0.5 text-xs ${r.status === 'approved' ? 'bg-ok/10 text-ok' : 'bg-warn/10 text-warn'}`}>
-            {r.status === 'approved' ? tc('review.approved') : tc('review.changesRequested')}{r.decidedByName ? ` · ${r.decidedByName}` : ''}
+          <span className={`ml-auto rounded-full px-2 py-0.5 text-xs ${r.status === 'approved' ? 'bg-ok/10 text-ok' : r.status === 'cancelled' ? 'bg-line/60 text-muted' : 'bg-warn/10 text-warn'}`}>
+            {r.status === 'approved' ? tc('review.approved') : r.status === 'cancelled' ? tc('review.cancelled') : tc('review.changesRequested')}{r.decidedByName ? ` · ${r.decidedByName}` : ''}
           </span>
         )}
       </div>
@@ -55,12 +56,17 @@ export function ReviewCard({ id }: { id: string }) {
           {r.url && <a className="ml-3 text-accent hover:underline" href={r.url} target="_blank" rel="noreferrer">{tc('review.openLinkArrow')}</a>}
         </div>
       )}
-      {r.path && <div className="mt-1 font-mono text-xs text-muted">{r.path}</div>}
+      {r.path && (
+        <div className="mt-1.5">
+          <BotFile path={r.path} ownerId={r.botId} compact />
+        </div>
+      )}
       {done && r.feedback && <p className="mt-2 border-l-2 border-line pl-2 text-[13px] whitespace-pre-wrap text-muted">{r.feedback}</p>}
       {!done && mode === 'idle' && (
         <div className="mt-3 flex gap-2">
           <button className="btn-primary" disabled={busy} onClick={() => decide('approve')}>{tc('review.approve')}</button>
           <button className="btn" disabled={busy} onClick={() => setMode('changes')}>{tc('review.requestChanges')}</button>
+          <button className="btn text-muted" disabled={busy} onClick={() => decide('cancel')}>{tc('review.cancel')}</button>
         </div>
       )}
       {!done && mode === 'changes' && (

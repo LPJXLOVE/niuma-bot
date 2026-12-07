@@ -305,12 +305,12 @@ export async function uploadFiles(files: File[]): Promise<Attachment[]> {
   return json;
 }
 
-export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'html' | 'file';
+export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'text' | 'html' | 'file';
 const EXT_KIND: Record<string, MediaKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', avif: 'image',
   mp4: 'video', webm: 'video', mov: 'video', m4v: 'video',
   mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', flac: 'audio', aac: 'audio', opus: 'audio', weba: 'audio',
-  pdf: 'pdf', md: 'markdown', markdown: 'markdown', html: 'html', htm: 'html',
+  pdf: 'pdf', md: 'markdown', markdown: 'markdown', txt: 'text', html: 'html', htm: 'html',
 };
 export const kindOf = (nameOrType: string): MediaKind => {
   if (nameOrType.includes('/')) {
@@ -318,6 +318,7 @@ export const kindOf = (nameOrType: string): MediaKind => {
     if (t === 'image' || t === 'video' || t === 'audio') return t;
     if (sub === 'pdf') return 'pdf';
     if (t === 'text' && /^(?:x-)?markdown(?:;|$)/i.test(sub)) return 'markdown';
+    if (t === 'text' && /^plain(?:;|$)/i.test(sub)) return 'text';
     if (t === 'text' && /^html(?:;|$)/i.test(sub)) return 'html';
   }
   return EXT_KIND[nameOrType.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? ''] ?? 'file';
@@ -348,8 +349,8 @@ export function findMediaPaths(text: string): string[] {
     const p = (m[1] ?? m[2] ?? '').trim();
     if (p && !/^https?:/i.test(p) && !isPlaceholderPath(p)) out.add(p);
   }
-  // Markdown 还常用相对路径或单独的文件名交付。
-  const markdown = /(?:`([^`\n]+?\.(?:md|markdown))`)|(?:^|[\s（(【：])((?![a-z]+:\/\/|\/\/)[^\s`'"()<>（）【】，。；、:：]+?\.(?:md|markdown))(?=[\s`'"()<>（）【】，。；、:：]|$)/gi;
+  // Markdown 与纯文本还常用相对路径或单独的文件名交付。
+  const markdown = /(?:`([^`\n]+?\.(?:md|markdown|txt))`)|(?:^|[\s（(【：])((?![a-z]+:\/\/|\/\/)[^\s`'"()<>（）【】，。；、:：]+?\.(?:md|markdown|txt))(?=[\s`'"()<>（）【】，。；、:：]|$)/gi;
   for (const match of stripped.matchAll(markdown)) {
     const p = (match[1] ?? match[2]).trim();
     if (p && !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(p) && !isPlaceholderPath(p)) out.add(p);

@@ -798,7 +798,7 @@ export const reviews = pgTable('reviews', {
   pageId: text('page_id'),
   path: text('path'),
   url: text('url'),
-  status: text('status', { enum: ['pending', 'approved', 'changes_requested'] }).notNull().default('pending'),
+  status: text('status', { enum: ['pending', 'approved', 'changes_requested', 'cancelled'] }).notNull().default('pending'),
   feedback: text('feedback'),
   decidedBy: text('decided_by'),
   createdAt: createdAt(),

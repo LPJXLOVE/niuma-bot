@@ -426,9 +426,9 @@ export function ConversationLibrary({ conversationId, onClose, embedded = false 
           </aside>
         </>
       )}
-      {file && fileSrc && fileDownload && (entryKind(file) === 'markdown' && file.botId && file.path ? (
+      {file && fileSrc && fileDownload && ((entryKind(file) === 'markdown' || entryKind(file) === 'text') && file.botId && file.path ? (
         <MarkdownPreview key={file.id} name={file.title} src={fileSrc} downloadSrc={fileDownload} downloadLabel={t('download')} backLabel={tc('lib.backToLibrary')}
-          source={{ botId: file.botId, path: file.path }} onClose={() => setSelected(null)} />
+          source={{ botId: file.botId, path: file.path }} plain={entryKind(file) === 'text'} onClose={() => setSelected(null)} />
       ) : entryKind(file) === 'html' && file.botId && file.path ? (
         <HtmlPreview key={file.id} name={file.title} src={fileSrc} downloadSrc={fileDownload} downloadLabel={t('download')} backLabel={tc('lib.backToLibrary')}
           source={{ botId: file.botId, path: file.path }} onClose={() => setSelected(null)} />
