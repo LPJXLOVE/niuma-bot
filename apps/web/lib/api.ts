@@ -255,6 +255,13 @@ export const TOOL_LABELS: Record<string, string> = {
   mobile_tap: '点击手机', mobile_swipe: '滑动手机', mobile_type: '在手机输入', mobile_fill_secret: '在手机填入凭据',
   mobile_press_key: '按手机按键', mobile_open_app: '打开手机应用', mobile_list_apps: '列出手机应用',
   mobile_push_file: '传文件到手机', mobile_pull_file: '从手机取文件',
+  update_memory: '更新记忆', recall_history: '查历史对话', save_team_memory: '保存团队记忆', delete_team_memory: '删除团队记忆', update_bot: '修改成员设定',
+  browser_click_xy: '按坐标点击', browser_hover: '悬停', browser_select: '选择选项', browser_drag: '拖拽', browser_upload: '上传文件',
+  browser_download: '下载文件', browser_wait: '等待', browser_run: '连续操作', browser_run_confirm: '确认网页操作', browser_tabs: '标签页', browser_extract: '提取数据',
+  request_review: '请你审阅', enable_tools: '加载工具', report_findings: '报告巡视发现', run_subtask: '派出临时子任务',
+  local_list_nodes: '查看本机节点', local_list_files: '列出本机文件', local_read_file: '读取本机文件',
+  local_write_file: '写入本机文件', local_bash: '在本机执行命令', local_agent_task: '调用本机 Agent',
+  Monitor: '监控后台任务', TaskStop: '停止后台任务', ToolSearch: '搜索工具', update_steps: '更新步骤',
 };
 export const toolLabel = (n: string, locale: Locale = getLocale()) => {
   const key = `tool.${n}` as keyof typeof commonMessages;

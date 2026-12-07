@@ -19,5 +19,6 @@ const NAMES: Record<string, string> = {
   mobile_tap: '点击手机', mobile_swipe: '滑动手机', mobile_type: '在手机输入', mobile_fill_secret: '在手机填入凭据',
   mobile_press_key: '按手机按键', mobile_open_app: '打开手机应用', mobile_list_apps: '列出手机应用',
   mobile_push_file: '传文件到手机', mobile_pull_file: '从手机取文件',
+  Monitor: '监控后台任务', TaskStop: '停止后台任务', ToolSearch: '搜索工具', update_steps: '更新步骤',
 };
 export const toolTitle = (n: string) => NAMES[n] ?? (n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n);
