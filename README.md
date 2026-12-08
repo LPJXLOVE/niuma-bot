@@ -92,7 +92,7 @@
 | 📱 **iMessage** | macOS 手机短信派活与审批回复，绑定码鉴权、陌生号码自动忽略 |
 | 🖥️ **桌面版**（[apps/desktop](apps/desktop/README.md)） | macOS / Windows / Linux 安装包自带数据库与服务，装上即用，支持 `⌘K` 全局快捷对话 |
 | 📱 **iOS / Android App** | 原生 App（[apps/ios](apps/ios/README.md) / [apps/android](apps/android/README.md)）与 PWA，随时审批、查成果与收系统推送 |
-| 🧩 **Chrome 扩展**（[apps/extension](apps/extension/README.md)） | 无云电脑时复用本机 Chrome 登录态，按网站逐个授权、仅在专属标签组运行 |
+| 🧩 **Chrome 扩展**（[Chrome 应用商店](https://chromewebstore.google.com/detail/niuma-bot/ilbcbafbpkaknnfklebifdiooeppnpgn) · [说明](apps/extension/README.md)） | 无云电脑时复用本机 Chrome 登录态，按网站逐个授权、仅在专属标签组运行 |
 
 <details>
 <summary><strong>展开查看：本机 Agent 引擎对比、异步表单提问与云电脑 MCP 桥接细节</strong></summary>

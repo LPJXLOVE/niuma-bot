@@ -7,6 +7,8 @@ import { pagesMessages } from '@/lib/i18n/locales/pages';
 
 interface Ext { id: string; name: string; createdAt: number }
 
+const CHROME_STORE_URL = 'https://chromewebstore.google.com/detail/niuma-bot/ilbcbafbpkaknnfklebifdiooeppnpgn';
+
 /** 团队设置 · 浏览器扩展：没有云电脑时，让 Bot 用你自己的 Chrome 上网。生成一次性配对码，在扩展弹窗里填入。 */
 export function BrowserExtensionSettings() {
   const { locale } = useI18n();
@@ -57,7 +59,13 @@ export function BrowserExtensionSettings() {
       </div>
 
       <ol className="list-decimal space-y-1 pl-5 text-xs text-muted">
-        <li>{t('ext.step1Before')}<code>chrome://extensions</code>{t('ext.step1Mid')}<code>apps/extension</code>{t('ext.step1After')}</li>
+        <li>
+          {t('ext.step1Before')}
+          <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2 hover:opacity-80">
+            {t('ext.step1Link')}
+          </a>
+          {t('ext.step1After')}
+        </li>
         <li>{t('ext.step2Before')}<code>{typeof window === 'undefined' ? '' : window.location.origin}</code>{t('ext.step2After')}</li>
       </ol>
 
