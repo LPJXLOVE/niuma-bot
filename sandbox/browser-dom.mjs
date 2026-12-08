@@ -125,9 +125,34 @@ export async function fillField(loc, text) {
     await page.keyboard.press('Backspace');
     if (text) {
       const lines = String(text).split(/\r?\n/);
+      // 富文本编辑器（抖音/小红书/视频号等 Draft.js/Slate/Lexical）需要真实 Space 键把 #话题 转成实体标签，
+      // 整段 insertText 不会触发空格 keydown，导致前面的 #话题 全变死文本。
+      const HASHTAG = /(^|\s)(#[^\s#]{1,30})(?=\s|$)/g;
       for (let i = 0; i < lines.length; i++) {
         if (i > 0) await page.keyboard.press('Enter');
-        if (lines[i]) await page.keyboard.insertText(lines[i]);
+        const line = lines[i];
+        if (!line) continue;
+        HASHTAG.lastIndex = 0;
+        if (!HASHTAG.test(line)) {
+          await page.keyboard.insertText(line);
+          continue;
+        }
+        HASHTAG.lastIndex = 0;
+        let cursor = 0;
+        let m;
+        while ((m = HASHTAG.exec(line)) !== null) {
+          const lead = m[1];
+          const tag = m[2];
+          const tagStart = m.index + lead.length;
+          if (tagStart > cursor) await page.keyboard.insertText(line.slice(cursor, tagStart));
+          await page.keyboard.insertText(tag);
+          await page.waitForTimeout(120);
+          await page.keyboard.press('Space');
+          await page.waitForTimeout(120);
+          cursor = tagStart + tag.length;
+          if (line[cursor] === ' ') cursor++;
+        }
+        if (cursor < line.length) await page.keyboard.insertText(line.slice(cursor));
       }
     }
     return;

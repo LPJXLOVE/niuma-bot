@@ -95,7 +95,11 @@ async function checkExpect(driver, before, expect, { timeoutMs, target, value })
       if (wantChange && !changedSeen) problems.push('页面没有任何变化');
       if (value !== undefined && target !== undefined) {
         const actual = await driver.value(target).catch(() => null);
-        if (actual !== null && actual !== undefined && actual !== value) problems.push(`输入框里是「${String(actual).slice(0, 60)}」，不是要填的内容`);
+        // 富文本编辑器（如抖音/小红书）把 #话题 转成实体标签时会插入零宽字符(\u200b)和不换行空格(\u00a0)
+        const normVal = (s) => String(s).replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+        if (actual !== null && actual !== undefined && actual !== value && normVal(actual) !== normVal(value)) {
+          problems.push(`输入框里是「${String(actual).slice(0, 60)}」，不是要填的内容`);
+        }
       }
       if (!problems.length) return { ok: true, now };
       if (Date.now() - started >= timeoutMs) return { ok: false, reason: problems.join('；'), now };
