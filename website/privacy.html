@@ -194,6 +194,7 @@
           <li><code>storage</code>: Store server URL, pairing token, pending site approval queue, and minimal local action logs.</li>
           <li><code>alarms</code>: Maintain WebSocket connectivity and reconnection across Manifest V3 service worker lifecycles.</li>
           <li><code>notifications</code>: Notify you when a Bot requests access to a new site or when an emergency stop pauses the extension.</li>
+          <li><code>downloads</code>: Trigger and monitor the completion status of file downloads explicitly initiated by a Bot task on user-authorized sites; never scans or uploads unrelated download history.</li>
           <li><code>optional_host_permissions</code> (<code>http://*/*</code>, <code>https://*/*</code>): Requested per-site only upon explicit user approval; disabled by default.</li>
           <li><code>optional_permissions</code> (<code>debugger</code>): Optional permission requested only when you opt in to "Full Control" for trusted clicks, keyboard input, drag-and-drop, and screenshots via Chrome DevTools Protocol. Automatically detaches after 20 seconds of inactivity, and clicking "Cancel" on Chrome's debugging banner immediately pauses the extension.</li>
         </ul>
@@ -240,7 +241,7 @@
         <ul>
           <li><strong>本地配置与配对凭据：</strong>保存在浏览器本地 <code>chrome.storage.local</code> 中，点击「断开连接并清除配对」立即清除。</li>
           <li><strong>已授权网页交互与敏感字段屏蔽：</strong>仅在专用「Niuma Bot」标签组内操作，密码框、验证码、银行卡号等敏感输入框自动屏蔽。</li>
-          <li><strong>权限用途：</strong><code>tabs</code>/<code>tabGroups</code>/<code>webNavigation</code>/<code>scripting</code>/<code>storage</code>/<code>alarms</code>/<code>notifications</code>/<code>optional_host_permissions</code>/<code>optional_permissions (debugger)</code> 均严格用于受控自动化任务与状态通知。</li>
+          <li><strong>权限用途：</strong><code>tabs</code>/<code>tabGroups</code>/<code>webNavigation</code>/<code>scripting</code>/<code>storage</code>/<code>alarms</code>/<code>notifications</code>/<code>downloads</code>/<code>optional_host_permissions</code>/<code>optional_permissions (debugger)</code> 均严格用于受控自动化任务、任务发起的文件下载状态监听与状态通知。</li>
         </ul>
 
         <h2>3. 联系我们</h2>

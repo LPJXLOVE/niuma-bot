@@ -1,6 +1,6 @@
 {
   "name": "@openbot/extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
   "description": "Niuma Bot Chrome 扩展：让没有云电脑的团队，也能让 Bot 在你的 Chrome 里上网",
