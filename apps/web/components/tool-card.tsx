@@ -20,6 +20,16 @@ export function summarize(name: string, input: any, locale: Locale = getLocale()
   if (name === 'bash') return input.command;
   if (name === 'browser_navigate') return input.url;
   if (name === 'browser_type') return input.text;
+  if (name === 'browser_wait') {
+    const parts: string[] = [];
+    if (Array.isArray(input.until) && input.until.length) parts.push(input.until.join(' / '));
+    else if (typeof input.text === 'string' && input.text) parts.push(input.text);
+    if (typeof input.gone === 'string' && input.gone) parts.push(`-${input.gone}`);
+    if (typeof input.xhr === 'string' && input.xhr) parts.push(`xhr:${input.xhr}`);
+    if (!parts.length && typeof input.ms === 'number') parts.push(`${Math.round(input.ms / 1000)}s`);
+    const limit = typeof input.timeoutSec === 'number' ? ` (≤${input.timeoutSec}s)` : '';
+    return parts.length ? `${parts.join(' · ')}${limit}` : limit.trim();
+  }
   if (input.path) return input.path;
   if (input.file_path) return input.file_path;
   if (input.pattern) return input.pattern;
