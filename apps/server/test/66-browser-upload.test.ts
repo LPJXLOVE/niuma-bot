@@ -25,6 +25,32 @@ it('快照暴露隐藏封面框及接受类型，普通隐藏控件仍被过滤'
   assert.equal(nodes[2].attributes['data-ob-ref'], undefined);
 });
 
+it('隐藏上传框标注所在容器不可见、就近上下文及已选文件名', () => {
+  const mkContainer = (innerText: string, hidden = false, parentElement: any = null) => ({ innerText, hidden, parentElement });
+  const activeTab = mkContainer('上传封面\n点击上传文件或拖拽文件到这里', false);
+  const activeWrap = mkContainer('点击上传文件或拖拽文件到这里', false, activeTab);
+  const inactiveTab = mkContainer('生成参考图\n点击上传文件或拖拽文件到这里', true);
+  const inactiveWrap = mkContainer('点击上传文件或拖拽文件到这里', false, inactiveTab);
+  const makeFile = (parentElement: any, files: any[] = []) => ({
+    tagName: 'INPUT', type: 'file', value: '', innerText: '', accept: 'image/png,image/jpeg', multiple: false, disabled: false,
+    labels: [], attributes: {} as Record<string, string>, hidden: true, parentElement, files,
+    getBoundingClientRect() { return { width: 0, height: 0 }; },
+    getAttribute(name: string) { return name === 'type' ? 'file' : this.attributes[name] ?? null; },
+    setAttribute(name: string, value: string) { this.attributes[name] = value; },
+    removeAttribute(name: string) { delete this.attributes[name]; },
+  });
+  const nodes = [makeFile(activeWrap, [{ name: 'cover_ready.jpg' }]), makeFile(inactiveWrap)];
+  const snapshot = runInNewContext(`(${collect.toString()})({prefix: '', max: 80})`, {
+    document: { body: { innerText: '设置竖封面' }, documentElement: {}, querySelectorAll: () => nodes },
+    getComputedStyle: (el: any) => ({ display: el.hidden ? 'none' : 'block', visibility: 'visible' }),
+  });
+  assert.match(snapshot.elements[0], /位置: 上传封面/);
+  assert.match(snapshot.elements[0], /\[已选: cover_ready\.jpg\]/);
+  assert.doesNotMatch(snapshot.elements[0], /\[所在区域不可见\]/);
+  assert.match(snapshot.elements[1], /\[所在区域不可见\]/);
+  assert.match(snapshot.elements[1], /位置: 生成参考图/);
+});
+
 it('直接文件输入框及包装区域保留原有上传行为', async () => {
   const uploads: unknown[] = [];
   const page = new EventEmitter();

@@ -65,6 +65,7 @@ export function collect({ prefix, max, stable, base }) {
     const isCheckable = type === 'checkbox' || type === 'radio';
     const fromLabels = el.labels?.length
       ? [...el.labels].map((l) => {
+          if (typeof l.cloneNode !== 'function') return l.innerText || l.textContent || '';
           const c = l.cloneNode(true);
           for (const child of c.querySelectorAll('input,select,textarea,button,option')) child.remove();
           return c.textContent || '';
@@ -88,7 +89,20 @@ export function collect({ prefix, max, stable, base }) {
     if (tag === 'a' && el.href) extra = ` -> ${el.href.slice(0, 120)}`;
     if (tag === 'select') extra = ` 选项: ${[...el.options].slice(0, 15).map((o) => (o.selected ? `*${o.label}` : o.label)).join(' | ')}`;
     if (type === 'checkbox' || type === 'radio') extra = el.checked ? ' [已选中]' : ' [未选中]';
-    if (fileInput) extra = ` [文件上传]${hidden ? ' [隐藏上传框]' : ''}${el.accept ? ` 接受: ${el.accept}` : ''}${el.multiple ? ' [多选]' : ''}`;
+    if (fileInput) {
+      let containerHidden = false;
+      let fileCtx = '';
+      for (let p = el.parentElement, d = 0; p && p !== document.body && p !== document.documentElement; p = p.parentElement, d++) {
+        const ps = getComputedStyle(p);
+        if (ps.display === 'none' || ps.visibility === 'hidden') containerHidden = true;
+        if (!fileCtx && d < 4) {
+          const firstLine = String(p.innerText || '').split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+          if (firstLine && firstLine !== label && !label.includes(firstLine)) fileCtx = firstLine.slice(0, 40);
+        }
+      }
+      const picked = el.files?.length ? [...el.files].slice(0, 2).map((f) => f.name).filter(Boolean).join(', ').slice(0, 40) : '';
+      extra = ` [文件上传]${hidden ? ' [隐藏上传框]' : ''}${containerHidden ? ' [所在区域不可见]' : ''}${fileCtx ? ` 位置: ${fileCtx}` : ''}${picked ? ` [已选: ${picked}]` : ''}${el.accept ? ` 接受: ${el.accept}` : ''}${el.multiple ? ' [多选]' : ''}`;
+    }
     // 自定义控件（开关、标签页、切换按钮）的状态在 ARIA 属性里：读出来，否则读数里看不出选没选
     if (type !== 'checkbox' && type !== 'radio') {
       const checked = el.getAttribute('aria-checked');
