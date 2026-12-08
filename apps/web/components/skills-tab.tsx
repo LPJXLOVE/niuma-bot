@@ -7,6 +7,7 @@ import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type Sk
 import { useI18n, useMessages } from '@/lib/i18n';
 import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { Markdown } from '@/components/markdown';
+import { LineDiffView, SkillEditorWorkspace } from '@/components/skill-editor';
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const fileHref = (sid: string, path: string) => `${API_URL}/api/skills/${sid}/file?path=${encodeURIComponent(path)}`;
@@ -53,24 +54,36 @@ export function SkillsTab({ botId }: { botId: string }) {
     setBusy(null);
   }
 
-  async function save() {
-    if (!edit || saving) return;
+  async function save(): Promise<Skill | null> {
+    if (!edit || saving) return null;
     setSaving(true);
     setError(null);
     try {
       const body = { name: edit.name, description: edit.description ?? '', content: edit.content };
       const saved = await api<Skill>(edit.id ? `/api/skills/${edit.id}` : `/api/bots/${botId}/skills`, { method: edit.id ? 'PATCH' : 'POST', body });
-      // 立即用接口返回值更新本地列表，避免关闭弹窗瞬间读到旧数据，再 await 拉全量详情并通知聊天页刷新
+      // 立即用接口返回值更新本地列表与编辑器状态（保存后留在工作区继续迭代）
       setList((prev) =>
         edit.id
           ? prev.map((item) => (item.id === saved.id ? { ...item, ...saved } : item))
           : [...prev, saved].sort((a, b) => a.name.localeCompare(b.name)),
       );
-      setEdit(null);
+      setEdit((prev) => (prev ? { ...prev, ...saved } : prev));
       await load();
       notifyChanged();
-    } catch (e: any) { setError(e.message); }
-    setSaving(false);
+      setSaving(false);
+      return saved;
+    } catch (e: any) {
+      setError(e.message);
+      setSaving(false);
+      return null;
+    }
+  }
+
+  async function saveAndRun() {
+    const saved = await save();
+    if (!saved) return;
+    setEdit(null);
+    tryRun(saved);
   }
 
   const publish = (s: Skill, scope: 'team' | 'private') => {
@@ -99,7 +112,27 @@ export function SkillsTab({ botId }: { botId: string }) {
       <TeamLibrary team={team} list={list} policy={policy} busy={busy} onInstall={install} onChanged={() => { loadTeam(); load(); }} onPolicy={loadPolicy} setError={setError} />
 
       {importing && <ImportDialog botId={botId} onDone={() => { setImporting(false); void load().then(notifyChanged); }} onCancel={() => setImporting(false)} />}
-      {edit && <EditorDialog edit={edit} setEdit={setEdit} saving={saving} error={error} onSave={save} onCancel={() => { setEdit(null); setError(null); }} onFiles={(files) => { setEdit((e) => (e ? { ...e, files } : e)); void load().then(notifyChanged); }} />}
+      {edit && (
+        <SkillEditorWorkspace
+          edit={edit}
+          setEdit={setEdit}
+          saving={saving}
+          error={error}
+          onSave={save}
+          onSaveAndRun={saveAndRun}
+          onRun={edit.id && edit.name ? () => { const s = edit as Skill; setEdit(null); tryRun(s); } : undefined}
+          onCancel={() => { setEdit(null); setError(null); }}
+          onRestored={async () => { await load(); notifyChanged(); }}
+          renderFiles={(skillId, files, onInsertPath) => (
+            <SkillFiles
+              skillId={skillId}
+              files={files}
+              onInsertPath={onInsertPath}
+              onChange={(f) => { setEdit((e) => (e ? { ...e, files: f } : e)); void load().then(notifyChanged); }}
+            />
+          )}
+        />
+      )}
       {historyOf && <HistoryDialog skill={historyOf} onClose={() => setHistoryOf(null)} onRestored={() => { setHistoryOf(null); void load().then(notifyChanged); }} />}
 
       {list.length > 0 ? (
@@ -112,7 +145,7 @@ export function SkillsTab({ botId }: { botId: string }) {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-sm font-medium">/{s.name}</span>
+                      <button type="button" className="font-mono text-sm font-medium hover:text-accent hover:underline" onClick={() => { setEdit(s); setError(null); }}>/{s.name}</button>
                       {!!s.files?.length && <Badge>{m('skills.filesCount', { count: s.files.length })}</Badge>}
                       {s.source && <Badge tone="accent">{s.source.required ? m('skills.requiredBadge') : m('skills.libraryBadge')} v{s.source.version}</Badge>}
                       {newer && <Badge tone="warn">{m('skills.hasUpdateBadge')}</Badge>}
@@ -128,7 +161,7 @@ export function SkillsTab({ botId }: { botId: string }) {
                       </button>
                     )}
                     <button className="btn h-7 px-2 text-xs" onClick={() => tryRun(s)}>{m('skills.tryRunBtn')}</button>
-                    <button className="btn h-7 px-2 text-xs" onClick={() => { setEdit(s); setError(null); }}>{t('edit')}</button>
+                    <button className="btn h-7 px-2 text-xs" onClick={() => { setEdit(s); setError(null); }}>{m('skills.viewBtn')}</button>
                     <div className="relative" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
@@ -290,56 +323,6 @@ function TeamLibrary({ team, list, policy, busy, onInstall, onChanged, onPolicy,
   );
 }
 
-function EditorDialog({ edit, setEdit, saving, error, onSave, onCancel, onFiles }: { edit: Partial<Skill>; setEdit: (s: Partial<Skill>) => void; saving: boolean; error: string | null; onSave: () => void; onCancel: () => void; onFiles: (f: SkillFile[]) => void }) {
-  const { t } = useI18n();
-  const m = useMessages(botSettingsMessages);
-  const [preview, setPreview] = useState(false);
-  return (
-    <Dialog
-      title={edit.id ? m('skills.editorEditTitle', { name: edit.name ?? '' }) : m('skills.editorNewTitle')}
-      className="max-w-2xl"
-      onClose={onCancel}
-      busy={saving}
-      footer={
-        <>
-          <button type="button" className="btn" disabled={saving} onClick={onCancel}>{t('cancel')}</button>
-          <button type="button" className="btn-primary" disabled={saving || !edit.name?.trim() || !edit.content?.trim()} onClick={onSave}>
-            {saving ? t('saving') : t('save')}
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block">
-            <span className="label">{m('skills.nameLabel')}</span>
-            <input className="input font-mono" data-dialog-focus placeholder={m('skills.namePlaceholder')} value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
-          </label>
-          <label className="block">
-            <span className="label">{m('skills.descLabel')}</span>
-            <input className="input" placeholder={m('skills.descPlaceholder')} value={edit.description ?? ''} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
-          </label>
-        </div>
-        <div>
-          <div className="mb-1 flex items-center justify-between">
-            <span className="label !mb-0">{m('skills.contentLabel')}</span>
-            <div className="flex rounded-full bg-hover p-0.5 text-xs">
-              <button type="button" className={`rounded-full px-2.5 py-0.5 transition ${!preview ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => setPreview(false)}>{t('edit')}</button>
-              <button type="button" className={`rounded-full px-2.5 py-0.5 transition ${preview ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => setPreview(true)}>{m('bot.preview')}</button>
-            </div>
-          </div>
-          {!!edit.lint?.length && <div className="mb-2"><SkillLintNote warnings={edit.lint} /></div>}
-          {preview
-            ? <div className="input min-h-48 max-h-96 overflow-auto"><Markdown text={edit.content ?? ''} /></div>
-            : <textarea className="input font-mono text-xs" rows={12} value={edit.content ?? ''} onChange={(e) => setEdit({ ...edit, content: e.target.value })} />}
-        </div>
-        {edit.id && <SkillFiles skillId={edit.id} files={edit.files ?? []} onChange={(f) => { setEdit({ ...edit, files: f }); onFiles(f); }} />}
-        {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
-      </div>
-    </Dialog>
-  );
-}
-
 /** 要求确认、却没写怎么算确认的地方：列出来，提示补上判定标准和兜底 */
 function SkillLintNote({ warnings }: { warnings: SkillLintWarning[] }) {
   const m = useMessages(botSettingsMessages);
@@ -359,7 +342,7 @@ function SkillLintNote({ warnings }: { warnings: SkillLintWarning[] }) {
   );
 }
 
-function SkillFiles({ skillId, files, onChange }: { skillId: string; files: SkillFile[]; onChange: (f: SkillFile[]) => void }) {
+function SkillFiles({ skillId, files, onChange, onInsertPath }: { skillId: string; files: SkillFile[]; onChange: (f: SkillFile[]) => void; onInsertPath?: (path: string) => void }) {
   const { t } = useI18n();
   const m = useMessages(botSettingsMessages);
   const confirmDelete = useDeleteConfirmation();
@@ -392,6 +375,11 @@ function SkillFiles({ skillId, files, onChange }: { skillId: string; files: Skil
         <div key={f.path} className="flex items-center gap-2 text-sm">
           <a className="min-w-0 flex-1 truncate font-mono text-xs text-accent hover:underline" href={fileHref(skillId, f.path)} target="_blank" rel="noreferrer">{f.path}</a>
           <span className="text-xs text-muted">{fmtSize(f.size)}</span>
+          {onInsertPath && (
+            <button type="button" className="text-xs text-accent hover:underline" onClick={() => onInsertPath(f.path)}>
+              {m('skills.editorInsertPath')}
+            </button>
+          )}
           <button type="button" className="text-xs text-muted hover:text-err" onClick={async () => {
             if (!await confirmDelete({ title: m('skills.deleteFileTitle', { path: f.path }) })) return;
             try { await api(`/api/skills/${skillId}/files?path=${encodeURIComponent(f.path)}`, { method: 'DELETE' }); await reload(); } catch (e: any) { setErr(e.message); }
@@ -513,10 +501,11 @@ function HistoryDialog({ skill, onClose, onRestored }: { skill: Skill; onClose: 
   const m = useMessages(botSettingsMessages);
   const [items, setItems] = useState<SkillHistoryItem[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [view, setView] = useState<'diff' | 'full'>('diff');
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { api<SkillHistoryItem[]>(`/api/skills/${skill.id}/history`).then(setItems).catch((e) => { setItems([]); setError(e.message); }); }, [skill.id]);
   return (
-    <Dialog title={m('skills.historyTitle', { name: skill.name })} className="max-w-xl" onClose={onClose} dismissOnBackdrop>
+    <Dialog title={m('skills.historyTitle', { name: skill.name })} className="max-w-2xl" onClose={onClose} dismissOnBackdrop>
       <div className="space-y-2">
         {items === null && <div className="text-sm text-muted">{t('loading')}</div>}
         {items?.length === 0 && !error && <div className="text-sm text-muted">{m('skills.historyEmpty')}</div>}
@@ -532,7 +521,17 @@ function HistoryDialog({ skill, onClose, onRestored }: { skill: Skill; onClose: 
                 try { await api(`/api/skills/${skill.id}/history/${h.index}/restore`, { method: 'POST' }); onRestored(); } catch (e: any) { setError(e.message); }
               }}>{m('skills.restoreBtn')}</button>
             </div>
-            {open === h.index && <div className="input mt-2 max-h-72 overflow-auto"><Markdown text={h.content} /></div>}
+            {open === h.index && (
+              <div className="mt-2 space-y-2">
+                <div className="flex w-fit rounded-full bg-hover p-0.5 text-[11px]">
+                  <button type="button" className={`rounded-full px-2.5 py-0.5 ${view === 'diff' ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => setView('diff')}>{m('skills.editorDiffMode')}</button>
+                  <button type="button" className={`rounded-full px-2.5 py-0.5 ${view === 'full' ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => setView('full')}>{m('skills.editorFullMode')}</button>
+                </div>
+                {view === 'diff'
+                  ? <LineDiffView oldText={h.content} newText={skill.content} emptyLabel={m('skills.editorDiffSame')} />
+                  : <div className="input max-h-72 overflow-auto"><Markdown text={h.content} /></div>}
+              </div>
+            )}
           </div>
         ))}
       </div>

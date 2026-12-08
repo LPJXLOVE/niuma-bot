@@ -55,6 +55,12 @@ async function detail(s: typeof schema.skills.$inferSelect) {
 }
 
 export async function skillRoutes(app: FastifyInstance) {
+  // ---------- 实时检查（纯规则，编辑时防抖调用） ----------
+  app.post('/api/skills/lint', async (req) => {
+    const { content } = z.object({ content: z.string() }).parse(req.body);
+    return { warnings: lintSkill(content) };
+  });
+
   // ---------- 技能列表 / 增删改 ----------
   app.get<{ Params: { id: string } }>('/api/bots/:id/skills', async (req) => {
     const bot = await botOf(req, req.params.id);
