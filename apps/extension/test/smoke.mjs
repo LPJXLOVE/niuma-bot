@@ -41,8 +41,26 @@ const RUN_PAGE = `<title>批量</title><h1>发布表单</h1>
   <label>文件 <input type=file></label>
   <p id=st>初始状态</p>`;
 const page = http.createServer((req, res) => {
+  if (req.url === '/file.txt') {
+    res.setHeader('content-type', 'text/plain; charset=utf-8');
+    res.setHeader('content-disposition', 'attachment; filename="hello.txt"');
+    return res.end('hello download');
+  }
+  if (req.url === '/api/ping') {
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({ ok: true, msg: 'pong' }));
+  }
   res.setHeader('content-type', 'text/html; charset=utf-8');
   if (req.url === '/run') return res.end(RUN_PAGE);
+  if (req.url === '/iframe-child') {
+    return res.end(`<button id=fb onclick="document.getElementById('fm').textContent='框架已点'">框架按钮</button><div id=fm>框架初始</div>`);
+  }
+  if (req.url === '/iframe-host') {
+    return res.end(`<title>框架页</title><h1>主页面</h1><iframe src="/iframe-child" width="300" height="120"></iframe>`);
+  }
+  if (req.url === '/net') {
+    return res.end(`<title>网络页</title><button id=go onclick="setTimeout(()=>fetch('/api/ping'), 300)">发请求</button>`);
+  }
   res.end(`<title>表单</title><h1>你好</h1><a href="/two" target="_blank">新页</a>
   <input id=q placeholder="搜索"><select id=s><option>甲</option><option>乙</option></select>
   <button id=b onclick="document.title='点了:'+document.getElementById('q').value+':'+document.getElementById('s').value">提交按钮</button>
@@ -205,6 +223,39 @@ if (wildcard) {
       check(pending.run.completed === 0 && pending.run.confirmation?.names.includes('删除草稿'), '批准实际控件前暂停');
       r = ok(await call({ action: 'run_checked', steps, confirmedAction: pending.run.confirmation }), 'run dialog');
       check(!r.run.ok && r.run.failed.step === 1 && /对话框.*确定删除吗/.test(r.run.failed.reason), `弹出确认框：停下，后面的步骤不执行（${r.run.failed?.reason}）`);
+    }
+    // iframe 支持：快照带 frameId.localRef，点击后 iframe 内文字更新
+    const iframeSnap = ok(await call({ action: 'navigate', url: `${url}iframe-host` }), 'navigate iframe');
+    const iframeMatch = iframeSnap.interactiveElements.match(/\[(\d+\.\d+)\] button "框架按钮"/);
+    check(!!iframeMatch && iframeSnap.text.includes('框架初始'), `iframe：快照包含子框架元素与文字（ref=${iframeMatch?.[1]}）`);
+    if (iframeMatch) {
+      const afterIframeClick = ok(await call({ action: 'click', ref: iframeMatch[1] }), 'click iframe btn');
+      check(afterIframeClick.text.includes('框架已点'), 'iframe：点击子框架内按钮生效');
+    }
+    // 下载监控
+    const dl = ok(await call({ action: 'download', url: `${url}file.txt` }), 'download');
+    check(dl.state === 'complete' && !!dl.filename && dl.size === 14 && dl.url.includes('/file.txt'), `下载监控：完成并返回文件名与大小（${dl.filename}, ${dl.size}B）`);
+    // 网络抓包 + wait xhr（需要调试权限）
+    if (nodebug) {
+      const netErr = await call({ action: 'network' });
+      check(!netErr.ok && /完整操作/.test(netErr.error), '没有打开「完整操作」时网络抓包明确报错');
+    } else {
+      const netSnap = ok(await call({ action: 'navigate', url: `${url}net` }), 'navigate net');
+      ok(await call({ action: 'network', clear: true }), 'network clear');
+      const goRef = netSnap.interactiveElements.match(/\[(\d+)\] button "发请求"/)?.[1];
+      check(!!goRef, '网络页：找到发请求按钮');
+      const waitP = call({ action: 'wait', xhr: '/api/ping', xhrStatus: 200, timeoutSec: 10 });
+      await new Promise((r) => setTimeout(r, 150));
+      await call({ action: 'click', ref: goRef });
+      const wr = ok(await waitP, 'wait xhr');
+      check(wr.wait?.result === 'met' && wr.wait?.status === 200 && wr.wait?.bodyPreview?.includes('pong'), `wait xhr：捕获到 /api/ping（status=${wr.wait?.status}）`);
+      const netList = ok(await call({ action: 'network', url: '/api/ping' }), 'network list');
+      check(netList.total >= 1 && netList.entries.some((e) => e.url.includes('/api/ping') && e.status === 200), 'browser_network：列表包含捕获的 XHR');
+      const reqId = netList.entries.at(-1)?.id;
+      if (reqId) {
+        const detail = ok(await call({ action: 'network', detail: reqId }), 'network detail');
+        check(detail.body?.includes('"pong"'), 'browser_network：detail 返回完整响应体');
+      }
     }
     ok(await call({ action: 'navigate', url }), 'navigate back');
   }

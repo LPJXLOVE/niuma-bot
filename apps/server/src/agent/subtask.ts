@@ -53,6 +53,7 @@ const RESEARCH_TOOLS = new Set([
   'browser_navigate',
   'browser_snapshot',
   'browser_extract',
+  'browser_network',
   'browser_scroll',
   'browser_back',
   'browser_screenshot',

@@ -16,7 +16,7 @@ export const TOOL_GROUPS = {
     label: '浏览器：打开网页、读取页面、点击、输入、选择、拖拽、上传下载、截图、提取表格、多标签页、请用户接管（登录/验证码）',
     tools: [
       'browser_navigate', 'browser_snapshot', 'browser_run', 'browser_click', 'browser_click_xy', 'browser_hover', 'browser_type', 'browser_select', 'browser_drag',
-      'browser_upload', 'browser_download', 'browser_wait', 'browser_tabs', 'browser_extract', 'browser_press', 'browser_scroll', 'browser_back',
+      'browser_upload', 'browser_download', 'browser_wait', 'browser_tabs', 'browser_extract', 'browser_network', 'browser_press', 'browser_scroll', 'browser_back',
       'browser_screenshot', 'request_human_takeover',
     ],
   },

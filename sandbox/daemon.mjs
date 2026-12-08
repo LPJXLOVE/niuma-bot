@@ -709,11 +709,58 @@ const humanDialogs = new Map();
 let dialogSeq = 0;
 /** 每个 Bot 的操作序号：等待期间这个 Bot 又发来新的操作（或被停止后重新开始），旧的等待就让出来 */
 const actionSeq = new Map();
+/** 每个页面的 XHR/Fetch 捕获环形缓冲（最多 100 条），供 browser_network 和 wait xhr 使用 */
+const networkLogs = new WeakMap();
+const MAX_NET_LOGS = 100;
+let netSeq = 0;
+function pushNetLog(pg, entry) {
+  let list = networkLogs.get(pg);
+  if (!list) { list = []; networkLogs.set(pg, list); }
+  list.push(entry);
+  if (list.length > MAX_NET_LOGS) list.splice(0, list.length - MAX_NET_LOGS);
+  return entry;
+}
 /** alert 只是通知；需要用户作决定的原生弹窗取消。 */
 function wirePage(pg) {
   if (pg.__obWired) return;
   pg.__obWired = true;
   if (!pg.__obLastUsedAt) pg.__obLastUsedAt = Date.now();
+  pg.on('response', (res) => {
+    const req = res.request();
+    const type = req.resourceType();
+    if (type !== 'xhr' && type !== 'fetch') return;
+    const ct = String(res.headers()['content-type'] || '').slice(0, 120);
+    const entry = pushNetLog(pg, {
+      id: `n${++netSeq}`,
+      method: req.method(),
+      url: res.url().slice(0, 500),
+      resourceType: type,
+      status: res.status(),
+      contentType: ct,
+      ts: Date.now(),
+      finished: true,
+      _body: null,
+    });
+    if (/json|text|xml|javascript|urlencoded/i.test(ct)) {
+      res.text().then((t) => { entry._body = String(t).slice(0, 32_768); }).catch(() => {});
+    }
+  });
+  pg.on('requestfailed', (req) => {
+    const type = req.resourceType();
+    if (type !== 'xhr' && type !== 'fetch') return;
+    pushNetLog(pg, {
+      id: `n${++netSeq}`,
+      method: req.method(),
+      url: req.url().slice(0, 500),
+      resourceType: type,
+      status: null,
+      contentType: '',
+      ts: Date.now(),
+      finished: true,
+      error: String(req.failure()?.errorText || 'failed').slice(0, 120),
+      _body: null,
+    });
+  });
   // 记下新标签页是哪个页面打开的：带 noopener 打开的（B站登录后的搜索就是这样）opener() 是 null，但 popup 事件照样会发
   pg.on('popup', (np) => {
     np.__obOpener = pg;
@@ -1061,7 +1108,56 @@ async function browser(body) {
       const st = await stat(file);
       return { path: file, filename: name, size: st.size, url: dl.url().slice(0, 200) };
     }
+    case 'network': {
+      if (body.clear) {
+        networkLogs.set(p, []);
+        return { cleared: true, total: 0, entries: [] };
+      }
+      const all = networkLogs.get(p) ?? [];
+      if (body.detail) {
+        const found = all.find((e) => e.id === String(body.detail));
+        if (!found) throw new Error(`找不到请求 ID「${body.detail}」，可能已被新请求覆盖或页面已关闭。`);
+        const { _body, ...entry } = found;
+        return { entry, body: _body ?? '' };
+      }
+      let filtered = all;
+      if (body.url) filtered = filtered.filter((e) => e.url.includes(String(body.url)));
+      if (body.method) filtered = filtered.filter((e) => e.method.toUpperCase() === String(body.method).toUpperCase());
+      const limit = Math.min(Math.max(Number(body.limit) || 30, 1), MAX_NET_LOGS);
+      return { total: filtered.length, entries: filtered.slice(-limit).map(({ _body, ...e }) => e) };
+    }
     case 'wait': {
+      if (body.xhr) {
+        const started = Date.now();
+        const needle = String(body.xhr);
+        const wantStatus = body.xhrStatus !== undefined && body.xhrStatus !== null ? Number(body.xhrStatus) : null;
+        const limit = Math.min(Number(body.timeoutSec) * 1000 || 60_000, 10 * 60_000);
+        const res = await p.waitForResponse(
+          (r) => ['xhr', 'fetch'].includes(r.request().resourceType())
+            && r.url().includes(needle)
+            && (wantStatus === null || r.status() === wantStatus),
+          { timeout: limit },
+        ).catch(() => null);
+        const waitedSec = Math.round((Date.now() - started) / 100) / 10;
+        let wait;
+        if (!res) {
+          wait = { result: 'timeout', waitedSec };
+        } else {
+          const ct = String(res.headers()['content-type'] || '');
+          const bodyPreview = /json|text|xml|javascript/i.test(ct)
+            ? (await res.text().catch(() => '')).slice(0, 4096)
+            : '';
+          wait = {
+            result: 'met',
+            matched: res.url().slice(0, 500),
+            method: res.request().method(),
+            status: res.status(),
+            ...(bodyPreview ? { bodyPreview } : {}),
+            waitedSec,
+          };
+        }
+        return { wait, ...(await snapshot(await pageFor(owner, slot.id).catch(() => p), {}, slot)) };
+      }
       const until = [].concat(body.until ?? [], body.text ?? []).filter(Boolean);
       const failOn = [].concat(body.failOn ?? []).filter(Boolean);
       if (!until.length && !failOn.length && !body.gone) {

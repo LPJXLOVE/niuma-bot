@@ -64,7 +64,7 @@ const PATROL_LOOK = new Set([
   'web_search', 'web_fetch', 'list_files', 'read_file', 'Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch',
   'cloud_read_file', 'cloud_list_files', 'local_list_nodes', 'local_list_files', 'local_read_file',
   // 看网页（下载只落到云电脑上）
-  'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back', 'browser_wait', 'browser_tabs', 'browser_extract', 'browser_hover', 'browser_download',
+  'browser_snapshot', 'browser_screenshot', 'browser_navigate', 'browser_scroll', 'browser_back', 'browser_wait', 'browser_tabs', 'browser_extract', 'browser_network', 'browser_hover', 'browser_download',
   // 看手机
   'mobile_list_devices', 'mobile_snapshot', 'mobile_screenshot', 'mobile_list_apps', 'mobile_swipe', 'mobile_open_app',
   // Bot 自己的事：计划、回忆、读技能、查时间、查列表；记下发现

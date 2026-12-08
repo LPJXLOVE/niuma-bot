@@ -326,7 +326,8 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       description:
         '等到页面满足条件才返回，最长 10 分钟，中间不用反复截图查看。用于等上传、转码、提交、加载完成。'
         + 'until：出现其中任意一段文字就算完成（如 ["上传成功","100%"]；「100%」这类一闪而过的中间状态可能错过，要和最终状态写在一起）；failOn：出现其中任意一段就提前返回失败（如 ["上传失败","网络错误"]），建议总是带上；'
-        + 'gone：这段文字消失就算完成（如 "上传中"）；ref：只在这个元素里找，避免匹配到页面别处的同名文字；timeoutSec：最多等多少秒（默认 60，最多 600）。'
+        + 'gone：这段文字消失就算完成（如 "上传中"）；ref：只在这个元素里找，避免匹配到页面别处的同名文字；'
+        + 'xhr：等待 URL 包含这段文字的 XHR/Fetch 接口返回（可配合 xhrStatus 限定状态码，如 200），适合确认异步提交或数据加载完成；timeoutSec：最多等多少秒（默认 60，最多 600）。'
         + '返回 wait.result：met / failed / gone / navigated（页面跳走了）/ dialog（弹出了对话框）/ timeout / cancelled，以及当前页面快照。'
         + 'already：这段文字在开始等之前就已经在页面上（可能是提示语或上一次留下的，wait.which 说明是 until 还是 failOn），没有等：看快照判断是否已经完成，或换更具体的文字、用 ref 限定区域再等。'
         + '只给 ms、不给条件时单纯等几秒（最多 30 秒）；能写出条件时不要用固定秒数。',
@@ -335,6 +336,8 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         failOn: z.array(z.string()).max(10).optional(),
         gone: z.string().optional(),
         ref: z.string().optional(),
+        xhr: z.string().optional().describe('等待 URL 包含该字符串的 XHR/Fetch 请求完成'),
+        xhrStatus: z.number().int().optional().describe('配合 xhr 使用，限定期望的 HTTP 状态码（如 200）'),
         timeoutSec: z.number().int().min(1).max(600).optional(),
         text: z.string().optional().describe('旧写法，等同于 until: [text]'),
         ms: z.number().int().optional(),
@@ -442,6 +445,17 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       description: '提取数据：不传 ref 时把页面里所有表格转成 Markdown；传 ref 时返回该元素的完整文字（以及其中的表格）。适合抓取列表、价格表、报表。',
       inputSchema: z.object({ ref: z.string().optional() }),
       execute: (input) => browser({ action: 'extract', ...input }),
+    }),
+    browser_network: tool({
+      description: '查看当前页面最近捕获的 XHR/Fetch 接口请求（最多 100 条），或按 detail 传请求 id 读取响应正文（最多 32KB）。适合直接拿列表 JSON、核对提交接口返回码和错误信息；clear=true 可在操作前清空缓冲。',
+      inputSchema: z.object({
+        url: z.string().optional().describe('只看 URL 包含这段文字的请求'),
+        method: z.string().optional().describe('只看指定 HTTP 方法（如 POST）'),
+        detail: z.string().optional().describe('传列表里返回的请求 id，查看该请求的完整响应正文'),
+        clear: z.boolean().optional().describe('清空当前页面的捕获缓冲'),
+        limit: z.number().int().min(1).max(100).optional().describe('最多返回几条（默认 30）'),
+      }),
+      execute: (input) => browser({ action: 'network', ...input }),
     }),
     browser_press: tool({
       description: '按下键盘按键，例如 Enter、Escape、ArrowDown、Control+A',

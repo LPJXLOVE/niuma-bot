@@ -12,7 +12,8 @@
     "storage",
     "alarms",
     "notifications",
-    "webNavigation"
+    "webNavigation",
+    "downloads"
   ],
   "optional_host_permissions": [
     "http://*/*",

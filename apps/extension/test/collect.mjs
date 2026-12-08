@@ -52,4 +52,22 @@ await page.setContent('<button>丙</button><button>丁</button>');
 const d2 = await page.evaluate(collect, { prefix: '', max: 300, stable: true, base: 60000 });
 check(d2.fresh === true && parse(d2)[0][0] === '60001' && d2.epoch !== d1.epoch, '编号段：新文档用新的段和新的 epoch');
 check((await page.evaluate(() => window.__obResolve('50001'))) === null, '编号段：旧文档的编号在新文档里找不到（不会点到别的元素）');
+
+// 复合表单控件信息展开（date/time/number/select）
+await page.goto('about:blank');
+const manyOpts = Array.from({ length: 55 }, (_, i) => `<option value="v${i}"${i === 0 ? ' disabled' : ''}${i === 2 ? ' selected' : ''}>项${i}</option>`).join('');
+await page.setContent(`
+  <input type="date" min="2026-01-01" max="2026-12-31" value="2026-06-15">
+  <input type="datetime-local" value="2026-06-15T10:30">
+  <input type="time" step="60">
+  <input type="number" min="0" max="100" step="5" value="10">
+  <select multiple>${manyOpts}</select>
+`);
+const comp = await page.evaluate(collect, { prefix: '', max: 300 });
+const compText = comp.elements.join('\n');
+check(compText.includes('格式: YYYY-MM-DD, 最小: 2026-01-01, 最大: 2026-12-31'), '复合表单：date 带格式与 min/max');
+check(compText.includes('格式: YYYY-MM-DDTHH:MM'), '复合表单：datetime-local 带格式');
+check(compText.includes('格式: HH:MM, 步长: 60'), '复合表单：time 带格式与步长');
+check(compText.includes('最小: 0, 最大: 100, 步长: 5'), '复合表单：number 带 min/max/step');
+check(compText.includes('[多选] 选项: 项0(不可选) | 项1 | *项2') && compText.includes('…(共55项)'), '复合表单：select 带多选、不可选项、选中项与总数截断提示');
 await browser.close();

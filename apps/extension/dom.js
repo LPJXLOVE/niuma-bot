@@ -87,9 +87,40 @@ export function collect({ prefix, max, stable, base }) {
       .replace(/\s+/g, ' ')
       .slice(0, 80);
     let extra = '';
+    const lowerType = (type || '').toLowerCase();
     if (tag === 'a' && el.href) extra = ` -> ${el.href.slice(0, 120)}`;
-    if (tag === 'select') extra = ` 选项: ${[...el.options].slice(0, 15).map((o) => (o.selected ? `*${o.label}` : o.label)).join(' | ')}`;
-    if (type === 'checkbox' || type === 'radio') extra = el.checked ? ' [已选中]' : ' [未选中]';
+    if (tag === 'select') {
+      const opts = [...el.options];
+      const shown = opts.slice(0, 50).map((o) => {
+        const text = String(o.label ?? o.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        return `${o.selected ? '*' : ''}${text}${o.disabled ? '(不可选)' : ''}`;
+      });
+      const more = opts.length > 50 ? ` …(共${opts.length}项)` : '';
+      extra = `${el.multiple ? ' [多选]' : ''} 选项: ${shown.join(' | ')}${more}`;
+    }
+    if (lowerType === 'checkbox' || lowerType === 'radio') extra = el.checked ? ' [已选中]' : ' [未选中]';
+    if (tag === 'input') {
+      const DATE_FORMATS = {
+        date: 'YYYY-MM-DD',
+        time: 'HH:MM',
+        'datetime-local': 'YYYY-MM-DDTHH:MM',
+        month: 'YYYY-MM',
+        week: 'YYYY-W##',
+      };
+      if (DATE_FORMATS[lowerType]) {
+        const parts = [`格式: ${DATE_FORMATS[lowerType]}`];
+        if (el.min) parts.push(`最小: ${el.min}`);
+        if (el.max) parts.push(`最大: ${el.max}`);
+        if (el.step && el.step !== '1') parts.push(`步长: ${el.step}`);
+        extra += ` [${parts.join(', ')}]`;
+      } else if (lowerType === 'number' || lowerType === 'range') {
+        const parts = [];
+        if (el.min !== '') parts.push(`最小: ${el.min}`);
+        if (el.max !== '') parts.push(`最大: ${el.max}`);
+        if (el.step && el.step !== '1') parts.push(`步长: ${el.step}`);
+        if (parts.length) extra += ` [${parts.join(', ')}]`;
+      }
+    }
     if (fileInput) {
       let containerHidden = false;
       let fileCtx = '';
