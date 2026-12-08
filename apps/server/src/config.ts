@@ -31,6 +31,10 @@ export const config = {
   sandboxNetwork: process.env.SANDBOX_NETWORK || '',
   /** 云电脑容器名前缀（同一台机器跑多套 Niuma Bot 时区分） */
   sandboxPrefix: process.env.SANDBOX_PREFIX || 'openbot-sandbox',
+  /** 云电脑容器内存上限（MB，默认 4096；多身份有头 Chromium + 重页面至少 4 GiB） */
+  sandboxMemoryMb: Math.max(1024, Number(process.env.SANDBOX_MEMORY_MB || '4096') || 4096),
+  /** 云电脑容器进程+线程上限（cgroup pids.max，默认 2048；Chromium 单渲染进程即占 ~20 线程） */
+  sandboxPidsLimit: Math.max(512, Number(process.env.SANDBOX_PIDS_LIMIT || '2048') || 2048),
   /** 启动时执行数据库迁移（生产环境） */
   runMigrations: process.env.RUN_MIGRATIONS === '1',
   /** 由桌面应用托管启动（错误提示里给出桌面端的操作路径） */

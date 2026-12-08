@@ -107,7 +107,7 @@ export async function sandboxStatus(): Promise<SandboxStatus> {
 }
 
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
-const SANDBOX_VERSION = '22';
+const SANDBOX_VERSION = '23';
 
 /** 远程画面（VNC over WebSocket）的连接信息 */
 export interface VncTarget { host: string; port: number; password: string }
@@ -144,9 +144,9 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
           ? { NetworkMode: net }
           : { PortBindings: { '7070/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }], '6080/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }] } }),
         Binds: [`${volume}:/workspace`],
-        Memory: 2 * 1024 ** 3,
+        Memory: config.sandboxMemoryMb * 1024 ** 2,
         NanoCpus: 2e9,
-        PidsLimit: 512,
+        PidsLimit: config.sandboxPidsLimit,
         RestartPolicy: { Name: 'unless-stopped' },
         // 1 号进程用 Docker 自带的 init：回收后台命令留下的僵尸进程（否则会占满 PidsLimit，pgrep 也会看到一堆 <defunct>）
         Init: true,

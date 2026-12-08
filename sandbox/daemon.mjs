@@ -1,7 +1,7 @@
 // Niuma Bot sandbox daemon：在执行环境（Docker 容器或本机目录）里提供命令、文件、浏览器能力。
 // 只依赖 Node 内置模块；浏览器功能需要 playwright（容器镜像里已安装）。
 import { spawn } from 'node:child_process';
-import { chmodSync, createReadStream, existsSync } from 'node:fs';
+import { chmodSync, createReadStream, existsSync, readFileSync } from 'node:fs';
 import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as statP } from 'node:fs/promises';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -260,6 +260,8 @@ async function execKill({ tag }) {
 const DEFAULT_PROFILE = 'default';
 const PROFILES_ROOT = path.join(ROOT, '.browser-profiles');
 const PROFILE_IDLE_MS = 15 * 60 * 1000;
+const TAB_IDLE_MS = 15 * 60 * 1000;
+const MAX_TABS_PER_PROFILE = 8;
 const START_URL = pathToFileURL(path.join(HERE, 'start.html')).href;
 const HEADED = process.env.HEADED === '1' && !!process.env.DISPLAY;
 const isStart = (pg) => pg.url() === 'about:blank' || pg.url() === START_URL;
@@ -358,9 +360,11 @@ async function pageFor(owner, profileId = DEFAULT_PROFILE) {
   wirePage(pg);
   claim(slot, pg, owner);
   if (pg.url() === 'about:blank') await pg.goto(START_URL).catch(() => {});
+  trimTabs(slot, { keep: [pg] }).catch(() => {});
   return pg;
 }
 function claim(slot, pg, owner) {
+  pg.__obLastUsedAt = Date.now();
   if (!owner) {
     slot.page = pg;
     return;
@@ -430,6 +434,7 @@ async function openPage(slot) {
           '--use-fake-device-for-media-stream',
           '--no-first-run',
           '--no-default-browser-check',
+          '--renderer-process-limit=6',
           ...(headed ? ['--start-maximized', '--window-position=0,0', `--window-size=${SCREEN_W},${SCREEN_H}`] : []),
         ],
         locale: 'zh-CN',
@@ -480,14 +485,69 @@ if (HEADED) {
   }, 10_000);
 }
 
-// 非默认身份闲置超过 15 分钟自动关闭释放内存（磁盘上的登录态完整保留，下次用到自动拉起）
+function hasHumanSession(slot) {
+  const now = Date.now();
+  const pages = new Set(slot?.ctx?.pages() ?? []);
+  for (const session of humanDialogs.values()) {
+    if (session.until > now && pages.has(session.page)) return true;
+  }
+  return false;
+}
+
+function readCgroupSummary() {
+  try {
+    const read = (f) => readFileSync(`/sys/fs/cgroup/${f}`, 'utf8').trim();
+    const pidsCur = read('pids.current');
+    const pidsMax = read('pids.max');
+    const memCur = Math.round(Number(read('memory.current')) / 1048576);
+    const memMaxRaw = read('memory.max');
+    const memMax = memMaxRaw === 'max' ? 'max' : `${Math.round(Number(memMaxRaw) / 1048576)}MB`;
+    return `pids=${pidsCur}/${pidsMax} mem=${memCur}MB/${memMax}`;
+  } catch {
+    return null;
+  }
+}
+
+/** 清理闲置或超出上限的 Bot 后台标签页，避免渲染进程与线程无限堆积（不误关用户在 VNC 手动打开的标签页） */
+async function trimTabs(slot, { keep = [], idleOnly = false } = {}) {
+  if (!slot?.ctx || slot.launching || recording.on) return;
+  const pages = slot.ctx.pages().filter((pg) => !pg.isClosed());
+  if (pages.length <= 1) return;
+  const now = Date.now();
+  const protectedPages = new Set(keep.filter(Boolean));
+  if (slot.page && !slot.page.isClosed()) protectedPages.add(slot.page);
+  for (const session of humanDialogs.values()) {
+    if (session.until > now && session.page) protectedPages.add(session.page);
+  }
+  const candidates = pages
+    .filter((pg) => slot.ownerOf.has(pg) && !protectedPages.has(pg))
+    .sort((a, b) => (a.__obLastUsedAt ?? a.__obOpenedAt ?? 0) - (b.__obLastUsedAt ?? b.__obOpenedAt ?? 0));
+  let remaining = pages.length;
+  for (const pg of candidates) {
+    if (remaining <= 1) break;
+    const last = pg.__obLastUsedAt ?? pg.__obOpenedAt ?? slot.lastUsedAt;
+    const overCap = remaining > MAX_TABS_PER_PROFILE;
+    const expired = now - last > TAB_IDLE_MS;
+    if (overCap || (idleOnly && expired)) {
+      await pg.close().catch(() => {});
+      remaining--;
+    }
+  }
+}
+
+// 定期回收闲置身份与闲置/超量后台标签页，释放线程和内存（磁盘上的登录态完整保留，下次用到自动拉起）
 setInterval(() => {
+  if (recording.on) return;
   const now = Date.now();
   for (const slot of slots.values()) {
-    if (slot.id === DEFAULT_PROFILE || !slot.ctx || slot.launching || recording.on) continue;
-    if (now - slot.lastUsedAt > PROFILE_IDLE_MS) {
+    if (!slot.ctx || slot.launching || hasHumanSession(slot)) continue;
+    const idle = now - slot.lastUsedAt > PROFILE_IDLE_MS;
+    const otherAlive = [...slots.values()].some((s) => s !== slot && s.ctx && s.page && !s.page.isClosed());
+    if (idle && (slot.id !== DEFAULT_PROFILE || (frontProfile && frontProfile !== DEFAULT_PROFILE && otherAlive))) {
       slot.ctx.close().catch(() => {});
+      continue;
     }
+    trimTabs(slot, { idleOnly: true }).catch(() => {});
   }
 }, 60_000);
 
@@ -616,6 +676,7 @@ async function focusWindow(slot, p) {
     }
   }
   await p.bringToFront().catch(() => {});
+  p.__obLastUsedAt = Date.now();
   frontProfile = slot.id;
 }
 
@@ -652,6 +713,7 @@ const actionSeq = new Map();
 function wirePage(pg) {
   if (pg.__obWired) return;
   pg.__obWired = true;
+  if (!pg.__obLastUsedAt) pg.__obLastUsedAt = Date.now();
   // 记下新标签页是哪个页面打开的：带 noopener 打开的（B站登录后的搜索就是这样）opener() 是 null，但 popup 事件照样会发
   pg.on('popup', (np) => {
     np.__obOpener = pg;
@@ -659,7 +721,14 @@ function wirePage(pg) {
     pg.__obLastPopup = np; // 晚到的新标签页：下一次操作时由 adoptPopup 接住
   });
   pg.on('framenavigated', (f) => {
-    if (f === pg.mainFrame()) recordEvent({ kind: 'navigate', url: f.url() });
+    if (f === pg.mainFrame()) {
+      pg.__obLastUsedAt = Date.now();
+      recordEvent({ kind: 'navigate', url: f.url() });
+    }
+  });
+  pg.on('crash', () => {
+    const cg = readCgroupSummary();
+    console.error(`[sandbox] page crashed url=${pg.url().slice(0, 120)}${cg ? ` ${cg}` : ''}`);
   });
   pg.on('dialog', async (d) => {
     const human = HEADED && [...humanDialogs.values()].find(({ page, until }) => until > Date.now() && (pg === page || pg.__obOpener === page));
@@ -781,6 +850,7 @@ async function settle(p, before, owner, slot, { popupWaitMs = 0 } = {}) {
     wirePage(mine);
     claim(slot, mine, owner);
     await mine.waitForLoadState('domcontentloaded').catch(() => {});
+    trimTabs(slot, { keep: [mine, p] }).catch(() => {});
     return mine;
   }
   return p;
@@ -899,7 +969,7 @@ async function browser(body) {
     if (!owner) return { closed: 0 };
     const pages = slot.ctx ? tabsOf(slot, owner) : [];
     for (const pg of pages) await pg.close().catch(() => {});
-    slot.pages?.delete(owner);
+    slot.owned.delete(owner);
     actionSeq.delete(owner);
     return { closed: pages.length };
   }
@@ -907,8 +977,8 @@ async function browser(body) {
   actionSeq.set(owner, seq);
   const mine = slot.owned.get(owner);
   let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
+  p.__obLastUsedAt = Date.now();
   wirePage(p); // 开机时的第一个标签页不经过 ctx 的 page 事件：补上，弹出新标签页时才认得出是它打开的
-  wirePage(p);
   // 实时画面里显示正在操作的 Bot / 身份的页面
   if (HEADED && (owner || body.action === 'wake')) await focusWindow(slot, p);
   const count = () => new Set(slot.ctx?.pages() ?? []);
@@ -1045,6 +1115,7 @@ async function browser(body) {
         wirePage(pg);
         claim(slot, pg, owner);
         if (body.url) await pg.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        trimTabs(slot, { keep: [pg] }).catch(() => {});
       } else if (body.op === 'switch' || body.op === 'close') {
         const target = pages[Number(body.index)];
         if (!target) throw new Error(`没有第 ${body.index} 个标签页`);
