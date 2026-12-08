@@ -7,7 +7,7 @@
  * - run_subtask：临时、无持久化会话、无长期记忆写入、独立浏览器标签页（结束自动关闭）、同步拿回精简结果、可单轮并行多个。
  * - delegate_task：委派给团队里已有专业 Bot（独立人设/模型/连接器/持久化会话，异步回调）。
  */
-import { stepCountIs, streamText, tool, type LanguageModel, type ToolSet } from 'ai';
+import { stepCountIs, streamText, tool, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -30,9 +30,35 @@ const cancelKey = (runId: string) => `cancel:${runId}`;
 
 export const SUBTASK_TOOL_NAME = 'run_subtask';
 export const DEFAULT_SUBTASK_STEPS = 15;
-export const MAX_SUBTASK_STEPS = 25;
+export const DEFAULT_SUBTASK_STEPS_BY_PROFILE: Record<SubtaskProfile, number> = {
+  research: 15,
+  workspace: 25,
+  browser: 30,
+};
+const envMaxSubtaskSteps = Number(process.env.SUBTASK_MAX_STEPS);
+export const MAX_SUBTASK_STEPS = Number.isInteger(envMaxSubtaskSteps) && envMaxSubtaskSteps >= 10 ? envMaxSubtaskSteps : 60;
 export const SUBTASK_TIMEOUT_MS = 5 * 60_000;
 export const MAX_SUBTASK_RESULT_CHARS = 3000;
+
+export function resolveSubtaskMaxSteps(profile: SubtaskProfile, requested?: number): number {
+  const fallback = DEFAULT_SUBTASK_STEPS_BY_PROFILE[profile] ?? DEFAULT_SUBTASK_STEPS;
+  return Math.min(Math.max(requested ?? fallback, 1), MAX_SUBTASK_STEPS);
+}
+
+/** 到达步数上限的最后一步时禁掉工具并要求收尾总结，避免前序工作因硬切全部丢失 */
+export function subtaskWrapUpStep(stepNumber: number, maxSteps: number, messages: ModelMessage[]) {
+  if (maxSteps <= 1 || stepNumber < maxSteps - 1) return null;
+  return {
+    toolChoice: 'none' as const,
+    messages: [
+      ...messages,
+      {
+        role: 'user' as const,
+        content: `【系统提示】已经到达子任务步数上限（${maxSteps} 步），这是最后一步，不能再调用任何工具。请直接基于已经拿到的结果输出精简收尾汇报：1）已完成部分与关键结论/数据；2）已写入的 /workspace 文件路径（如有）；3）尚未完成的部分与卡点。不要再说准备去查或下一步要调工具。`,
+      },
+    ] satisfies ModelMessage[],
+  };
+}
 
 export type SubtaskProfile = 'research' | 'workspace' | 'browser';
 
@@ -158,7 +184,15 @@ function buildSubtaskInputSchema(profiles: [SubtaskProfile, ...SubtaskProfile[]]
       .default(profiles[0])
       .describe(`权限档位：${profiles.map((p) => PROFILE_LABELS[p]).join('、')}`),
     outputFormat: z.string().trim().optional().describe('期望返回的摘要格式，例如「3条要点 + 来源链接」或「JSON 列表」'),
-    maxSteps: z.number().int().min(1).max(MAX_SUBTASK_STEPS).optional().describe(`最多执行步数，默认 ${DEFAULT_SUBTASK_STEPS}，上限 ${MAX_SUBTASK_STEPS}`),
+    maxSteps: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_SUBTASK_STEPS)
+      .optional()
+      .describe(
+        `最多执行步数（默认按档位：research ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.research} / workspace ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.workspace} / browser ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser}，上限 ${MAX_SUBTASK_STEPS}）`,
+      ),
   });
 }
 
@@ -275,7 +309,7 @@ export function subtaskClock(limitMs: number, now: () => number = Date.now) {
 /** 执行一次临时子任务（干净上下文、独立浏览器标签页、轻量状态提示不刷屏、共享取消/审批/脱敏/计费） */
 export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, input: SubtaskInput) {
   const profile: SubtaskProfile = input.profile ?? 'research';
-  const maxSteps = Math.min(Math.max(input.maxSteps ?? DEFAULT_SUBTASK_STEPS, 1), MAX_SUBTASK_STEPS);
+  const maxSteps = resolveSubtaskMaxSteps(profile, input.maxSteps);
   const subId = newId('sub').slice(-8);
   const browserOwner = `${ctx.bot.id}:sub:${subId}`;
 
@@ -355,15 +389,24 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
       const progress = createProgressGuard(
         progressAuditHooks({ teamId: ctx.bot.teamId, bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, sub: `subtask:${profile}` }),
       );
+      let hitStepLimit = false;
       const result = streamText({
         onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
         model: opts.model,
         system,
         prompt,
         tools,
-        prepareStep: async ({ messages, steps }) => {
-          const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruneOldBrowserSnapshots(messages), {
-            inspect: (img) => inspectScreen(opts.model, img, { abortSignal: signal, onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }) }),
+        prepareStep: async ({ stepNumber, messages, steps }) => {
+          const pruned = pruneOldBrowserSnapshots(messages);
+          const wrapUp = subtaskWrapUpStep(stepNumber, maxSteps, pruned);
+          if (wrapUp) {
+            hitStepLimit = true;
+            return wrapUp;
+          }
+          const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruned, {
+            inspect: subCtx.imagesInToolResults
+              ? (img) => inspectScreen(opts.model, img, { abortSignal: signal, onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }) })
+              : undefined,
           });
           return r;
         },
@@ -383,10 +426,12 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
       text = await result.text;
       usage = await result.totalUsage;
       const [finishReason, stepsDone] = await Promise.all([result.finishReason, result.steps]);
-      if (finishReason === 'tool-calls' && stepsDone.length >= maxSteps) {
+      if ((finishReason === 'tool-calls' && stepsDone.length >= maxSteps) || (hitStepLimit && stepsDone.length >= maxSteps)) {
         incomplete = true;
         status = 'failed';
-        error = `子任务已达到 ${maxSteps} 步上限，尚未完成`;
+        error = text.trim()
+          ? `子任务已达到 ${maxSteps} 步上限，已返回阶段性结论，尚未完全完成`
+          : `子任务已达到 ${maxSteps} 步上限，尚未完成`;
       }
     }
   } catch (e: any) {

@@ -9,14 +9,17 @@ import { deliveryQueue, mailQueue, routineQueue, runQueue } from '../src/queue/i
 import {
   availableSubtaskProfiles,
   buildSubtaskPrompt,
+  DEFAULT_SUBTASK_STEPS_BY_PROFILE,
   formatSubtaskOutput,
   MAX_SUBTASK_RESULT_CHARS,
   MAX_SUBTASK_STEPS,
+  resolveSubtaskMaxSteps,
   runSubtask,
   selectSubtaskTools,
   SUBTASK_TOOL_NAME,
   subtaskClock,
   subtaskTools,
+  subtaskWrapUpStep,
 } from '../src/agent/subtask.js';
 import { decide } from '../src/lib/policy.js';
 import { toolTitle } from '../src/agent/tool-names.js';
@@ -343,6 +346,27 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
     );
     assert.equal(typeof sub?.onApprovalWait, 'function');
     assert.equal(sub?.approvalLabel, '子任务（workspace）：跑一下验证脚本');
+  });
+
+  it('resolveSubtaskMaxSteps 按 profile 分配默认步数并限制在合法上限内', () => {
+    assert.equal(resolveSubtaskMaxSteps('research'), DEFAULT_SUBTASK_STEPS_BY_PROFILE.research);
+    assert.equal(resolveSubtaskMaxSteps('workspace'), DEFAULT_SUBTASK_STEPS_BY_PROFILE.workspace);
+    assert.equal(resolveSubtaskMaxSteps('browser'), DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser);
+    assert.ok(DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser > DEFAULT_SUBTASK_STEPS_BY_PROFILE.research);
+    assert.equal(resolveSubtaskMaxSteps('browser', 999), MAX_SUBTASK_STEPS);
+    assert.equal(resolveSubtaskMaxSteps('research', 0), 1);
+    assert.equal(resolveSubtaskMaxSteps('workspace', 40), 40);
+  });
+
+  it('subtaskWrapUpStep 在最后一步禁掉工具并注入收尾总结提示', () => {
+    const msgs = [{ role: 'user' as const, content: '开始任务' }];
+    assert.equal(subtaskWrapUpStep(0, 1, msgs), null, '1 步子任务首步不禁用工具');
+    assert.equal(subtaskWrapUpStep(13, 15, msgs), null, '未到最后一步不触发收尾');
+    const wrap = subtaskWrapUpStep(14, 15, msgs);
+    assert.ok(wrap);
+    assert.equal(wrap.toolChoice, 'none');
+    assert.equal(wrap.messages.length, 2);
+    assert.match(String(wrap.messages[1].content), /已经到达子任务步数上限（15 步）/);
   });
 
   it('策略与名称：run_subtask 外层自动放行（内部工具各自审批）且有中文名称', () => {
