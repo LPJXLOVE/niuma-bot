@@ -20,14 +20,16 @@ import { clearOpCache, isOpRef, resolveOpRef, testOpRef } from '../src/lib/vault
 import { secretRequestSchema } from '../src/lib/secret-requests.js';
 
 describe('1. Adapter 能力声明与通用 ACP 协议', () => {
-  it('声明全部 6 种引擎的能力矩阵', () => {
+  it('声明全部引擎的能力矩阵', () => {
     assert.equal(engineLabel('acp'), 'ACP 通用引擎');
+    assert.equal(engineLabel('codebuddy-code'), 'CodeBuddy Code');
     assert.equal(getEngineCapabilities('acp').supportsCustomCommand, true);
     assert.equal(getEngineCapabilities('acp').supportsApprovalCard, true);
     assert.equal(getEngineCapabilities('codex').supportsSandboxMode, true);
     assert.equal(getEngineCapabilities('model').isLocal, false);
     assert.equal(getEngineCapabilities('deepseek-harness').supportsResume, true);
-    assert.deepEqual(Object.keys(ENGINE_CAPABILITIES).sort(), ['acp', 'antigravity', 'claude-code', 'codex', 'deepseek-harness', 'model']);
+    assert.equal(getEngineCapabilities('codebuddy-code').supportsResume, true);
+    assert.deepEqual(Object.keys(ENGINE_CAPABILITIES).sort(), ['acp', 'antigravity', 'claude-code', 'codebuddy-code', 'codex', 'deepseek-harness', 'minimax-code', 'model']);
   });
 
   it('续接 DeepSeek Harness 会话，并用 ACP 配置选项设置模型和推理强度', async () => {

@@ -24,7 +24,7 @@ describe('向用户提问：统一的适配器结构', () => {
     const declared = declaredNativeTools(ALL_ENGINES);
     assert.deepEqual([...declared].sort(), QUESTION_ADAPTERS.map((a) => a.tool).sort());
     assert.deepEqual(ALL_ENGINES.map((e) => [e, getEngineCapabilities(e).question.via]), [
-      ['model', 'builtin'], ['codex', 'bridge'], ['claude-code', 'native'], ['antigravity', 'native'], ['deepseek-harness', 'bridge'], ['acp', 'bridge'],
+      ['model', 'builtin'], ['codex', 'bridge'], ['claude-code', 'native'], ['antigravity', 'native'], ['deepseek-harness', 'bridge'], ['minimax-code', 'bridge'], ['codebuddy-code', 'bridge'], ['acp', 'bridge'],
     ]);
   });
 
@@ -66,7 +66,7 @@ describe('向用户提问：统一的适配器结构', () => {
     const { listCloudTools } = await import('../src/agent/cloud-tools.js');
     const { buildContext } = await import('../src/agent/external.js');
     const bot = (engine: string): any => ({ id: 'bot_x', name: '测试', engine, role: '', enabledTools: null, agentConfig: { cloudComputer: false }, teamId: 't', isPrimary: false });
-    for (const engine of ['codex', 'deepseek-harness', 'acp']) {
+    for (const engine of ['codex', 'deepseek-harness', 'minimax-code', 'codebuddy-code', 'acp']) {
       const tools = (await listCloudTools({ runId: 'r', conversationId: 'c', bot: bot(engine), userId: 't' } as any)).map((t: any) => t.name);
       assert.ok(tools.includes('request_user_form'), `${engine} 的桥里应该有 request_user_form`);
       assert.match(buildContext(bot(engine), '/tmp', [], [], 'off'), /request_user_form/, `${engine} 的指令里应该提到表单`);

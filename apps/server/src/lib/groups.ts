@@ -433,6 +433,7 @@ const ENGINE_NAMES: Record<string, string> = {
   codex: 'Codex',
   'deepseek-harness': 'DeepSeek Harness',
   'minimax-code': 'MiniMax Code',
+  'codebuddy-code': 'CodeBuddy Code',
   acp: 'ACP Agent',
 };
 

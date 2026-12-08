@@ -31,8 +31,9 @@ import { copyToDir, type UploadRefPart } from './attachments.js';
 import { runAcpAgent } from './adapters/acp.js';
 import { getEngineCapabilities } from './adapters/types.js';
 import { takeSnapshot } from '../lib/workdir-snapshots.js';
-import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv, deepseekMcpCommand } from './adapters/deepseek-harness.js';
-import { MINIMAX_CODE_ARGS, MINIMAX_CODE_COMMAND, minimaxCodeEnv } from './adapters/minimax-code.js';
+import { deepseekMcpCommand } from './adapters/deepseek-harness.js';
+import { getAcpPreset } from './adapters/acp-presets.js';
+import { readCodebuddyTurnUsage } from './adapters/codebuddy-code.js';
 import { isStaleSessionFailure } from '../lib/stale-session.js';
 import { INJECTION_RULE } from './prompt.js';
 import { resolveCommand } from '../lib/command.js';
@@ -351,15 +352,15 @@ export async function runExternalAgent(
     (opts.prompt || '请查看附件') + (attPaths.length ? `\n\n用户上传的附件（已放在工作目录里）：\n${attPaths.map((p) => `- ${p}`).join('\n')}` : '');
 
   // ---------- 通用 ACP 引擎（Agent Client Protocol over stdio） ----------
-  if (bot.engine === 'acp' || bot.engine === 'deepseek-harness' || bot.engine === 'minimax-code') {
+  const acpPreset = getAcpPreset(bot.engine);
+  if (bot.engine === 'acp' || acpPreset) {
     const deepseek = bot.engine === 'deepseek-harness';
-    const minimax = bot.engine === 'minimax-code';
     const readOnly = (ctx.trigger === 'exchange' || !!ctx.patrol);
-    const command = deepseek ? DEEPSEEK_HARNESS_COMMAND : minimax ? MINIMAX_CODE_COMMAND : cfg.acpCommand?.trim();
+    const command = acpPreset ? acpPreset.command : cfg.acpCommand?.trim();
     if (!command) {
-      return { messages: [], usage: null, failure: '请先在 Bot 设置中填写 ACP 启动命令（例如 opencode、cursor-agent、dsh、mcode 等）' };
+      return { messages: [], usage: null, failure: '请先在 Bot 设置中填写 ACP 启动命令（例如 opencode、cursor-agent、dsh、mcode、codebuddy 等）' };
     }
-    const extraEnv = (deepseek || minimax) ? undefined : await resolveSecretRefs(bot.teamId, cfg.acpEnv).catch((e: any) => {
+    const extraEnv = acpPreset ? undefined : await resolveSecretRefs(bot.teamId, cfg.acpEnv).catch((e: any) => {
       throw new Error(`解析 ACP 环境变量失败：${e?.message ?? e}`);
     });
     const bridge = openbotBridge(runId, cwd, cloud, bot.engine, readOnly, canEditTeamMemory);
@@ -398,11 +399,12 @@ export async function runExternalAgent(
       }
     }
     const prompt = sessionId ? taskText : `${context}\n\n---\n\n## 任务\n${taskText}`;
+    const acpStartedAt = Date.now();
     const acpRes = await runAcpAgent(ctx, {
       command,
-      args: deepseek ? DEEPSEEK_HARNESS_ARGS : minimax ? MINIMAX_CODE_ARGS : cfg.acpArgs ?? [],
+      args: acpPreset ? [...acpPreset.args] : cfg.acpArgs ?? [],
       cwd,
-      env: applyGitCeiling(deepseek ? deepseekHarnessEnv(readOnly) : minimax ? minimaxCodeEnv() : { ...agentEnv(), ...(extraEnv ?? {}) }),
+      env: applyGitCeiling(acpPreset ? acpPreset.env(readOnly) : { ...agentEnv(), ...(extraEnv ?? {}) }),
       prompt,
       model: cfg.model?.trim() || undefined,
       reasoningEffort: deepseek ? cfg.reasoningEffort : undefined,
@@ -419,8 +421,22 @@ export async function runExternalAgent(
           .where(eq(schema.conversations.id, conversationId));
       },
     });
-    if (acpRes.usage) {
-      usage = acpRes.usage;
+    let resolvedUsage = acpRes.usage;
+    if (!resolvedUsage && bot.engine === 'codebuddy-code' && acpRes.sessionId) {
+      const reqId = typeof acpRes.meta?.['codebuddy.ai/conversationRequestId'] === 'string'
+        ? acpRes.meta['codebuddy.ai/conversationRequestId']
+        : typeof acpRes.meta?.['codebuddy.ai/requestId'] === 'string'
+          ? acpRes.meta['codebuddy.ai/requestId']
+          : null;
+      resolvedUsage = await readCodebuddyTurnUsage({
+        sessionId: acpRes.sessionId,
+        cwd,
+        requestId: reqId,
+        sinceMs: acpStartedAt - 1000,
+      }).catch(() => null);
+    }
+    if (resolvedUsage) {
+      usage = resolvedUsage;
       await saveUsage();
     }
     const remembered = [...acpRes.finalText.matchAll(/<remember>([\s\S]*?)<\/remember>/g)].map((m) => m[1].trim()).filter(Boolean);

@@ -5,12 +5,14 @@
  * - Antigravity：执行 `agy models` 读取可用模型（带短时缓存），默认模型读 ~/.gemini/antigravity-cli/settings.json
  * 都可以在界面上手动输入完整的模型名。
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { promisify } from 'node:util';
 import { resolveCommand } from './command.js';
+import { expandedProcessEnv } from './safe-env.js';
 
 const run = promisify(execFile);
 
@@ -83,12 +85,114 @@ export async function antigravityModels(opts?: { home?: string; command?: string
     return { models: agyCache.models, defaultModel };
   }
   try {
-    const r = resolveCommand(opts?.command ?? 'agy', ['models']);
-    const { stdout } = await run(r.command, r.args, { timeout: 10_000 });
+    const env = expandedProcessEnv();
+    const r = resolveCommand(opts?.command ?? 'agy', ['models'], { env });
+    const { stdout } = await run(r.command, r.args, { timeout: 10_000, env });
     const models = parseAntigravityModels(stdout);
     if (useCache) agyCache = { at: Date.now(), models };
     return { models, defaultModel };
   } catch {
     return { models: useCache ? (agyCache?.models ?? []) : [], defaultModel };
+  }
+}
+
+/** 从 `codebuddy --help` 兜底解析支持的模型 ID 列表 */
+export function parseCodebuddyHelpModels(stdout: string): AgentModel[] {
+  const m = stdout.match(/Currently supported:\s*\(([^)]+)\)/i);
+  if (!m) return [];
+  const seen = new Set<string>();
+  const models: AgentModel[] = [];
+  for (const raw of m[1].split(',')) {
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    models.push({ id, name: id, description: '' });
+  }
+  return models;
+}
+
+let codebuddyCache: { at: number; result: AgentModels } | null = null;
+const CODEBUDDY_CACHE_TTL = 60_000;
+
+async function fetchCodebuddyAcpModels(command: string, env: NodeJS.ProcessEnv): Promise<AgentModels | null> {
+  const r = resolveCommand(command, ['--acp'], { env });
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: AgentModels | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      rl.close();
+      try { child.kill('SIGTERM'); } catch {}
+      resolve(val);
+    };
+
+    const child = spawn(r.command, r.args, { env, stdio: ['pipe', 'pipe', 'ignore'] });
+    const rl = readline.createInterface({ input: child.stdout });
+    const timer = setTimeout(() => finish(null), 10_000);
+
+    child.on('error', () => finish(null));
+    child.on('exit', () => finish(null));
+
+    rl.on('line', (line) => {
+      let msg: any;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (msg?.id === 1 && msg?.result) {
+        child.stdin.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'session/new',
+          params: { cwd: os.tmpdir(), mcpServers: [] },
+        }) + '\n');
+      } else if (msg?.id === 2) {
+        const info = msg?.result?.models;
+        const rawList = Array.isArray(info?.availableModels) ? info.availableModels : [];
+        const models: AgentModel[] = rawList
+          .filter((item: any) => item?.modelId)
+          .map((item: any) => ({
+            id: String(item.modelId),
+            name: String(item.name || item.modelId),
+            description: String(item.description ?? ''),
+          }));
+        const defaultModel = typeof info?.currentModelId === 'string' && info.currentModelId ? info.currentModelId : null;
+        finish(models.length ? { models, defaultModel } : null);
+      }
+    });
+
+    child.stdin.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: 1, clientCapabilities: {} },
+    }) + '\n');
+  });
+}
+
+/**
+ * 读取 CodeBuddy Code 可用模型与默认模型（带 60s 缓存）：
+ * 优先通过 `codebuddy --acp` 的 `session/new` 获取完整模型列表（含名称、积分倍率与当前默认模型），
+ * 失败时兜底解析 `codebuddy --help`。
+ */
+export async function codebuddyModels(opts?: { command?: string }): Promise<AgentModels> {
+  const useCache = !opts?.command;
+  if (useCache && codebuddyCache && Date.now() - codebuddyCache.at < CODEBUDDY_CACHE_TTL) {
+    return codebuddyCache.result;
+  }
+  const command = opts?.command ?? 'codebuddy';
+  const env = expandedProcessEnv();
+  const fromAcp = await fetchCodebuddyAcpModels(command, env).catch(() => null);
+  if (fromAcp && fromAcp.models.length > 0) {
+    if (useCache) codebuddyCache = { at: Date.now(), result: fromAcp };
+    return fromAcp;
+  }
+  try {
+    const r = resolveCommand(command, ['--help'], { env });
+    const { stdout } = await run(r.command, r.args, { timeout: 10_000, env });
+    const models = parseCodebuddyHelpModels(stdout);
+    const result: AgentModels = { models, defaultModel: models[0]?.id ?? null };
+    if (useCache && models.length > 0) codebuddyCache = { at: Date.now(), result };
+    return result;
+  } catch {
+    return useCache && codebuddyCache ? codebuddyCache.result : { models: [], defaultModel: null };
   }
 }

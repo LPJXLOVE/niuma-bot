@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,14 +11,13 @@ import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
 import { antigravityModels, claudeModels, codexModels } from '../lib/agent-models.js';
 import { cancelLoginSession, detectAgentAuth, getLoginSession, logoutAgent, startAgentLogin } from '../lib/local-agent-auth.js';
+import { detectLocalCli, getActiveInstallJobForAgent, getInstallInfo, getInstallJob, startAgentInstall } from '../lib/local-agent-install.js';
 import { ENGINE_CAPABILITIES } from '../agent/adapters/types.js';
 import { probeAcpCommand } from '../agent/adapters/acp.js';
-import { DEEPSEEK_HARNESS_ARGS, DEEPSEEK_HARNESS_COMMAND, deepseekHarnessEnv } from '../agent/adapters/deepseek-harness.js';
-import { MINIMAX_CODE_ARGS, MINIMAX_CODE_COMMAND, MINIMAX_CODE_MODELS, minimaxCodeEnv } from '../agent/adapters/minimax-code.js';
+import { ACP_PRESET_LIST, getAcpPreset } from '../agent/adapters/acp-presets.js';
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
 import { providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
-import { resolveCommand, WHICH } from '../lib/command.js';
 
 const providerBody = z.object({
   name: z.string().min(1),
@@ -48,55 +45,68 @@ const present = (p: typeof schema.providers.$inferSelect) => {
 
 
 
-const run = promisify(execFile);
-
-/** 检测本机安装的 Agent CLI */
-async function detect(command: string) {
-  try {
-    const r = resolveCommand(command, ['--version']);
-    const { stdout } = await run(r.command, r.args, { timeout: 10_000 });
-    const { stdout: where } = await run(WHICH, [command], { timeout: 5_000 }).catch(() => ({ stdout: '' }));
-    return { installed: true, version: stdout.trim().split('\n')[0], path: where.trim().split(/\r?\n/)[0] };
-  } catch {
-    return { installed: false, version: null, path: null };
-  }
-}
-
 export async function providerRoutes(app: FastifyInstance) {
   app.get('/api/local-agents', async () => {
-    const [codex, claude, agy, deepseek, minimax] = await Promise.all([
-      detect('codex'), detect('claude'), detect('agy'), detect(DEEPSEEK_HARNESS_COMMAND), detect(MINIMAX_CODE_COMMAND),
+    const [codex, claude, agy, ...presetDetects] = await Promise.all([
+      detectLocalCli('codex'),
+      detectLocalCli('claude'),
+      detectLocalCli('agy'),
+      ...ACP_PRESET_LIST.map((preset) => detectLocalCli(preset.command)),
     ]);
-    const [codexAuth, claudeAuth, agyAuth, agyModels] = await Promise.all([
+    const [codexAuth, claudeAuth, agyAuth, agyModels, presetAuths, presetModels] = await Promise.all([
       detectAgentAuth('codex', codex.installed),
       detectAgentAuth('claude-code', claude.installed),
       detectAgentAuth('antigravity', agy.installed),
       agy.installed ? antigravityModels() : Promise.resolve({ models: [], defaultModel: null }),
+      Promise.all(ACP_PRESET_LIST.map((preset, i) => preset.detectAuth(presetDetects[i].installed))),
+      Promise.all(ACP_PRESET_LIST.map((preset, i) => preset.listModels(presetDetects[i].installed))),
     ]);
+
     return [
-      { id: 'codex', name: 'Codex', vendor: 'OpenAI', ...codex, ...codexModels(), auth: codexAuth, capabilities: ENGINE_CAPABILITIES.codex },
-      { id: 'claude-code', name: 'Claude Code', vendor: 'Anthropic', ...claude, ...claudeModels(), auth: claudeAuth, capabilities: ENGINE_CAPABILITIES['claude-code'] },
-      { id: 'antigravity', name: 'Antigravity', vendor: 'Google', ...agy, ...agyModels, auth: agyAuth, capabilities: ENGINE_CAPABILITIES.antigravity },
       {
-        id: 'deepseek-harness',
-        name: 'DeepSeek Harness',
-        vendor: 'DeepSeek',
-        ...deepseek,
-        models: [],
-        defaultModel: null,
-        auth: { loggedIn: null, account: '已安装 · 凭据由 Harness 管理', supportsLogin: false },
-        capabilities: ENGINE_CAPABILITIES['deepseek-harness'],
+        id: 'codex',
+        name: 'Codex',
+        vendor: 'OpenAI',
+        ...codex,
+        ...codexModels(),
+        auth: codexAuth,
+        capabilities: ENGINE_CAPABILITIES.codex,
+        install: getInstallInfo('codex'),
+        installJob: getActiveInstallJobForAgent('codex'),
       },
       {
-        id: 'minimax-code',
-        name: 'MiniMax Code',
-        vendor: 'MiniMax',
-        ...minimax,
-        models: [...MINIMAX_CODE_MODELS],
-        defaultModel: MINIMAX_CODE_MODELS[0],
-        auth: { loggedIn: null, account: '已安装 · 凭据由 mcode 管理（mcode login）', supportsLogin: false },
-        capabilities: ENGINE_CAPABILITIES['minimax-code'],
+        id: 'claude-code',
+        name: 'Claude Code',
+        vendor: 'Anthropic',
+        ...claude,
+        ...claudeModels(),
+        auth: claudeAuth,
+        capabilities: ENGINE_CAPABILITIES['claude-code'],
+        install: getInstallInfo('claude-code'),
+        installJob: getActiveInstallJobForAgent('claude-code'),
       },
+      {
+        id: 'antigravity',
+        name: 'Antigravity',
+        vendor: 'Google',
+        ...agy,
+        ...agyModels,
+        auth: agyAuth,
+        capabilities: ENGINE_CAPABILITIES.antigravity,
+        install: getInstallInfo('antigravity'),
+        installJob: getActiveInstallJobForAgent('antigravity'),
+      },
+      ...ACP_PRESET_LIST.map((preset, i) => ({
+        id: preset.id,
+        name: preset.name,
+        vendor: preset.vendor,
+        ...presetDetects[i],
+        ...presetModels[i],
+        auth: presetAuths[i],
+        capabilities: ENGINE_CAPABILITIES[preset.id],
+        install: getInstallInfo(preset.id),
+        installJob: getActiveInstallJobForAgent(preset.id),
+      })),
       {
         id: 'acp',
         name: 'ACP 通用引擎',
@@ -112,38 +122,6 @@ export async function providerRoutes(app: FastifyInstance) {
     ];
   });
 
-  app.post('/api/local-agents/deepseek-harness/probe', async (req) => {
-    requireTeamAdmin(req);
-    const { testModel } = z.object({ testModel: z.boolean().default(false) }).parse(req.body ?? {});
-    const cwd = await mkdtemp(path.join(tmpdir(), 'openbot-dsh-probe-'));
-    const env = deepseekHarnessEnv(true);
-    try {
-      const result = await probeAcpCommand(DEEPSEEK_HARNESS_COMMAND, DEEPSEEK_HARNESS_ARGS, env, cwd, testModel);
-      const error = env.DEEPSEEK_API_KEY && result.error
-        ? result.error.replaceAll(env.DEEPSEEK_API_KEY, '[已隐藏]')
-        : result.error;
-      return { ...result, error };
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-
-  app.post('/api/local-agents/minimax-code/probe', async (req) => {
-    requireTeamAdmin(req);
-    const { testModel } = z.object({ testModel: z.boolean().default(false) }).parse(req.body ?? {});
-    const cwd = await mkdtemp(path.join(tmpdir(), 'openbot-mcode-probe-'));
-    const env = minimaxCodeEnv();
-    try {
-      const result = await probeAcpCommand(MINIMAX_CODE_COMMAND, MINIMAX_CODE_ARGS, env, cwd, testModel);
-      const error = env.MINIMAX_API_KEY && result.error
-        ? result.error.replaceAll(env.MINIMAX_API_KEY, '[已隐藏]')
-        : result.error;
-      return { ...result, error };
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-
   app.post('/api/local-agents/acp/probe', async (req, reply) => {
     requireTeamAdmin(req);
     const { command, args } = z
@@ -155,6 +133,44 @@ export async function providerRoutes(app: FastifyInstance) {
     const result = await probeAcpCommand(command, args ?? []);
     if (!result.ok) return reply.code(400).send(result);
     return result;
+  });
+
+  app.post<{ Params: { id: string } }>('/api/local-agents/:id/probe', async (req, reply) => {
+    requireTeamAdmin(req);
+    const preset = getAcpPreset(req.params.id);
+    if (!preset) {
+      return reply.code(400).send({ ok: false, error: '该引擎暂不支持 ACP 探测' });
+    }
+    const { testModel } = z.object({ testModel: z.boolean().default(false) }).parse(req.body ?? {});
+    const cwd = await mkdtemp(path.join(tmpdir(), preset.probeTmpPrefix));
+    const env = preset.env(true);
+    try {
+      const result = await probeAcpCommand(preset.command, [...preset.args], env, cwd, testModel);
+      const secret = preset.secretEnvKey ? env[preset.secretEnvKey] : undefined;
+      const error = secret && result.error ? result.error.replaceAll(secret, '[已隐藏]') : result.error;
+      return { ...result, error };
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/local-agents/:id/install', async (req) => {
+    requireTeamAdmin(req);
+    const id = req.params.id;
+    const job = startAgentInstall(id);
+    await auditReq(req, {
+      action: 'local_agent.install',
+      target: { type: 'local_agent', id },
+      summary: `发起一键安装本机引擎「${id}」`,
+    });
+    return job;
+  });
+
+  app.get<{ Params: { jobId: string } }>('/api/local-agents/install/:jobId', async (req, reply) => {
+    requireTeamAdmin(req);
+    const job = getInstallJob(req.params.jobId);
+    if (!job) return reply.code(404).send({ error: '安装任务已结束或不存在' });
+    return job;
   });
 
   app.post<{ Params: { id: string } }>('/api/local-agents/:id/login', async (req, reply) => {

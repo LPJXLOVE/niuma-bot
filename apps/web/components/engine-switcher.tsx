@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { XIcon } from '@/components/icons';
 import { api, engineLabel, type Bot, type ConversationOverride, type Engine, type LocalAgent, type Provider } from '@/lib/api';
@@ -162,6 +163,23 @@ export function EngineSwitcherDialog({
               {agents.map((a) => {
                 const isCurrent = activeEngine === a.id;
                 const unusable = !a.installed || (a.id === 'acp' && !bot.agentConfig?.acpCommand);
+                if (!a.installed && a.install) {
+                  return (
+                    <div
+                      key={a.id}
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-muted"
+                    >
+                      <span className="opacity-65">{a.name}</span>
+                      <Link
+                        href="/models?tab=local"
+                        onClick={onClose}
+                        className="text-[11px] font-medium text-accent hover:underline"
+                      >
+                        {m('engineSwitcher.quickInstall')}
+                      </Link>
+                    </div>
+                  );
+                }
                 return (
                   <button
                     key={a.id}

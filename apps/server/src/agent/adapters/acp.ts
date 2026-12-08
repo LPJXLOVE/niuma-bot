@@ -72,6 +72,7 @@ export interface AcpTranscriptMessage {
 export interface AcpRunResult {
   messages: AcpTranscriptMessage[];
   usage: unknown;
+  meta?: Record<string, unknown>;
   failure?: string;
   sessionId?: string;
   finalText: string;
@@ -479,6 +480,7 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
   });
 
   let usage: unknown = null;
+  let meta: Record<string, unknown> | undefined;
   let failure: string | undefined;
 
   try {
@@ -549,6 +551,7 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
     );
 
     if (promptRes?.usage) usage = promptRes.usage;
+    if (promptRes?._meta && typeof promptRes._meta === 'object') meta = promptRes._meta as Record<string, unknown>;
     ctx.abortSignal?.throwIfAborted();
     if (opts.deepseekHarness && promptRes?.stopReason === 'refusal') failure = 'DeepSeek Harness 拒绝了该请求';
     if (opts.deepseekHarness && promptRes?.stopReason === 'cancelled') failure = 'DeepSeek Harness 取消了该请求';
@@ -573,5 +576,5 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
   }
 
   flushAssistant();
-  return { messages, usage, failure, sessionId: activeSessionId ?? undefined, finalText: fullText };
+  return { messages, usage, meta, failure, sessionId: activeSessionId ?? undefined, finalText: fullText };
 }

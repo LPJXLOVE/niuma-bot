@@ -7,11 +7,15 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, rm, stat, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listFiles, skillDir } from './skill-files.js';
+import { getAcpPreset } from '../agent/adapters/acp-presets.js';
 
 const MARK = '.openbot-managed';
 
-export const nativeSkillsDir = (cwd: string, engine: string) =>
-  path.join(cwd, engine === 'deepseek-harness' ? '.dsh' : engine === 'codex' || engine === 'antigravity' || engine === 'minimax-code' ? '.agents' : '.claude', 'skills');
+export const nativeSkillsDir = (cwd: string, engine: string) => {
+  const presetDir = getAcpPreset(engine)?.skillsDir;
+  const root = presetDir ?? (engine === 'codex' || engine === 'antigravity' ? '.agents' : '.claude');
+  return path.join(cwd, root, 'skills');
+};
 
 export function skillSlug(name: string) {
   return /^[a-z0-9-]{1,64}$/.test(name) ? name : `skill-${createHash('sha1').update(name).digest('hex').slice(0, 8)}`;

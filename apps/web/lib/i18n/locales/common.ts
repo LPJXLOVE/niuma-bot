@@ -66,6 +66,7 @@ export const commonMessages = {
   'engine.antigravity': { 'zh-CN': 'Antigravity', en: 'Antigravity' },
   'engine.deepseek-harness': { 'zh-CN': 'DeepSeek Harness', en: 'DeepSeek Harness' },
   'engine.minimax-code': { 'zh-CN': 'MiniMax Code', en: 'MiniMax Code' },
+  'engine.codebuddy-code': { 'zh-CN': 'CodeBuddy Code', en: 'CodeBuddy Code' },
   'engine.acp': { 'zh-CN': 'ACP 通用引擎', en: 'ACP Generic Engine' },
   noModelConfigured: { 'zh-CN': '未配置模型', en: 'No model configured' },
 
