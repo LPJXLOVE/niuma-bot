@@ -115,8 +115,13 @@ function parsePairingInput(raw) {
   }
   return { code: v, origin: null };
 }
-/** 弹窗里 fetch 服务器需要它的主机权限；没有这个权限，浏览器既不带登录状态，也会拦掉跨域请求。必须在点击事件里直接申请 */
+/** 弹窗里 fetch 服务器需要它的主机权限；首次连接时顺带申请 debugger（完整操作），拒绝时退回仅申请服务器权限。必须在点击事件里直接申请 */
 async function serverAccess(origin) {
+  const hasDebug = await chrome.permissions.contains({ permissions: ['debugger'] }).catch(() => false);
+  if (!hasDebug) {
+    const both = await chrome.permissions.request({ origins: [`${origin}/*`], permissions: ['debugger'] }).catch(() => false);
+    if (both) return true;
+  }
   if (await chrome.permissions.request({ origins: [`${origin}/*`] })) return true;
   fail('需要允许扩展访问你的服务器，才能完成连接。');
   return false;
