@@ -15,6 +15,7 @@ import {
   type NodeInfo,
 } from '../lib/nodes.js';
 import { auditReq } from '../lib/audit.js';
+import { getPreferExtension, setPreferExtension } from '../agent/tools/browser-backend.js';
 import { createRedis, redis } from '../lib/redis.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 
@@ -75,8 +76,22 @@ export async function nodeRoutes(app: FastifyInstance) {
   });
   app.get('/api/nodes/extensions', async (req) => {
     requireTeamAdmin(req);
-    const raw = await redis.hgetall(extTeamKey(tenant(req).teamId));
-    return { extensions: Object.entries(raw).map(([id, v]) => ({ id, ...JSON.parse(v) })) };
+    const teamId = tenant(req).teamId;
+    const [raw, preferExtension] = await Promise.all([
+      redis.hgetall(extTeamKey(teamId)),
+      getPreferExtension(teamId),
+    ]);
+    return {
+      extensions: Object.entries(raw).map(([id, v]) => ({ id, ...JSON.parse(v) })),
+      preferExtension,
+    };
+  });
+  app.patch<{ Body: { preferExtension?: boolean } }>('/api/nodes/extensions/preference', async (req) => {
+    requireTeamAdmin(req);
+    const prefer = Boolean(req.body?.preferExtension);
+    await setPreferExtension(tenant(req).teamId, prefer);
+    await auditReq(req, { action: 'node.preference', summary: prefer ? '开启优先使用 Chrome 扩展' : '恢复优先使用云电脑' });
+    return { preferExtension: prefer };
   });
   app.delete<{ Params: { id: string } }>('/api/nodes/extensions/:id', async (req) => {
     requireTeamAdmin(req);

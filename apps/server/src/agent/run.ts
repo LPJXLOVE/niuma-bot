@@ -565,6 +565,7 @@ export async function executeRun(runId: string) {
 
     // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
     const imageOn = !!(await (await import('../lib/image-gen.js')).resolveImageTarget(bot).catch(() => null));
+    const activeBrowserBackend = await (await import('./tools/browser-backend.js')).browserBackend(userId);
     const cloud = await modelCloudTools(ctx);
     const mobile = await modelMobileTools(ctx);
     let tools: ToolSet = {
@@ -727,6 +728,9 @@ export async function executeRun(runId: string) {
         team,
         attachmentsOffline ? `## 注意\n${CLOUD_OFFLINE}（这次发来的附件没能放进云电脑：图片你能直接看到，其他附件现在读不到。）` : '',
         workspace.kind === 'local' ? localWorkspaceNote(workspace.root, { browser: !!cloud.local?.browser, commands: !!cloud.local?.commands }) : '',
+        workspace.kind !== 'local' && activeBrowserBackend === 'local'
+          ? '## 浏览器环境（本次以这里为准，与角色描述冲突时听这里的）\n- 本次浏览器操作使用的是**用户本机的 Chrome 浏览器**（通过 Niuma Bot 扩展），不是云电脑里的浏览器。回复用户时请如实说明是在本机 Chrome 浏览器中打开/操作的，不要说成「云电脑」。登录状态是用户本人的账号，只在扩展允许的网站里操作，输入并提交前会先问用户。'
+          : '',
         cloud.delegated ? '## 云电脑\n本 Bot 已配置独立的云电脑操作模型。需要操作浏览器、执行命令、在工作区读写文件或使用保险箱时，用 cloud_task 一次交代完整目标。云电脑助手会返回结果和产物路径；根据结果继续回复。' : '',
         browserProfileHint ? `## 浏览器身份\n${browserProfileHint}` : '',
         fitted.summary ? `## 本对话较早部分的摘要（原始消息已省略）\n${fitted.summary}` : '',

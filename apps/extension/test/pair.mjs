@@ -103,5 +103,37 @@ check(/配对码无效/.test(await errText(p)), `配对码错误：${await errTe
 await p.fill('#code', 'ABCDE12345'); await p.click('#connectCode'); await p.waitForTimeout(900);
 check((await stored()).token === 'tok-from-code', '配对码备用路径仍然可用');
 
+// 6. 带服务器地址的配对码：服务器地址栏留空或填错（如应用商店）也能直接连上
+await sw.evaluate(() => chrome.storage.local.set({ token: '', server: '' }));
+await p.reload();
+await p.fill('#server', 'https://chromewebstore.google.com');
+await p.click('summary');
+await p.fill('#code', `ABCDE12345@${base}`);
+await p.click('#connectCode');
+await p.waitForTimeout(900);
+const st2 = await stored();
+check(st2.token === 'tok-from-code' && st2.server === base, '带地址的配对码可覆盖错误地址直接连接');
+
+// 7. 后台开着 Niuma Bot 标签页时，弹窗自动识别服务器地址并展示极简「一键连接」
+await sw.evaluate(() => chrome.storage.local.set({ token: '', server: '' }));
+const appTab = await ctx.newPage();
+await appTab.goto(`${base}/login?as=admin`);
+await p.bringToFront();
+await p.reload();
+await p.waitForTimeout(300);
+check((await p.inputValue('#server')) === base && await p.locator('#detectedBox').isVisible() && !(await p.locator('#server').isVisible()), '后台有 Niuma Bot 标签页时自动识别并隐藏地址输入框，仅展示一键连接');
+await p.click('#editServer');
+check(await p.locator('#server').isVisible(), '点击「更换」可展开地址输入框');
+
+// 8. 网页通过 externally_connectable 一键连接扩展（无需打开扩展弹窗、无需配对码）
+await sw.evaluate(() => chrome.storage.local.set({ token: '', server: '' }));
+const pingRes = await appTab.evaluate((id) => new Promise((r) => chrome.runtime.sendMessage(id, { type: 'ping' }, r)), extId);
+check(pingRes?.ok === true && pingRes?.connected === false, '网页可直接检测到扩展已安装（externally_connectable ping）');
+const pairRes = await appTab.evaluate((id) => new Promise((r) => chrome.runtime.sendMessage(id, { type: 'pair', token: 'tok-from-web' }, r)), extId);
+await appTab.waitForTimeout(900);
+const st3 = await stored();
+check(pairRes?.ok === true && st3.token === 'tok-from-web' && st3.server === base && log.hellos.includes('tok-from-web'), '网页一键连接扩展成功并建立节点通道');
+await appTab.close();
+
 await ctx.close(); wss.close(); server.close();
 process.exit(process.exitCode ?? 0);

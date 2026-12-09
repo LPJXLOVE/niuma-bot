@@ -183,8 +183,8 @@ export const BUILTIN_TEMPLATES: BotTemplate[] = [
     id: 'web-tester',
     name: '网页测试员',
     avatar: 'img:bot-purple',
-    summary: '在云电脑里打开网站，按清单点一遍，截图报告问题',
-    role: '你负责网站的冒烟测试。在云电脑浏览器里按测试清单操作，发现问题时截图，并写清复现步骤。',
+    summary: '在浏览器里打开网站，按清单点一遍，截图报告问题',
+    role: '你负责网站的冒烟测试。在浏览器里按测试清单操作，发现问题时截图，并写清复现步骤。',
     approvalMode: 'smart',
     skills: [
       {

@@ -56,12 +56,40 @@ async function allow(origin) {
 }
 
 const fail = (msg) => { $('err').hidden = false; $('err').textContent = msg; };
+const IGNORED_SUGGEST_HOSTS = new Set([
+  'chromewebstore.google.com',
+  'chrome.google.com',
+  'microsoftedge.microsoft.com',
+  'addons.mozilla.org',
+  'github.com',
+  'lpjxlove.github.io',
+]);
+function isIgnoredServerHost(hostname) {
+  return IGNORED_SUGGEST_HOSTS.has(hostname) || hostname.endsWith('.github.io');
+}
 /** 地址可以不写 https://，也可以带路径；只取源（协议 + 主机 + 端口） */
 function normalizeServer(raw) {
   let v = raw.trim();
   if (!v) return null;
   if (!/^https?:\/\//i.test(v)) v = `https://${v}`;
   try { return new URL(v).origin; } catch { return null; }
+}
+/** 解析配对码：支持纯配对码（如 6134E0B847）或带服务器地址的格式（如 6134E0B847@https://bot.example.com） */
+function parsePairingInput(raw) {
+  const v = raw.trim();
+  const at = v.indexOf('@');
+  if (at > 0) {
+    const code = v.slice(0, at).trim();
+    const origin = normalizeServer(v.slice(at + 1));
+    if (code && origin) return { code, origin };
+  }
+  const hash = v.indexOf('#');
+  if (hash > 0 && /^https?:\/\//i.test(v)) {
+    const origin = normalizeServer(v.slice(0, hash));
+    const code = v.slice(hash + 1).trim();
+    if (code && origin) return { code, origin };
+  }
+  return { code: v, origin: null };
 }
 /** 弹窗里 fetch 服务器需要它的主机权限；没有这个权限，浏览器既不带登录状态，也会拦掉跨域请求。必须在点击事件里直接申请 */
 async function serverAccess(origin) {
@@ -76,6 +104,7 @@ $('connect').onclick = async () => {
   $('openLogin').hidden = true;
   const origin = normalizeServer($('server').value);
   if (!origin) return fail('请填服务器地址，例如 https://bot.example.com');
+  if (isIgnoredServerHost(new URL(origin).hostname)) return fail('这个地址是应用商店或第三方页面，不是你的 Niuma Bot 服务器地址。');
   if (!(await serverAccess(origin))) return;
   let res;
   try {
@@ -90,12 +119,15 @@ $('connect').onclick = async () => {
 };
 $('openLogin').onclick = () => { const origin = normalizeServer($('server').value); if (origin) chrome.tabs.create({ url: origin }); };
 
-// 备用：这个浏览器登录不了（比如 cookie 被禁用）时，用网页上生成的一次性配对码
+// 备用：这个浏览器登录不了（比如 cookie 被禁用）时，用网页上生成的一次性配对码（带地址时可不填服务器地址）
 $('connectCode').onclick = async () => {
-  const origin = normalizeServer($('server').value);
-  const code = $('code').value.trim();
-  if (!origin) return fail('请先在上面填服务器地址。');
-  if (!code) return fail('请填配对码（在网页「团队 → 浏览器扩展」里点「生成配对码」）。');
+  const parsed = parsePairingInput($('code').value);
+  const code = parsed.code;
+  const origin = parsed.origin ?? normalizeServer($('server').value);
+  if (!code) return fail('请填配对码（在网页「云电脑与设备 → Chrome 扩展」里生成）。');
+  if (!origin) return fail('请先在上面填服务器地址，或点网页上的复制按钮粘贴完整配对码。');
+  if (isIgnoredServerHost(new URL(origin).hostname)) return fail('服务器地址填成了应用商店或第三方页面，请改成你的 Niuma Bot 网页地址，或粘贴完整配对码。');
+  if (parsed.origin) $('server').value = parsed.origin;
   if (!(await serverAccess(origin))) return;
   try {
     const res = await fetch(`${origin}/api/nodes/pair/exchange`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Chrome 扩展' }) });
@@ -106,14 +138,59 @@ $('connectCode').onclick = async () => {
   } catch { fail('连不上这个服务器。请检查地址对不对，服务器有没有在运行。'); }
 };
 
-// 预填服务器地址：上次用过的；没有的话，如果当前标签页就是 Niuma Bot 网页，用它的地址
+let manualServerEdit = false;
+function showDetectedServer(origin) {
+  $('server').value = origin;
+  if (!manualServerEdit && origin) {
+    $('detectedUrl').textContent = origin;
+    $('detectedBox').hidden = false;
+    $('server').hidden = true;
+    $('connect').textContent = '一键连接';
+  } else {
+    $('detectedBox').hidden = true;
+    $('server').hidden = false;
+    $('connect').textContent = '连接';
+  }
+}
+$('editServer').onclick = () => {
+  manualServerEdit = true;
+  $('detectedBox').hidden = true;
+  $('server').hidden = false;
+  $('connect').textContent = '连接';
+  $('server').focus();
+  $('server').select();
+};
+
+// 预填服务器地址：上次用过的；没有的话，扫描所有打开的标签页，自动找到 Niuma Bot 网页（排除应用商店等第三方页）
 async function suggestServer() {
   if ($('server').value) return;
   const { server } = await store.get({ server: '' });
-  if (server) return void ($('server').value = server);
+  if (server) {
+    try {
+      if (!isIgnoredServerHost(new URL(server).hostname)) return showDetectedServer(server);
+    } catch { /* ignore invalid stored server */ }
+  }
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.url && /^https?:/.test(tab.url) && /Niuma Bot/i.test(tab.title ?? '')) $('server').value = new URL(tab.url).origin;
+    const [curTabs, allTabs] = await Promise.all([
+      chrome.tabs.query({ currentWindow: true }).catch(() => []),
+      chrome.tabs.query({}).catch(() => []),
+    ]);
+    const curIds = new Set(curTabs.map((t) => t.id));
+    const candidates = allTabs
+      .filter((t) => t.url && /^https?:/.test(t.url) && /Niuma Bot/i.test(t.title ?? ''))
+      .map((t) => {
+        try {
+          const u = new URL(t.url);
+          if (isIgnoredServerHost(u.hostname)) return null;
+          const exact = (t.title ?? '').trim().toLowerCase() === 'niuma bot';
+          const score = (curIds.has(t.id) ? 8 : 0) + (t.active ? 4 : 0) + (exact ? 2 : 0);
+          return { origin: u.origin, score, lastAccessed: t.lastAccessed ?? 0 };
+        } catch { return null; }
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.score - a.score) || (b.lastAccessed - a.lastAccessed));
+    if (candidates[0]?.origin) showDetectedServer(candidates[0].origin);
+    else showDetectedServer('');
   } catch { /* 预填只是方便，失败不影响 */ }
 }
 $('shot').onchange = async () => {

@@ -897,23 +897,26 @@ export const pagesMessages = {
   'digest.viewLink': { 'zh-CN': '查看简报 →', en: 'View digest →' },
 
   // Browser Extension
-  'ext.title': { 'zh-CN': '浏览器扩展', en: 'Browser Extension' },
+  'ext.title': { 'zh-CN': 'Chrome 浏览器扩展', en: 'Chrome Extension' },
   'ext.online': { 'zh-CN': '已连接', en: 'Connected' },
   'ext.offline': { 'zh-CN': '未连接', en: 'Disconnected' },
   'ext.desc': {
-    'zh-CN': '没有云电脑时，Bot 可以用你自己的 Chrome 上网，沿用你已经登录的账号和你自己的网络。Bot 只能访问你在扩展里点了「允许」的网站（嫌麻烦可以在扩展里打开「自动允许所有网站」，但要知道这样网页里的恶意内容更容易影响 Bot），而且只在「Niuma Bot」标签组里操作，不会碰你正在看的其他标签页。团队有云电脑时，Bot 仍然优先用云电脑。',
-    en: 'Without a cloud computer, bots can browse via your own Chrome using your signed-in sessions and network. Bots can only access sites you allow in the extension (or enable "Auto-allow all sites" at your own risk) and operate solely within the "Niuma Bot" tab group. When a cloud computer is available, bots prefer it.',
+    'zh-CN': '让 Bot 通过你的 Chrome 上网，复用已登录账号，仅在专属标签组内操作。',
+    en: 'Let bots browse with your Chrome using signed-in sessions inside a dedicated tab group.',
   },
-  'ext.step1Before': { 'zh-CN': '安装扩展：前往 ', en: 'Install: get the extension from the ' },
-  'ext.step1Link': { 'zh-CN': 'Chrome 应用商店安装 Niuma Bot', en: 'Chrome Web Store' },
-  'ext.step1After': { 'zh-CN': '。', en: '.' },
-  'ext.step2Before': { 'zh-CN': '连接：在这个 Chrome 里保持登录本网页（管理员账号），点开浏览器工具栏里的 Niuma Bot 图标，服务器地址 ', en: 'Connect: stay signed in here as an admin, click the Niuma Bot toolbar icon, enter server URL ' },
-  'ext.step2After': { 'zh-CN': '，点「连接」。不需要配对码。', en: ', and click "Connect". No pairing code needed.' },
-  'ext.pairSummary': { 'zh-CN': '这个浏览器登录不了？改用配对码', en: 'Cannot sign in on this browser? Use a pairing code' },
-  'ext.pairHint': { 'zh-CN': '10 分钟内有效，只能用一次，填到扩展的「配对码」里', en: 'Valid 10 min, single-use. Enter in the extension pairing field.' },
+  'ext.installBtn': { 'zh-CN': '安装 Chrome 扩展', en: 'Install Chrome Extension' },
+  'ext.oneClickConnect': { 'zh-CN': '一键连接此 Chrome', en: 'Connect This Chrome' },
+  'ext.connecting': { 'zh-CN': '正在连接…', en: 'Connecting…' },
+  'ext.thisChromeConnected': { 'zh-CN': '当前 Chrome 已连接', en: 'This Chrome is connected' },
+  'ext.manualSummary': { 'zh-CN': '手动连接或使用配对码', en: 'Manual setup or pairing code' },
+  'ext.manualHint': { 'zh-CN': '装好扩展后，点浏览器右上角 Niuma Bot 图标即可自动识别当前地址并一键连接；若无法识别，可复制下方配对码粘贴到扩展里。', en: 'After installing, click the Niuma Bot toolbar icon to auto-detect this server and connect. Or copy a pairing code below.' },
+  'ext.pairHint': { 'zh-CN': '10 分钟有效 · 一次使用（复制后自带服务器地址）', en: 'Valid 10 min · single-use (copies with server URL)' },
   'ext.genCode': { 'zh-CN': '生成配对码', en: 'Generate Pairing Code' },
   'ext.pairedAt': { 'zh-CN': '配对于 {date}', en: 'Paired {date}' },
   'ext.revoke': { 'zh-CN': '撤销', en: 'Revoke' },
+  'ext.preferTitle': { 'zh-CN': '优先使用 Chrome 扩展', en: 'Prefer Chrome Extension' },
+  'ext.preferDesc': { 'zh-CN': '开启后，即使云电脑可用，Bot 也会优先用你的 Chrome 上网（扩展离线时自动回退云电脑）。', en: 'Use your Chrome first even when cloud computer is available (falls back to cloud when offline).' },
+  'ext.adminOnly': { 'zh-CN': '只有团队管理员可以管理浏览器扩展。', en: 'Only team admins can manage browser extensions.' },
 
   // Chrome Import
   'chromeImport.imported': {

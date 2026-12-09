@@ -262,7 +262,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     }),
     browser_navigate: tool({
       description:
-        '用云电脑上的浏览器打开网址。返回页面标题、正文文本和可交互元素列表，每个元素前的 [编号] 用于点击、输入等操作（iframe 里的元素编号形如 2.5）。浏览器的登录状态会保留。',
+        '用当前浏览器（云电脑或用户本机 Chrome 扩展，以系统提示为准）打开网址。返回页面标题、正文文本和可交互元素列表，每个元素前的 [编号] 用于点击、输入等操作（iframe 里的元素编号形如 2.5）。浏览器的登录状态会保留。',
       inputSchema: z.object({ url: z.string(), visual: z.boolean().optional().describe('同时返回带编号标注的截图') }),
       execute: ({ url, visual }: { url: string; visual?: boolean }) => browser({ action: 'navigate', url, visual }),
       toModelOutput: visualOutput(ctx),

@@ -6,15 +6,21 @@
 <style>
   :root { color-scheme: light dark; --bg: #fff; --fg: #111827; --muted: #6b7280; --line: #e5e7eb; --accent: #7c3aed; --ok: #16a34a; --bad: #dc2626; }
   @media (prefers-color-scheme: dark) { :root { --bg: #18181b; --fg: #f4f4f5; --muted: #a1a1aa; --line: #3f3f46; } }
-  body { margin: 0; width: 340px; background: var(--bg); color: var(--fg); font: 13px/1.5 system-ui, sans-serif; }
-  main { padding: 14px; display: grid; gap: 14px; }
+  body { margin: 0; width: 312px; background: var(--bg); color: var(--fg); font: 13px/1.5 system-ui, -apple-system, sans-serif; }
+  main { padding: 14px 16px; display: grid; gap: 12px; }
   h1 { font-size: 14px; margin: 0; display: flex; align-items: center; gap: 8px; }
   h2 { font-size: 12px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
   .dot.connected { background: var(--ok); } .dot.error { background: var(--bad); }
-  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; margin-bottom: 6px; }
-  button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  input { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; margin-bottom: 8px; }
+  button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+  button.full { width: 100%; padding: 8px 12px; }
+  button.link { border: 0; padding: 2px 4px; color: var(--muted); font-size: 12px; }
+  button.link:hover { color: var(--fg); }
+  .server-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; }
+  .server-url { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note { margin: 10px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
   .row:first-of-type { border-top: 0; }
   .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -29,18 +35,24 @@
   <div id="err" class="bad" hidden></div>
 
   <section id="pair" hidden>
-    <h2>连接你的 Niuma Bot</h2>
-    <p class="muted" style="margin:0 0 8px">先在这个 Chrome 里登录 Niuma Bot 网页（管理员账号），再回来点「连接」，不用配对码。</p>
-    <input id="server" placeholder="服务器地址，例如 https://bot.example.com" autocomplete="off">
-    <button id="connect" class="primary">连接</button>
-    <button id="openLogin" hidden>打开登录页</button>
-    <details style="margin-top:10px">
-      <summary class="muted" style="cursor:pointer">这个浏览器登录不了？改用配对码</summary>
-      <p class="muted" style="margin:6px 0">在网页「团队 → 浏览器扩展」里点「生成配对码」，填到这里。</p>
-      <input id="code" placeholder="配对码" autocomplete="off">
-      <button id="connectCode">用配对码连接</button>
+    <div id="detectedBox" class="server-card" hidden>
+      <div style="min-width:0">
+        <div class="muted" style="font-size:11px">已识别服务器</div>
+        <div id="detectedUrl" class="server-url"></div>
+      </div>
+      <button id="editServer" type="button" class="link" style="flex-shrink:0">更换</button>
+    </div>
+    <input id="server" placeholder="服务器地址，如 https://bot.example.com" autocomplete="off">
+    <button id="connect" class="primary full">连接</button>
+    <button id="openLogin" class="full" style="margin-top:6px" hidden>打开登录页</button>
+    <details id="codeDetails" style="margin-top:10px">
+      <summary class="muted" style="cursor:pointer;font-size:12px">改用配对码连接</summary>
+      <div style="margin-top:8px">
+        <input id="code" placeholder="粘贴配对码（云电脑与设备 → Chrome 扩展）" autocomplete="off">
+        <button id="connectCode" class="full">用配对码连接</button>
+      </div>
     </details>
-    <p class="muted">Bot 只能访问你点了「允许」的网站，而且只在紫色的「Niuma Bot」标签组里操作，不会碰你正在看的其他标签页。</p>
+    <p class="note">仅在「Niuma Bot」标签组内操作，网站需授权。</p>
   </section>
 
   <section id="pendingBox" class="alert" hidden>

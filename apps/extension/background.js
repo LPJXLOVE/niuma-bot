@@ -1100,6 +1100,35 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
     return true;
   }
 });
+chrome.runtime.onMessageExternal.addListener((msg, sender, send) => {
+  let origin = '';
+  try {
+    const u = new URL(sender.url ?? '');
+    if (u.protocol === 'http:' || u.protocol === 'https:') origin = u.origin;
+  } catch {}
+  if (!origin) return send({ ok: false, error: '无效的来源页面' });
+  if (msg?.type === 'ping') {
+    config().then(({ server }) => {
+      send({
+        ok: true,
+        state,
+        connected: state === 'connected' && server === origin,
+        server,
+        version: chrome.runtime.getManifest().version,
+      });
+    });
+    return true;
+  }
+  if (msg?.type === 'pair') {
+    const token = typeof msg.token === 'string' ? msg.token.trim() : '';
+    if (!token) return send({ ok: false, error: '缺少连接令牌' });
+    store.set({ server: origin, token, paused: false }).then(() => {
+      send({ ok: true, server: origin });
+    });
+    return true;
+  }
+  return send({ ok: false, error: '不支持的指令' });
+});
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.server || changes.token || changes.paused)) { backoff = 1000; connect(); }
   if (area === 'local' && changes.pending) refreshBadge();

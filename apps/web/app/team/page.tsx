@@ -5,7 +5,6 @@ import { PlusIcon } from '@/components/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { TeamAvatar } from '@/components/avatar';
 import { BrandIcon } from '@/components/brand-icons';
-import { BrowserExtensionSettings } from '@/components/browser-extension-settings';
 import { MailboxSettings } from '@/components/mailbox-settings';
 import { TelegramSettings } from '@/components/telegram-settings';
 import { FeishuSettings } from '@/components/feishu-settings';
@@ -25,7 +24,6 @@ const TEAM_TABS = [
   { id: '\u6210\u5458', key: 'team.tab.members' as const },
   { id: '\u5171\u4eab\u8bb0\u5fc6', key: 'team.tab.memories' as const },
   { id: '\u6d88\u606f\u6e20\u9053', key: 'team.tab.channels' as const },
-  { id: '\u6d4f\u89c8\u5668\u6269\u5c55', key: 'team.tab.extension' as const },
   { id: '\u90ae\u7bb1', key: 'team.tab.mailbox' as const },
   { id: '\u6bcf\u65e5\u7b80\u62a5', key: 'team.tab.digest' as const },
   { id: '\u56e2\u961f', key: 'team.tab.general' as const },
@@ -44,9 +42,13 @@ export default function TeamPage() {
   const [tab, setTabState] = useState<TeamTab>(TEAM_TABS[0].id);
   const [addingMember, setAddingMember] = useState(false);
 
-  // 页签记在地址栏，刷新和分享链接都能回到同一个页签
+  // 页签记在地址栏，刷新和分享链接都能回到同一个页签；旧的「浏览器扩展」入口统一重定向到「云电脑与设备」
   useEffect(() => {
     const qTab = new URLSearchParams(window.location.search).get('tab');
+    if (qTab === '\u6d4f\u89c8\u5668\u6269\u5c55') {
+      window.location.replace('/mobile?tab=extension');
+      return;
+    }
     if (qTab && TEAM_TABS.some((x) => x.id === qTab)) setTabState(qTab as TeamTab);
   }, []);
   const setTab = (t: TeamTab) => {
@@ -165,8 +167,7 @@ export default function TeamPage() {
 
           {tab === TEAM_TABS[1].id && <TeamMemoriesPanel />}
           {tab === TEAM_TABS[2].id && <Channels isAdmin={isAdmin} />}
-          {tab === TEAM_TABS[3].id && (isAdmin ? <BrowserExtensionSettings /> : <div className="card p-4 text-sm text-muted">{t('team.extAdminOnly')}</div>)}
-          {tab === TEAM_TABS[4].id && (
+          {tab === TEAM_TABS[3].id && (
             isAdmin ? (
               <div className="card space-y-3 p-4 sm:p-5">
                 <p className="text-xs text-muted">{t('team.mailboxDesc')}</p>
@@ -176,14 +177,14 @@ export default function TeamPage() {
               <div className="card p-5 text-center text-sm text-muted">{t('team.mailboxAdminOnly')}</div>
             )
           )}
-          {tab === TEAM_TABS[5].id && (
+          {tab === TEAM_TABS[4].id && (
             <div className="card space-y-3 p-4 sm:p-5">
               <p className="text-xs text-muted">{t('team.digestDesc')}</p>
               <DigestSettings isAdmin={isAdmin} embedded />
             </div>
           )}
 
-          {tab === TEAM_TABS[6].id && (
+          {tab === TEAM_TABS[5].id && (
             <>
               <div className="card space-y-2.5 p-4 sm:p-5">
                 <div className="label">{t('team.nameLabel')}</div>

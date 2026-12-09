@@ -7,6 +7,7 @@ import { MobileLiveView, type MobileDeviceItem } from '@/components/mobile-live-
 import { LiveView } from '@/components/live-view';
 import { BrowserProfiles } from '@/components/browser-profiles';
 import { ChromeImport } from '@/components/chrome-import';
+import { BrowserExtensionSettings } from '@/components/browser-extension-settings';
 import { MonitorIcon, PlusIcon, RefreshIcon, SmartphoneIcon } from '@/components/icons';
 import { Dialog } from '@/components/dialog';
 
@@ -45,7 +46,7 @@ interface SandboxStatusResponse {
   message?: string;
 }
 
-type MainTab = 'cloud' | 'mobile';
+type MainTab = 'cloud' | 'extension' | 'mobile';
 type AddMode = 'discover' | 'pair' | 'android' | 'ios';
 
 export default function DevicesCenterPage() {
@@ -58,8 +59,15 @@ export default function DevicesCenterPage() {
 
 function DevicesCenter() {
   const searchParams = useSearchParams();
-  const initialTab: MainTab = searchParams.get('tab') === 'cloud' ? 'cloud' : 'mobile';
-  const [tab, setTab] = useState<MainTab>(initialTab);
+  const qTab = searchParams.get('tab');
+  const initialTab: MainTab = qTab === 'cloud' ? 'cloud' : qTab === 'extension' ? 'extension' : 'mobile';
+  const [tab, setTabState] = useState<MainTab>(initialTab);
+  const setTab = (next: MainTab) => {
+    setTabState(next);
+    const u = new URL(window.location.href);
+    u.searchParams.set('tab', next);
+    window.history.replaceState(null, '', u.toString());
+  };
 
   // 云电脑状态与预览
   const [sandbox, setSandbox] = useState<SandboxStatusResponse | null>(null);
@@ -280,7 +288,7 @@ function DevicesCenter() {
                 <h1 className="text-lg font-semibold">云电脑与设备</h1>
               </div>
               <p className="mt-1 text-xs text-muted">
-                管理团队的云电脑浏览器环境与 Android / iOS 手机设备，支持实时画面预览与人工接管。
+                管理团队的云电脑浏览器、Chrome 扩展与 Android / iOS 手机设备，支持实时画面预览与人工接管。
               </p>
             </div>
             <button type="button" className="btn shrink-0 text-xs" onClick={load} disabled={loading}>
@@ -294,11 +302,12 @@ function DevicesCenter() {
               value={tab}
               onChange={(next) => {
                 setTab(next);
-                if (next === 'cloud') setPreviewId(null);
-                else setCloudPreview(false);
+                if (next !== 'mobile') setPreviewId(null);
+                if (next !== 'cloud') setCloudPreview(false);
               }}
               options={[
                 { value: 'cloud', label: '云电脑' },
+                { value: 'extension', label: 'Chrome 扩展' },
                 { value: 'mobile', label: `手机设备 (${onlineCount}/${devices.length})` },
               ]}
             />
@@ -313,7 +322,7 @@ function DevicesCenter() {
                   {cloudPreview ? '收起实时画面' : '打开实时画面'}
                 </button>
               )
-            ) : (
+            ) : tab === 'mobile' ? (
               <button
                 type="button"
                 className="btn-primary h-8 px-3 text-xs"
@@ -327,7 +336,7 @@ function DevicesCenter() {
                   </span>
                 )}
               </button>
-            )}
+            ) : null}
           </div>
 
           {notice && <div className="rounded-xl border border-ok/30 bg-ok/10 px-3.5 py-2.5 text-xs text-fg">{notice}</div>}
@@ -358,14 +367,19 @@ function DevicesCenter() {
               </div>
 
               {sandbox && !sandbox.ready && (
-                <div className="rounded-xl border border-warn/30 bg-warn/10 px-3.5 py-2.5 text-xs text-fg">
-                  {sandbox.message ?? '请先启动 Docker 并准备云电脑镜像后刷新状态。'}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn/30 bg-warn/10 px-3.5 py-2.5 text-xs text-fg">
+                  <span>{sandbox.message ?? '云电脑暂不可用，可先启动 Docker 或改用本机 Chrome 扩展。'}</span>
+                  <button type="button" className="shrink-0 font-medium text-accent hover:underline" onClick={() => setTab('extension')}>
+                    改用 Chrome 扩展 →
+                  </button>
                 </div>
               )}
 
               <BrowserProfiles onChange={setBrowserProfiles} />
               <ChromeImport targetProfiles={browserProfiles} />
             </div>
+          ) : tab === 'extension' ? (
+            <BrowserExtensionSettings />
           ) : (
             <div className="space-y-5">
               {/* 环境状态胶囊 */}
