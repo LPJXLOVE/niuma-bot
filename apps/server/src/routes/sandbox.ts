@@ -6,7 +6,8 @@ import { getVncTarget, sandboxCall, sandboxStatus } from '../sandbox/index.js';
 import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { draftFromRecording } from '../lib/recording.js';
-import { createBrowserProfile, deleteBrowserProfile, getBrowserProfileProxy, listBrowserProfiles, normalizeProxyInput, resolveBrowserProfileId, resolveStoredProxy, updateBrowserProfile } from '../lib/browser-profiles.js';
+import { createBrowserProfile, deleteBrowserProfile, getBrowserProfileProxy, listBrowserProfiles, normalizeKeepaliveInput, normalizeProxyInput, resolveBrowserProfileId, resolveStoredProxy, updateBrowserProfile } from '../lib/browser-profiles.js';
+import { runBrowserKeepalive } from '../lib/browser-keepalive.js';
 import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 
@@ -76,7 +77,17 @@ export async function sandboxRoutes(app: FastifyInstance) {
     })
     .nullish();
 
-  /** 团队浏览器身份（多账号自由分配，支持按身份配置独立代理）：成员可读，管理员可增删改 */
+  const keepaliveSchema = z
+    .object({
+      enabled: z.boolean(),
+      cron: z.string().max(80).optional(),
+      timezone: z.string().max(64).optional(),
+      urls: z.array(z.string().max(500)).max(3),
+      expectedUrlPrefix: z.string().max(300).nullish(),
+    })
+    .nullish();
+
+  /** 团队浏览器身份（多账号自由分配，支持按身份配置独立代理与定时保活）：成员可读，管理员可增删改 */
   app.get('/api/sandbox/browser-profiles', async (req) => listBrowserProfiles(tenant(req).teamId));
   app.post('/api/sandbox/browser-profiles', async (req) => {
     const { teamId } = requireTeamAdmin(req);
@@ -85,6 +96,7 @@ export async function sandboxRoutes(app: FastifyInstance) {
         name: z.string().min(1).max(40),
         description: z.string().max(120).optional(),
         proxy: proxySchema,
+        keepalive: keepaliveSchema,
       })
       .parse(req.body);
     return createBrowserProfile(teamId, b);
@@ -96,9 +108,16 @@ export async function sandboxRoutes(app: FastifyInstance) {
         name: z.string().min(1).max(40).optional(),
         description: z.string().max(120).optional(),
         proxy: proxySchema,
+        keepalive: keepaliveSchema,
       })
       .parse(req.body);
     return updateBrowserProfile(teamId, req.params.id, b);
+  });
+  app.post<{ Params: { id: string } }>('/api/sandbox/browser-profiles/:id/keepalive-now', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const b = z.object({ keepalive: keepaliveSchema }).optional().parse(req.body ?? undefined);
+    const overrideConfig = b?.keepalive !== undefined ? normalizeKeepaliveInput(b.keepalive, null) ?? undefined : undefined;
+    return runBrowserKeepalive(teamId, req.params.id, { manual: true, overrideConfig });
   });
   app.post<{ Params: { id: string } }>('/api/sandbox/browser-profiles/:id/test-proxy', async (req) => {
     const { teamId } = requireTeamAdmin(req);

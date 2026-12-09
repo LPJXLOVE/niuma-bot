@@ -54,11 +54,28 @@ export interface BrowserProxy {
   hasPassword: boolean;
   bypass?: string;
 }
+export interface BrowserKeepaliveState {
+  status: 'ok' | 'expired' | 'error' | 'skipped';
+  checkedAt: string;
+  finalUrl?: string;
+  reason?: string;
+  alertedAt?: string;
+}
+export interface BrowserKeepalive {
+  enabled: boolean;
+  cron: string;
+  timezone: string;
+  urls: string[];
+  expectedUrlPrefix?: string;
+  nextRunAt: string | null;
+  state: BrowserKeepaliveState | null;
+}
 export interface BrowserProfile {
   id: string;
   name: string;
   description?: string;
   proxy?: BrowserProxy | null;
+  keepalive?: BrowserKeepalive | null;
   isDefault: boolean;
   createdAt: string;
   usedBy: { id: string; name: string }[];

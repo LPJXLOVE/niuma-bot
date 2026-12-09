@@ -39,6 +39,8 @@ const routineWorker = new Worker<{ routineId: string }>(
   async (job) => {
     // 对话忙时排队的 Webhook（见 lib/webhook-queue.ts）：抛错会让 BullMQ 稍后重试
     if (job.name === 'webhook') return (await import('./lib/webhook-queue.js')).processWebhookJob(job as any);
+    // 浏览器身份无大模型保活（见 lib/browser-keepalive.ts）
+    if (job.name === 'browser-keepalive') return (await import('./lib/browser-keepalive.js')).runScheduledKeepalive(job.data as any);
     const [r] = await db.select().from(schema.routines).where(eq(schema.routines.id, job.data.routineId));
     if (!r || !r.enabled) return;
     try {
@@ -84,6 +86,11 @@ const mailWorker = new Worker('mail', async () => {
   await Promise.allSettled([pollAllMailboxes(), pollGithubRoutines(), pollFactories(), pollEventSources()]);
 }, { connection: createRedis(), concurrency: 1 });
 await mailQueue.upsertJobScheduler('mail-poll', { every: 60_000 }, { name: 'poll', opts: { removeOnComplete: true, removeOnFail: 50 } });
+// 启动时补齐浏览器身份保活调度（防止 Redis 重建后定时丢失）
+void import('./lib/browser-keepalive.js')
+  .then(({ syncAllBrowserKeepalives }) => syncAllBrowserKeepalives())
+  .then((n) => { if (n > 0) console.log(`[browser-keepalive] synced ${n} schedule(s)`); })
+  .catch((e) => console.error('[browser-keepalive] startup sync failed:', e));
 
 // 每日简报
 const reflectWorker = new Worker<{ conversationId: string; botId?: string }>('reflections', async (job) => { await reflectConversation(job.data.conversationId, job.data.botId); await maybeConsolidateForConversation(job.data.conversationId); }, { connection: createRedis(), concurrency: 4 });

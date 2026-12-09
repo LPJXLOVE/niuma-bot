@@ -4,9 +4,12 @@ import { db, schema } from '../db/index.js';
 import { decrypt, encrypt } from './crypto.js';
 import { getSetting, setSetting } from './settings.js';
 import { sandboxCall } from '../sandbox/index.js';
+import { checkCron, nextRuns } from './cron.js';
 
 export const DEFAULT_BROWSER_PROFILE_ID = 'default';
 export const DEFAULT_PROXY_BYPASS = 'localhost,127.0.0.1,.local';
+export const DEFAULT_KEEPALIVE_CRON = '0 9,21 * * *';
+export const DEFAULT_KEEPALIVE_TZ = 'Asia/Shanghai';
 
 export interface StoredBrowserProxy {
   /** 标准代理地址（不含账密），例如 http://1.2.3.4:8080 或 socks5://1.2.3.4:1080 */
@@ -39,11 +42,42 @@ export interface BrowserProxyInput {
   bypass?: string;
 }
 
+export interface BrowserKeepaliveConfig {
+  enabled: boolean;
+  cron: string;
+  timezone: string;
+  urls: string[];
+  expectedUrlPrefix?: string;
+}
+
+export interface BrowserKeepaliveState {
+  status: 'ok' | 'expired' | 'error' | 'skipped';
+  checkedAt: string;
+  finalUrl?: string;
+  reason?: string;
+  alertedAt?: string;
+}
+
+export interface BrowserKeepaliveInput {
+  enabled: boolean;
+  cron?: string;
+  timezone?: string;
+  urls: string[];
+  expectedUrlPrefix?: string | null;
+}
+
+export interface BrowserKeepaliveView extends BrowserKeepaliveConfig {
+  nextRunAt: string | null;
+  state: BrowserKeepaliveState | null;
+}
+
 export interface StoredBrowserProfile {
   id: string;
   name: string;
   description?: string;
   proxy?: StoredBrowserProxy | null;
+  keepalive?: BrowserKeepaliveConfig | null;
+  keepaliveState?: BrowserKeepaliveState | null;
   createdAt: string;
 }
 
@@ -52,6 +86,7 @@ export interface BrowserProfileView {
   name: string;
   description?: string;
   proxy?: BrowserProxyView | null;
+  keepalive?: BrowserKeepaliveView | null;
   createdAt: string;
   isDefault: boolean;
   usedBy: { id: string; name: string }[];
@@ -135,6 +170,78 @@ function toProxyView(p?: StoredBrowserProxy | null): BrowserProxyView | null {
   };
 }
 
+export function normalizeKeepaliveInput(
+  input: BrowserKeepaliveInput | null | undefined,
+  existing?: BrowserKeepaliveConfig | null,
+): BrowserKeepaliveConfig | null {
+  if (input === null) return null;
+  if (input === undefined) return existing ?? null;
+  const enabled = Boolean(input.enabled);
+  const timezone = (input.timezone?.trim() || existing?.timezone || DEFAULT_KEEPALIVE_TZ).slice(0, 64);
+  const cron = (input.cron?.trim() || existing?.cron || DEFAULT_KEEPALIVE_CRON).slice(0, 80);
+  const rawUrls = Array.isArray(input.urls) ? input.urls : [];
+  const urls: string[] = [];
+  for (const item of rawUrls) {
+    const trimmed = String(item ?? '').trim();
+    if (!trimmed) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw bad(`保活网址格式不正确：${trimmed}`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw bad(`保活网址仅支持 http / https：${trimmed}`);
+    }
+    const clean = parsed.toString().slice(0, 500);
+    if (!urls.includes(clean)) urls.push(clean);
+    if (urls.length >= 3) break;
+  }
+  if (enabled && urls.length === 0) {
+    throw bad('开启保活前请至少填写 1 个有效的保活网址');
+  }
+  if (enabled || cron) {
+    try {
+      checkCron(cron, timezone);
+    } catch (e: any) {
+      throw bad(e?.message || '保活定时规则（cron）格式不正确');
+    }
+  }
+  const expectedRaw =
+    input.expectedUrlPrefix !== undefined
+      ? (input.expectedUrlPrefix ?? '').trim()
+      : (existing?.expectedUrlPrefix ?? '');
+  const expectedUrlPrefix = expectedRaw.slice(0, 300) || undefined;
+  if (!enabled && urls.length === 0) return null;
+  return {
+    enabled,
+    cron,
+    timezone,
+    urls,
+    ...(expectedUrlPrefix ? { expectedUrlPrefix } : {}),
+  };
+}
+
+function toKeepaliveView(
+  cfg?: BrowserKeepaliveConfig | null,
+  state?: BrowserKeepaliveState | null,
+): BrowserKeepaliveView | null {
+  if (!cfg) return null;
+  let nextRunAt: string | null = null;
+  if (cfg.enabled && cfg.urls.length > 0 && cfg.cron) {
+    try {
+      nextRunAt = nextRuns(cfg.cron, cfg.timezone || DEFAULT_KEEPALIVE_TZ, 1)[0] ?? null;
+    } catch {
+      nextRunAt = null;
+    }
+  }
+  return {
+    ...cfg,
+    nextRunAt,
+    state: state ?? null,
+  };
+}
+
 export function resolveStoredProxy(p?: StoredBrowserProxy | null): ResolvedBrowserProxy | null {
   if (!p?.server) return null;
   let password: string | undefined;
@@ -159,16 +266,27 @@ async function readStored(teamId: string): Promise<StoredBrowserProfile[]> {
   return raw.filter((p) => p && typeof p.id === 'string' && p.id !== DEFAULT_BROWSER_PROFILE_ID && typeof p.name === 'string');
 }
 
+interface DefaultProfileMeta {
+  proxy?: StoredBrowserProxy | null;
+  keepalive?: BrowserKeepaliveConfig | null;
+  keepaliveState?: BrowserKeepaliveState | null;
+}
+
+async function readDefaultMeta(teamId: string): Promise<DefaultProfileMeta> {
+  const raw = await getSetting<DefaultProfileMeta>(defaultMetaKeyOf(teamId));
+  return raw && typeof raw === 'object' ? raw : {};
+}
+
 async function readDefaultProxy(teamId: string): Promise<StoredBrowserProxy | null> {
-  const raw = await getSetting<{ proxy?: StoredBrowserProxy | null }>(defaultMetaKeyOf(teamId));
-  return raw?.proxy?.server ? raw.proxy : null;
+  const raw = await readDefaultMeta(teamId);
+  return raw.proxy?.server ? raw.proxy : null;
 }
 
 /** 列出团队所有浏览器身份（包含内置的「默认共享」以及各身份正在被哪些 Bot 使用） */
 export async function listBrowserProfiles(teamId: string): Promise<BrowserProfileView[]> {
-  const [custom, defaultProxy, teamBots] = await Promise.all([
+  const [custom, defaultMeta, teamBots] = await Promise.all([
     readStored(teamId),
-    readDefaultProxy(teamId),
+    readDefaultMeta(teamId),
     db.select({ id: schema.bots.id, name: schema.bots.name, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.teamId, teamId)),
   ]);
   const validIds = new Set([DEFAULT_BROWSER_PROFILE_ID, ...custom.map((p) => p.id)]);
@@ -184,7 +302,8 @@ export async function listBrowserProfiles(teamId: string): Promise<BrowserProfil
     id: DEFAULT_BROWSER_PROFILE_ID,
     name: '默认共享',
     description: '团队内所有未单独指定身份的 Bot 共用这里的登录状态',
-    proxy: toProxyView(defaultProxy),
+    proxy: toProxyView(defaultMeta.proxy?.server ? defaultMeta.proxy : null),
+    keepalive: toKeepaliveView(defaultMeta.keepalive, defaultMeta.keepaliveState),
     createdAt: '',
     isDefault: true,
     usedBy: usedMap.get(DEFAULT_BROWSER_PROFILE_ID) ?? [],
@@ -196,6 +315,7 @@ export async function listBrowserProfiles(teamId: string): Promise<BrowserProfil
       name: p.name,
       description: p.description,
       proxy: toProxyView(p.proxy),
+      keepalive: toKeepaliveView(p.keepalive, p.keepaliveState),
       createdAt: p.createdAt,
       isDefault: false,
       usedBy: usedMap.get(p.id) ?? [],
@@ -217,7 +337,7 @@ export async function getBrowserProfileProxy(teamId: string, profileId?: string 
 
 export async function createBrowserProfile(
   teamId: string,
-  input: { name: string; description?: string; proxy?: BrowserProxyInput | null },
+  input: { name: string; description?: string; proxy?: BrowserProxyInput | null; keepalive?: BrowserKeepaliveInput | null },
 ): Promise<BrowserProfileView> {
   const name = input.name.trim();
   if (!name) throw bad('身份名称不能为空');
@@ -225,19 +345,26 @@ export async function createBrowserProfile(
   if (custom.length >= 30) throw bad('一个团队最多创建 30 个自定义浏览器身份');
   if (custom.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw bad('已经有同名的浏览器身份');
   const proxy = normalizeProxyInput(input.proxy, null);
+  const keepalive = normalizeKeepaliveInput(input.keepalive, null);
   const item: StoredBrowserProfile = {
     id: `bp_${randomBytes(6).toString('hex')}`,
     name: name.slice(0, 40),
     description: input.description?.trim().slice(0, 120) || undefined,
     ...(proxy ? { proxy } : {}),
+    ...(keepalive ? { keepalive } : {}),
     createdAt: new Date().toISOString(),
   };
   await setSetting(keyOf(teamId), [...custom, item]);
+  if (keepalive) {
+    const { syncKeepaliveSchedule } = await import('./browser-keepalive.js');
+    await syncKeepaliveSchedule(teamId, item.id, keepalive);
+  }
   return {
     id: item.id,
     name: item.name,
     description: item.description,
     proxy: toProxyView(item.proxy),
+    keepalive: toKeepaliveView(item.keepalive, null),
     createdAt: item.createdAt,
     isDefault: false,
     usedBy: [],
@@ -247,15 +374,31 @@ export async function createBrowserProfile(
 export async function updateBrowserProfile(
   teamId: string,
   id: string,
-  input: { name?: string; description?: string; proxy?: BrowserProxyInput | null },
+  input: { name?: string; description?: string; proxy?: BrowserProxyInput | null; keepalive?: BrowserKeepaliveInput | null },
 ): Promise<BrowserProfileView> {
   if (id === DEFAULT_BROWSER_PROFILE_ID) {
-    if (input.proxy === undefined) throw bad('默认共享身份仅支持修改代理配置');
-    const prevProxy = await readDefaultProxy(teamId);
-    const nextProxy = normalizeProxyInput(input.proxy, prevProxy);
-    await setSetting(defaultMetaKeyOf(teamId), { proxy: nextProxy });
-    // 重启默认浏览器实例让新代理生效（磁盘登录态完整保留）
-    await sandboxCall(teamId, '/browser', { action: 'restart_profile', profile: DEFAULT_BROWSER_PROFILE_ID }, 15_000).catch(() => {});
+    if (input.proxy === undefined && input.keepalive === undefined) {
+      throw bad('默认共享身份仅支持修改代理或登录保活配置');
+    }
+    const prevMeta = await readDefaultMeta(teamId);
+    const proxyChanged = input.proxy !== undefined;
+    const keepaliveChanged = input.keepalive !== undefined;
+    const nextProxy = proxyChanged ? normalizeProxyInput(input.proxy, prevMeta.proxy ?? null) : (prevMeta.proxy ?? null);
+    const nextKeepalive = keepaliveChanged ? normalizeKeepaliveInput(input.keepalive, prevMeta.keepalive ?? null) : (prevMeta.keepalive ?? null);
+    await setSetting(defaultMetaKeyOf(teamId), {
+      ...prevMeta,
+      proxy: nextProxy,
+      keepalive: nextKeepalive,
+      ...(keepaliveChanged && !nextKeepalive ? { keepaliveState: null } : {}),
+    });
+    if (proxyChanged) {
+      // 重启默认浏览器实例让新代理生效（磁盘登录态完整保留）
+      await sandboxCall(teamId, '/browser', { action: 'restart_profile', profile: DEFAULT_BROWSER_PROFILE_ID }, 15_000).catch(() => {});
+    }
+    if (keepaliveChanged) {
+      const { syncKeepaliveSchedule } = await import('./browser-keepalive.js');
+      await syncKeepaliveSchedule(teamId, DEFAULT_BROWSER_PROFILE_ID, nextKeepalive);
+    }
     const all = await listBrowserProfiles(teamId);
     return all.find((p) => p.id === DEFAULT_BROWSER_PROFILE_ID)!;
   }
@@ -268,17 +411,25 @@ export async function updateBrowserProfile(
   if (custom.some((p, i) => i !== idx && p.name.toLowerCase() === nextName.toLowerCase())) throw bad('已经有同名的浏览器身份');
 
   const proxyChanged = input.proxy !== undefined;
+  const keepaliveChanged = input.keepalive !== undefined;
   const nextProxy = proxyChanged ? normalizeProxyInput(input.proxy, custom[idx].proxy) : custom[idx].proxy;
+  const nextKeepalive = keepaliveChanged ? normalizeKeepaliveInput(input.keepalive, custom[idx].keepalive) : custom[idx].keepalive;
 
   custom[idx] = {
     ...custom[idx],
     name: nextName.slice(0, 40),
     description: input.description !== undefined ? (input.description.trim().slice(0, 120) || undefined) : custom[idx].description,
     proxy: nextProxy ?? null,
+    keepalive: nextKeepalive ?? null,
+    ...(keepaliveChanged && !nextKeepalive ? { keepaliveState: null } : {}),
   };
   await setSetting(keyOf(teamId), custom);
   if (proxyChanged) {
     await sandboxCall(teamId, '/browser', { action: 'restart_profile', profile: id }, 15_000).catch(() => {});
+  }
+  if (keepaliveChanged) {
+    const { syncKeepaliveSchedule } = await import('./browser-keepalive.js');
+    await syncKeepaliveSchedule(teamId, id, nextKeepalive);
   }
   const all = await listBrowserProfiles(teamId);
   return all.find((p) => p.id === id)!;
@@ -289,6 +440,8 @@ export async function deleteBrowserProfile(teamId: string, id: string): Promise<
   const custom = await readStored(teamId);
   if (!custom.some((p) => p.id === id)) throw bad('找不到这个浏览器身份', 404);
   await setSetting(keyOf(teamId), custom.filter((p) => p.id !== id));
+  const { removeKeepaliveSchedule } = await import('./browser-keepalive.js');
+  await removeKeepaliveSchedule(teamId, id);
 
   // 把绑定了这个身份的 Bot 重置回默认共享
   const teamBots = await db.select({ id: schema.bots.id, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.teamId, teamId));
@@ -303,6 +456,70 @@ export async function deleteBrowserProfile(teamId: string, id: string): Promise<
   // 通知云电脑关闭对应浏览器窗口并清理磁盘目录（云电脑未启动时忽略）
   await sandboxCall(teamId, '/browser', { action: 'delete_profile', profile: id }, 20_000).catch(() => {});
   return { deleted: true, resetBots };
+}
+
+/** 供保活执行器读取身份信息与关联 Bot 列表 */
+export async function getBrowserProfileForKeepalive(
+  teamId: string,
+  profileId: string,
+): Promise<{
+  id: string;
+  name: string;
+  keepalive: BrowserKeepaliveConfig | null;
+  keepaliveState: BrowserKeepaliveState | null;
+  usedByBotIds: string[];
+} | null> {
+  const [custom, defaultMeta, teamBots] = await Promise.all([
+    readStored(teamId),
+    readDefaultMeta(teamId),
+    db.select({ id: schema.bots.id, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.teamId, teamId)),
+  ]);
+  const validIds = new Set([DEFAULT_BROWSER_PROFILE_ID, ...custom.map((p) => p.id)]);
+  const pid = !profileId || profileId === DEFAULT_BROWSER_PROFILE_ID ? DEFAULT_BROWSER_PROFILE_ID : profileId;
+  const usedByBotIds = teamBots
+    .filter((b) => {
+      const rawId = b.agentConfig?.browserProfileId;
+      const resolved = rawId && validIds.has(rawId) ? rawId : DEFAULT_BROWSER_PROFILE_ID;
+      return resolved === pid;
+    })
+    .map((b) => b.id);
+
+  if (pid === DEFAULT_BROWSER_PROFILE_ID) {
+    return {
+      id: DEFAULT_BROWSER_PROFILE_ID,
+      name: '默认共享',
+      keepalive: defaultMeta.keepalive ?? null,
+      keepaliveState: defaultMeta.keepaliveState ?? null,
+      usedByBotIds,
+    };
+  }
+  const hit = custom.find((p) => p.id === pid);
+  if (!hit) return null;
+  return {
+    id: hit.id,
+    name: hit.name,
+    keepalive: hit.keepalive ?? null,
+    keepaliveState: hit.keepaliveState ?? null,
+    usedByBotIds,
+  };
+}
+
+/** 持久化保活最近一次检查状态 */
+export async function saveBrowserProfileKeepaliveState(
+  teamId: string,
+  profileId: string,
+  state: BrowserKeepaliveState,
+): Promise<void> {
+  if (profileId === DEFAULT_BROWSER_PROFILE_ID) {
+    const prevMeta = await readDefaultMeta(teamId);
+    await setSetting(defaultMetaKeyOf(teamId), { ...prevMeta, keepaliveState: state });
+    return;
+  }
+  const custom = await readStored(teamId);
+  const idx = custom.findIndex((p) => p.id === profileId);
+  if (idx < 0) return;
+  custom[idx] = { ...custom[idx], keepaliveState: state };
+  await setSetting(keyOf(teamId), custom);
 }
 
 /** 校验身份 ID 是否属于当前团队，无效时安全回退 default */
