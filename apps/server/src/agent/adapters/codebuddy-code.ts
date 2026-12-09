@@ -38,49 +38,87 @@ export function parseCodebuddySessionUsage(
   opts: { requestId?: string | null; sinceMs?: number } = {},
 ): CodebuddyTurnUsage | null {
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
-  let inputTokens = 0;
-  let cachedInputTokens = 0;
-  let outputTokens = 0;
-  let reasoningTokens = 0;
-  let calls = 0;
-
+  const entries: any[] = [];
   for (const rawLine of jsonl.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    let entry: any;
     try {
-      entry = JSON.parse(line);
+      entries.push(JSON.parse(line));
     } catch {
       continue;
     }
-    if (entry?.role !== 'assistant') continue;
-    const pd = entry.providerData ?? {};
-    if (opts.requestId) {
-      const reqId = pd.conversationRequestId ?? entry._meta?.['codebuddy.ai/conversationRequestId'] ?? entry._meta?.['codebuddy.ai/requestId'];
-      if (reqId && reqId !== opts.requestId) continue;
-      if (!reqId && typeof opts.sinceMs === 'number' && typeof entry.timestamp === 'number' && entry.timestamp < opts.sinceMs) continue;
-    } else if (typeof opts.sinceMs === 'number' && typeof entry.timestamp === 'number' && entry.timestamp < opts.sinceMs) {
-      continue;
-    }
-
-    const msgUsage = entry.message?.usage ?? {};
-    const pdUsage = pd.usage ?? {};
-    const raw = pd.rawUsage ?? {};
-
-    const inp = num(msgUsage.input_tokens) || num(pdUsage.inputTokens) || num(raw.prompt_tokens);
-    const out = num(msgUsage.output_tokens) || num(pdUsage.outputTokens) || num(raw.completion_tokens);
-    const cached = num(raw.cache_read_input_tokens) || num(raw.cached_tokens) || num(raw.prompt_cache_hit_tokens) || num(pdUsage.inputTokensDetails?.[0]?.cached_tokens);
-    const reasoning = num(raw.completion_thinking_tokens) || num(raw.completion_tokens_details?.reasoning_tokens) || num(pdUsage.outputTokensDetails?.[0]?.reasoning_tokens);
-
-    if (inp === 0 && out === 0) continue;
-    inputTokens += inp;
-    cachedInputTokens += cached;
-    outputTokens += out;
-    reasoningTokens += reasoning;
-    calls += 1;
   }
 
-  return calls > 0 ? { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, calls } : null;
+  const aggregate = (filter: { requestId?: string | null; sinceMs?: number }): CodebuddyTurnUsage | null => {
+    let inputTokens = 0;
+    let cachedInputTokens = 0;
+    let outputTokens = 0;
+    let reasoningTokens = 0;
+    let calls = 0;
+    const seenSteps = new Set<string>();
+
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue;
+      // CodeBuddy 会把每次模型调用的 usage 挂在该步最后一条输出记录上：
+      // 纯文本收尾时是 type:"message", role:"assistant"；触发工具调用时是 type:"function_call"（无 role 字段）
+      if (entry.role === 'user' || entry.type === 'context-usage') continue;
+
+      const pd = entry.providerData ?? {};
+      if (filter.requestId) {
+        const reqId = pd.conversationRequestId ?? entry._meta?.['codebuddy.ai/conversationRequestId'] ?? entry._meta?.['codebuddy.ai/requestId'];
+        if (reqId && reqId !== filter.requestId) continue;
+        if (!reqId && typeof filter.sinceMs === 'number' && typeof entry.timestamp === 'number' && entry.timestamp < filter.sinceMs) continue;
+      } else if (typeof filter.sinceMs === 'number' && typeof entry.timestamp === 'number' && entry.timestamp < filter.sinceMs) {
+        continue;
+      }
+
+      const msgUsage = entry.message?.usage ?? {};
+      const pdUsage = pd.usage ?? {};
+      const raw = pd.rawUsage ?? {};
+
+      const inp = num(msgUsage.input_tokens) || num(pdUsage.inputTokens) || num(raw.prompt_tokens);
+      const out = num(msgUsage.output_tokens) || num(pdUsage.outputTokens) || num(raw.completion_tokens);
+      const cached =
+        num(msgUsage.cache_read_input_tokens) ||
+        num(raw.cache_read_input_tokens) ||
+        num(raw.cached_tokens) ||
+        num(raw.prompt_cache_hit_tokens) ||
+        num(raw.prompt_tokens_details?.cached_tokens) ||
+        num(pdUsage.inputTokensDetails?.[0]?.cached_tokens);
+      const reasoning =
+        num(raw.completion_thinking_tokens) ||
+        num(raw.completion_tokens_details?.reasoning_tokens) ||
+        num(pdUsage.outputTokensDetails?.[0]?.reasoning_tokens);
+
+      if (inp === 0 && out === 0) continue;
+
+      const stepKey = typeof pd.messageId === 'string' && pd.messageId
+        ? `msg:${pd.messageId}`
+        : pd.conversationRequestId && pd.stepSeq != null
+          ? `step:${pd.conversationRequestId}:${pd.stepSeq}`
+          : null;
+      if (stepKey) {
+        if (seenSteps.has(stepKey)) continue;
+        seenSteps.add(stepKey);
+      }
+
+      inputTokens += inp;
+      cachedInputTokens += cached;
+      outputTokens += out;
+      reasoningTokens += reasoning;
+      calls += 1;
+    }
+
+    return calls > 0 ? { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, calls } : null;
+  };
+
+  const byReq = aggregate(opts);
+  if (byReq) return byReq;
+  // 若 ACP _meta 返回的 requestId 字段与 JSONL 内的 conversationRequestId 不一致，回退按时间戳窗口汇总
+  if (opts.requestId && typeof opts.sinceMs === 'number') {
+    return aggregate({ sinceMs: opts.sinceMs });
+  }
+  return null;
 }
 
 /**

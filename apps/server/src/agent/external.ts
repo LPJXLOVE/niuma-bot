@@ -455,7 +455,7 @@ export async function runExternalAgent(
       }
       if (toInsert.length) await db.insert(schema.memories).values(toInsert);
     }
-    return { messages: acpRes.messages, usage: acpRes.usage, failure: acpRes.failure ?? null };
+    return { messages: acpRes.messages, usage: resolvedUsage, failure: acpRes.failure ?? null };
   }
 
   let spec: AgentSpec;

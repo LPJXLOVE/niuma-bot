@@ -13,6 +13,8 @@ after(async () => {
 });
 import { ENGINE_CAPABILITIES, engineLabel, getEngineCapabilities } from '../src/agent/adapters/types.js';
 import { probeAcpCommand, runAcpAgent } from '../src/agent/adapters/acp.js';
+import { parseCodebuddySessionUsage } from '../src/agent/adapters/codebuddy-code.js';
+import { normalizeUsage } from '../src/lib/usage.js';
 import { buildPortableHandoff, compactHandoffText, GROUP_CLI_SESSION_ROLLOVER_INPUT_TOKENS, shouldRolloverGroupSession } from '../src/lib/context-handoff.js';
 import { defaultAgentCwd, isolatedAgentGitCeiling, repoRoot } from '../src/lib/paths.js';
 import { annotateStaleBotReferences, buildDelegationFailureSummary, extractReferencedSkillNames, isModelIncompatibleWithEngine, sanitizeAgentModelForEngine } from '../src/lib/bot-health.js';
@@ -368,5 +370,77 @@ process.exit(1);
         reason: 'y',
       }),
     );
+  });
+
+  it('parseCodebuddySessionUsage 汇总 function_call 与 assistant 步骤用量、去重并支持 requestId 回退', () => {
+    const jsonl = [
+      JSON.stringify({ type: 'message', role: 'user', timestamp: 1000, providerData: { conversationRequestId: 'req_1' } }),
+      // Step 1: 两个并行 function_call，最后一条带 usage（无 role 字段）
+      JSON.stringify({ type: 'reasoning', timestamp: 1001, providerData: { conversationRequestId: 'req_1', stepSeq: 1, messageId: 'm1' } }),
+      JSON.stringify({ type: 'function_call', timestamp: 1002, providerData: { conversationRequestId: 'req_1', stepSeq: 1, messageId: 'm1' } }),
+      JSON.stringify({
+        type: 'function_call',
+        timestamp: 1003,
+        providerData: {
+          conversationRequestId: 'req_1',
+          stepSeq: 1,
+          messageId: 'm1',
+          usage: { inputTokens: 1000, outputTokens: 200, inputTokensDetails: [{ cached_tokens: 400 }], outputTokensDetails: [{ reasoning_tokens: 80 }] },
+          rawUsage: { prompt_tokens: 1000, completion_tokens: 200, prompt_cache_hit_tokens: 400, completion_thinking_tokens: 80 },
+        },
+        message: { usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 400 } },
+      }),
+      // 同一步重放不应重复计入
+      JSON.stringify({
+        type: 'function_call',
+        timestamp: 1004,
+        providerData: {
+          conversationRequestId: 'req_1',
+          stepSeq: 1,
+          messageId: 'm1',
+          usage: { inputTokens: 1000, outputTokens: 200 },
+        },
+      }),
+      // Step 2: 最终文本回复（type: message, role: assistant）
+      JSON.stringify({
+        type: 'message',
+        role: 'assistant',
+        timestamp: 1010,
+        providerData: {
+          conversationRequestId: 'req_1',
+          stepSeq: 2,
+          messageId: 'm2',
+          usage: { inputTokens: 1500, outputTokens: 100 },
+          rawUsage: { prompt_tokens: 1500, completion_tokens: 100, prompt_cache_hit_tokens: 1000, completion_thinking_tokens: 20 },
+        },
+      }),
+      // context-usage 不应被计入
+      JSON.stringify({ type: 'context-usage', timestamp: 1011, contextTokens: 1500 }),
+      // 另一轮的旧记录不应被计入
+      JSON.stringify({
+        type: 'function_call',
+        timestamp: 500,
+        providerData: { conversationRequestId: 'req_old', stepSeq: 1, messageId: 'm0', usage: { inputTokens: 9999, outputTokens: 999 } },
+      }),
+    ].join('\n');
+
+    const byReq = parseCodebuddySessionUsage(jsonl, { requestId: 'req_1', sinceMs: 900 });
+    assert.deepEqual(byReq, {
+      inputTokens: 2500,
+      cachedInputTokens: 1400,
+      outputTokens: 300,
+      reasoningTokens: 100,
+      calls: 2,
+    });
+    assert.deepEqual(normalizeUsage(byReq), {
+      inputTokens: 2500,
+      cachedInputTokens: 1400,
+      outputTokens: 300,
+      costUsd: null,
+    });
+
+    // 若 ACP _meta 的 requestId 与 JSONL 不匹配，应回退按 sinceMs 汇总
+    const fallback = parseCodebuddySessionUsage(jsonl, { requestId: 'req_mismatch', sinceMs: 900 });
+    assert.deepEqual(fallback, byReq);
   });
 });
