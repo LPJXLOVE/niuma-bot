@@ -42,8 +42,19 @@ async function refreshBadge() {
   } else chrome.action.setBadgeText({ text: '' }).catch(() => {});
 }
 
+const LOCAL_WEB_TO_API = { '38930': '38940', '3000': '4000' };
+function resolveApiOrigin(server) {
+  try {
+    const u = new URL(server);
+    if ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') && LOCAL_WEB_TO_API[u.port]) {
+      return `${u.protocol}//${u.hostname}:${LOCAL_WEB_TO_API[u.port]}`;
+    }
+  } catch {}
+  return server;
+}
+
 function wsUrl(server, token) {
-  const u = new URL('/api/nodes/ws', server);
+  const u = new URL('/api/nodes/ws', resolveApiOrigin(server));
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   u.searchParams.set('ext', token);
   return u.toString();
@@ -1104,7 +1115,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, send) => {
   let origin = '';
   try {
     const u = new URL(sender.url ?? '');
-    if (u.protocol === 'http:' || u.protocol === 'https:') origin = u.origin;
+    if (u.protocol === 'http:' || u.protocol === 'https:') origin = resolveApiOrigin(u.origin);
   } catch {}
   if (!origin) return send({ ok: false, error: '无效的来源页面' });
   if (msg?.type === 'ping') {
@@ -1112,7 +1123,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, send) => {
       send({
         ok: true,
         state,
-        connected: state === 'connected' && server === origin,
+        connected: state === 'connected' && resolveApiOrigin(server) === origin,
         server,
         version: chrome.runtime.getManifest().version,
       });

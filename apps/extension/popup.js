@@ -18,8 +18,12 @@ async function render() {
   $('err').hidden = !st.error;
   $('err').textContent = st.error ?? '';
   $('pair').hidden = paired;
+  $('connBox').hidden = !paired;
+  $('prefsBox').hidden = !paired;
   $('ctl').hidden = !paired;
-  $('pause').textContent = paused ? '继续' : '暂停 Bot 使用我的浏览器';
+  $('connUrl').textContent = server ? server.replace(/^https?:\/\//, '') : '';
+  $('connUrl').title = server;
+  $('pause').textContent = paused ? '继续使用' : '暂停';
   if (!paired) await suggestServer();
 
   $('pendingBox').hidden = !pending.length;
@@ -31,18 +35,17 @@ async function render() {
   const { origins = [] } = await chrome.permissions.getAll();
   const mine = await serverOrigin();
   const sites = origins.filter((o) => o !== `${mine}/*` && !/^\*:\/\/|^https?:\/\/\*\/\*$/.test(o));
-  $('sitesBox').hidden = !paired;
-  $('shotBox').hidden = !paired;
-  $('autoBox').hidden = !paired;
   const all = await allSitesGranted();
   $('auto').checked = all;
   $('shot').checked = await chrome.permissions.contains({ permissions: ['debugger'] });
-  $('sites').replaceChildren(...(all ? [el('div', { className: 'muted', textContent: '已自动允许所有网站。' })] : sites.length ? sites.map((o) => el('div', { className: 'row' },
+  $('sitesBox').hidden = !paired || all || !sites.length;
+  $('sitesTitle').textContent = `已允许的网站 (${sites.length})`;
+  $('sites').replaceChildren(...sites.map((o) => el('div', { className: 'row' },
     el('span', { textContent: o.replace(/\/\*$/, ''), title: o }),
-    el('button', { textContent: '撤销', onclick: async () => { await chrome.permissions.remove({ origins: [o] }); render(); } })))
-    : [el('div', { className: 'muted', textContent: '还没有允许任何网站。Bot 要访问新网站时，会在上面请你确认。' })]));
+    el('button', { className: 'link', textContent: '撤销', onclick: async () => { await chrome.permissions.remove({ origins: [o] }); render(); } }))));
 
   $('logBox').hidden = !paired || !log.length;
+  $('logTitle').textContent = `最近的操作 (${Math.min(log.length, 8)})`;
   $('log').replaceChildren(...log.slice(0, 8).map((l) => el('div', { className: `row ${l.ok ? '' : 'bad'}` },
     el('span', { textContent: `${l.action}${l.site ? ` · ${l.site}` : ''}${l.ok ? '' : ` ✗ ${l.error ?? ''}`}`, title: l.error ?? '' }),
     el('span', { className: 'muted', textContent: new Date(l.ts).toLocaleTimeString() }))));
@@ -66,6 +69,27 @@ const IGNORED_SUGGEST_HOSTS = new Set([
 ]);
 function isIgnoredServerHost(hostname) {
   return IGNORED_SUGGEST_HOSTS.has(hostname) || hostname.endsWith('.github.io');
+}
+/** 桌面端安装包（38930→38940）与本地开发（3000→4000）网页和 API 分在两个端口；把网页端口自动映射成 API 端口 */
+const LOCAL_WEB_TO_API = { '38930': '38940', '3000': '4000' };
+const LOCAL_API_TO_WEB = { '38940': '38930', '4000': '3000' };
+function resolveApiOrigin(origin) {
+  try {
+    const u = new URL(origin);
+    if ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') && LOCAL_WEB_TO_API[u.port]) {
+      return `${u.protocol}//${u.hostname}:${LOCAL_WEB_TO_API[u.port]}`;
+    }
+  } catch {}
+  return origin;
+}
+function loginOriginFor(origin) {
+  try {
+    const u = new URL(origin);
+    if ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') && LOCAL_API_TO_WEB[u.port]) {
+      return `${u.protocol}//${u.hostname}:${LOCAL_API_TO_WEB[u.port]}`;
+    }
+  } catch {}
+  return origin;
 }
 /** 地址可以不写 https://，也可以带路径；只取源（协议 + 主机 + 端口） */
 function normalizeServer(raw) {
@@ -102,9 +126,10 @@ const done = async (origin, token) => { await store.set({ server: origin, token,
 // 主路径：带着用户在这个 Chrome 里的登录状态，直接向服务器申请令牌，不用配对码
 $('connect').onclick = async () => {
   $('openLogin').hidden = true;
-  const origin = normalizeServer($('server').value);
-  if (!origin) return fail('请填服务器地址，例如 https://bot.example.com');
-  if (isIgnoredServerHost(new URL(origin).hostname)) return fail('这个地址是应用商店或第三方页面，不是你的 Niuma Bot 服务器地址。');
+  const rawOrigin = normalizeServer($('server').value);
+  if (!rawOrigin) return fail('请填服务器地址，例如 https://bot.example.com');
+  if (isIgnoredServerHost(new URL(rawOrigin).hostname)) return fail('这个地址是应用商店或第三方页面，不是你的 Niuma Bot 服务器地址。');
+  const origin = resolveApiOrigin(rawOrigin);
   if (!(await serverAccess(origin))) return;
   let res;
   try {
@@ -117,17 +142,18 @@ $('connect').onclick = async () => {
   if (!res.ok || !body.token) return fail(body.error ?? `连接没成功（服务器返回 ${res.status}）。`);
   await done(origin, body.token);
 };
-$('openLogin').onclick = () => { const origin = normalizeServer($('server').value); if (origin) chrome.tabs.create({ url: origin }); };
+$('openLogin').onclick = () => { const origin = normalizeServer($('server').value); if (origin) chrome.tabs.create({ url: loginOriginFor(origin) }); };
 
 // 备用：这个浏览器登录不了（比如 cookie 被禁用）时，用网页上生成的一次性配对码（带地址时可不填服务器地址）
 $('connectCode').onclick = async () => {
   const parsed = parsePairingInput($('code').value);
   const code = parsed.code;
-  const origin = parsed.origin ?? normalizeServer($('server').value);
+  const rawOrigin = parsed.origin ?? normalizeServer($('server').value);
   if (!code) return fail('请填配对码（在网页「云电脑与设备 → Chrome 扩展」里生成）。');
-  if (!origin) return fail('请先在上面填服务器地址，或点网页上的复制按钮粘贴完整配对码。');
-  if (isIgnoredServerHost(new URL(origin).hostname)) return fail('服务器地址填成了应用商店或第三方页面，请改成你的 Niuma Bot 网页地址，或粘贴完整配对码。');
-  if (parsed.origin) $('server').value = parsed.origin;
+  if (!rawOrigin) return fail('请先在上面填服务器地址，或点网页上的复制按钮粘贴完整配对码。');
+  if (isIgnoredServerHost(new URL(rawOrigin).hostname)) return fail('服务器地址填成了应用商店或第三方页面，请改成你的 Niuma Bot 网页地址，或粘贴完整配对码。');
+  const origin = resolveApiOrigin(rawOrigin);
+  if (parsed.origin) $('server').value = origin;
   if (!(await serverAccess(origin))) return;
   try {
     const res = await fetch(`${origin}/api/nodes/pair/exchange`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Chrome 扩展' }) });
@@ -208,6 +234,10 @@ $('auto').onchange = async () => {
     if (await chrome.permissions.request({ origins: ALL_SITES })) await store.set({ pending: [] });
   } else await chrome.permissions.remove({ origins: ALL_SITES });
   render();
+};
+$('openApp').onclick = async () => {
+  const { server } = await store.get({ server: '' });
+  if (server) chrome.tabs.create({ url: loginOriginFor(server) });
 };
 $('pause').onclick = async () => { const { paused } = await store.get({ paused: false }); await store.set({ paused: !paused }); setTimeout(render, 300); };
 $('unpair').onclick = async () => {

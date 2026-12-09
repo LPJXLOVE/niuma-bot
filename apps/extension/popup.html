@@ -21,6 +21,18 @@
   .server-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; }
   .server-url { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note { margin: 10px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+  .card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; cursor: pointer; }
+  .toggle-row + .toggle-row { border-top: 1px solid var(--line); }
+  .toggle-title { font-size: 12.5px; font-weight: 500; line-height: 1.3; }
+  .toggle-sub { font-size: 11px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+  .switch { appearance: none; -webkit-appearance: none; width: 32px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--line); position: relative; flex-shrink: 0; cursor: pointer; transition: background .15s; }
+  .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
+  .switch:checked { background: var(--accent); }
+  .switch:checked::after { transform: translateX(14px); }
+  .ctl-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; }
+  button.danger { border: 0; padding: 4px 6px; color: var(--muted); font-size: 12px; }
+  button.danger:hover { color: var(--bad); }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
   .row:first-of-type { border-top: 0; }
   .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -55,34 +67,51 @@
     <p class="note">仅在「Niuma Bot」标签组内操作，网站需授权。</p>
   </section>
 
+  <section id="connBox" class="server-card" style="margin-bottom:0" hidden>
+    <div style="min-width:0">
+      <div class="muted" style="font-size:11px">当前服务器</div>
+      <div id="connUrl" class="server-url"></div>
+    </div>
+    <button id="openApp" type="button" class="link" style="flex-shrink:0">打开网页</button>
+  </section>
+
   <section id="pendingBox" class="alert" hidden>
-    <h2 style="color:var(--bad)">Bot 想访问这些网站</h2>
+    <h2 style="color:var(--bad)">Bot 请求访问网站</h2>
     <div id="pending"></div>
   </section>
 
+  <section id="prefsBox" class="card" hidden>
+    <label id="shotBox" class="toggle-row">
+      <div style="min-width:0">
+        <div class="toggle-title">完整操作（推荐）</div>
+        <div class="toggle-sub">支持截图、拖拽与真实点击</div>
+      </div>
+      <input id="shot" type="checkbox" class="switch">
+    </label>
+    <label id="autoBox" class="toggle-row">
+      <div style="min-width:0">
+        <div class="toggle-title">自动允许所有网站</div>
+        <div class="toggle-sub">免逐个确认，仅在标签组内操作</div>
+      </div>
+      <input id="auto" type="checkbox" class="switch">
+    </label>
+  </section>
+
   <section id="sitesBox" hidden>
-    <h2>已允许的网站</h2>
+    <h2 id="sitesTitle">已允许的网站</h2>
     <div id="sites"></div>
   </section>
 
-  <section id="autoBox" hidden>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input id="auto" type="checkbox" style="width:auto;margin:3px 0 0">
-      <span>自动允许所有网站<br><span class="muted">打开后，Bot 访问任何网站都不用再等你点「允许」，Chrome 会让你确认一次。Bot 仍然只在「Niuma Bot」标签组里操作；提交、付款、删除这类操作要不要先问你，取决于这个 Bot 的审批模式。注意：网页里的恶意内容更容易影响 Bot。关掉后恢复成逐个允许。</span></span></label>
-  </section>
-
   <section id="logBox" hidden>
-    <h2>最近的操作（不记录你输入的内容）</h2>
-    <div id="log"></div>
+    <details>
+      <summary id="logTitle" class="muted" style="cursor:pointer;font-size:12px">最近的操作</summary>
+      <div id="log" style="margin-top:6px"></div>
+    </details>
   </section>
 
-  <section id="shotBox" hidden>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input id="shot" type="checkbox" style="width:auto;margin:3px 0 0">
-      <span>完整操作（推荐）<br><span class="muted">打开后，Bot 能拖拽、截图，点击和输入更接近真人操作，少数挑剔的网站也能用。Bot 操作时，浏览器顶部会显示「正在调试」提示条，点提示条上的「取消」就能立刻叫停 Bot。不打开也能用，只是没有拖拽和截图。</span></span></label>
-  </section>
-
-  <section id="ctl" hidden>
-    <button id="pause"></button>
-    <button id="unpair">断开连接并清除配对</button>
+  <section id="ctl" class="ctl-bar" hidden>
+    <button id="pause" style="font-size:12px"></button>
+    <button id="unpair" class="danger">断开连接</button>
   </section>
 </main>
 <script src="popup.js" type="module"></script>

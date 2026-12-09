@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { CopyButton } from '@/components/tool-card';
-import { api, type AuthState } from '@/lib/api';
+import { API_URL, api, type AuthState } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
 
@@ -47,6 +47,8 @@ export function BrowserExtensionSettings() {
   const [error, setError] = useState('');
   const [extState, setExtState] = useState<'unknown' | 'detected' | 'connected'>('unknown');
   const [connecting, setConnecting] = useState(false);
+  const isDesktopApp = typeof navigator !== 'undefined' && /Electron/i.test(navigator.userAgent);
+  const pairServerBase = API_URL || (typeof window === 'undefined' ? '' : window.location.origin);
 
   const load = useCallback(async () => {
     const auth = await api<AuthState>('/api/auth/state');
@@ -197,14 +199,14 @@ export function BrowserExtensionSettings() {
         </div>
       )}
 
-      <details className="text-xs text-muted">
+      <details className="text-xs text-muted" open={isDesktopApp}>
         <summary className="cursor-pointer select-none hover:text-fg">{t('ext.manualSummary')}</summary>
         <div className="mt-2.5 space-y-2.5 rounded-xl border border-line bg-bg/50 p-3">
           <p className="leading-relaxed">{t('ext.manualHint')}</p>
           {code ? (
             <div className="flex flex-wrap items-center gap-2.5 rounded-lg bg-accent-soft px-3 py-2">
               <code className="text-sm font-semibold tracking-widest text-accent">{code.value}</code>
-              <CopyButton text={typeof window === 'undefined' ? code.value : `${code.value}@${window.location.origin}`} />
+              <CopyButton text={pairServerBase ? `${code.value}@${pairServerBase}` : code.value} />
               <span className="text-[11px] text-muted">{t('ext.pairHint')}</span>
             </div>
           ) : (
