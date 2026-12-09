@@ -290,7 +290,7 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
   let error: string | null = null;
   const usageRunId = newId('run');
   try {
-    await db.insert(schema.runs).values({ id: usageRunId, teamId: ctx.bot.teamId, conversationId: ctx.conversationId, botId: ctx.bot.id, providerId: d.provider.id, modelId: d.modelId, trigger: 'cloud', status: 'running', createdAt: startedAt });
+    await db.insert(schema.runs).values({ id: usageRunId, teamId: ctx.bot.teamId, conversationId: ctx.conversationId, botId: ctx.bot.id, parentRunId: ctx.runId, providerId: d.provider.id, modelId: d.modelId, trigger: 'cloud', status: 'running', createdAt: startedAt });
     // 进展检测：子任务在原地打转时同样分级提醒，最后停下来把卡点交回给主 Bot（见 progress.ts）
     const progress = createProgressGuard(progressAuditHooks({ teamId: ctx.bot.teamId, bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, sub: 'cloud_task' }));
     const result = streamText({

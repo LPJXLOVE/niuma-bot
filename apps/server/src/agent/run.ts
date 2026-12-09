@@ -86,6 +86,13 @@ export async function interruptStalledRun(runId: string) {
     const [run] = await tx.update(schema.runs).set({ status: 'failed', error, finishedAt: new Date() })
       .where(and(eq(schema.runs.id, runId), inArray(schema.runs.status, ['running', 'waiting_approval']))).returning();
     if (!run) return null;
+    // 连带清理同对话下残留的 cloud / reflect 内联子任务记录，防止主进程崩溃后留下永远停不掉的僵尸 running 行
+    await tx.update(schema.runs).set({ status: 'failed', error, finishedAt: new Date() })
+      .where(and(
+        eq(schema.runs.conversationId, run.conversationId),
+        inArray(schema.runs.trigger, ['cloud', 'reflect']),
+        inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']),
+      ));
     await tx.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() })
       .where(and(eq(schema.approvals.runId, runId), eq(schema.approvals.status, 'pending')));
     const [last] = await tx.select({ seq: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, run.conversationId));

@@ -370,6 +370,7 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
         teamId: ctx.bot.teamId,
         conversationId: ctx.conversationId,
         botId: ctx.bot.id,
+        parentRunId: ctx.runId,
         providerId: opts.providerId,
         modelId: opts.modelId,
         trigger: 'cloud',
