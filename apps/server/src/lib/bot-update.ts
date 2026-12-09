@@ -7,11 +7,27 @@
  * 3. 严格白名单字段：仅允许修改 name / avatar / role（业务管理面），绝不触碰审批策略、沙箱、cwd、MCP、enabledTools、isPrimary 或删除 Bot；
  * 4. 完整写入审计日志，并广播 bots-changed 实时同步前端。
  */
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, notInArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { audit } from './audit.js';
 import { taintedBy } from './auto-review.js';
 import { publishTeam } from './notify.js';
+
+/** 判断某单聊最近一次非回流/非内联触发是否来自用户当面指令 */
+async function isUserOriginatedConversation(conversationId: string): Promise<boolean> {
+  const [latest] = await db
+    .select({ trigger: schema.runs.trigger })
+    .from(schema.runs)
+    .where(
+      and(
+        eq(schema.runs.conversationId, conversationId),
+        notInArray(schema.runs.trigger, ['callback', 'cloud', 'reflect']),
+      ),
+    )
+    .orderBy(desc(schema.runs.createdAt))
+    .limit(1);
+  return latest?.trigger === 'user';
+}
 
 export interface BotUpdateActor {
   botId: string;
@@ -42,7 +58,11 @@ export async function updateBotByPrimary(
     return { ok: false, error: '只有团队主 Bot（Chief of Staff）可以修改其他成员设定' };
   }
   if (actor.trigger !== 'user') {
-    return { ok: false, error: '成员设定只能在用户当面对话时修改（定时任务、委派或后台触发不允许修改）' };
+    const allowedCallback =
+      actor.trigger === 'callback' && (await isUserOriginatedConversation(actor.conversationId));
+    if (!allowedCallback) {
+      return { ok: false, error: '成员设定只能在用户当面对话（或由用户当面发起的委派回流）时修改，定时任务/邮件/后台触发不允许修改' };
+    }
   }
 
   const [conv] = await db

@@ -1150,9 +1150,48 @@ export function teamTools(ctx: RunContext): ToolSet {
       },
     }),
     list_bots: tool({
-      description: '查看当前团队其他 Bot 的名字、角色、ID 和是否已配置。用角色判断谁适合接手任务。',
-      inputSchema: z.object({}),
-      execute: () => teamRoster(ctx.bot),
+      description:
+        '查看当前团队其他 Bot 的名字、角色摘要、ID 和是否已配置。用角色判断谁适合接手任务。'
+        + '传入 target（成员 ID 或名称）时，返回该成员的完整岗位职责（role），用于 update_bot 修改前核对全文。',
+      inputSchema: z.object({
+        target: z.string().trim().min(1).optional().describe('可选：目标成员 ID 或名称；传入时返回其完整 role 文本'),
+      }),
+      execute: async ({ target }) => {
+        if (!target) return teamRoster(ctx.bot);
+        const rows = await db
+          .select({
+            id: schema.bots.id,
+            name: schema.bots.name,
+            avatar: schema.bots.avatar,
+            role: schema.bots.role,
+            engine: schema.bots.engine,
+            providerId: schema.bots.providerId,
+            modelId: schema.bots.modelId,
+            isPrimary: schema.bots.isPrimary,
+          })
+          .from(schema.bots)
+          .where(eq(schema.bots.teamId, ctx.bot.teamId));
+        let hit = rows.find((r) => r.id === target);
+        if (!hit) {
+          const named = rows.filter((r) => r.name === target);
+          if (named.length > 1) return { error: `团队里有多个同名成员「${target}」，请改用 Bot ID` };
+          hit = named[0];
+        }
+        if (!hit) return { error: `找不到团队成员「${target}」` };
+        const skillRows = await db
+          .select({ name: schema.skills.name })
+          .from(schema.skills)
+          .where(eq(schema.skills.botId, hit.id));
+        return {
+          id: hit.id,
+          name: hit.name,
+          avatar: hit.avatar,
+          isPrimary: !!hit.isPrimary,
+          role: hit.role ?? '',
+          ready: hit.engine !== 'model' || !!(hit.providerId && hit.modelId),
+          skills: skillRows.map((s) => s.name),
+        };
+      },
     }),
     ...(ctx.trigger === 'user' ? {
       create_bot: tool({
@@ -1343,11 +1382,13 @@ export function teamTools(ctx: RunContext): ToolSet {
           }
         },
       }),
+    } : {}),
+    ...(ctx.bot.isPrimary && (ctx.trigger === 'user' || ctx.trigger === 'callback') ? {
       update_bot: tool({
         description:
-          '（主 Bot 专属，仅限用户 1v1 单聊）修改团队中某位 Bot 的业务设定：名称、头像或岗位职责（role）。'
+          '（主 Bot 专属，仅限用户 1v1 单聊及其委派回流）修改团队中某位 Bot 的业务设定：名称、头像或岗位职责（role）。'
           + '不能修改审批模式、沙箱权限、工作目录、MCP 或删除 Bot（这些安全设置只能由用户在设置页调整）。'
-          + '修改前建议先调用 list_bots 确认目标成员 ID 与当前职责，修改后向用户汇报改了哪些字段。',
+          + '修改 role 前务必先调用 list_bots({ target }) 读取完整原岗位职责再精准改写，避免覆盖遗漏原有细则；修改后向用户汇报改了哪些字段。',
         inputSchema: z.object({
           target: z.string().trim().min(1).describe('目标成员的 Bot ID（如 bot_xxx）或团队内唯一的名称'),
           name: z.string().trim().min(1).max(60).optional().describe('可选：新名称'),
@@ -1370,6 +1411,8 @@ export function teamTools(ctx: RunContext): ToolSet {
           );
         },
       }),
+    } : {}),
+    ...(ctx.bot.isPrimary && ctx.trigger === 'user' ? {
       list_browser_profiles: tool({
         description:
           '（主 Bot 专属）查看当前团队的所有云电脑浏览器身份（名称、备注、已分配给哪些 Bot；不含任何 Cookie 或密码）。'
