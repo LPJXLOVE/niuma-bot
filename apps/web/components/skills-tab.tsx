@@ -1,6 +1,7 @@
 'use client';
 import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { Dialog } from '@/components/dialog';
+import { UserIcon, UsersIcon } from '@/components/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillLintWarning, type SkillPolicy, type TeamSkill } from '@/lib/api';
@@ -29,6 +30,7 @@ export function SkillsTab({ botId }: { botId: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [historyOf, setHistoryOf] = useState<Skill | null>(null);
+  const [publishTarget, setPublishTarget] = useState<{ skill: Skill; scope: 'team' | 'private' } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
 
@@ -86,12 +88,10 @@ export function SkillsTab({ botId }: { botId: string }) {
     tryRun(saved);
   }
 
-  const publish = (s: Skill, scope: 'team' | 'private') => {
-    const published = team.some((item) => item.name === s.name && (item.scope === 'private') === (scope === 'private')) || (scope === 'team' && !!s.source);
-    const target = scope === 'private' ? m('skills.targetPrivateDesc') : m('skills.targetTeamDesc');
-    const scopeLabel = scope === 'private' ? m('skills.scopePrivate') : m('skills.scopeTeam');
-    if (!confirm(published ? m('skills.publishUpdateConfirm', { name: s.name, scope: scopeLabel }) : m('skills.publishNewConfirm', { name: s.name, target }))) return;
-    run('pub' + s.id + scope, async () => { await api('/api/team-skills', { method: 'POST', body: { skillId: s.id, scope } }); await Promise.all([load(), loadTeam()]); notifyChanged(); }, scope === 'private' ? m('skills.savedPrivate') : m('skills.publishedTeam'));
+  const openPublish = (s: Skill, scope: 'team' | 'private') => {
+    setError(null);
+    setNotice(null);
+    setPublishTarget({ skill: s, scope });
   };
   const install = (teamSkillId: string, overwrite = false) =>
     run('ins' + teamSkillId, async () => { await api(`/api/bots/${botId}/skills/install`, { method: 'POST', body: { teamSkillId, overwrite } }); await load(); notifyChanged(); }, overwrite ? m('skills.updated') : m('skills.added'));
@@ -134,6 +134,21 @@ export function SkillsTab({ botId }: { botId: string }) {
         />
       )}
       {historyOf && <HistoryDialog skill={historyOf} onClose={() => setHistoryOf(null)} onRestored={() => { setHistoryOf(null); void load().then(notifyChanged); }} />}
+      {publishTarget && (
+        <PublishSkillDialog
+          skill={publishTarget.skill}
+          initialScope={publishTarget.scope}
+          team={team}
+          policy={policy}
+          onClose={() => setPublishTarget(null)}
+          onPublished={async (scope) => {
+            setPublishTarget(null);
+            await Promise.all([load(), loadTeam()]);
+            notifyChanged();
+            setNotice(scope === 'private' ? m('skills.savedPrivate') : m('skills.publishedTeam'));
+          }}
+        />
+      )}
 
       {list.length > 0 ? (
         <div className="card divide-y divide-line">
@@ -178,7 +193,7 @@ export function SkillsTab({ botId }: { botId: string }) {
                             type="button"
                             className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-hover disabled:opacity-50"
                             disabled={busy === 'pub' + s.id + 'private'}
-                            onClick={() => { setMenuId(null); publish(s, 'private'); }}
+                            onClick={() => { setMenuId(null); openPublish(s, 'private'); }}
                           >
                             {m('skills.saveToPrivate')}
                           </button>
@@ -187,7 +202,7 @@ export function SkillsTab({ botId }: { botId: string }) {
                               type="button"
                               className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-hover disabled:opacity-50"
                               disabled={busy === 'pub' + s.id + 'team'}
-                              onClick={() => { setMenuId(null); publish(s, 'team'); }}
+                              onClick={() => { setMenuId(null); openPublish(s, 'team'); }}
                             >
                               {m('skills.publishToTeam')}
                             </button>
@@ -534,6 +549,158 @@ function HistoryDialog({ skill, onClose, onRestored }: { skill: Skill; onClose: 
             )}
           </div>
         ))}
+      </div>
+    </Dialog>
+  );
+}
+
+function PublishSkillDialog({
+  skill,
+  initialScope,
+  team,
+  policy,
+  onClose,
+  onPublished,
+}: {
+  skill: Skill;
+  initialScope: 'team' | 'private';
+  team: TeamSkill[];
+  policy: SkillPolicy;
+  onClose: () => void;
+  onPublished: (scope: 'team' | 'private') => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const m = useMessages(botSettingsMessages);
+  const [scope, setScope] = useState<'team' | 'private'>(initialScope === 'team' && !policy.canPublish ? 'private' : initialScope);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const existing = team.find((item) => item.name === skill.name && (item.scope === 'private') === (scope === 'private'));
+  const currentVersion = existing?.version ?? (scope === 'team' ? skill.source?.latestVersion : undefined);
+  const isUpdate = typeof currentVersion === 'number' && currentVersion > 0;
+  const nextVersion = isUpdate ? currentVersion + 1 : 1;
+  const isRequiredUpdate = scope === 'team' && (!!existing?.required || !!skill.source?.required);
+  const scopeLabel = scope === 'private' ? m('skills.scopePrivate') : m('skills.scopeTeam');
+
+  const title = scope === 'team'
+    ? (isUpdate ? m('skills.publishDialogTitleTeamUpdate') : m('skills.publishDialogTitleTeam'))
+    : (isUpdate ? m('skills.publishDialogTitlePrivateUpdate') : m('skills.publishDialogTitlePrivate'));
+  const description = scope === 'team' ? m('skills.publishDialogDescTeam') : m('skills.publishDialogDescPrivate');
+  const confirmLabel = submitting
+    ? (scope === 'team' ? m('skills.publishing') : m('skills.savingToPrivate'))
+    : scope === 'team'
+      ? (isUpdate ? m('skills.publishConfirmTeamUpdate', { version: nextVersion }) : m('skills.publishConfirmTeam'))
+      : (isUpdate ? m('skills.publishConfirmPrivateUpdate', { version: nextVersion }) : m('skills.publishConfirmPrivate'));
+
+  async function submit() {
+    if (submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api('/api/team-skills', { method: 'POST', body: { skillId: skill.id, scope } });
+      await onPublished(scope);
+    } catch (e: any) {
+      setError(e?.message ?? String(e));
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title={title}
+      description={description}
+      icon={
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+          {scope === 'team' ? <UsersIcon className="size-4" /> : <UserIcon className="size-4" />}
+        </span>
+      }
+      className="max-w-md"
+      busy={submitting}
+      dismissOnBackdrop
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" disabled={submitting} onClick={onClose}>
+            {t('cancel')}
+          </button>
+          <button type="button" className="btn-primary" data-dialog-focus disabled={submitting} onClick={submit}>
+            {confirmLabel}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3.5">
+        {/* 技能摘要卡片 */}
+        <div className="rounded-xl border border-line bg-sidebar p-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-sm font-medium text-fg">/{skill.name}</span>
+            <Badge tone="accent">{isUpdate ? `v${currentVersion} → v${nextVersion}` : 'v1'}</Badge>
+            {isRequiredUpdate && <Badge tone="warn">{m('skills.requiredBadge')}</Badge>}
+            {!!skill.files?.length && <Badge>{m('skills.filesCount', { count: skill.files.length })}</Badge>}
+          </div>
+          <p className={`mt-1.5 line-clamp-3 text-xs leading-relaxed ${skill.description ? 'text-muted' : 'italic text-muted/70'}`}>
+            {skill.description || m('skills.publishNoDesc')}
+          </p>
+        </div>
+
+        {/* 发布目标切换 */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-muted">{m('skills.publishTargetLabel')}</div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={!policy.canPublish || submitting}
+              onClick={() => { setScope('team'); setError(null); }}
+              className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition-colors ${
+                scope === 'team'
+                  ? 'border-accent bg-accent-soft/50'
+                  : 'border-line bg-panel hover:bg-hover'
+              } disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              <UsersIcon className={`mt-0.5 size-4 shrink-0 ${scope === 'team' ? 'text-accent' : 'text-muted'}`} />
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-fg">{m('skills.scopeTeam')}</div>
+                <div className="mt-0.5 text-[11px] leading-snug text-muted">
+                  {policy.canPublish ? m('skills.publishTargetTeamSub') : m('skills.adminOnlyPublish')}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => { setScope('private'); setError(null); }}
+              className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition-colors ${
+                scope === 'private'
+                  ? 'border-accent bg-accent-soft/50'
+                  : 'border-line bg-panel hover:bg-hover'
+              } disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              <UserIcon className={`mt-0.5 size-4 shrink-0 ${scope === 'private' ? 'text-accent' : 'text-muted'}`} />
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-fg">{m('skills.scopePrivate')}</div>
+                <div className="mt-0.5 text-[11px] leading-snug text-muted">{m('skills.publishTargetPrivateSub')}</div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* 版本变更说明 */}
+        <div className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${isRequiredUpdate ? 'bg-warn-soft text-fg' : 'bg-hover/70 text-muted'}`}>
+          {isRequiredUpdate
+            ? m('skills.publishRequiredUpdateNote', { current: currentVersion!, next: nextVersion })
+            : isUpdate
+              ? m('skills.publishUpdateNote', { scope: scopeLabel, current: currentVersion!, next: nextVersion })
+              : m('skills.publishNewVersionNote', { scope: scopeLabel })}
+        </div>
+
+        {/* 质量提示（如有 lint 警告） */}
+        {!!skill.lint?.length && (
+          <div className="rounded-xl bg-warn-soft px-3 py-2 text-xs leading-relaxed text-warn">
+            {m('skills.publishLintWarn', { count: skill.lint.length })}
+          </div>
+        )}
+
+        {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
       </div>
     </Dialog>
   );
