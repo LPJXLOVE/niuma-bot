@@ -98,3 +98,28 @@ test('带路径的命令也按 PATHEXT 补扩展名', () => {
   const fs = fakeFs({ 'D:\\acp\\agent.exe': '' });
   assert.equal(findOnPath('D:\\acp\\agent', env, fs.exists), 'D:\\acp\\agent.exe');
 });
+
+const NPM_CMD = `:: Created by npm, please don't edit manually.
+@ECHO OFF
+SETLOCAL
+SET "NODE_EXE=%~dp0\\node.exe"
+IF NOT EXIST "%NODE_EXE%" (
+  SET "NODE_EXE=node"
+)
+SET "NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js"
+SET "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"
+FOR /F "delims=" %%F IN ('CALL "%NODE_EXE%" "%NPM_PREFIX_JS%"') DO (
+  SET "NPM_PREFIX_NPM_CLI_JS=%%F\\node_modules\\npm\\bin\\npm-cli.js"
+)
+IF EXIST "%NPM_PREFIX_NPM_CLI_JS%" (
+  SET "NPM_CLI_JS=%NPM_PREFIX_NPM_CLI_JS%"
+)
+"%NODE_EXE%" "%NPM_CLI_JS%" %*
+`;
+
+test('Node.js 自带的 npm.cmd / npx.cmd：解析成 node.exe + npm-cli.js，Windows 一键安装本地引擎可用', () => {
+  const fs = fakeFs({ 'E:\\web\\npm.cmd': NPM_CMD, 'E:\\web\\node.exe': '' });
+  const r = resolveCommand('npm', ['install', '-g', '@tencent-ai/codebuddy-code'], { platform: 'win32', env: { ...env, Path: 'E:\\web' }, ...fs });
+  assert.equal(r.command, 'E:\\web\\node.exe');
+  assert.deepEqual(r.args, ['E:\\web\\node_modules\\npm\\bin\\npm-cli.js', 'install', '-g', '@tencent-ai/codebuddy-code']);
+});

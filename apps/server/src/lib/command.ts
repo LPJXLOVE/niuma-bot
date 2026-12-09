@@ -39,14 +39,22 @@ export function findOnPath(cmd: string, env: NodeJS.ProcessEnv = process.env, ex
  */
 export function parseNpmCmdShim(content: string, shimPath: string): { target: string; interpreter: 'node' | null; localNode: string } | null {
   const dir = path.win32.dirname(shimPath);
-  const m = /"%(?:~dp0|dp0%)\\([^"]+?)"\s+%[*]/.exec(content);
+  const localNode = path.win32.join(dir, 'node.exe');
+  // 1) Node.js 自带的 npm.cmd / npx.cmd：SET "NPM_CLI_JS=%~dp0\node_modules\npm\bin\npm-cli.js" + "%NODE_EXE%" "%NPM_CLI_JS%" %*
+  const nodeCli = /"%NODE_EXE%"\s+"%(NPM_CLI_JS|NPX_CLI_JS)%"\s+%[*]/i.exec(content);
+  if (nodeCli) {
+    const varName = nodeCli[1];
+    const def = new RegExp(`SET\\s+"?${varName}=%~dp0\\\\?([^"\\r\\n]+)"?`, 'i').exec(content);
+    if (def) return { target: path.win32.join(dir, def[1].trim()), interpreter: 'node', localNode };
+  }
+  // 2) npm（cmd-shim）生成的 CLI 包装脚本
+  const m = /"%(?:~dp0|dp0%)\\?([^"]+?)"\s+%[*]/.exec(content);
   if (!m) return null;
   const target = path.win32.join(dir, m[1]);
-  const localNode = path.win32.join(dir, 'node.exe');
   if (/\.(exe|com)$/i.test(target)) return { target, interpreter: null, localNode };
-  // 只接受 node 作为解释器（_prog=...node.exe 或 _prog=node）；python、sh 之类的不处理
-  const prog = /SET "_prog=([^"]+)"/i.exec(content)?.[1] ?? '';
-  if (!/(^|\\)node(\.exe)?$/i.test(prog.replace(/%dp0%\\?/i, ''))) return null;
+  // 只接受 node 作为解释器（_prog=...node.exe / NODE_EXE=...node.exe / node）；python、sh 之类的不处理
+  const prog = (/SET\s+"?(?:_prog|NODE_EXE)=([^"\r\n]+)"?/i.exec(content)?.[1] ?? '').trim();
+  if (!/(^|\\)node(\.exe)?$/i.test(prog.replace(/%(?:~dp0|dp0%)\\?/i, ''))) return null;
   return { target, interpreter: 'node', localNode };
 }
 
