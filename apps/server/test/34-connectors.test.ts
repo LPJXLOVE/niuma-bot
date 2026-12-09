@@ -35,6 +35,16 @@ describe('连接器目录：Google Workspace 预注册 OAuth', () => {
   });
 });
 
+describe('连接器目录：VividAI 默认排第一', () => {
+  it('VividAI 走标准 MCP OAuth（动态注册），排在目录最前', () => {
+    const item = CATALOG[0];
+    assert.equal(item.id, 'vividai');
+    assert.equal(item.url, 'https://vividai.space/api/mcp');
+    assert.equal(item.auth, 'oauth');
+    assert.equal(item.oauthProvider, undefined);
+  });
+});
+
 /** 假的「需要 OAuth 的远程 MCP 服务」：受保护资源元数据、授权服务器元数据、动态注册、授权、换令牌 */
 const PORT = 11992;
 const BASE = `http://127.0.0.1:${PORT}`;

@@ -29,6 +29,7 @@ export interface CatalogItem {
 
 /** 内置目录：支持 MCP 的远程连接（普通 OAuth 走动态注册；Google Workspace 走预注册 Google OAuth 应用） */
 export const CATALOG: CatalogItem[] = [
+  { id: 'vividai', name: 'VividAI', url: 'https://vividai.space/api/mcp', auth: 'oauth', category: '设计与自动化', color: '#d4a054', description: '用文字或图片生成带声音的 AI 产品视频和广告' },
   { id: 'google-gmail', name: 'Gmail', url: 'https://gmailmcp.googleapis.com/mcp/v1', auth: 'oauth', oauthProvider: 'google', oauthScopes: ['https://www.googleapis.com/auth/gmail.modify'], category: '业务', color: '#ea4335', description: '搜索、阅读、起草和发送 Gmail 邮件' },
   { id: 'google-drive', name: 'Google Drive', url: 'https://drivemcp.googleapis.com/mcp/v1', auth: 'oauth', oauthProvider: 'google', oauthScopes: ['https://www.googleapis.com/auth/drive'], category: '文档与知识', color: '#0f9d58', description: '搜索、阅读和管理 Google 云端硬盘文件' },
   { id: 'google-calendar', name: 'Google Calendar', url: 'https://calendarmcp.googleapis.com/mcp/v1', auth: 'oauth', oauthProvider: 'google', oauthScopes: ['https://www.googleapis.com/auth/calendar'], category: '项目管理', color: '#4285f4', description: '查看日程、创建和更新 Google 日历事件' },
