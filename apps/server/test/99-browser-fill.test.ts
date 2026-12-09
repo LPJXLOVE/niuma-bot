@@ -3,6 +3,8 @@ import { after, before, describe, it } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
 // @ts-ignore Shared implementation used by the sandbox daemon.
 import { fillField } from '../../../sandbox/browser-dom.mjs';
+// @ts-ignore Shared implementation injected into browser pages.
+import { collect } from '../../../sandbox/browser-page.mjs';
 
 /**
  * B站投稿页的标题只在 change 时记下（字数「20/80」不跟着变）：只 fill 的话输入框看着改了，提交的还是旧标题。
@@ -13,6 +15,7 @@ const PAGE = `<!doctype html><body>
 <input id="tag" placeholder="按回车键Enter创建标签"><ul id="suggest" hidden><li>人工智能</li></ul>
 <textarea id="desc"></textarea><span id="desc-count">0/2000</span>
 <div id="rich" contenteditable="true">旧文本</div><span id="rich-events"></span>
+<div id="wx-desc" contenteditable data-placeholder="添加描述"></div>
 <script>
   const title = document.getElementById('title');
   title.addEventListener('change', () => { document.getElementById('count').textContent = title.value.length + '/80'; });
@@ -56,5 +59,14 @@ describe('浏览器输入：网站要真正记下输入的值', () => {
     assert.equal((await page.textContent('#rich'))?.trim(), '第一行简介 #脑洞实验室');
     assert.match(await page.textContent('#rich-events') ?? '', /第一行简介 #脑洞实验室/);
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'rich');
+  });
+
+  it('无值 contenteditable（如微信视频号描述框）：快照能采集到 ref 且可直接填充', async () => {
+    const res = await page.evaluate(collect, { prefix: '', max: 100, stable: false, base: 0 });
+    const ref = await page.locator('#wx-desc').getAttribute('data-ob-ref');
+    assert.ok(ref, '裸 contenteditable 元素应被 collect 编号');
+    assert.ok(res.elements.some((line: string) => line.startsWith(`[${ref}] `)));
+    await fillField(page.locator(`[data-ob-ref="${ref}"]`), '霍去病 #历史故事 #山河旧事录');
+    assert.equal((await page.textContent('#wx-desc'))?.trim(), '霍去病 #历史故事 #山河旧事录');
   });
 });

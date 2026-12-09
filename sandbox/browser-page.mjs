@@ -14,7 +14,7 @@
  * 不会恰好又指到另一个元素（计数器从 1 重新开始的话，跳转后旧编号会被静默点中新页面上的别的东西）。
  */
 export function collect({ prefix, max, stable, base }) {
-  const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable=true],[onclick]';
+  const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=textbox],[contenteditable]:not([contenteditable=false]),[onclick]';
   const out = [];
   let n = 0;
   let reg = null;
@@ -293,7 +293,7 @@ export function controlName(x) {
 
 /** 读取即将激活的控件和表单。表单值只在页面内比较，对外只返回不透明的版本号。 */
 export function actionContext(x) {
-  const selector = 'button,a[href],input,select,textarea,label,summary,[contenteditable=true],[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[onclick]';
+  const selector = 'button,a[href],input,select,textarea,label,summary,[role=textbox],[contenteditable]:not([contenteditable=false]),[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[onclick]';
   let focused = document.activeElement;
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
   const el = x === null ? focused : typeof x === 'string' ? window.__obResolve?.(x) : x;
@@ -320,7 +320,7 @@ export function actionContext(x) {
   const state = window.__obActionIdentity ??= { document: Math.random().toString(36).slice(2), next: 0, elements: new WeakMap(), forms: new WeakMap() };
   if (!state.elements.has(c)) state.elements.set(c, ++state.next);
   const root = form ?? c.getRootNode();
-  const fields = form?.elements ?? root.querySelectorAll('input,select,textarea,[contenteditable=true]');
+  const fields = form?.elements ?? root.querySelectorAll('input,select,textarea,[contenteditable]:not([contenteditable=false])');
   const values = JSON.stringify(Array.from(fields, (field) => [
     field.name, field.type, field.matches(':disabled'), field.checked, field.value,
     field.isContentEditable ? field.textContent : '',
@@ -395,7 +395,7 @@ export function findTarget({ target, loose, mark }) {
     const all = deep('body *').filter((el) => !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName));
     tiers.push(all.filter((el) => norm(el.innerText) === want && ![...el.children].some((c) => norm(c.innerText) === want)));
   } else {
-    const fields = deep('input,textarea,select,[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=spinbutton],[role=slider]');
+    const fields = deep('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=searchbox],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=spinbutton],[role=slider]');
     const texts = (el) => (kind === 'label' ? labelsOf(el) : [norm(el.getAttribute('placeholder'))].filter(Boolean));
     tiers.push(fields.filter((el) => texts(el).some((t) => t === want)));
     if (loose) tiers.push(fields.filter((el) => texts(el).some((t) => t.includes(want))));
