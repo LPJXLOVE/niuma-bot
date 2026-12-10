@@ -541,8 +541,7 @@ export async function runExternalAgent(
     const prompt = sessionId ? taskText : `${context}\n\n---\n\n## 任务\n${taskText}`;
     const args = ['-p', prompt, '--output-format', 'stream-json'];
     if (sessionId) args.push('--conversation', sessionId);
-    if (cfg.model) args.push('--model', cfg.model);
-    if (cfg.reasoningEffort) args.push('--effort', cfg.reasoningEffort);
+    args.push(...agyModelEffortArgs(cfg.model, cfg.reasoningEffort));
 
     const policy = bot.agentConfig?.mcpToolPolicy ?? {};
     const disabledFor = (k: string) => {
@@ -955,6 +954,24 @@ function codexToolOutput(it: any): { value: unknown; isError: boolean } {
 }
 
 // ---------- Antigravity CLI 事件 → 工具调用 ----------
+const AGY_EMBEDDED_EFFORT_RE = /-(none|low|medium|high|xhigh|max)$/i;
+
+/**
+ * Antigravity CLI（agy）的模型与推理强度参数拼装：
+ * agy 的多数模型 ID 已内嵌强度后缀（如 gemini-4-neon-high、claude-opus-5-5-medium），
+ * 若同时传 --effort 会直接报错 conflicts with --effort=...，因此内嵌强度模型不再叠加 --effort。
+ */
+export function agyModelEffortArgs(model?: string | null, reasoningEffort?: string | null): string[] {
+  const out: string[] = [];
+  const m = model?.trim();
+  const e = reasoningEffort?.trim();
+  if (m) out.push('--model', m);
+  if (e && !(m && AGY_EMBEDDED_EFFORT_RE.test(m))) {
+    out.push('--effort', e);
+  }
+  return out;
+}
+
 export function agyToolCall(su: any): { name: string; input: unknown } | null {
   const info = su.tool_info ?? {};
   const rawName = String(info.name || su.tool_name || '');
