@@ -311,6 +311,19 @@ function unpackedScript(name: string): string {
   return unpacked !== p && fs.existsSync(unpacked) ? unpacked : p;
 }
 
+/**
+ * 以 Node 模式（ELECTRON_RUN_AS_NODE）运行后台脚本用的可执行文件。
+ * macOS 上不能直接用主程序：子进程一改进程标题（Next.js 会改成 next-server），系统就把它登记成主程序包下的
+ * 前台应用，程序坞里出现一个一直在跳的「exec」图标。改用 Frameworks 里的 Helper（Info.plist 是 LSUIElement），
+ * 登记出来是后台应用，不出现在程序坞。找不到 Helper（非 macOS、目录结构不同）时退回主程序。
+ */
+export function nodeExecPath(): string {
+  if (process.platform !== 'darwin') return process.execPath;
+  const name = path.basename(process.execPath);
+  const helper = path.join(path.dirname(process.execPath), '..', 'Frameworks', `${name} Helper.app`, 'Contents', 'MacOS', `${name} Helper`);
+  return fs.existsSync(helper) ? helper : process.execPath;
+}
+
 /** 按 postmaster.pid 结束数据库主进程（连同子进程）：看护进程没能正常关库时的最后手段，下次启动会做崩溃恢复 */
 function killPostmasterOf(dataDir: string): void {
   let pid: number;
@@ -615,7 +628,7 @@ export class LocalServiceManager {
         if (usePgSupervisor()) {
           // 交给 pg_ctl + 看护进程（Windows 上 Postgres 拒绝在管理员权限下直接运行；崩溃时也能正常关库），见 pg-supervisor.ts
           const logFile = path.join(dataRoot, 'postgres.log');
-          child = spawn(process.execPath, [unpackedScript('pg-supervisor.js'), pgDir, dir, String(EMBEDDED_PG_PORT), logFile], {
+          child = spawn(nodeExecPath(), [unpackedScript('pg-supervisor.js'), pgDir, dir, String(EMBEDDED_PG_PORT), logFile], {
             env: { ...buildSpawnEnv(), ELECTRON_RUN_AS_NODE: '1' },
             detached,
             stdio: ['pipe', 'pipe', 'pipe'],
@@ -639,7 +652,7 @@ export class LocalServiceManager {
         // Windows 版 Redis 用 MSYS2 编译，路径写成 C:/Users/… 最稳（反斜杠在它那里不一定认）
         const redisDir = process.platform === 'win32' ? dir.replace(/\\/g, '/') : dir;
         // 包一层 lifeline：桌面端崩溃或被结束时 Redis 跟着退出，不留下占着端口的进程
-        child = spawn(process.execPath, [unpackedScript('lifeline.js'), '--wrap', bundle.redis!, '--port', String(EMBEDDED_REDIS_PORT), '--bind', '127.0.0.1', '--dir', redisDir, '--appendonly', 'yes', '--save', '60 1'], {
+        child = spawn(nodeExecPath(), [unpackedScript('lifeline.js'), '--wrap', bundle.redis!, '--port', String(EMBEDDED_REDIS_PORT), '--bind', '127.0.0.1', '--dir', redisDir, '--appendonly', 'yes', '--save', '60 1'], {
           // NIUMA_REDIS_PORT：桌面端崩溃时 lifeline 先发 SHUTDOWN 让 Redis 写盘再退出，而不是直接结束它
           env: { ...buildSpawnEnv(), ELECTRON_RUN_AS_NODE: '1', NIUMA_REDIS_PORT: String(EMBEDDED_REDIS_PORT) },
           detached,
@@ -658,7 +671,7 @@ export class LocalServiceManager {
       this.setState(name, { status: 'starting', pid: null, startedAt: Date.now(), exitCode: null, lastError: null });
       this.pushLog(name, 'system', `启动 ${meta.label}（内置运行时）: ${entry}`);
       // -r lifeline：桌面端崩溃或被结束时（stdin 管道断开）服务跟着退出
-      child = spawn(process.execPath, ['-r', unpackedScript('lifeline.js'), entry], {
+      child = spawn(nodeExecPath(), ['-r', unpackedScript('lifeline.js'), entry], {
         cwd: isWeb ? bundle.web : bundle.server,
         env: {
           ...buildSpawnEnv(),
