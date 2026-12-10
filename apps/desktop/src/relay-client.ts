@@ -1,7 +1,7 @@
 /**
  * 外网回调（Niuma Relay）在桌面端的状态管理：登录配对、设备密钥保存、隧道启停、
  * 把分到的地址写进本机服务器的数据目录（relay/public-url.json，服务器端见 apps/server/src/lib/relay-public-url.ts）。
- * 只在连着本机 Niuma Bot 时可用。设计稿：docs/design/niuma-relay.md §0.5
+ * 只在连着本机 NiumaBot 时可用。设计稿：docs/design/niuma-relay.md §0.5
  */
 import { safeStorage, shell } from 'electron';
 import fs from 'node:fs';
@@ -120,7 +120,7 @@ export class RelayClient {
 
   /** 第一步：打开浏览器登录，轮询等用户授权 */
   async login(): Promise<{ ok: boolean; error?: string }> {
-    if (this.getState().phase === 'unavailable') return { ok: false, error: '请在桌面端连接本机 Niuma Bot 后开启' };
+    if (this.getState().phase === 'unavailable') return { ok: false, error: '请在桌面端连接本机 NiumaBot 后开启' };
     if (this.saved) {
       this.refresh();
       return { ok: true };

@@ -2,7 +2,7 @@
 export function loginPage(): Response {
   const html = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>登录 Niuma</title>
+<title>登录 NiumaBot</title>
 <style>
   :root{
     color-scheme:light dark;
@@ -70,8 +70,8 @@ export function loginPage(): Response {
   }
   .hide{display:none}
 </style></head><body><main>
-  <div class="brand"><span class="dot"></span>Niuma Relay</div>
-  <h1 id="title">登录 Niuma</h1>
+  <div class="brand"><span class="dot"></span>NiumaBot</div>
+  <h1 id="title">登录 NiumaBot</h1>
   <p class="sub" id="sub">使用邮箱验证码登录，为你的桌面端开启外网 Webhook 回调。</p>
 
   <form id="s-email">
@@ -101,7 +101,7 @@ export function loginPage(): Response {
   <section id="s-done" class="hide">
     <div class="done-box">
       <div class="check">✓</div>
-      <p class="sub" style="margin:0;color:var(--fg)">已完成授权，现在可以切回 Niuma Bot 桌面端，状态会自动更新。</p>
+      <p class="sub" style="margin:0;color:var(--fg)">已完成授权，现在可以切回 NiumaBot 桌面端，状态会自动更新。</p>
     </div>
   </section>
 
@@ -145,7 +145,7 @@ async function sendCode(){
 }
 $('s-email').onsubmit=(ev)=>{ev.preventDefault();void sendCode();};
 $('resend').onclick=()=>{void sendCode();};
-$('back').onclick=()=>{$('title').textContent='登录 Niuma';$('sub').textContent='使用邮箱验证码登录，为你的桌面端开启外网 Webhook 回调。';show('s-email');$('email').focus();};
+$('back').onclick=()=>{$('title').textContent='登录 NiumaBot';$('sub').textContent='使用邮箱验证码登录，为你的桌面端开启外网 Webhook 回调。';show('s-email');$('email').focus();};
 $('s-code').onsubmit=async(ev)=>{
   ev.preventDefault();
   const b=$('verify');b.disabled=true;setErr('');

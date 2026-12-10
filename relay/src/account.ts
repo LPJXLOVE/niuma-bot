@@ -34,7 +34,7 @@ async function sendCodeMail(env: Env, email: string, code: string): Promise<bool
     body: JSON.stringify({
       from: env.MAIL_FROM,
       to: [email],
-      subject: `Niuma 验证码：${code}`,
+      subject: `NiumaBot 验证码：${code}`,
       text: `${code}\n\n10 分钟内有效。不是你本人操作，请忽略。`,
     }),
   });
@@ -123,7 +123,7 @@ export async function startPair(req: Request, env: Env, origin: string): Promise
 export async function getPair(env: Env, id: string): Promise<Response> {
   const p = await env.DB.prepare('SELECT device_name, platform, status, expires_at FROM pairs WHERE id = ?')
     .bind(id).first<{ device_name: string; platform: string; status: string; expires_at: number }>();
-  if (!p || p.expires_at < now()) return err(404, '登录链接已过期，请回到 Niuma Bot 重新开启');
+  if (!p || p.expires_at < now()) return err(404, '登录链接已过期，请回到 NiumaBot 重新开启');
   return json({ deviceName: p.device_name, platform: p.platform, status: p.status });
 }
 
@@ -133,7 +133,7 @@ export async function approvePair(req: Request, env: Env, id: string): Promise<R
   if (!acc) return err(401, '请先登录');
   const r = await env.DB.prepare(`UPDATE pairs SET status = 'approved', account_id = ? WHERE id = ? AND status = 'pending' AND expires_at > ?`)
     .bind(acc.id, id, now()).run();
-  if (!r.meta.changes) return err(404, '登录链接已过期，请回到 Niuma Bot 重新开启');
+  if (!r.meta.changes) return err(404, '登录链接已过期，请回到 NiumaBot 重新开启');
   return json({ ok: true });
 }
 

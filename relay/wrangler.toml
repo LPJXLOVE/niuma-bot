@@ -19,7 +19,7 @@ crons = ["17 3 * * *"]
 RELAY_HOST = "relay.niumabots.com"
 # 给用户分配的子域名的上级域名：<8 位随机串>.<USER_DOMAIN>
 USER_DOMAIN = "niumahook.stream"
-MAIL_FROM = "Niuma <no-reply@mail.niumabots.com>"
+MAIL_FROM = "NiumaBot <no-reply@mail.niumabots.com>"
 # 本地开发：1 = 验证码打印到日志、不真的发邮件；允许 /__h/<子域名>/... 代替真实子域名
 DEV_MODE = "0"
 
