@@ -1,0 +1,40 @@
+# Niuma Relay：本机版的外网回调中转（设计稿 docs/design/niuma-relay.md）
+name = "niuma-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# 两个域名都要托管在同一个 Cloudflare 账号下，并有代理模式（橙色云朵）的 DNS 记录：
+#   relay.niumabots.com（任意 A/AAAA 记录，如 192.0.2.1）和 *.niumahook.stream（通配符）
+routes = [
+  { pattern = "relay.niumabots.com/*", zone_name = "niumabots.com" },
+  { pattern = "*.niumahook.stream/*", zone_name = "niumahook.stream" },
+]
+
+# 每天清理一次过期的配对、会话、验证码，释放退出超过 30 天的地址
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+# 账号、登录页、隧道入口所在的域名
+RELAY_HOST = "relay.niumabots.com"
+# 给用户分配的子域名的上级域名：<8 位随机串>.<USER_DOMAIN>
+USER_DOMAIN = "niumahook.stream"
+MAIL_FROM = "Niuma <no-reply@mail.niumabots.com>"
+# 本地开发：1 = 验证码打印到日志、不真的发邮件；允许 /__h/<子域名>/... 代替真实子域名
+DEV_MODE = "0"
+
+[[durable_objects.bindings]]
+name = "DEVICE"
+class_name = "DeviceRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DeviceRelay"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "niuma-relay"
+database_id = "254c30fa-30c7-4b67-bf20-442927503d03"
+migrations_dir = "migrations"
+
+# 机密（wrangler secret put）：RESEND_API_KEY、ADMIN_TOKEN

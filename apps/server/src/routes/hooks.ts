@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { db, schema } from '../db/index.js';
 import {
   checkWebhookKey,
@@ -35,6 +35,15 @@ const QUEUED = 'queued';
  * 200 表示任务已开始（或 duplicate: true / ignored: true）；202 表示上一次运行未结束已排队；其他状态码表示拒绝或失败。
  */
 export async function hookRoutes(app: FastifyInstance) {
+  const rawJsonBodies = new WeakMap<FastifyRequest, string>();
+  const parseJson = app.getDefaultJsonParser('error', 'error');
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser<string>('application/json', { parseAs: 'string' }, (req, rawBody, done) => {
+    // GitHub signs the original JSON, including whitespace and escape sequences.
+    rawJsonBodies.set(req, rawBody);
+    parseJson(req, rawBody, done);
+  });
+
   const handleRoutineWebhook = async (req: any, reply: any) => {
     const ip = String(req.ip ?? 'unknown');
     if (!(await checkWebhookAuthRateLimit(ip))) {
@@ -48,11 +57,7 @@ export async function hookRoutes(app: FastifyInstance) {
       : typeof req.body === 'string'
         ? req.body
         : JSON.stringify(req.body, null, 2);
-    const rawForHmac = typeof req.body === 'string'
-      ? req.body
-      : req.body === undefined || req.body === null
-        ? ''
-        : JSON.stringify(req.body);
+    const rawForHmac = rawJsonBodies.get(req) ?? body;
     const safeHeaders = pickEventHeaders(headers);
 
     const [r] = await db.select().from(schema.routines).where(eq(schema.routines.id, req.params.id));
@@ -60,7 +65,7 @@ export async function hookRoutes(app: FastifyInstance) {
     const key = r && r.triggerType === 'webhook' ? webhookKeyOf(r) : null;
     const authed = !!r && r.triggerType === 'webhook' && (
       checkWebhookKey(r, given) ||
-      (!!key && (verifyWebhookHmac(key, headers, rawForHmac) || verifyWebhookHmac(key, headers, body)))
+      (!!key && verifyWebhookHmac(key, headers, rawForHmac))
     );
 
     // 不存在和密钥错误返回一样的结果，不暴露哪些 id 存在

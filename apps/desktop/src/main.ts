@@ -48,6 +48,7 @@ import {
   type NodeActivityEntry,
   type NodeBridgeStatus,
 } from './node-client.js';
+import { RelayClient, type LocalTarget } from './relay-client.js';
 
 // 测试 / 多实例：单实例锁按 userData 目录区分，所以要在加锁前设置
 if (process.env.OPENBOT_USER_DATA) app.setPath('userData', process.env.OPENBOT_USER_DATA);
@@ -81,6 +82,7 @@ let lastLoadError: string | null = null;
 let registeredShortcut: string | null = null;
 let localServices: LocalServiceManager;
 let nodeClient: DesktopNodeClient;
+let relayClient: RelayClient;
 
 function appIcon() {
   return nativeImage.createFromPath(path.join(ASSETS_DIR, 'icon.png'));
@@ -647,7 +649,11 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
   };
   mainWindow.on('resize', scheduleBoundsSave);
   mainWindow.on('move', scheduleBoundsSave);
-  mainWindow.on('show', () => refreshMenus());
+  mainWindow.on('show', () => {
+    refreshMenus();
+    relayClient?.pollNow();
+  });
+  mainWindow.on('focus', () => relayClient?.pollNow());
   mainWindow.on('hide', () => refreshMenus());
 
   // 关闭窗口时默认最小化到托盘
@@ -740,7 +746,49 @@ async function testOpenBotServer(rawUrl: string): Promise<{
   return { ok: false, url, error: describeConnectError(netErr, url) };
 }
 
+/**
+ * 外网回调转发到哪里：只在连着本机 Niuma Bot 时有值。
+ * 安装包自带服务的数据目录在 userData/data；源码仓库开发模式是仓库下的 data。
+ */
+function relayLocalTarget(): LocalTarget | null {
+  if (!config?.serverUrl) return null;
+  const api = localApiFor(config.serverUrl);
+  if (!api) return null;
+  const u = new URL(api);
+  const bundled = u.port === String(BUNDLED_PORTS.api);
+  const projectDir = config.localServices.projectDir;
+  return {
+    apiBase: `http://127.0.0.1:${u.port}`,
+    dataDir: bundled ? path.join(app.getPath('userData'), 'data') : projectDir ? path.join(projectDir, 'data') : null,
+  };
+}
+
+/** 外网回调的接口只给本机 Niuma Bot 的页面用 */
+function relaySenderOk(event: Electron.IpcMainInvokeEvent): boolean {
+  const target = relayLocalTarget();
+  const url = event.senderFrame?.url ?? '';
+  if (!target || !config.serverUrl || !url) return false;
+  try {
+    return new URL(url).origin === new URL(config.serverUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
 function registerIpc() {
+  // 外网回调（Niuma Relay）
+  ipcMain.handle('relay:get-state', (event) => {
+    if (!relaySenderOk(event)) return { phase: 'unavailable', reason: 'not-local' };
+    relayClient.pollNow();
+    return relayClient.getState();
+  });
+  ipcMain.handle('relay:login', (event) => (relaySenderOk(event) ? relayClient.login() : { ok: false, error: '请在桌面端连接本机 Niuma Bot 后开启' }));
+  ipcMain.handle('relay:choose', (event, reuseHostname: unknown) =>
+    relaySenderOk(event) ? relayClient.choose(typeof reuseHostname === 'string' ? reuseHostname : null) : { ok: false });
+  ipcMain.handle('relay:cancel', (event) => { if (relaySenderOk(event)) relayClient.cancelLogin(); });
+  ipcMain.handle('relay:logout', (event) => (relaySenderOk(event) ? relayClient.logout() : { ok: false }));
+  ipcMain.handle('relay:stats', (event) => (relaySenderOk(event) ? relayClient.stats() : null));
+
   ipcMain.on('desktop:notify', (_event, payload: { title?: string; body?: string; link?: string }) => {
     if (!Notification.isSupported()) return;
     const n = new Notification({
@@ -1246,6 +1294,15 @@ app.whenReady().then(() => {
     },
   });
 
+  relayClient = new RelayClient({
+    userDataDir: app.getPath('userData'),
+    localTarget: relayLocalTarget,
+    onState: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('relay:state', state);
+    },
+  });
+  relayClient.init();
+
   nodeClient = new DesktopNodeClient({
     config: config.nodeBridge,
     resolveApiBase,
@@ -1300,6 +1357,7 @@ app.on('before-quit', (event) => {
   isQuitting = true;
   sandboxBuilder?.cancel();
   nodeClient?.dispose();
+  relayClient?.dispose();
   if (!cleanupDone && localServices && localServices.runningCount() > 0) {
     event.preventDefault();
     cleanupDone = true;

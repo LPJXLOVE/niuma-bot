@@ -58,6 +58,14 @@ describe('Webhook 去重键', () => {
     assert.equal(deliveryKey('r1', {}, '  '), null, '空内容不去重（外部定时 ping）');
   });
 
+  it('外网回调中转补发时带的编号也按 24 小时去重，对方自己的编号优先', () => {
+    const relay = deliveryKey('r1', { 'x-relay-delivery-id': 'rd_1' }, '{"a":1}');
+    assert.equal(relay?.ttl, 24 * 3600, '没带编号的回调经中转补发两次，也只执行一次');
+    assert.equal(relay?.key, deliveryKey('r1', { 'x-relay-delivery-id': 'rd_1' }, '{"a":1}')?.key);
+    const both = deliveryKey('r1', { 'x-github-delivery': 'gh_1', 'x-relay-delivery-id': 'rd_2' }, '{}');
+    assert.equal(both?.key, deliveryKey('r1', { 'x-github-delivery': 'gh_1' }, '{}')?.key, '对方重试会换中转编号，必须按对方的编号去重');
+  });
+
   it('Webhook 鉴权提取、HMAC-SHA256 验签、安全 Header 透传与截断提示', () => {
     assert.equal(extractWebhookKey({ authorization: 'Bearer obk_1' }), 'obk_1');
     assert.equal(extractWebhookKey({ 'x-webhook-secret': 'obk_2' }), 'obk_2');

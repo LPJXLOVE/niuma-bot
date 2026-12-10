@@ -23,6 +23,20 @@ const desktopApi = {
     ipcRenderer.on('openbot:navigate', handler);
     return () => ipcRenderer.removeListener('openbot:navigate', handler);
   },
+  /** 外网回调（Niuma Relay）：只在连着本机 Niuma Bot 时可用 */
+  relay: {
+    getState: () => ipcRenderer.invoke('relay:get-state'),
+    login: () => ipcRenderer.invoke('relay:login'),
+    choose: (reuseHostname: string | null) => ipcRenderer.invoke('relay:choose', reuseHostname),
+    cancel: () => ipcRenderer.invoke('relay:cancel'),
+    logout: () => ipcRenderer.invoke('relay:logout'),
+    stats: () => ipcRenderer.invoke('relay:stats'),
+    onState: (callback: (state: unknown) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, state: unknown) => callback(state);
+      ipcRenderer.on('relay:state', handler);
+      return () => ipcRenderer.removeListener('relay:state', handler);
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('openbotDesktop', desktopApi);

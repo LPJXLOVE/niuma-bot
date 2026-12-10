@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { API_URL, api, groupTopicHref, type GithubEvent, type Routine } from '@/lib/api';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
+import { RelayInlineEntry, RelayOfflineTag } from '@/components/relay-entry';
 import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { EventSourceEditor, emptyEventSource, eventSourceReady } from '@/components/event-source-editor';
 import { Field, Segmented, Switch } from '@/components/settings-ui';
@@ -858,7 +859,7 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
                     {m('routines.webhookModeQuery')}
                   </button>
                 </div>
-                {isLocalOnly && <span className="text-warn">{m('routines.webhookLocalWarn')}</span>}
+                {isLocalOnly ? <RelayInlineEntry onEnabled={loadHook} /> : hook && <RelayOfflineTag url={url} />}
               </div>
 
               {authMode === 'header' ? (

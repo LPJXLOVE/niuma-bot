@@ -17,6 +17,8 @@ import { eventSourceSchema } from './event-source-rules.js';
 import { deleteSetting, getSetting, setSetting } from './settings.js';
 import { normalizeWebhookFilter, webhookFilterSchema, type WebhookFilter } from './webhook-rules.js';
 import { clearWebhookDeliveries } from './webhook-deliveries.js';
+import { readRelayPublicUrl } from './relay-public-url.js';
+import { dataDir } from './paths.js';
 
 const NEW_TOPIC_KEY = (routineId: string) => `routine-new-topic:${routineId}`;
 export const getRoutineNewTopic = async (routineId: string) => Boolean(await getSetting<boolean>(NEW_TOPIC_KEY(routineId)));
@@ -34,9 +36,14 @@ export async function setRoutineWebhookFilter(routineId: string, filter: Webhook
   else await deleteSetting(WEBHOOK_FILTER_KEY(routineId));
 }
 
+/**
+ * 定时任务 Webhook 的公网地址前缀。环境变量是管理员明确配置的，优先；其次是桌面端外网回调（Niuma Relay）分到的地址。
+ * 注意：Relay 只放行 /api/webhooks/routines/*，所以这个函数只能给定时任务用；
+ * 飞书、企业微信等回调要显示公网地址时不能直接用它，否则会显示一个打不通（404）的地址。
+ */
 export function webhookPublicBaseUrl(): string | null {
   const raw = (process.env.WEBHOOK_PUBLIC_URL || process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
-  return raw || null;
+  return raw || readRelayPublicUrl(dataDir);
 }
 
 export type Routine = typeof schema.routines.$inferSelect;
