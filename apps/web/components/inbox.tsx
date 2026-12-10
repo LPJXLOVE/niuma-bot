@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, notificationLink, relTime, type AppNotification, type Suggestion } from '@/lib/api';
-import { getDesktopBridge } from '@/lib/desktop';
+import { getDesktopBridge, isDesktopNotifyEnabled } from '@/lib/desktop';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { Avatar } from './avatar';
@@ -113,10 +113,14 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
   useEffect(() => {
     const onVisible = () => {
       const v = viewingRef.current;
-      if (!document.hidden && v.conversationId) api('/api/notifications/read', { method: 'POST', body: { conversationId: v.conversationId } }).catch(() => {});
+      if (!document.hidden && document.hasFocus() && v.conversationId) api('/api/notifications/read', { method: 'POST', body: { conversationId: v.conversationId } }).catch(() => {});
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -129,23 +133,26 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
     if (!incoming) return;
     setItems((list) => [incoming, ...list.filter((x) => x.id !== incoming.id)].slice(0, 60));
     const v = viewingRef.current;
+    const unfocused = document.hidden || !document.hasFocus();
     // 正在看这个对话（没有对话的通知：正在看这个 Bot）——包括失败，你已经在页面上看到了
-    const watching = !document.hidden && (incoming.conversationId ? v.conversationId === incoming.conversationId : v.botId === incoming.botId);
+    const watching = !unfocused && (incoming.conversationId ? v.conversationId === incoming.conversationId : v.botId === incoming.botId);
     if (watching) {
       // 直接标记已读，不打扰
       api('/api/notifications/read', { method: 'POST', body: { ids: [incoming.id] } }).then(load).catch(() => {});
       return;
     }
-    if (document.hidden) {
+    if (unfocused) {
       const desktop = getDesktopBridge();
       const notifTitle = t('inbox.notifTitle', { bot: incoming.botName, title: incoming.title });
       if (desktop) {
-        desktop.notify({
-          title: notifTitle,
-          body: incoming.body.slice(0, 120),
-          link: notificationLink(incoming),
-          tag: incoming.id,
-        });
+        if (isDesktopNotifyEnabled()) {
+          desktop.notify({
+            title: notifTitle,
+            body: incoming.body.slice(0, 120),
+            link: notificationLink(incoming),
+            tag: incoming.id,
+          });
+        }
       } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         const n = new Notification(notifTitle, { body: incoming.body.slice(0, 120), tag: incoming.id, icon: '/logo.png' });
         n.onclick = () => {

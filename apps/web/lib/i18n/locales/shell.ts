@@ -323,6 +323,16 @@ export const shellMessages = {
     'zh-CN': '已开启并发送测试通知，切到其他窗口可预览提醒',
     en: 'Enabled and sent a test notification — switch windows to preview it',
   },
+  'push.desktopTestTitle': { 'zh-CN': 'Niuma Bot 通知已开启', en: 'Niuma Bot notifications enabled' },
+  'push.desktopTestBody': {
+    'zh-CN': '当 Bot 完成任务、出错或需要确认时，你会在这里收到提醒。',
+    en: 'You will be notified here when a bot finishes, fails, or needs approval.',
+  },
+  'push.desktopTestSent': {
+    'zh-CN': '已发送一条系统测试通知（若未弹出，请检查系统设置中是否允许 Niuma Bot 发送通知）',
+    en: 'Sent a test notification (if nothing appeared, allow Niuma Bot in system notification settings)',
+  },
+  'push.testBtn': { 'zh-CN': '测试', en: 'Test' },
   'push.testFailed': { 'zh-CN': '测试推送失败：{reason}', en: 'Test notification failed: {reason}' },
   'push.unknownReason': { 'zh-CN': '未知原因', en: 'Unknown error' },
   'push.title': { 'zh-CN': '系统通知', en: 'Notifications' },

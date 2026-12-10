@@ -789,6 +789,7 @@ function registerIpc() {
   ipcMain.handle('relay:logout', (event) => (relaySenderOk(event) ? relayClient.logout() : { ok: false }));
   ipcMain.handle('relay:stats', (event) => (relaySenderOk(event) ? relayClient.stats() : null));
 
+  const activeNotifications = new Set<Notification>();
   ipcMain.on('desktop:notify', (_event, payload: { title?: string; body?: string; link?: string }) => {
     if (!Notification.isSupported()) return;
     const n = new Notification({
@@ -796,11 +797,19 @@ function registerIpc() {
       body: String(payload?.body ?? ''),
       icon: appIcon(),
     });
+    activeNotifications.add(n);
+    const cleanup = () => activeNotifications.delete(n);
     n.on('click', () => {
+      cleanup();
       showWindow(true);
       if (payload?.link && mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('openbot:navigate', String(payload.link));
       }
+    });
+    n.on('close', cleanup);
+    n.on('failed', (_e, err) => {
+      cleanup();
+      console.warn('[desktop:notify] failed:', err);
     });
     n.show();
   });

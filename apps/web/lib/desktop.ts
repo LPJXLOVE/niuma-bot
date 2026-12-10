@@ -45,3 +45,22 @@ declare global {
 export function getDesktopBridge(): OpenBotDesktopBridge | undefined {
   return typeof window !== 'undefined' ? window.openbotDesktop : undefined;
 }
+
+const DESKTOP_NOTIFY_KEY = 'openbot:desktop-notify';
+
+/** 桌面端原生系统通知开关（默认开启，存在当前桌面端 localStorage） */
+export function isDesktopNotifyEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(DESKTOP_NOTIFY_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setDesktopNotifyEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DESKTOP_NOTIFY_KEY, enabled ? '1' : '0');
+  } catch {}
+}

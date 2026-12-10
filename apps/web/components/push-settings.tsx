@@ -4,25 +4,48 @@ import { api } from '@/lib/api';
 import { useMessages } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { currentSubscription, disablePush, enablePush, pushSupported } from '@/lib/push';
+import { getDesktopBridge, isDesktopNotifyEnabled, setDesktopNotifyEnabled } from '@/lib/desktop';
 import { BellIcon } from '@/components/icons';
 
-/** 账号设置：在这个设备上开启系统通知 */
+/** 账号设置：在桌面端控制原生系统通知，在浏览器端控制 Web Push 推送 */
 export function PushSettings({ variant = 'card' }: { variant?: 'card' | 'row' }) {
   const t = useMessages(shellMessages);
+  const desktop = getDesktopBridge();
   const [on, setOn] = useState<boolean | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const supported = pushSupported();
+  const supported = desktop ? true : pushSupported();
 
   useEffect(() => {
+    if (desktop) {
+      setOn(isDesktopNotifyEnabled());
+      return;
+    }
     if (!supported) return setOn(false);
     currentSubscription().then((s) => setOn(!!s && Notification.permission === 'granted')).catch(() => setOn(false));
-  }, [supported]);
+  }, [desktop, supported]);
+
+  const sendDesktopTest = () => {
+    if (!desktop) return;
+    desktop.notify({
+      title: t('push.desktopTestTitle'),
+      body: t('push.desktopTestBody'),
+    });
+    setMsg({ ok: true, text: t('push.desktopTestSent') });
+  };
 
   const toggle = async () => {
     setBusy(true);
     setMsg(null);
     try {
+      if (desktop) {
+        const next = !on;
+        setDesktopNotifyEnabled(next);
+        setOn(next);
+        if (next) sendDesktopTest();
+        setBusy(false);
+        return;
+      }
       if (on) {
         await disablePush();
         setOn(false);
@@ -42,6 +65,24 @@ export function PushSettings({ variant = 'card' }: { variant?: 'card' | 'row' })
     setBusy(false);
   };
 
+  const controls = on !== null && (
+    <div className="flex shrink-0 items-center gap-2">
+      {desktop && on && (
+        <button type="button" className="btn h-8 px-2.5 text-xs" onClick={sendDesktopTest}>
+          {t('push.testBtn')}
+        </button>
+      )}
+      <button
+        type="button"
+        className={`${on ? 'btn' : 'btn-primary'} h-8 shrink-0 px-3 text-xs`}
+        onClick={toggle}
+        disabled={busy || !supported}
+      >
+        {on ? t('push.turnOff') : t('push.turnOn')}
+      </button>
+    </div>
+  );
+
   if (variant === 'row') {
     return (
       <div className="space-y-2.5 px-4 py-3.5 sm:px-5">
@@ -58,16 +99,7 @@ export function PushSettings({ variant = 'card' }: { variant?: 'card' | 'row' })
             </div>
             <p className="mt-0.5 text-xs text-muted">{t('push.desc')}</p>
           </div>
-          {on !== null && (
-            <button
-              type="button"
-              className={`${on ? 'btn' : 'btn-primary'} h-8 shrink-0 px-3 text-xs`}
-              onClick={toggle}
-              disabled={busy || !supported}
-            >
-              {on ? t('push.turnOff') : t('push.turnOn')}
-            </button>
-          )}
+          {controls}
         </div>
         {!supported && <p className="rounded-lg bg-sidebar px-3 py-2 text-xs text-muted">{t('push.unsupported')}</p>}
         {msg && (
@@ -99,16 +131,7 @@ export function PushSettings({ variant = 'card' }: { variant?: 'card' | 'row' })
             <p className="mt-0.5 text-xs leading-relaxed text-muted">{t('push.desc')}</p>
           </div>
         </div>
-        {on !== null && (
-          <button
-            type="button"
-            className={`${on ? 'btn' : 'btn-primary'} h-8 shrink-0 px-3 text-xs`}
-            onClick={toggle}
-            disabled={busy || !supported}
-          >
-            {on ? t('push.turnOff') : t('push.turnOn')}
-          </button>
-        )}
+        {controls}
       </div>
       {!supported && <p className="rounded-xl border border-line bg-sidebar px-3 py-2 text-xs text-muted">{t('push.unsupported')}</p>}
       {msg && (
