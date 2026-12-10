@@ -15,6 +15,7 @@ import readline from 'node:readline';
 import { requestApproval, type RunContext } from '../approval.js';
 import { publish } from '../../lib/events.js';
 import { newId } from '../../lib/id.js';
+import { sanitizeToolName } from '../context.js';
 import { resolveCommand } from '../../lib/command.js';
 
 export interface AcpRunOptions {
@@ -398,15 +399,21 @@ export async function runAcpAgent(ctx: RunContext, opts: AcpRunOptions): Promise
         }
         case 'tool_call': {
           const callId = String(u.toolCallId ?? newId('tc'));
-          const toolName = String(u.title ?? u.kind ?? 'tool');
-          emitToolCall(callId, toolName, u.rawInput ?? { kind: u.kind, locations: u.locations });
+          const rawTitle = String(u.title ?? u.kind ?? 'tool');
+          const toolName = sanitizeToolName(rawTitle);
+          const rawInput = u.rawInput ?? { kind: u.kind, locations: u.locations };
+          const input =
+            toolName !== rawTitle && rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) && !('title' in rawInput)
+              ? { title: rawTitle, ...rawInput }
+              : rawInput;
+          emitToolCall(callId, toolName, input);
           break;
         }
         case 'tool_call_update': {
           const callId = String(u.toolCallId ?? '');
           const tracked = openTools.get(callId);
           if (tracked && u.rawInput !== undefined) tracked.input = u.rawInput;
-          const toolName = tracked?.name ?? String(u.title ?? u.kind ?? 'tool');
+          const toolName = tracked?.name ?? sanitizeToolName(String(u.title ?? u.kind ?? 'tool'));
           if (!tracked && callId) emitToolCall(callId, toolName, u.rawInput ?? {});
           if (u.status === 'completed' || u.status === 'failed' || u.status === 'cancelled') {
             emitToolResult(callId || newId('tc'), toolName, extractAcpToolOutput(u), u.status !== 'completed');

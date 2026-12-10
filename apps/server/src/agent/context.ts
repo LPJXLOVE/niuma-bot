@@ -23,6 +23,41 @@ export function estimateTokens(m: unknown): number {
   return Math.ceil(json.length / 2) + images * 1500;
 }
 
+const VALID_TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/**
+ * 将工具名规范化为所有大模型 API（OpenAI Responses / Chat Completions / Anthropic / Gemini）
+ * 均接受的合法标识符（^[a-zA-Z0-9_-]{1,64}$）。
+ * 例如 ACP 引擎写入的 `"Read /path/to/SKILL.md"` 会归一为 `"Read"`，保证跨引擎切换后历史消息可重放。
+ */
+export function sanitizeToolName(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return 'tool';
+  if (VALID_TOOL_NAME_RE.test(s)) return s;
+  // 常见 ACP 标题形态："Read /path/..."、"Bash: ls -la" → 优先提取首段合法工具名
+  const head = s.split(/[\s:/\\(]/, 1)[0];
+  if (head && VALID_TOOL_NAME_RE.test(head)) return head;
+  const cleaned = s.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64);
+  return cleaned || 'tool';
+}
+
+/** 清洗历史消息中不合规的 tool-call / tool-result 的 toolName，保持成对名称一致 */
+export function sanitizeMessageToolNames<T extends { role: string; content: any }>(m: T): T {
+  if (!Array.isArray(m.content)) return m;
+  let changed = false;
+  const next = m.content.map((p: any) => {
+    if ((p?.type === 'tool-call' || p?.type === 'tool-result') && typeof p.toolName === 'string') {
+      const clean = sanitizeToolName(p.toolName);
+      if (clean !== p.toolName) {
+        changed = true;
+        return { ...p, toolName: clean };
+      }
+    }
+    return p;
+  });
+  return changed ? ({ ...m, content: next } as T) : m;
+}
+
 /** 截短较早消息里过长的工具输出 */
 function trimOldToolOutput(m: ModelMessage): ModelMessage {
   if (m.role !== 'tool') return m;
@@ -219,6 +254,8 @@ export async function fitContext(model: LanguageModel, conv: typeof schema.conve
   }
 
   const lastUserIdx = rows.map((r) => r.role).lastIndexOf('user');
-  const messages = rows.map((r, i) => (i < lastUserIdx ? trimOldToolOutput(r.content as ModelMessage) : (r.content as ModelMessage)));
+  const messages = rows.map((r, i) =>
+    sanitizeMessageToolNames(i < lastUserIdx ? trimOldToolOutput(r.content as ModelMessage) : (r.content as ModelMessage)),
+  );
   return { messages, summary };
 }
