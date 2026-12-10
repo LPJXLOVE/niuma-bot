@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildSpawnEnv, killProcessTree } from './local-services.js';
@@ -6,7 +7,8 @@ import { buildSpawnEnv, killProcessTree } from './local-services.js';
 export interface SandboxImageStatus {
   /** Docker 是否可用（能连上守护进程） */
   docker: 'ok' | 'unavailable';
-  image: 'present' | 'missing' | 'unknown';
+  /** outdated：镜像在，但不是用当前安装包里的构建文件建的（App 更新后云电脑的改动还没进镜像） */
+  image: 'present' | 'outdated' | 'missing' | 'unknown';
   imageName: string;
   /** 构建用的源码目录；找不到则为 null（无法构建） */
   sourceDir: string | null;
@@ -27,6 +29,26 @@ export function findSandboxSource(): string | null {
     path.resolve(__dirname, '..', '..', '..', 'sandbox'),
   ].filter(Boolean) as string[];
   return candidates.find((d) => fs.existsSync(path.join(d, 'Dockerfile'))) ?? null;
+}
+
+/** 构建时写进镜像的标签：构建文件的指纹。App 更新带来新的构建文件时，指纹对不上，就知道镜像要重建 */
+export const SOURCE_LABEL = 'openbot.sandbox-src';
+
+/** 构建目录里所有文件（不含 node_modules 和隐藏文件）的路径和内容的指纹；仓库和安装包里同一份文件算出来相同 */
+export function sandboxSourceHash(dir: string): string {
+  const h = createHash('sha256');
+  const walk = (rel: string) => {
+    const abs = path.join(dir, rel);
+    for (const name of fs.readdirSync(abs).sort()) {
+      if (name === 'node_modules' || name.startsWith('.')) continue;
+      const r = rel ? `${rel}/${name}` : name;
+      const st = fs.statSync(path.join(dir, r));
+      if (st.isDirectory()) walk(r);
+      else if (st.isFile()) h.update(`${r}\0${st.size}\0`).update(fs.readFileSync(path.join(dir, r))).update('\0');
+    }
+  };
+  walk('');
+  return h.digest('hex').slice(0, 16);
 }
 
 /** 运行 docker 命令，返回退出码和输出；找不到 docker 命令时 code 为 null */
@@ -85,8 +107,12 @@ export class SandboxImageBuilder {
         detail: info.missing ? '没有找到 docker 命令，请先安装 Docker（macOS / Windows 可用 Docker Desktop）' : 'Docker 没有在运行，请先启动 Docker',
       };
     }
-    const img = await docker(['image', 'inspect', name, '--format', '{{.Id}}']);
-    return { ...base, docker: 'ok', image: img.code === 0 ? 'present' : 'missing' };
+    const img = await docker(['image', 'inspect', name, '--format', `{{index .Config.Labels "${SOURCE_LABEL}"}}`]);
+    if (img.code !== 0) return { ...base, docker: 'ok', image: 'missing' };
+    // 找不到构建文件时没法比较，也没法重建：当作就绪
+    if (!base.sourceDir) return { ...base, docker: 'ok', image: 'present' };
+    const built = img.out.trim();
+    return { ...base, docker: 'ok', image: built && built === sandboxSourceHash(base.sourceDir) ? 'present' : 'outdated' };
   }
 
   /** 在本机构建云电脑镜像（约 1GB，首次需要几分钟） */
@@ -101,8 +127,9 @@ export class SandboxImageBuilder {
     this.logs = [];
     this.lastError = null;
     this.setState('running');
-    this.push(`docker build -t ${imageName()} ${src}`);
-    const child = spawn('docker', ['build', '--progress=plain', '-t', imageName(), src], {
+    const label = `${SOURCE_LABEL}=${sandboxSourceHash(src)}`;
+    this.push(`docker build -t ${imageName()} --label ${label} ${src}`);
+    const child = spawn('docker', ['build', '--progress=plain', '-t', imageName(), '--label', label, src], {
       env: buildSpawnEnv(),
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],

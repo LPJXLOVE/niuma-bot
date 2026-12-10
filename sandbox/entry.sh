@@ -12,6 +12,10 @@ ok=1
 for ipt in iptables ip6tables; do
   command -v "$ipt" >/dev/null || { ok=0; break; }
   "$ipt" -w -F OUTPUT 2>/dev/null || { ok=0; break; }
+  # 回环里的 VNC（5900）和远程画面转发（6080）不给 Bot 连：VNC 只有 8 位密码，连上就能看屏幕、绕过审批操作浏览器
+  # 服务端从容器外连 6080 是入站，不受 OUTPUT 影响
+  "$ipt" -w -A OUTPUT -o lo -p tcp --dport 5900 -m owner --uid-owner "$BOT_UIDS" -j REJECT || ok=0
+  "$ipt" -w -A OUTPUT -o lo -p tcp --dport 6080 -m owner --uid-owner "$BOT_UIDS" -j REJECT || ok=0
   "$ipt" -w -A OUTPUT -o lo -j ACCEPT || ok=0
   "$ipt" -w -A OUTPUT -m owner --uid-owner "$BOT_UIDS" -j REJECT || ok=0
 done

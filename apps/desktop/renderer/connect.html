@@ -1004,6 +1004,11 @@
           sbStatus.textContent = st.detail || 'Docker 不可用';
           sbStatus.style.color = 'var(--err)';
           sbBuildBtn.disabled = true;
+        } else if (st.image === 'outdated') {
+          sbStatus.textContent = `云电脑镜像有更新（${st.imageName}），重新构建后生效；旧镜像在此之前照常可用`;
+          sbStatus.style.color = 'var(--warn)';
+          sbBuildBtn.textContent = '更新云电脑镜像';
+          sbBuildBtn.disabled = !st.sourceDir;
         } else if (st.image === 'present') {
           sbStatus.textContent = `云电脑镜像已就绪（${st.imageName}）`;
           sbStatus.style.color = 'var(--ok)';

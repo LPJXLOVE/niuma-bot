@@ -297,6 +297,26 @@ function setStartMode(mode: StartMode) {
 
 let bootRunning = false;
 let sandboxBuilder: SandboxImageBuilder | null = null;
+let builder: () => SandboxImageBuilder = () => {
+  throw new Error('云电脑镜像构建器还没初始化');
+};
+
+/**
+ * App 更新带来了新的云电脑构建文件、本机镜像还是旧的：在后台重建（旧镜像在构建完成前照常可用）。
+ * 只处理「已经建过、但过期」的镜像；从没建过的仍由用户在「本机服务托管」页手动构建（约 1GB）。
+ * 新镜像在本机服务下次启动时用上（服务端发现容器的镜像变了会重建容器，/workspace 数据卷保留）。
+ */
+async function refreshOutdatedSandboxImage() {
+  try {
+    const st = await builder().status();
+    if (st.docker !== 'ok' || st.image !== 'outdated' || !st.sourceDir || st.building) return;
+    console.log('[sandbox] 云电脑镜像过期，后台重建');
+    const r = await builder().build();
+    if (!r.ok) console.warn('[sandbox] 云电脑镜像重建没能开始：', r.error);
+  } catch (err) {
+    console.warn('[sandbox] 检查云电脑镜像失败：', err);
+  }
+}
 
 function loadConfiguredServer(skipBoot = false) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1003,6 +1023,7 @@ function registerIpc() {
       config = recordServer(config, LOCAL_URL, '本机服务');
       refreshMenus();
       loadConfiguredServer(true);
+      void refreshOutdatedSandboxImage();
       return { ok: true };
     } catch (err) {
       return { ok: false, kind: 'start', error: err instanceof Error ? err.message : String(err) };
@@ -1092,7 +1113,7 @@ function registerIpc() {
   });
 
   // ── 云电脑镜像：检测 Docker / 镜像，在本机构建 ──
-  const builder = () => {
+  builder = () => {
     if (!sandboxBuilder) {
       sandboxBuilder = new SandboxImageBuilder(
         (e) => sendToConnectPage('sandbox:build', e),

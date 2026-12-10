@@ -107,7 +107,7 @@ export async function sandboxStatus(): Promise<SandboxStatus> {
 }
 
 /** 镜像结构变化时递增，旧容器会被自动重建（/workspace 数据卷保留） */
-const SANDBOX_VERSION = '25';
+const SANDBOX_VERSION = '26';
 
 /** 远程画面（VNC over WebSocket）的连接信息 */
 export interface VncTarget { host: string; port: number; password: string }
@@ -127,7 +127,9 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
   const net = config.sandboxNetwork;
   let container = docker.getContainer(name);
   let info = await container.inspect().catch(() => null);
-  if (info && info.Config.Labels['openbot.version'] !== SANDBOX_VERSION) {
+  // 版本号变了，或者镜像重建/拉取过（桌面端更新后重建镜像、服务器拉了新标签）：旧容器还是老镜像，删掉重建（/workspace 数据卷保留）
+  const imageId = (await docker.getImage(config.sandboxImage).inspect().catch(() => null))?.Id;
+  if (info && (info.Config.Labels['openbot.version'] !== SANDBOX_VERSION || (imageId && info.Image !== imageId))) {
     await container.remove({ force: true });
     info = null;
   }
