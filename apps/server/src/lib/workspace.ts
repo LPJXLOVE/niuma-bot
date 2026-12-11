@@ -183,8 +183,9 @@ const isBrowserTool = (name: string) => name.startsWith('browser_') || name === 
  * 没有云电脑时模型 Bot 的工具：文件工具留着（落在本机工作区）；命令只在本机能套系统沙箱时留（macOS，见 local-exec.ts）；
  * 浏览器有扩展在线才留。做不了的工具不给模型看，免得它调用、失败、再跟用户解释一轮。
  */
+const CLOUD_ONLY_TOOLS = new Set(['cloud_screen_record', 'cloud_clipboard']);
 export function withoutCloudOnly<T extends Record<string, unknown>>(tools: T, opts: { browser: boolean; commands: boolean }): T {
-  return Object.fromEntries(Object.entries(tools).filter(([name]) => (opts.commands || !COMMAND_TOOLS.includes(name)) && (opts.browser || !isBrowserTool(name)))) as T;
+  return Object.fromEntries(Object.entries(tools).filter(([name]) => !CLOUD_ONLY_TOOLS.has(name) && (opts.commands || !COMMAND_TOOLS.includes(name)) && (opts.browser || !isBrowserTool(name)))) as T;
 }
 
 // ---------------- 统一入口 ----------------

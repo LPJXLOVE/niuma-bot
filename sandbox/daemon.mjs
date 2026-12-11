@@ -1010,6 +1010,8 @@ async function browser(body) {
     const human = humanDialogs.get(humanKey);
     humanDialogs.delete(humanKey);
     if (human) await Promise.all([...human.pending].map((dialog) => dialog.dismiss().catch(() => {})));
+    // 人工接管结束后清空 X11 剪贴板，避免用户接管期间粘贴的密码/验证码残留给 Bot
+    if (humanDialogs.size === 0 && HEADED) await clipboard({ action: 'set', text: '' }).catch(() => {});
     return { done: true };
   }
   if (body.action === 'close_owner') {
@@ -1040,12 +1042,15 @@ async function browser(body) {
     case 'wake':
       // 只是把画面切到这个身份 / Bot 的页面，它还没有自己的页面时不新开（上面已置顶）
       if (body.manualDialogs === true && HEADED) {
+        // 人工接管开始前立即停止正在进行的录屏，防止录到用户登录/输入敏感信息
+        if (screenRec) await stopScreenRecord(true).catch(() => {});
         const session = { page: p, until: Date.now() + 31 * 60_000, pending: new Set() };
         humanDialogs.set(humanKey, session);
         const timer = setTimeout(() => {
           if (humanDialogs.get(humanKey) === session) {
             humanDialogs.delete(humanKey);
             for (const dialog of session.pending) dialog.dismiss().catch(() => {});
+            if (humanDialogs.size === 0 && HEADED) clipboard({ action: 'set', text: '' }).catch(() => {});
           }
         }, 31 * 60_000);
         timer.unref();
@@ -1337,8 +1342,10 @@ async function addCookies({ cookies, profile }) {
   }
 }
 
-/** POST /clipboard {action: 'get' | 'set', text?}：通过 xclip 读写云电脑 X11 剪贴板（完整支持 UTF-8 / 中文） */
-async function clipboard({ action = 'get', text = '' } = {}) {
+/** POST /clipboard {action: 'get' | 'set', text?, as?}：通过 xclip 读写云电脑 X11 剪贴板（完整支持 UTF-8 / 中文） */
+async function clipboard({ action = 'get', text = '', as } = {}) {
+  // 带 as 说明是 Bot 工具调用（网页端用户操作不带 as）：人工接管期间禁止 Bot 读写剪贴板
+  if (as && humanDialogs.size > 0) throw new Error('当前正处于用户人工接管期间，为保护隐私禁止读写剪贴板');
   if (action === 'set') {
     const val = String(text ?? '').slice(0, 512 * 1024);
     return new Promise((resolve) => {
@@ -1368,10 +1375,162 @@ async function clipboard({ action = 'get', text = '' } = {}) {
   });
 }
 
+/** ---------------- 受控屏幕录屏（pwuser 通过 ffmpeg x11grab 录制 :99，不向 Bot 暴露 XAUTHORITY） ---------------- */
+let screenRec = null;
+
+function parseVideoSize() {
+  const m = /^(\d+)x(\d+)/.exec(String(process.env.SCREEN_SIZE || '1280x800x24'));
+  return m ? `${m[1]}x${m[2]}` : '1280x800';
+}
+
+function resolveScreenRecordPath(rawPath, as) {
+  let abs;
+  if (rawPath && String(rawPath).trim()) {
+    abs = resolvePath(String(rawPath).trim());
+    if (!abs.toLowerCase().endsWith('.mp4')) abs = `${abs}.mp4`;
+  } else {
+    abs = path.join(ROOT, 'recordings', `screen-${Date.now()}.mp4`);
+  }
+  const rel = path.relative(ROOT, abs);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('录屏输出路径必须在 /workspace 目录内');
+  if (rel === '.browser-profile' || rel.startsWith(`.browser-profile${path.sep}`)) {
+    throw new Error('不能把录屏写入浏览器资料目录');
+  }
+  if (rel === '.bots' || rel.startsWith(`.bots${path.sep}`)) {
+    const seg = rel.split(path.sep)[1];
+    if (!as || seg !== botDirName(as)) throw new Error('不能把录屏写入其他 Bot 的私有目录');
+  }
+  return abs;
+}
+
+async function stopScreenRecord(byTakeover = false) {
+  const cur = screenRec;
+  if (!cur) return { recording: false, wasRecording: false };
+  screenRec = null;
+  if (byTakeover) cur.autoStoppedByTakeover = true;
+  if (!cur.exited) {
+    try { cur.proc.stdin.write('q\n'); } catch {}
+    try { cur.proc.kill('SIGINT'); } catch {}
+    await Promise.race([
+      cur.exitPromise,
+      new Promise((r) => setTimeout(() => {
+        try { cur.proc.kill('SIGKILL'); } catch {}
+        r();
+      }, 5000)),
+    ]);
+  }
+  await chmod(cur.path, 0o664).catch(() => {});
+  const st = await stat(cur.path).catch(() => null);
+  return {
+    recording: false,
+    wasRecording: true,
+    path: cur.path,
+    durationMs: (cur.endedAt || Date.now()) - cur.startedAt,
+    size: st?.size ?? 0,
+    fps: cur.fps,
+    videoSize: cur.videoSize,
+    ...(cur.autoStoppedByTakeover ? { autoStoppedByTakeover: true } : {}),
+    ...(cur.stderr && !st?.size ? { error: cur.stderr.trim().slice(-400) } : {}),
+  };
+}
+
+async function screenRecord({ action = 'status', path: outPath, fps, maxDurationSec, profile, as } = {}) {
+  if (action === 'status') {
+    if (!screenRec) return { recording: false };
+    return {
+      recording: true,
+      path: screenRec.path,
+      elapsedMs: Date.now() - screenRec.startedAt,
+      fps: screenRec.fps,
+      maxDurationSec: screenRec.maxDurationSec,
+      videoSize: screenRec.videoSize,
+      owner: screenRec.owner,
+    };
+  }
+  if (action === 'stop') return stopScreenRecord(false);
+  if (action !== 'start') throw new Error(`未知的录屏操作: ${action}`);
+  if (!HEADED) throw new Error('当前云电脑未启用虚拟显示器，无法录屏');
+  if (humanDialogs.size > 0) throw new Error('当前正处于用户人工接管期间，为保护隐私禁止录屏');
+  if (screenRec) throw new Error(`已有正在进行的录屏（${screenRec.path}），请先停止当前录屏`);
+
+  // 如果指定了浏览器身份，先把该身份窗口置顶，避免录到后台页面
+  if (profile) {
+    const slot = getSlot(profile);
+    if (slot.ctx) {
+      const p = slot.ctx.pages().find((pg) => !pg.isClosed());
+      if (p) await focusWindow(slot, p).catch(() => {});
+    }
+  }
+
+  const abs = resolveScreenRecordPath(outPath, as);
+  await mkdir(path.dirname(abs), { recursive: true });
+  const rate = Math.min(30, Math.max(5, Math.round(Number(fps) || 24)));
+  const maxSec = Math.min(300, Math.max(1, Math.round(Number(maxDurationSec) || 120)));
+  const videoSize = parseVideoSize();
+  const display = `${process.env.DISPLAY || ':99'}.0`;
+
+  const args = [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'x11grab', '-video_size', videoSize, '-framerate', String(rate), '-i', display,
+    '-t', String(maxSec),
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+    abs,
+  ];
+  const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
+  const rec = {
+    proc,
+    path: abs,
+    fps: rate,
+    maxDurationSec: maxSec,
+    videoSize,
+    owner: as ? String(as) : '',
+    startedAt: Date.now(),
+    endedAt: 0,
+    exited: false,
+    exitCode: null,
+    stderr: '',
+    autoStoppedByTakeover: false,
+    exitPromise: null,
+  };
+  proc.stderr.on('data', (d) => {
+    if (rec.stderr.length < 4096) rec.stderr += d.toString('utf8');
+  });
+  let spawnErr = null;
+  rec.exitPromise = new Promise((resolve) => {
+    proc.on('error', (e) => {
+      spawnErr = e;
+      rec.exited = true;
+      rec.endedAt = Date.now();
+      if (screenRec === rec) screenRec = null;
+      resolve();
+    });
+    proc.on('close', (code) => {
+      rec.exited = true;
+      rec.exitCode = code;
+      rec.endedAt = Date.now();
+      chmod(abs, 0o664).catch(() => {});
+      if (screenRec === rec) screenRec = null;
+      resolve();
+    });
+  });
+  screenRec = rec;
+
+  // 稍微等一下，确认 ffmpeg 没有因缺依赖或 X11 问题立刻退出
+  await Promise.race([rec.exitPromise, new Promise((r) => setTimeout(r, 400))]);
+  if (spawnErr) {
+    throw new Error(spawnErr.code === 'ENOENT' ? '云电脑镜像未安装 ffmpeg，请重新构建沙箱镜像' : `启动录屏失败：${spawnErr.message}`);
+  }
+  if (rec.exited && rec.exitCode !== 0) {
+    throw new Error(`启动录屏失败：${rec.stderr.trim() || `ffmpeg 退出码 ${rec.exitCode}`}`);
+  }
+  return { recording: true, path: abs, fps: rate, maxDurationSec: maxSec, videoSize, startedAt: rec.startedAt };
+}
+
 const routes = {
   '/health': async () => ({ ok: true, root: ROOT, isolation: ISOLATE, egress: egress ? (EGRESS_ENFORCED ? 'enforced' : 'advisory') : 'off', trash: true }),
   '/cookies': addCookies,
   '/clipboard': clipboard,
+  '/screen-record': screenRecord,
   '/exec': exec,
   '/exec/kill': execKill,
   '/fs/read': fsRead,

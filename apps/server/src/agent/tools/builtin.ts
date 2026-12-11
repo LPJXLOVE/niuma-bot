@@ -507,6 +507,28 @@ export function sandboxTools(ctx: RunContext): ToolSet {
             }
           : { type: 'text', value: `截图已保存：${output?.path}（${output?.url}）。当前模型看不到图片内容，可以把这个路径给用户看。` },
     } as any),
+    cloud_screen_record: tool({
+      description:
+        '录制云电脑屏幕画面（MP4，H.264，默认 1280x800）。action="start" 开始录屏，action="stop" 停止并输出完整 MP4 文件，action="status" 查询录屏状态。输出文件保存在 /workspace（默认 /workspace/recordings/screen-<时间戳>.mp4）。用户人工接管期间禁止录屏并会自动停止。',
+      inputSchema: z.object({
+        action: z.enum(['start', 'stop', 'status']).describe('start 开始录屏，stop 停止并生成 MP4，status 查询状态'),
+        path: z.string().optional().describe('可选，输出 MP4 路径（需在 /workspace 内，如 /workspace/demo.mp4）'),
+        fps: z.number().int().min(5).max(30).optional().describe('帧率，默认 24（范围 5–30）'),
+        maxDurationSec: z.number().int().min(1).max(300).optional().describe('最长录制秒数，默认 120（范围 1–300）'),
+      }),
+      execute: (input: { action: 'start' | 'stop' | 'status'; path?: string; fps?: number; maxDurationSec?: number }) =>
+        call('/screen-record', { ...input, profile: browserProfile }, 30_000),
+    }),
+    cloud_clipboard: tool({
+      description:
+        '读写云电脑 X11 剪贴板（完整支持 UTF-8 / 中文）。action="get" 读取当前剪贴板内容（例如网页点击「复制」按钮后读取）；action="set" 写入文本以便随后在页面用 Ctrl+V 粘贴。用户人工接管期间禁止 Bot 读写，接管结束后会自动清空剪贴板。',
+      inputSchema: z.object({
+        action: z.enum(['get', 'set']).describe('get 读取剪贴板，set 写入剪贴板'),
+        text: z.string().optional().describe('action="set" 时要写入剪贴板的文本'),
+      }),
+      execute: (input: { action: 'get' | 'set'; text?: string }) =>
+        call('/clipboard', input, 10_000),
+    }),
   };
 }
 

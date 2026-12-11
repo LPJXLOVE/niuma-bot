@@ -112,6 +112,8 @@ const BROWSER_EXTRA_TOOLS = new Set([
   'browser_download',
   'browser_press',
   'browser_fill_secret',
+  'cloud_screen_record',
+  'cloud_clipboard',
   'list_secrets',
   'request_human_takeover',
   'request_task_permissions',

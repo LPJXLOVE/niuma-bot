@@ -3,7 +3,7 @@ FROM mcr.microsoft.com/playwright:v1.64.1-noble
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git curl wget jq ripgrep python3 python3-pip python3-venv unzip zip ca-certificates \
-      iptables xvfb x11vnc websockify fluxbox x11-xserver-utils xauth xclip sudo fonts-noto-cjk fonts-noto-color-emoji \
+      iptables xvfb x11vnc websockify fluxbox x11-xserver-utils xauth xclip sudo ffmpeg fonts-noto-cjk fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/openbot

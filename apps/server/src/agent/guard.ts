@@ -328,6 +328,7 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
             if (name === 'write_file' && r.path) await registerFile(ctx.bot, ctx.conversationId, r.path, r.bytes).catch(() => {});
             if (name === 'browser_screenshot' && r.path) await registerFile(ctx.bot, ctx.conversationId, r.path).catch(() => {});
             if (name === 'browser_download' && r.path) await registerFile(ctx.bot, ctx.conversationId, r.path, r.size).catch(() => {});
+            if (name === 'cloud_screen_record' && r.wasRecording && r.path && r.size > 0) await registerFile(ctx.bot, ctx.conversationId, r.path, r.size).catch(() => {});
           }
           return result;
         } catch (e: any) {

@@ -587,6 +587,8 @@ export async function runExternalAgent(
         'browser_run',
         'browser_wait',
         'cloud_bash',
+        'cloud_screen_record',
+        'cloud_clipboard',
         'cloud_task',
         'copy_from_cloud',
         'copy_to_cloud',
