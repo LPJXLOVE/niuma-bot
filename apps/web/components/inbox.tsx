@@ -113,7 +113,9 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
   useEffect(() => {
     const onVisible = () => {
       const v = viewingRef.current;
-      if (!document.hidden && document.hasFocus() && v.conversationId) api('/api/notifications/read', { method: 'POST', body: { conversationId: v.conversationId } }).catch(() => {});
+      if (document.hidden || !document.hasFocus()) return;
+      if (v.botId) api('/api/notifications/read', { method: 'POST', body: { botId: v.botId, directOnly: true } }).catch(() => {});
+      else if (v.conversationId) api('/api/notifications/read', { method: 'POST', body: { conversationId: v.conversationId } }).catch(() => {});
     };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);

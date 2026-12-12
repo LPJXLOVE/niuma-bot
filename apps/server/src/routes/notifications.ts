@@ -401,14 +401,20 @@ export async function notificationRoutes(app: FastifyInstance) {
 
   /** 标记已读：指定 id / 某个对话 / 某个 Bot / 全部 */
   app.post('/api/notifications/read', async (req) => {
-    const b = z.object({ ids: z.array(z.string()).optional(), conversationId: z.string().optional(), botId: z.string().optional(), all: z.boolean().optional() }).parse(req.body ?? {});
+    const b = z.object({ ids: z.array(z.string()).optional(), conversationId: z.string().optional(), botId: z.string().optional(), directOnly: z.boolean().optional(), all: z.boolean().optional() }).parse(req.body ?? {});
     const mine = eq(schema.notifications.teamId, tenant(req).teamId);
     const scoped = b.all
       ? eq(schema.notifications.read, false)
       : b.conversationId
         ? and(eq(schema.notifications.conversationId, b.conversationId), eq(schema.notifications.read, false))
         : b.botId
-          ? and(eq(schema.notifications.botId, b.botId), eq(schema.notifications.read, false))
+          ? b.directOnly
+            ? and(
+                eq(schema.notifications.botId, b.botId),
+                eq(schema.notifications.read, false),
+                sql`not exists (select 1 from conversations c where c.id = ${schema.notifications.conversationId} and c.kind = 'group')`,
+              )
+            : and(eq(schema.notifications.botId, b.botId), eq(schema.notifications.read, false))
         : b.ids?.length
           ? inArray(schema.notifications.id, b.ids)
           : undefined;
