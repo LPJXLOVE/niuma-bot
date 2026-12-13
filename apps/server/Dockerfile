@@ -4,7 +4,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
+COPY packages/contracts/package.json packages/contracts/
 RUN npm ci --workspace @openbot/server --include-workspace-root=false
+COPY packages/contracts packages/contracts
 COPY apps/server apps/server
 RUN cd apps/server && npx tsc -p tsconfig.json
 
@@ -13,6 +15,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
+COPY packages/contracts/package.json packages/contracts/
 RUN npm ci --workspace @openbot/server --include-workspace-root=false --omit=dev && mkdir -p apps/server/node_modules && npm cache clean --force
 
 FROM node:24-bookworm-slim

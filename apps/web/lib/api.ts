@@ -1,4 +1,35 @@
+import type {
+  AgentConfig,
+  ApprovalEvidence,
+  ApprovalMode,
+  ApprovalRule,
+  BrowserKeepalive,
+  BrowserKeepaliveState,
+  BrowserProfile,
+  BrowserProxy,
+  EngineKind as Engine,
+  ProviderKind,
+  ReasoningEffort,
+  TeamRole,
+  ToolPolicy,
+} from '@openbot/contracts';
 import { getLocale, translate, type Locale } from './i18n/core';
+
+export type {
+  AgentConfig,
+  ApprovalEvidence,
+  ApprovalMode,
+  ApprovalRule,
+  BrowserKeepalive,
+  BrowserKeepaliveState,
+  BrowserProfile,
+  BrowserProxy,
+  Engine,
+  ProviderKind,
+  ReasoningEffort,
+  TeamRole,
+  ToolPolicy,
+};
 import { commonMessages } from './i18n/locales/common';
 
 /** API 地址：生产环境和网页同域（Caddy 转发 /api），开发环境是 http://localhost:4000 */
@@ -34,54 +65,16 @@ export function eventsUrl(conversationId: string) {
   return `${API_URL}/api/conversations/${conversationId}/events`;
 }
 
-export type TeamRole = 'owner' | 'admin' | 'member';
 export interface SessionUser { id: string; email: string; role: 'owner' | 'member'; teamRole: TeamRole }
 export interface TeamInfo { id: string; name: string; role: TeamRole }
 export interface AuthState { needsSetup: boolean; user: SessionUser | null; team?: TeamInfo | null; teams?: TeamInfo[] }
 export const TEAM_ROLE_LABEL: Record<TeamRole, string> = { owner: '所有者', admin: '管理员', member: '成员' };
 export const teamRoleLabel = (role: TeamRole, locale: Locale = getLocale()) => translate(commonMessages, `role.${role}`, undefined, locale);
 
-// ---------- 类型 ----------
-export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'anthropic' | 'openai';
+// ---------- 类型（共享核心契约由 @openbot/contracts 提供并在顶部重导出） ----------
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[]; /** 图片生成模型（和对话模型分开登记） */ imageModels: string[]; /** 单张图片估价（美元，用户填） */ imagePriceUsd: number | null }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; /** 停用（比如从模板导入、还没确认的本地命令） */ disabled?: boolean }
-export type Engine = 'model' | 'codex' | 'claude-code' | 'antigravity' | 'deepseek-harness' | 'minimax-code' | 'codebuddy-code' | 'acp';
 export interface WebSearchStatus { configured: boolean; provider: 'tavily'; enabled: boolean }
-export type ReasoningEffort = 'low' | 'medium' | 'high' | 'max';
-export interface BrowserProxy {
-  server: string;
-  username?: string;
-  hasPassword: boolean;
-  bypass?: string;
-}
-export interface BrowserKeepaliveState {
-  status: 'ok' | 'expired' | 'error' | 'skipped';
-  checkedAt: string;
-  finalUrl?: string;
-  reason?: string;
-  alertedAt?: string;
-}
-export interface BrowserKeepalive {
-  enabled: boolean;
-  cron: string;
-  timezone: string;
-  urls: string[];
-  expectedUrlPrefix?: string;
-  nextRunAt: string | null;
-  state: BrowserKeepaliveState | null;
-}
-export interface BrowserProfile {
-  id: string;
-  name: string;
-  description?: string;
-  proxy?: BrowserProxy | null;
-  keepalive?: BrowserKeepalive | null;
-  isDefault: boolean;
-  createdAt: string;
-  usedBy: { id: string; name: string }[];
-}
-export interface AgentConfig { webSearchEnabled?: boolean; cwd?: string; model?: string; reasoningEffort?: ReasoningEffort | null; sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; cloudComputer?: boolean; browserProfileId?: string | null; mobileDeviceId?: string | null; deliveryLocation?: 'local' | 'cloud'; cloudDelegate?: { providerId: string; modelId: string } | null; mobileDelegate?: { providerId: string; modelId: string } | null; connectors?: string[] | null; /** 外部工具的单独设置：键是 mcp__服务__工具 */ mcpToolPolicy?: Record<string, ToolPolicy> | null; oneAtATime?: boolean; notifyOnUpdates?: boolean; /** 这个 Bot 用哪个图片模型生成图片；不设置就不能生成 */ imageModel?: { providerId: string; modelId: string } | null; /** 主模型不可用时自动切换的备用对话模型 */ fallbackModel?: { providerId: string; modelId: string } | null; /** 通用 ACP 启动命令 */ acpCommand?: string; /** 通用 ACP 启动参数 */ acpArgs?: string[]; /** 通用 ACP 环境变量 */ acpEnv?: Record<string, string> }
-export type ToolPolicy = 'allow' | 'ask' | 'block';
 export interface McpToolInfo { name: string; description: string; key: string }
 export interface AgentModel { id: string; name: string; description: string }
 export interface LocalAgentAuth { loggedIn: boolean | null; account: string | null; supportsLogin: boolean }
@@ -105,16 +98,13 @@ export interface LocalAgent { id: Exclude<Engine, 'model'>; name: string; vendor
 export const ENGINE_LABEL: Record<Engine, string> = { model: '模型 API', codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', 'deepseek-harness': 'DeepSeek Harness', 'minimax-code': 'MiniMax Code', 'codebuddy-code': 'CodeBuddy Code', acp: 'ACP 通用引擎' };
 export const engineLabel = (engine: Engine, locale: Locale = getLocale()) => translate(commonMessages, `engine.${engine}`, undefined, locale);
 
-export interface ApprovalRule { effect: 'allow' | 'ask'; tool: string; pattern?: string }
-
 export interface Bot {
   id: string; name: string; avatar: string; role: string; engine: Engine; agentConfig: AgentConfig; providerId: string | null; modelId: string | null;
-  temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: 'ask' | 'smart' | 'auto'; approvalRules: ApprovalRule[];
+  temperature: number | null; maxSteps: number; isPrimary: boolean; approvalMode: ApprovalMode; approvalRules: ApprovalRule[];
   allowInstructions?: string[]; blockInstructions?: string[]; alwaysAllow: string[]; mcpServers: McpServer[]; enabledTools: string[] | null;
 }
 export interface Conversation { id: string; botId: string; title: string; updatedAt: string; active?: boolean; /** exchange：这个 Bot 回答别的 Bot 的问答 */ kind?: string }
 export interface StoredMessage { id: string; runId: string | null; role: 'user' | 'assistant' | 'tool'; content: any; seq: number; createdAt: string; authorBotId?: string | null; authorUserId?: string | null }
-export interface ApprovalEvidence { intent?: string; screenshot?: { id: string; name: string } }
 export interface Approval { id: string; runId: string; toolName: string; input: unknown; status: string; reason?: string | null; proposedRule?: string | null; proposedReplaces?: string | null; evidence?: ApprovalEvidence | null }
 /** 审批时附带的选择：改动单勾选的条目；拒绝时写给 Bot 的「改成…」 */
 export interface DecideOpts { selected?: string[]; note?: string }

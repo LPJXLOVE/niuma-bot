@@ -11,6 +11,7 @@
     "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@openbot/contracts": "*",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.6",

@@ -1,6 +1,35 @@
 import { boolean, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import type {
+  AgentConfig,
+  BoardTask,
+  ChangeItem,
+  ChangeScope,
+  ConversationOverride,
+  EventFilter,
+  EventSourceConfig,
+  GroupBoard,
+  GroupProject,
+  McpServerConfig,
+  MobileDeviceMeta,
+  ProviderKind,
+} from '@openbot/contracts';
 
-import { ALL_ENGINES, type EngineKind } from '../agent/adapters/types.js';
+import { ALL_ENGINES } from '../agent/adapters/types.js';
+
+export type {
+  AgentConfig,
+  BoardTask,
+  ChangeItem,
+  ChangeScope,
+  ConversationOverride,
+  EventFilter,
+  EventSourceConfig,
+  GroupBoard,
+  GroupProject,
+  McpServerConfig,
+  MobileDeviceMeta,
+  ProviderKind,
+} from '@openbot/contracts';
 
 const id = () => text('id').primaryKey();
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -14,7 +43,7 @@ export const teams = pgTable('teams', {
 
 const teamId = () => text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' });
 
-export const providerKinds = ['openai-compatible', 'openai-responses', 'anthropic', 'openai'] as const;
+export const providerKinds = ['openai-compatible', 'openai-responses', 'anthropic', 'openai'] as const satisfies readonly ProviderKind[];
 
 /** 模型服务商 */
 export const providers = pgTable('providers', {
@@ -34,102 +63,7 @@ export const providers = pgTable('providers', {
   createdAt: createdAt(),
 });
 
-export type McpServerConfig =
-  | { name: string; type: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; disabled?: boolean }
-  | { name: string; type: 'http'; url: string; headers?: Record<string, string>; disabled?: boolean };
-
-/** 本机 Agent 引擎的配置 */
-export interface AgentConfig {
-  webSearchEnabled?: boolean;
-  /** 模型的上下文窗口（token）。本地模型（Ollama 等）的窗口通常只有 3 万多，写明后运行中会提前截短较早的工具输出；留空则只在被截断后自动学习 */
-  contextWindow?: number | null;
-  /** 工作目录（绝对路径），默认 data/agents/<botId> */
-  cwd?: string;
-  /** 同一时间只做一件事，其余任务排队。本机 Agent 始终如此；模型 Bot 可以单独开启 */
-  oneAtATime?: boolean;
-  /** 交给 Agent 的模型名，留空用 Agent 自己的默认值 */
-  model?: string;
-  /** 推理强度：留空/null 表示跟随模型或 CLI 默认值 */
-  reasoningEffort?: 'low' | 'medium' | 'high' | 'max' | null;
-  /** Codex 沙箱级别 */
-  sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
-  /** 让 Agent 通过 MCP 使用云电脑（终端、浏览器、保险箱）；默认开启。Agent 本身始终在本机运行 */
-  cloudComputer?: boolean;
-  /** 云电脑浏览器使用的身份（Profile ID）；留空或 default 使用团队默认共享身份 */
-  browserProfileId?: string | null;
-  /** 绑定的手机设备 ID（mobile_devices.id）；留空时默认使用团队第一台可用手机 */
-  mobileDeviceId?: string | null;
-  deliveryLocation?: 'local' | 'cloud';
-  /** 云电脑上的操作交给这个模型（cloud_task）；不设置就是 Agent 自己操作 */
-  cloudDelegate?: { providerId: string; modelId: string } | null;
-  /** 手机上的操作交给这个模型（mobile_task，建议选多模态视觉模型）；不设置就是主模型自己操作 */
-  mobileDelegate?: { providerId: string; modelId: string } | null;
-  /** 能用哪些团队连接器（ID）；不设置就是全部 */
-  connectors?: string[] | null;
-  /** 每个 MCP 工具（mcp__服务__工具）的处理方式：自动执行 / 每次询问 / 禁用；没写的按审批模式 */
-  mcpToolPolicy?: Record<string, 'allow' | 'ask' | 'block'> | null;
-  /** 接收「完成」「建议」类通知；设为 false 就是静音（需要你处理的审批、接管、失败照常通知）。默认接收 */
-  notifyOnUpdates?: boolean;
-  /** 这个 Bot 用哪个图片模型生成图片（服务商 + 模型）；不设置就没有 generate_image 工具 */
-  imageModel?: { providerId: string; modelId: string } | null;
-  /** 主模型连续不可用（限流/5xx/断网/超时）时自动切换的备用对话模型 */
-  fallbackModel?: { providerId: string; modelId: string } | null;
-  /** 记忆查询改写与重排：默认自动选择已登记的低价模型；可手动指定或禁用。 */
-  memoryAuxiliaryEnabled?: boolean;
-  memoryAuxiliaryModel?: { providerId: string; modelId: string } | null;
-  /** 通用 ACP 引擎的可执行命令（如 opencode、cursor-agent、dsh、kiro-cli 等） */
-  acpCommand?: string;
-  /** 通用 ACP 引擎的启动参数（如 ['acp'] 或 ['--profile', 'acp']） */
-  acpArgs?: string[];
-  /** 通用 ACP 引擎的额外环境变量（支持 {{secret:NAME}}） */
-  acpEnv?: Record<string, string>;
-}
-
-/** 单条对话中临时切换的引擎/模型配置（支持便携式上下文交接） */
-export interface ConversationOverride {
-  engine: EngineKind;
-  providerId?: string | null;
-  modelId?: string | null;
-  agentModel?: string | null;
-  switchedAt?: string;
-  handoffFromSeq?: number;
-  handoffFromLabel?: string;
-}
-
-/** 条件触发（对应 Grok Bot 的 event_source）：每隔一段时间调用连接器的只读工具，按条件过滤，有符合的新内容才叫醒 Bot；没有就什么都不发生（不调用模型、不留消息） */
-export interface EventFilter { field: string; op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'in' | 'exists' | 'older_than'; value?: string | number | boolean | (string | number)[] }
-export interface EventSourceConfig {
-  everyMinutes: number;
-  connectorId: string;
-  /** 只能是标明「只读」的工具 */
-  tool: string;
-  args?: Record<string, unknown>;
-  /** 结果里条目列表的位置（点号路径）；不填自动找 */
-  itemsPath?: string;
-  /** 用哪个字段区分条目；不填自动找 id / key / number / url / name / title */
-  idField?: string;
-  /** new：新出现的符合条件的条目；changed：新出现，或者内容变了 */
-  fireOn: 'new' | 'changed';
-  /** 全部满足才算 */
-  filter?: EventFilter[];
-  /** 条件不好写成字段比较时，让模型判断：fire 是一句话描述「什么情况下要叫醒 Bot」，置信度低于 minConfidence（默认 0.8）不触发 */
-  classify?: { fire: string; minConfidence?: number };
-  /** 触发后多久内不再触发 */
-  cooldownMinutes?: number;
-}
-
-export interface GroupProject {
-  /** 共享工作目录，例如 /workspace/projects/jason-wechat-assistant */
-  workdir?: string;
-  /** 群级 SOP / 协作规范（每次发言自动注入所有成员） */
-  sop?: string;
-  /** 已就绪能力、API 与凭据说明（避免重复试错） */
-  capabilities?: string;
-  /** 协作模式：discuss（默认，协调者自由调度）| relay（按成员顺序自动接力，收口原流水线能力） */
-  mode?: 'discuss' | 'relay';
-}
-export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
-export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string; project?: GroupProject }
+// AgentConfig / McpServerConfig / ConversationOverride / EventFilter / EventSourceConfig / GroupProject / BoardTask / GroupBoard 已收敛至 @openbot/contracts 并于顶部重导出
 
 export const bots = pgTable(
   'bots',
@@ -269,19 +203,7 @@ export const runs = pgTable(
   ],
 );
 
-/** 改动单里的一条：对象、字段、改前、改后；selected 是审批时有没有勾上，result 是执行后 Bot 回报的结果 */
-export interface ChangeItem {
-  id: string;
-  target: string;
-  field: string;
-  before: string;
-  after: string;
-  note?: string;
-  selected: boolean;
-  result?: 'done' | 'failed' | 'skipped';
-  error?: string;
-}
-export type ChangeScope = { kind: 'site_actions' | 'connector_write'; where: string };
+/** 改动单条目与范围类型已收敛至 @openbot/contracts 并于顶部重导出 */
 
 /**
  * 改动单：批量修改业务数据前，Bot 把要改的逐条列出来（改前 → 改后），用户审一次（可以去掉个别条目），批准后按单执行并逐条回报。
@@ -845,20 +767,7 @@ export const reviews = pgTable(
   ],
 );
 
-export interface MobileDeviceMeta {
-  model?: string;
-  /** 手机永久硬件序列号（Android ro.serialno），用于无线调试换 IP/换端口时跨 IP 自动匹配自愈 */
-  hardwareSerial?: string;
-  androidVersion?: string;
-  iosVersion?: string;
-  width?: number;
-  height?: number;
-  portalInstalled?: boolean;
-  portalEnabled?: boolean;
-  wdaUrl?: string;
-  cloudProvider?: string;
-  cloudEndpoint?: string;
-}
+/** MobileDeviceMeta 已收敛至 @openbot/contracts 并于顶部重导出 */
 
 /** 手机设备（本地 USB/无线真机 或 远程云真机）：按团队隔离，Bot 可通过原生 mobile_* 工具操控 */
 export const mobileDevices = pgTable(

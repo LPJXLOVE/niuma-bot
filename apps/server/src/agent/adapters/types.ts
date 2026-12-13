@@ -5,9 +5,11 @@
  * 推理强度、沙箱级别、自定义命令、网页登录等）集中在这里声明，编排层与前端不再散落 if/else。
  */
 
-export const ALL_ENGINES = ['model', 'codex', 'claude-code', 'antigravity', 'deepseek-harness', 'minimax-code', 'codebuddy-code', 'acp'] as const;
-export type EngineKind = (typeof ALL_ENGINES)[number];
-export type ExternalEngineKind = Exclude<EngineKind, 'model'>;
+import type { ApprovalMode, EngineKind, ExternalEngineKind } from '@openbot/contracts';
+
+export type { EngineKind, ExternalEngineKind } from '@openbot/contracts';
+
+export const ALL_ENGINES = ['model', 'codex', 'claude-code', 'antigravity', 'deepseek-harness', 'minimax-code', 'codebuddy-code', 'acp'] as const satisfies readonly EngineKind[];
 
 export interface EngineCapabilities {
   id: EngineKind;
@@ -29,7 +31,7 @@ export interface EngineCapabilities {
   /** 是否支持自定义启动命令和参数（如通用 ACP） */
   supportsCustomCommand: boolean;
   /** 该引擎实际支持的审批模式 */
-  supportedApprovalModes: ('ask' | 'smart' | 'auto')[];
+  supportedApprovalModes: ApprovalMode[];
   /** 该引擎怎么向用户提问（把问题显示成对话里的表单，答案交回给模型） */
   question: QuestionSupport;
 }

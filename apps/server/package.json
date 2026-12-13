@@ -51,6 +51,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@openbot/contracts": "*",
     "@types/dockerode": "^4.0.2",
     "@types/mailparser": "^3.9.0",
     "@types/node": "^26.6.6",

@@ -4,7 +4,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
+COPY packages/contracts/package.json packages/contracts/
 RUN npm ci --workspace @openbot/web --include-workspace-root=false
+COPY packages/contracts packages/contracts
 COPY apps/web apps/web
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN cd apps/web && npx next build

@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/server/**'
       - 'apps/web/**'
+      - 'packages/**'
       - 'relay/**'
       - 'sandbox/**'
       - 'deploy/**'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'apps/server/**'
       - 'apps/web/**'
+      - 'packages/**'
       - 'relay/**'
       - 'sandbox/**'
       - 'deploy/**'

@@ -31,7 +31,8 @@ export async function createSession(userId: string, teamId?: string): Promise<st
   return token;
 }
 
-export type TeamRole = 'owner' | 'admin' | 'member';
+import type { TeamRole } from '@openbot/contracts';
+export type { TeamRole } from '@openbot/contracts';
 export interface SessionUser { id: string; email: string; role: 'owner' | 'member'; teamId: string; teamRole: TeamRole; sessionId: string }
 
 /** 会话 → 用户 + 当前团队。当前团队无效时自动切到用户加入的第一个团队 */

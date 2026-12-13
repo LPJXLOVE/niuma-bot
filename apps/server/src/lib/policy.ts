@@ -14,8 +14,8 @@ import { posix } from 'node:path';
 import { inferMcpToolAccess, type McpToolAccess } from './mcp-approval.js';
 import { parseShell, render } from './shell-parse.js';
 
-export type Effect = 'allow' | 'ask';
-export interface ApprovalRule { effect: Effect; tool: string; pattern?: string }
+import type { ApprovalEffect as Effect, ApprovalRule } from '@openbot/contracts';
+export type { ApprovalEffect as Effect, ApprovalRule } from '@openbot/contracts';
 /** basis：这个结论从哪来（自动审核只复查按风险猜出来的放行，用户自己定的规则照常生效） */
 export interface Decision {
   /** basis = grant：落在用户批准的任务范围里（见 lib/task-grants.ts），读过外部内容后照样复查 */
