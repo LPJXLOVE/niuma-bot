@@ -131,35 +131,39 @@ export interface GroupProject {
 export interface BoardTask { id: string; title: string; owner?: string | null; status: 'todo' | 'doing' | 'done' | 'blocked'; result?: string; updatedAt: string }
 export interface GroupBoard { goal?: string; tasks: BoardTask[]; notes?: string; project?: GroupProject }
 
-export const bots = pgTable('bots', {
-  id: id(),
-  teamId: teamId(),
-  name: text('name').notNull(),
-  avatar: text('avatar').notNull().default('🤖'),
-  /** 角色说明，会进入系统提示词 */
-  role: text('role').notNull().default(''),
-  /** model: 通过模型 API 运行内置智能体；其余引擎直接驱动本机 Agent CLI */
-  engine: text('engine', { enum: ALL_ENGINES }).notNull().default('model'),
-  agentConfig: jsonb('agent_config').$type<AgentConfig>().notNull().default({}),
-  providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
-  modelId: text('model_id'),
-  temperature: real('temperature'),
-  /** 单次任务最多几步（模型调用工具的轮数）；0 = 不限制（默认） */
-  maxSteps: integer('max_steps').notNull().default(0),
-  isPrimary: boolean('is_primary').notNull().default(false),
-  /** ask: 敏感工具都要审批；smart: 按风险判断；auto: 全部自动执行 */
-  approvalMode: text('approval_mode', { enum: ['ask', 'smart', 'auto'] }).notNull().default('ask'),
-  /** 审批规则：允许 / 询问，可以细到命令或网址（询问优先） */
-  approvalRules: jsonb('approval_rules').$type<{ effect: 'allow' | 'ask'; tool: string; pattern?: string }[]>().notNull().default([]),
-  /** 用自然语言写的审批规则（≤1000 字符 × ≤20 条）：由分类器对照每次操作判断，「允许」可以免审批，「禁止」会强制询问 */
-  allowInstructions: jsonb('allow_instructions').$type<string[]>().notNull().default([]),
-  blockInstructions: jsonb('block_instructions').$type<string[]>().notNull().default([]),
-  /** 用户点过“始终允许”的工具 */
-  alwaysAllow: jsonb('always_allow').$type<string[]>().notNull().default([]),
-  mcpServers: jsonb('mcp_servers').$type<McpServerConfig[]>().notNull().default([]),
-  enabledTools: jsonb('enabled_tools').$type<string[] | null>(),
-  createdAt: createdAt(),
-});
+export const bots = pgTable(
+  'bots',
+  {
+    id: id(),
+    teamId: teamId(),
+    name: text('name').notNull(),
+    avatar: text('avatar').notNull().default('🤖'),
+    /** 角色说明，会进入系统提示词 */
+    role: text('role').notNull().default(''),
+    /** model: 通过模型 API 运行内置智能体；其余引擎直接驱动本机 Agent CLI */
+    engine: text('engine', { enum: ALL_ENGINES }).notNull().default('model'),
+    agentConfig: jsonb('agent_config').$type<AgentConfig>().notNull().default({}),
+    providerId: text('provider_id').references(() => providers.id, { onDelete: 'set null' }),
+    modelId: text('model_id'),
+    temperature: real('temperature'),
+    /** 单次任务最多几步（模型调用工具的轮数）；0 = 不限制（默认） */
+    maxSteps: integer('max_steps').notNull().default(0),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    /** ask: 敏感工具都要审批；smart: 按风险判断；auto: 全部自动执行 */
+    approvalMode: text('approval_mode', { enum: ['ask', 'smart', 'auto'] }).notNull().default('ask'),
+    /** 审批规则：允许 / 询问，可以细到命令或网址（询问优先） */
+    approvalRules: jsonb('approval_rules').$type<{ effect: 'allow' | 'ask'; tool: string; pattern?: string }[]>().notNull().default([]),
+    /** 用自然语言写的审批规则（≤1000 字符 × ≤20 条）：由分类器对照每次操作判断，「允许」可以免审批，「禁止」会强制询问 */
+    allowInstructions: jsonb('allow_instructions').$type<string[]>().notNull().default([]),
+    blockInstructions: jsonb('block_instructions').$type<string[]>().notNull().default([]),
+    /** 用户点过“始终允许”的工具 */
+    alwaysAllow: jsonb('always_allow').$type<string[]>().notNull().default([]),
+    mcpServers: jsonb('mcp_servers').$type<McpServerConfig[]>().notNull().default([]),
+    enabledTools: jsonb('enabled_tools').$type<string[] | null>(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('bots_team_idx').on(t.teamId)],
+);
 
 export const conversations = pgTable(
   'conversations',
@@ -260,6 +264,8 @@ export const runs = pgTable(
   (t) => [
     index('runs_bot_created_idx').on(t.botId, t.createdAt),
     index('runs_team_created_idx').on(t.teamId, t.createdAt),
+    index('runs_conv_created_idx').on(t.conversationId, t.createdAt),
+    index('runs_status_idx').on(t.status),
   ],
 );
 
@@ -304,57 +310,69 @@ export const changeSets = pgTable(
   (t) => [index('change_sets_conv_idx').on(t.conversationId)],
 );
 
-export const approvals = pgTable('approvals', {
-  id: id(),
-  runId: text('run_id').notNull(),
-  conversationId: text('conversation_id').notNull(),
-  botId: text('bot_id').notNull(),
-  toolName: text('tool_name').notNull(),
-  input: jsonb('input'),
-  /** 为什么需要确认 */
-  reason: text('reason'),
-  /** 分类器起草的「允许规则」：用户点「以后都允许」时存进 Bot 的允许规则；替换旧规则时 proposedReplaces 是旧规则原文 */
-  proposedRule: text('proposed_rule'),
-  proposedReplaces: text('proposed_replaces'),
-  /** 审批依据：Bot 动手前说的话、审批那一刻的截图（见 lib/approval-evidence.ts） */
-  evidence: jsonb('evidence').$type<{ intent?: string; screenshot?: { id: string; name: string } }>(),
-  /** 拒绝时用户写的「改成…」，原样转给 Bot */
-  note: text('note'),
-  status: text('status', { enum: ['pending', 'approved', 'denied', 'expired'] }).notNull().default('pending'),
-  createdAt: createdAt(),
-  decidedAt: timestamp('decided_at', { withTimezone: true }),
-});
+export const approvals = pgTable(
+  'approvals',
+  {
+    id: id(),
+    runId: text('run_id').notNull(),
+    conversationId: text('conversation_id').notNull(),
+    botId: text('bot_id').notNull(),
+    toolName: text('tool_name').notNull(),
+    input: jsonb('input'),
+    /** 为什么需要确认 */
+    reason: text('reason'),
+    /** 分类器起草的「允许规则」：用户点「以后都允许」时存进 Bot 的允许规则；替换旧规则时 proposedReplaces 是旧规则原文 */
+    proposedRule: text('proposed_rule'),
+    proposedReplaces: text('proposed_replaces'),
+    /** 审批依据：Bot 动手前说的话、审批那一刻的截图（见 lib/approval-evidence.ts） */
+    evidence: jsonb('evidence').$type<{ intent?: string; screenshot?: { id: string; name: string } }>(),
+    /** 拒绝时用户写的「改成…」，原样转给 Bot */
+    note: text('note'),
+    status: text('status', { enum: ['pending', 'approved', 'denied', 'expired'] }).notNull().default('pending'),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('approvals_run_idx').on(t.runId),
+    index('approvals_bot_status_idx').on(t.botId, t.status),
+    index('approvals_conv_status_idx').on(t.conversationId, t.status),
+  ],
+);
 
-export const memories = pgTable('memories', {
-  id: id(),
-  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
-  /** 真实成员身份；无法归属的历史记录不自动注入或召回。 */
-  ownerUserId: text('owner_user_id'),
-  content: text('content').notNull(),
-  /** user：用户手动添加；bot：Bot 在对话里用 remember 记的；reflection：对话结束后复盘提炼的 */
-  source: text('source', { enum: ['user', 'bot', 'reflection'] }).notNull().default('bot'),
-  /** 从哪个对话里学到的 */
-  conversationId: text('conversation_id'),
-  /** user：关于用户（身份、偏好）；feedback：用户对做法的纠正和确认；project：进行中的工作和约束；reference：外部资源的指针。旧数据为空 */
-  kind: text('kind', { enum: ['user', 'feedback', 'project', 'reference'] }),
-  /** 一句话标题：记忆多的时候，提示词里只放标题，正文用 recall 按需读取 */
-  title: text('title'),
-  /** trusted：可以放进提示词；pending：这条是 Bot 读过网页、邮件等外部内容之后写的，用户确认前不生效（防止外部内容变成长期指令） */
-  trust: text('trust', { enum: ['trusted', 'pending'] }).notNull().default('trusted'),
-  /** pending 的原因，比如「读过 网页浏览 的内容」 */
-  trustNote: text('trust_note'),
-  /** 每次内容变化加 1：云电脑里的记忆文件带着导出时的版本，回写时版本对不上说明数据库里已经被别处改过（冲突） */
-  version: integer('version').notNull().default(1),
-  /** 闭环遥测：被召回/命中的次数与最近一次命中时间，用于注入排序和冷记忆清理 */
-  hitCount: integer('hit_count').notNull().default(0),
-  lastRecalledAt: timestamp('last_recalled_at', { withTimezone: true }),
-  /** 有效期（主要用于 project 类易腐烂状态；过期后不进提示词，整理时自动归档） */
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  /** 可选语义向量（配置了 embedding 模型时异步计算，用于混合检索） */
-  embedding: jsonb('embedding').$type<number[] | null>(),
-  createdAt: createdAt(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const memories = pgTable(
+  'memories',
+  {
+    id: id(),
+    botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    /** 真实成员身份；无法归属的历史记录不自动注入或召回。 */
+    ownerUserId: text('owner_user_id'),
+    content: text('content').notNull(),
+    /** user：用户手动添加；bot：Bot 在对话里用 remember 记的；reflection：对话结束后复盘提炼的 */
+    source: text('source', { enum: ['user', 'bot', 'reflection'] }).notNull().default('bot'),
+    /** 从哪个对话里学到的 */
+    conversationId: text('conversation_id'),
+    /** user：关于用户（身份、偏好）；feedback：用户对做法的纠正和确认；project：进行中的工作和约束；reference：外部资源的指针。旧数据为空 */
+    kind: text('kind', { enum: ['user', 'feedback', 'project', 'reference'] }),
+    /** 一句话标题：记忆多的时候，提示词里只放标题，正文用 recall 按需读取 */
+    title: text('title'),
+    /** trusted：可以放进提示词；pending：这条是 Bot 读过网页、邮件等外部内容之后写的，用户确认前不生效（防止外部内容变成长期指令） */
+    trust: text('trust', { enum: ['trusted', 'pending'] }).notNull().default('trusted'),
+    /** pending 的原因，比如「读过 网页浏览 的内容」 */
+    trustNote: text('trust_note'),
+    /** 每次内容变化加 1：云电脑里的记忆文件带着导出时的版本，回写时版本对不上说明数据库里已经被别处改过（冲突） */
+    version: integer('version').notNull().default(1),
+    /** 闭环遥测：被召回/命中的次数与最近一次命中时间，用于注入排序和冷记忆清理 */
+    hitCount: integer('hit_count').notNull().default(0),
+    lastRecalledAt: timestamp('last_recalled_at', { withTimezone: true }),
+    /** 有效期（主要用于 project 类易腐烂状态；过期后不进提示词，整理时自动归档） */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    /** 可选语义向量（配置了 embedding 模型时异步计算，用于混合检索） */
+    embedding: jsonb('embedding').$type<number[] | null>(),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('memories_bot_idx').on(t.botId)],
+);
 
 /** 团队共享记忆：全团队所有 Bot 只读共享（如用户画像、通用风格规范、公共资料指针），由人工维护或从 Bot 记忆一键提升 */
 export const teamMemories = pgTable('team_memories', {
@@ -448,51 +466,59 @@ export const suggestions = pgTable('suggestions', {
   decidedAt: timestamp('decided_at', { withTimezone: true }),
 });
 
-export const skills = pgTable('skills', {
-  id: id(),
-  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
-  name: text('name').notNull(),
-  description: text('description').notNull().default(''),
-  content: text('content').notNull(),
-  createdAt: createdAt(),
-});
+export const skills = pgTable(
+  'skills',
+  {
+    id: id(),
+    botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    content: text('content').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('skills_bot_idx').on(t.botId)],
+);
 
 export interface GithubFilter { repo: string; events: ('pull_request' | 'issues' | 'comment' | 'review' | 'push' | 'ci')[]; secret: string; includeSelf?: boolean }
 
-export const routines = pgTable('routines', {
-  id: id(),
-  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
-  name: text('name').notNull(),
-  /** cron：按时间；email：收到符合条件的邮件时；webhook：外部系统调用专属地址时 */
-  triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook', 'once', 'github', 'event_source'] }).notNull().default('cron'),
-  /** 一次性（once）：什么时候执行；执行后自动关闭 */
-  runAt: timestamp('run_at', { withTimezone: true }),
-  /** 标准 cron 表达式，例如 "0 9 * * 1-5"（邮件触发时为空） */
-  cron: text('cron').notNull().default(''),
-  /** 邮件触发条件：发件人 / 主题包含（都不填表示任意邮件） */
-  emailFilter: jsonb('email_filter').$type<{ from?: string; subject?: string }>(),
-  /** GitHub 触发：仓库、关心的事件、用保险箱里哪个令牌；默认忽略令牌主人自己的操作 */
-  githubFilter: jsonb('github_filter').$type<GithubFilter>(),
-  /** 条件触发：轮询连接器的只读工具，符合条件才触发 */
-  eventSource: jsonb('event_source').$type<EventSourceConfig>(),
-  /** 条件触发「已经见过哪些条目」：Redis 里的状态丢了（被清空、重启）时靠它恢复，否则会重新建立基线、漏掉这段时间的新事件 */
-  eventSeen: jsonb('event_seen').$type<{ seen: Record<string, string>; lastFireAt?: number }>(),
-  /** GitHub 触发看到哪了（仓库动态的最新事件 id、CI 失败的最新运行 id）：Redis 里的丢了（被清空、重启）时靠它恢复，否则会当成第一次、漏掉这段时间的事件 */
-  githubCursor: jsonb('github_cursor').$type<{ last?: string; ci?: string }>(),
-  /** Webhook 触发的密钥（加密存储） */
-  webhookKey: text('webhook_key'),
-  /** 常驻任务授权：用户批准过的范围（网站操作、连接器写入、git push、凭据），每次运行都有效；只能由用户通过专门的接口设置，改了说明或触发方式就清空 */
-  grants: jsonb('grants').$type<{ kind: 'site_actions' | 'connector_write' | 'git_push' | 'use_credential'; where: string; detail?: string }[]>(),
-  timezone: text('timezone').notNull().default('Asia/Shanghai'),
-  prompt: text('prompt').notNull(),
-  enabled: boolean('enabled').notNull().default(true),
-  /** 巡视：只读运行，发现的问题写成建议（lib/patrol.ts），不改任何东西 */
-  patrol: boolean('patrol').notNull().default(false),
-  /** 每次运行进同一个对话，便于查看历史 */
-  conversationId: text('conversation_id'),
-  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
-  createdAt: createdAt(),
-});
+export const routines = pgTable(
+  'routines',
+  {
+    id: id(),
+    botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** cron：按时间；email：收到符合条件的邮件时；webhook：外部系统调用专属地址时 */
+    triggerType: text('trigger_type', { enum: ['cron', 'email', 'webhook', 'once', 'github', 'event_source'] }).notNull().default('cron'),
+    /** 一次性（once）：什么时候执行；执行后自动关闭 */
+    runAt: timestamp('run_at', { withTimezone: true }),
+    /** 标准 cron 表达式，例如 "0 9 * * 1-5"（邮件触发时为空） */
+    cron: text('cron').notNull().default(''),
+    /** 邮件触发条件：发件人 / 主题包含（都不填表示任意邮件） */
+    emailFilter: jsonb('email_filter').$type<{ from?: string; subject?: string }>(),
+    /** GitHub 触发：仓库、关心的事件、用保险箱里哪个令牌；默认忽略令牌主人自己的操作 */
+    githubFilter: jsonb('github_filter').$type<GithubFilter>(),
+    /** 条件触发：轮询连接器的只读工具，符合条件才触发 */
+    eventSource: jsonb('event_source').$type<EventSourceConfig>(),
+    /** 条件触发「已经见过哪些条目」：Redis 里的状态丢了（被清空、重启）时靠它恢复，否则会重新建立基线、漏掉这段时间的新事件 */
+    eventSeen: jsonb('event_seen').$type<{ seen: Record<string, string>; lastFireAt?: number }>(),
+    /** GitHub 触发看到哪了（仓库动态的最新事件 id、CI 失败的最新运行 id）：Redis 里的丢了（被清空、重启）时靠它恢复，否则会当成第一次、漏掉这段时间的事件 */
+    githubCursor: jsonb('github_cursor').$type<{ last?: string; ci?: string }>(),
+    /** Webhook 触发的密钥（加密存储） */
+    webhookKey: text('webhook_key'),
+    /** 常驻任务授权：用户批准过的范围（网站操作、连接器写入、git push、凭据），每次运行都有效；只能由用户通过专门的接口设置，改了说明或触发方式就清空 */
+    grants: jsonb('grants').$type<{ kind: 'site_actions' | 'connector_write' | 'git_push' | 'use_credential'; where: string; detail?: string }[]>(),
+    timezone: text('timezone').notNull().default('Asia/Shanghai'),
+    prompt: text('prompt').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    /** 巡视：只读运行，发现的问题写成建议（lib/patrol.ts），不改任何东西 */
+    patrol: boolean('patrol').notNull().default(false),
+    /** 每次运行进同一个对话，便于查看历史 */
+    conversationId: text('conversation_id'),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('routines_bot_idx').on(t.botId)],
+);
 
 /** 收件箱：任务完成 / 失败 / 需要审批 等通知 */
 export const notifications = pgTable(
@@ -530,7 +556,7 @@ export const memberships = pgTable(
     role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull().default('member'),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.teamId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.teamId, t.userId] }), index('memberships_user_idx').on(t.userId)],
 );
 
 /** 上传的附件：记录归属团队，下载时校验 */
@@ -544,14 +570,21 @@ export const uploads = pgTable('uploads', {
 });
 
 /** 登录会话：只存 token 的哈希 */
-export const sessions = pgTable('sessions', {
-  id: text('id').primaryKey(),
-  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  /** 当前所在团队 */
-  teamId: text('team_id').references(() => teams.id, { onDelete: 'set null' }),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  createdAt: createdAt(),
-});
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    /** 当前所在团队 */
+    teamId: text('team_id').references(() => teams.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('sessions_user_idx').on(t.userId),
+    index('sessions_expires_idx').on(t.expiresAt),
+  ],
+);
 
 /** 凭据保险箱：值加密存储，模型和网页都拿不到明文 */
 export const secrets = pgTable(
@@ -786,24 +819,31 @@ export const pushSubscriptions = pgTable('push_subscriptions', {
 });
 
 /** 审阅：Bot 把成果交给用户审阅，用户通过或提出修改意见，结果回到 Bot */
-export const reviews = pgTable('reviews', {
-  id: id(),
-  teamId: teamId(),
-  conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
-  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
-  runId: text('run_id'),
-  title: text('title').notNull(),
-  summary: text('summary').notNull().default(''),
-  /** 审阅的内容：页面 / 文件 / 链接 */
-  pageId: text('page_id'),
-  path: text('path'),
-  url: text('url'),
-  status: text('status', { enum: ['pending', 'approved', 'changes_requested', 'cancelled'] }).notNull().default('pending'),
-  feedback: text('feedback'),
-  decidedBy: text('decided_by'),
-  createdAt: createdAt(),
-  decidedAt: timestamp('decided_at', { withTimezone: true }),
-});
+export const reviews = pgTable(
+  'reviews',
+  {
+    id: id(),
+    teamId: teamId(),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    runId: text('run_id'),
+    title: text('title').notNull(),
+    summary: text('summary').notNull().default(''),
+    /** 审阅的内容：页面 / 文件 / 链接 */
+    pageId: text('page_id'),
+    path: text('path'),
+    url: text('url'),
+    status: text('status', { enum: ['pending', 'approved', 'changes_requested', 'cancelled'] }).notNull().default('pending'),
+    feedback: text('feedback'),
+    decidedBy: text('decided_by'),
+    createdAt: createdAt(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('reviews_team_status_idx').on(t.teamId, t.status),
+    index('reviews_conv_idx').on(t.conversationId),
+  ],
+);
 
 export interface MobileDeviceMeta {
   model?: string;

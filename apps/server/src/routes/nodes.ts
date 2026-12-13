@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from '../config.js';
-import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
+import { adminTokenMatches, tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 import { newId } from '../lib/id.js';
 import {
   listOnlineNodes,
@@ -130,10 +130,7 @@ export async function nodeRoutes(app: FastifyInstance) {
     const ext = extRaw ? (JSON.parse(extRaw) as ExtGrant) : null;
     if (extToken && !ext) return fail(401, 'Unauthorized');
     const user = ext ? null : await userFromSession(tokenFromCookieHeader(req.headers.cookie)).catch(() => null);
-    const tokenOk = !!config.adminToken && (
-      req.headers.authorization === `Bearer ${config.adminToken}` ||
-      url.searchParams.get('token') === config.adminToken
-    );
+    const tokenOk = adminTokenMatches(req.headers.authorization, config.adminToken);
     if (!ext && !user && !tokenOk) return fail(401, 'Unauthorized');
 
     const teamId = ext?.teamId ?? user?.teamId ?? ((req.headers['x-openbot-team'] as string) || 'default');

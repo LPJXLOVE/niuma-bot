@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { getVncTarget, sandboxCall, sandboxStatus } from '../sandbox/index.js';
-import { tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
+import { adminTokenMatches, tokenFromCookieHeader, userFromSession } from '../lib/auth.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { draftFromRecording } from '../lib/recording.js';
 import { createBrowserProfile, deleteBrowserProfile, getBrowserProfileProxy, listBrowserProfiles, normalizeKeepaliveInput, normalizeProxyInput, resolveBrowserProfileId, resolveStoredProxy, updateBrowserProfile } from '../lib/browser-profiles.js';
@@ -174,7 +174,7 @@ export async function sandboxRoutes(app: FastifyInstance) {
       socket.destroy();
     };
     const user = await userFromSession(tokenFromCookieHeader(req.headers.cookie)).catch(() => null);
-    const tokenOk = !!config.adminToken && url.searchParams.get('token') === config.adminToken;
+    const tokenOk = adminTokenMatches(req.headers.authorization, config.adminToken);
     if (!user && !tokenOk) return fail(401, 'Unauthorized');
     // 防跨站：来源必须是配置的网页地址，或与请求同源（经过反向代理时）
     const origin = req.headers.origin;

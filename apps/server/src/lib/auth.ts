@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt as _scrypt, timingSafeEqual } from 'nod
 import { promisify } from 'node:util';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
+import { redis } from './redis.js';
 
 const scrypt = promisify(_scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -62,18 +63,40 @@ export function tokenFromCookieHeader(header: string | undefined): string | unde
   return header?.split(/;\s*/).find((c) => c.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
 }
 
-/** 简单的登录限速：同一 IP 15 分钟内最多 10 次失败 */
-const failures = new Map<string, { n: number; until: number }>();
-export function loginBlocked(ip: string) {
-  const f = failures.get(ip);
-  return !!f && f.n >= 10 && f.until > Date.now();
+/** 常量时间校验 Authorization: Bearer <ADMIN_TOKEN>（不接受 URL query 传参，避免泄露进代理日志） */
+export function adminTokenMatches(authHeader: string | undefined, expected: string): boolean {
+  if (!expected || !authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const got = Buffer.from(authHeader.slice(7));
+  const exp = Buffer.from(expected);
+  return got.length === exp.length && timingSafeEqual(got, exp);
 }
-export function recordLoginFailure(ip: string) {
-  const f = failures.get(ip);
-  const fresh = !f || f.until < Date.now();
-  failures.set(ip, { n: fresh ? 1 : f!.n + 1, until: Date.now() + 15 * 60_000 });
+
+/** 登录限速（Redis 共享）：同一 IP 15 分钟内最多 10 次失败，支持多副本且自动过期 */
+const LOGIN_FAIL_PREFIX = 'auth:login-fail:';
+const LOGIN_FAIL_MAX = 10;
+const LOGIN_FAIL_TTL_SEC = 15 * 60;
+const loginFailKey = (ip: string) => `${LOGIN_FAIL_PREFIX}${ip}`;
+
+export async function loginBlocked(ip: string): Promise<boolean> {
+  const n = Number((await redis.get(loginFailKey(ip))) ?? 0);
+  return n >= LOGIN_FAIL_MAX;
 }
-export const clearLoginFailures = (ip: string) => failures.delete(ip);
+
+export async function recordLoginFailure(ip: string): Promise<void> {
+  const key = loginFailKey(ip);
+  await redis.multi().incr(key).expire(key, LOGIN_FAIL_TTL_SEC).exec();
+}
+
+export async function clearLoginFailures(ip: string): Promise<void> {
+  await redis.del(loginFailKey(ip));
+}
 
 /** 仅测试环境使用：清空登录限流 */
-export const resetLoginFailures = () => failures.clear();
+export async function resetLoginFailures(): Promise<void> {
+  let cursor = '0';
+  do {
+    const [next, keys] = await redis.scan(cursor, 'MATCH', `${LOGIN_FAIL_PREFIX}*`, 'COUNT', 200);
+    cursor = next;
+    if (keys.length) await redis.del(...keys);
+  } while (cursor !== '0');
+}

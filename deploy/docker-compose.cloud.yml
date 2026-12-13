@@ -17,9 +17,12 @@ x-server: &server
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_started }
+    docker-proxy: { condition: service_started }
+  networks: [default, docker-proxy-net]
   environment: &env
     DATABASE_URL: postgres://openbot:${POSTGRES_PASSWORD}@postgres:5432/openbot
     REDIS_URL: redis://redis:6379
+    DOCKER_HOST: tcp://docker-proxy:2375
     SECRET_KEY: ${SECRET_KEY}
     ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     WEB_ORIGIN: https://${DOMAIN}
@@ -49,8 +52,6 @@ x-server: &server
     BRAND_HIDE_POWERED_BY: ${BRAND_HIDE_POWERED_BY:-}
     BRAND_CONFIG_FILE: ${BRAND_CONFIG_FILE:-}
   volumes:
-    # 用于创建和管理“云电脑”容器
-    - /var/run/docker.sock:/var/run/docker.sock
     # 上传的附件、工作目录与运行时数据
     - appdata:/app/data
 
@@ -75,6 +76,43 @@ services:
     logging: *logging
     command: ['redis-server', '--appendonly', 'yes']
     volumes: [redisdata:/data]
+
+  # 最小权限 Docker Socket 代理：只允许 api/worker 管理云电脑容器、镜像和卷，屏蔽 EXEC / BUILD / SWARM / SYSTEM 等高危端点
+  docker-proxy:
+    image: ${DOCKER_PROXY_IMAGE:-tecnativa/docker-socket-proxy:lts}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      LOG_LEVEL: warning
+      PING: '1'
+      VERSION: '1'
+      CONTAINERS: '1'
+      IMAGES: '1'
+      VOLUMES: '1'
+      POST: '1'
+      ALLOW_START: '1'
+      ALLOW_STOP: '1'
+      AUTH: '0'
+      BUILD: '0'
+      COMMIT: '0'
+      CONFIGS: '0'
+      DISTRIBUTION: '0'
+      EVENTS: '0'
+      EXEC: '0'
+      GRPC: '0'
+      INFO: '0'
+      NETWORKS: '0'
+      NODES: '0'
+      PLUGINS: '0'
+      SECRETS: '0'
+      SERVICES: '0'
+      SESSION: '0'
+      SWARM: '0'
+      SYSTEM: '0'
+      TASKS: '0'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-proxy-net]
 
   # 预拉取云电脑镜像，拉取完毕立即退出，确保 worker 启动时本地已有镜像
   sandbox-image:
@@ -125,6 +163,8 @@ services:
 networks:
   default:
     name: ${COMPOSE_NETWORK:-openbot-prod-net}
+  docker-proxy-net:
+    internal: true
 
 volumes:
   pgdata:

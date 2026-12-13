@@ -1,0 +1,113 @@
+name: ci
+
+on:
+  pull_request:
+    paths:
+      - 'apps/server/**'
+      - 'apps/web/**'
+      - 'relay/**'
+      - 'sandbox/**'
+      - 'deploy/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/server/**'
+      - 'apps/web/**'
+      - 'relay/**'
+      - 'sandbox/**'
+      - 'deploy/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ci.yml'
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-and-migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Verify Drizzle migrations match schema.ts
+        run: node --import tsx --test apps/server/test/86-migrations-in-sync.test.ts
+
+  web-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @openbot/web
+
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm --prefix relay ci
+      - run: npm --prefix relay run typecheck
+      - run: npm --prefix relay test
+
+  compose-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production Docker Compose manifests
+        env:
+          DOMAIN: bot.example.com
+          SECRET_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+          POSTGRES_PASSWORD: ci-dummy-password
+        run: |
+          docker compose -f deploy/docker-compose.yml config -q
+          docker compose -f deploy/docker-compose.cloud.yml config -q
+
+  server-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [typecheck-and-migrations]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start Postgres & Redis
+        run: |
+          docker compose up -d
+          for i in $(seq 1 30); do
+            if docker compose exec -T postgres pg_isready -U openbot >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Postgres did not become ready in time" >&2
+          exit 1
+      - name: Build sandbox image
+        run: npm run sandbox:build
+      - name: Run server test suite
+        run: npm test -w @openbot/server
+      - name: Upload server test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-test-logs
+          path: apps/server/test/.logs
+          if-no-files-found: ignore

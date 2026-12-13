@@ -45,7 +45,7 @@ export async function internalRoutes(app: FastifyInstance) {
   // 只在测试环境注册：重置登录限流（所有测试来自同一个 IP）
   if (process.env.NODE_ENV === 'test') {
     app.post('/api/internal/test/reset-login-limit', async () => {
-      resetLoginFailures();
+      await resetLoginFailures();
       return { ok: true };
     });
     // 立即检查一次 GitHub 触发（不用等 worker 的一分钟）

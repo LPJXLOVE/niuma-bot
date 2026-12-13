@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Niuma Bot 纯内网离线交付包导出脚本（在有网的打包机上运行）
-# 将全部 7 个镜像（server / web / sandbox / postgres / redis / caddy / alpine 备份工具）
+# 将全部 8 个镜像（server / web / sandbox / postgres / redis / caddy / docker-socket-proxy / alpine 备份工具）
 # 与部署/备份脚本、SHA-256 校验清单打包成一个可直接拷入企业内网的 .tar.gz。
 #
 # 示例（本地从源码构建并打包 linux/amd64）：
@@ -20,6 +20,7 @@ OUT_DIR="${REPO_ROOT}/dist-offline"
 POSTGRES_IMAGE="postgres:17-alpine"
 REDIS_IMAGE="redis:7-alpine"
 CADDY_IMAGE="caddy:2-alpine"
+DOCKER_PROXY_IMAGE="tecnativa/docker-socket-proxy:lts"
 ALPINE_IMAGE="alpine:3.20"
 
 usage() {
@@ -77,9 +78,10 @@ echo "Pulling base runtime images for ${PLATFORM}..."
 docker pull --platform "${PLATFORM}" "${POSTGRES_IMAGE}"
 docker pull --platform "${PLATFORM}" "${REDIS_IMAGE}"
 docker pull --platform "${PLATFORM}" "${CADDY_IMAGE}"
+docker pull --platform "${PLATFORM}" "${DOCKER_PROXY_IMAGE}"
 docker pull --platform "${PLATFORM}" "${ALPINE_IMAGE}"
 
-echo "Exporting all 7 images to images.tar.gz (this may take a few minutes)..."
+echo "Exporting all 8 images to images.tar.gz (this may take a few minutes)..."
 docker save \
   "${SERVER_LOCAL}" \
   "${WEB_LOCAL}" \
@@ -87,6 +89,7 @@ docker save \
   "${POSTGRES_IMAGE}" \
   "${REDIS_IMAGE}" \
   "${CADDY_IMAGE}" \
+  "${DOCKER_PROXY_IMAGE}" \
   "${ALPINE_IMAGE}" \
   | gzip -1 > "${STAGE_DIR}/images.tar.gz"
 

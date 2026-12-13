@@ -103,7 +103,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec postgres
 
 ## 安全说明
 
-- **worker 和 api 挂载了 `/var/run/docker.sock`**，用来创建云电脑容器。这等同于服务器的 root 权限，所以服务器只用来跑 Niuma Bot，不要和其他重要服务混用。需要更强隔离时，可以给云电脑换用 gVisor（`runsc`）或 Sysbox 运行时。
+- **api 和 worker 不再直接挂载宿主机 `/var/run/docker.sock`**，而是通过仅限内部网络（`docker-proxy-net`）的最小权限代理 `docker-proxy`（`tecnativa/docker-socket-proxy`）操作云电脑容器、镜像与卷，屏蔽了 `EXEC / BUILD / SWARM / SYSTEM / SECRETS` 等高危 Docker API。生产环境仍建议专机部署；需要更强隔离时，可以给云电脑换用 gVisor（`runsc`）或 Sysbox 运行时。
 - 云电脑容器以非 root 用户运行，限制 2 核 / 2GB / 512 进程，只在内部网络里，不对外暴露端口；远程画面经过 API 登录校验后才转发。
 - 登录会话是 httpOnly + Secure Cookie；登录接口有失败次数限制。
 - API Key 用 `SECRET_KEY` 加密存储。**`SECRET_KEY` 一旦设置不要再改**，否则已保存的 API Key 无法解密。
@@ -147,7 +147,7 @@ bash deploy/restore.sh --from /var/backups/niumabot/acme-20261201T030000Z --yes
 
 适用于无公网访问的金融、政企与强安全内网环境：
 
-1. **在有网的打包机上导出完整离线包**（包含 `server / web / sandbox / postgres / redis / caddy / alpine` 全部 7 个镜像、脚本与 `SHA256SUMS`）：
+1. **在有网的打包机上导出完整离线包**（包含 `server / web / sandbox / postgres / redis / caddy / docker-socket-proxy / alpine` 全部 8 个镜像、脚本与 `SHA256SUMS`）：
 
 ```bash
 bash deploy/export-offline-bundle.sh --tag v1.0.0 --platform linux/amd64 --out-dir ./dist-offline

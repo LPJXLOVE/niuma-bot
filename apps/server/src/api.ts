@@ -10,7 +10,7 @@ import { config } from './config.js';
 // 兜底：单个请求/任务里漏掉的异步错误只记录，不让整个进程退出
 process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
 import { runMigrations } from './db/migrate.js';
-import { SESSION_COOKIE, userFromSession } from './lib/auth.js';
+import { SESSION_COOKIE, adminTokenMatches, userFromSession } from './lib/auth.js';
 import { authRoutes } from './routes/auth.js';
 import { botRoutes } from './routes/bots.js';
 import { skillRoutes } from './routes/skills.js';
@@ -63,13 +63,10 @@ app.addHook('onRequest', async (req, reply) => {
     (req as any).tenant = { teamId: user.teamId, teamRole: user.teamRole, userId: user.id };
     return;
   }
-  // ADMIN_TOKEN：脚本调用，用 x-openbot-team 头指定团队（默认 default）
-  if (config.adminToken) {
-    const query = (req.query as Record<string, string> | undefined)?.token;
-    if (req.headers.authorization === `Bearer ${config.adminToken}` || query === config.adminToken) {
-      (req as any).tenant = { teamId: (req.headers['x-openbot-team'] as string) || 'default', teamRole: 'owner', userId: null };
-      return;
-    }
+  // ADMIN_TOKEN：脚本调用，只接受 Authorization: Bearer 头，用 x-openbot-team 头指定团队（默认 default）
+  if (adminTokenMatches(req.headers.authorization, config.adminToken)) {
+    (req as any).tenant = { teamId: (req.headers['x-openbot-team'] as string) || 'default', teamRole: 'owner', userId: null };
+    return;
   }
   return reply.code(401).send({ error: '请先登录' });
 });

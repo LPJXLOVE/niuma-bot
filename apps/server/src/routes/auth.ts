@@ -85,16 +85,16 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post('/api/auth/login', async (req, reply) => {
     const ip = req.ip;
-    if (loginBlocked(ip)) return reply.code(429).send({ error: '尝试次数过多，请 15 分钟后再试' });
+    if (await loginBlocked(ip)) return reply.code(429).send({ error: '尝试次数过多，请 15 分钟后再试' });
     const b = z.object({ email, password: z.string().min(1).max(200) }).parse(req.body);
     const [u] = await db.select().from(schema.users).where(eq(schema.users.email, b.email));
     if (!u || !(await verifyPassword(b.password, u.passwordHash))) {
-      recordLoginFailure(ip);
+      await recordLoginFailure(ip);
       return reply.code(401).send({ error: '邮箱或密码错误' });
     }
     const teams = await myTeams(u.id);
     if (!teams.length) return reply.code(403).send({ error: '这个账号还没有加入任何团队，请联系团队管理员' });
-    clearLoginFailures(ip);
+    await clearLoginFailures(ip);
     setCookie(req, reply, await createSession(u.id, teams[0].id));
     await audit({ teamId: teams[0].id, actor: { type: 'user', id: u.id, name: u.email }, action: 'auth.login', summary: '登录', detail: { ip, userAgent: req.headers['user-agent'] } });
     return { ok: true };

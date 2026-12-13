@@ -49,9 +49,11 @@ describe('登录与会话', () => {
     assert.equal((await c.get('/api/bots')).status, 401);
   });
 
-  it('ADMIN_TOKEN 可以调用接口', async () => {
-    const r = await new Client().req('GET', '/api/bots', undefined, { headers: { authorization: 'Bearer test-admin-token' } });
-    assert.equal(r.status, 200);
+  it('ADMIN_TOKEN 只接受 Authorization Bearer 头，拒绝 URL query 传参', async () => {
+    const ok = await new Client().req('GET', '/api/bots', undefined, { headers: { authorization: 'Bearer test-admin-token' } });
+    assert.equal(ok.status, 200);
+    const viaQuery = await new Client().get('/api/bots?token=test-admin-token');
+    assert.equal(viaQuery.status, 401);
   });
 });
 
