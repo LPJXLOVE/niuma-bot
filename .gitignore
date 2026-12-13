@@ -17,6 +17,8 @@ promo-*/
 dist-offline/
 generated_images/
 /niuma_bot_oauth_verification_demo.mp4
+website/assets/niuma-bot-flagship-30s.mp4
+website/assets/niuma-bot-promo*.mp4
 
 # Next 自动生成（dev / build 会写成不同路径），不纳入版本管理
 apps/web/next-env.d.ts
