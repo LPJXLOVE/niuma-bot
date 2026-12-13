@@ -1,5 +1,6 @@
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
+import { notifyChannelsRunEnded } from '../lib/channels.js';
 import { buildDelegationFailureSummary } from '../lib/delegation.js';
 import { publish } from '../lib/events.js';
 import { afterGroupRun, completeFanoutTask } from '../lib/groups.js';
@@ -97,15 +98,6 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
     await afterGroupRun(conv!, run, bot, status, startRun).catch((e) => console.error('[group]', e));
   }
   if (bot) {
-    const { telegramRunEnded } = await import('../lib/telegram/service.js');
-    await telegramRunEnded(conversationId, bot, status, assistantFullReply, error).catch((e) => console.error('[telegram]', e));
-    const { feishuRunEnded } = await import('../lib/feishu/service.js');
-    await feishuRunEnded(conversationId, bot, status, assistantFullReply, error).catch((e) => console.error('[feishu]', e));
-    const { wecomRunEnded } = await import('../lib/wecom/service.js');
-    await wecomRunEnded(conversationId, bot, status, assistantFullReply, error).catch((e) => console.error('[wecom]', e));
-    const { imessageRunEnded } = await import('../lib/imessage.js');
-    await imessageRunEnded(conversationId, bot, status, assistantFullReply, error).catch((e) => console.error('[imessage]', e));
-    const { slackRunEnded } = await import('../lib/slack/service.js');
-    await slackRunEnded(conversationId, bot, status, assistantFullReply, error).catch((e) => console.error('[slack]', e));
+    await notifyChannelsRunEnded(conversationId, bot, status, assistantFullReply, error);
   }
 }

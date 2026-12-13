@@ -46,22 +46,17 @@ export async function notify(n: { botId: string; conversationId?: string | null;
     type: 'notification',
     notification: { ...row, botName: bot.name, botAvatar: bot.avatar, conversationKind, rootGroupId },
   });
-  const { telegramNotify } = await import('./telegram/service.js');
-  await telegramNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways, findings: n.findings }).catch((e) =>
-    console.error('[telegram]', e),
-  );
-  const { imessageNotify } = await import('./imessage.js');
-  await imessageNotify({ kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null });
-  const { slackNotify } = await import('./slack/service.js');
-  await slackNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways, findings: n.findings }).catch((e) => console.error('[slack] notify', e?.message ?? e));
-  const { feishuNotify } = await import('./feishu/service.js');
-  await feishuNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways, findings: n.findings }).catch((e) =>
-    console.error('[feishu]', e),
-  );
-  const { wecomNotify } = await import('./wecom/service.js');
-  await wecomNotify(bot.teamId, { kind: n.kind, title: n.title, body: n.body ?? '', botName: bot.name, conversationId: n.conversationId ?? null, approvalId: n.approvalId, noAlways: n.noAlways, findings: n.findings }).catch((e) =>
-    console.error('[wecom]', e),
-  );
+  const { notifyChannels } = await import('./channels.js');
+  await notifyChannels(bot.teamId, {
+    kind: n.kind,
+    title: n.title,
+    body: n.body ?? '',
+    botName: bot.name,
+    conversationId: n.conversationId ?? null,
+    approvalId: n.approvalId,
+    noAlways: n.noAlways,
+    findings: n.findings,
+  });
 
   const { pushToTeam } = await import('./push.js');
   const path =

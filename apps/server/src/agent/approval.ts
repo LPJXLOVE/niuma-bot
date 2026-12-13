@@ -114,14 +114,8 @@ export async function requestApprovalWithNote(ctx: RunContext, toolName: string,
   await db.update(schema.runs).set({ status: 'running' }).where(eq(schema.runs.id, ctx.runId));
   await publishTeam(ctx.bot.teamId, { type: 'bots-changed' });
   await publish(ctx.conversationId, { type: 'approval-resolved', runId: ctx.runId, approvalId, status });
-  const { telegramApprovalResolved } = await import('../lib/telegram/service.js');
-  await telegramApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
-  const { feishuApprovalResolved } = await import('../lib/feishu/service.js');
-  await feishuApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
-  const { wecomApprovalResolved } = await import('../lib/wecom/service.js');
-  await wecomApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
-  const { slackApprovalResolved } = await import('../lib/slack/service.js');
-  await slackApprovalResolved(ctx.bot.teamId, approvalId, status).catch(() => {});
+  const { notifyChannelsApprovalResolved } = await import('../lib/channels.js');
+  await notifyChannelsApprovalResolved(ctx.bot.teamId, approvalId, status);
   let note: string | undefined;
   if (status === 'denied') {
     const [row] = await db.select({ note: schema.approvals.note }).from(schema.approvals).where(eq(schema.approvals.id, approvalId));

@@ -17,10 +17,7 @@ import { pollGithubRoutines } from './lib/github-watch.js';
 import { fireRoutine } from './lib/routines.js';
 import { reflectConversation } from './lib/reflect.js';
 import { maybeConsolidateForConversation } from './lib/memory-consolidate.js';
-import { startTelegramManager } from './lib/telegram/poller.js';
-import { startFeishuManager } from './lib/feishu/ws.js';
-import { startSlackManager } from './lib/slack/socket.js';
-import { pollImessage } from './lib/imessage.js';
+import { startAllChannelListeners } from './lib/channels.js';
 
 const runJobs = config.workerRole !== 'channels';
 const runChannels = config.workerRole !== 'jobs';
@@ -116,26 +113,7 @@ let channelLeader: ChannelLeaderHandle | null = null;
 if (runChannels) {
   channelLeader = createChannelLeader({
     redis,
-    start: () => {
-      const stopTelegram = startTelegramManager();
-      // 测试环境用模拟的飞书接口，只测事件回调方式
-      const stopFeishu = process.env.NODE_ENV === 'test' ? () => {} : startFeishuManager();
-      const stopSlack = startSlackManager();
-      // iMessage：每几秒读一次本机「信息」的新消息（没有配置、没有权限时什么都不做）
-      let imsgBusy = false;
-      const imsgTimer = setInterval(async () => {
-        if (imsgBusy) return;
-        imsgBusy = true;
-        await pollImessage().catch((e) => console.error('[imessage]', e?.message ?? e));
-        imsgBusy = false;
-      }, Number(process.env.IMESSAGE_POLL_MS || 5000));
-      return async () => {
-        stopTelegram();
-        stopFeishu();
-        await stopSlack();
-        clearInterval(imsgTimer);
-      };
-    },
+    start: () => startAllChannelListeners(),
     onStateChange: (isLeader, ownerId) => {
       console.log(`[worker] channel leader ${isLeader ? 'acquired' : 'released'} (${ownerId})`);
     },
