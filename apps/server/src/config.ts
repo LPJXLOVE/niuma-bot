@@ -1,3 +1,5 @@
+import { parseWorkerRole, type WorkerRole } from './lib/channel-leader.js';
+
 function env(name: string, fallback?: string): string {
   const v = process.env[name] ?? fallback;
   if (v === undefined) throw new Error(`Missing env var ${name}`);
@@ -16,6 +18,8 @@ export const config = {
   sandboxImage: env('SANDBOX_IMAGE', 'niumabot-sandbox:latest'),
   /** 同时“真正在跑”的任务数；等待审批的任务不占名额 */
   workerConcurrency: Number(env('WORKER_CONCURRENCY', '4')),
+  /** Worker 职责：all（默认，任务队列 + IM 通道选主）/ jobs（仅跑任务队列，适合横向扩容）/ channels（仅跑 IM 通道网关） */
+  workerRole: parseWorkerRole(process.env.WORKER_ROLE) as WorkerRole,
   /** 发给模型的上下文预算（估算 token），超过后压缩较早的对话 */
   contextTokenBudget: Number(env('CONTEXT_TOKEN_BUDGET', '60000')),
   /** 可选：任务通知推送到 Telegram */

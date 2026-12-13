@@ -9,7 +9,7 @@ import { dotenvSecrets, readsDotenv, stringsIn } from '../lib/dotenv-secrets.js'
 import { cancelKey } from '../queue/index.js';
 import type { SandboxOpts } from '../lib/policy.js';
 import { learnLabels, type LabelStore } from './labels.js';
-import { getSandbox, sandboxCall, sandboxCaps, sandboxEgressEnforced } from '../sandbox/index.js';
+import { getSandbox, loadSandboxCaps, sandboxCall, sandboxCaps, sandboxEgressEnforced } from '../sandbox/index.js';
 import { newId } from '../lib/id.js';
 import { UNDO_TTL_SECONDS, undoKey } from '../lib/undo.js';
 import { decide, requestApprovalWithNote, type RunContext } from './approval.js';
@@ -114,7 +114,10 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
             const { usesScratchWorkdir } = await import('../lib/workdir-snapshots.js');
             caps = { egressEnforced: true, localRoot: agentRoot(ctx.bot), localScratch: usesScratchWorkdir(ctx.bot), localCommand: true };
           } else {
-            if (!sandboxEgressEnforced(ctx.userId)) await getSandbox(ctx.userId).catch(() => {});
+            if (!sandboxEgressEnforced(ctx.userId)) {
+              const hydrated = await loadSandboxCaps(ctx.userId);
+              if (hydrated.egress !== 'enforced') await getSandbox(ctx.userId).catch(() => {});
+            }
             const c = sandboxCaps(ctx.userId);
             caps = { egressEnforced: c.egress === 'enforced', isolated: c.isolation, undoable: c.trash };
           }

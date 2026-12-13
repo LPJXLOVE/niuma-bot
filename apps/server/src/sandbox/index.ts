@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import Docker from 'dockerode';
 import { config } from '../config.js';
 import { dataDir } from '../lib/paths.js';
+import { redis } from '../lib/redis.js';
 
 /**
  * 一个团队的执行环境（云电脑）。团队里的 Bot 共用同一台：共享工作区和浏览器登录状态，文件和浏览器登录状态都会持久保存；
@@ -41,19 +42,45 @@ class HttpSandbox implements Sandbox {
 }
 
 /** 每台云电脑报告的能力（/health）：网络出口、Bot 之间的隔离、删除前备份 */
-interface SandboxCaps { egress: string; isolation: boolean; trash: boolean }
+export interface SandboxCaps { egress: string; isolation: boolean; trash: boolean }
+const DEFAULT_CAPS: SandboxCaps = { egress: 'unknown', isolation: false, trash: false };
+const SANDBOX_STATE_TTL_SEC = 15 * 60;
+const capsRedisKey = (userId: string) => `sandbox:caps:${config.sandboxPrefix}:${userId}`;
+const vncRedisKey = (userId: string) => `sandbox:vnc:${config.sandboxPrefix}:${userId}`;
+
 const egressModes = new Map<string, SandboxCaps>();
 /** 只有确认强制执行了才算；还没启动、本机驱动、没有 NET_ADMIN 都是 false（审批照旧按命令判断） */
 export const sandboxEgressEnforced = (userId: string) => egressModes.get(userId)?.egress === 'enforced';
 /** 审批要用的能力；还不知道（云电脑没起来）时全是 false：保守地按命令判断 */
-export const sandboxCaps = (userId: string): SandboxCaps => egressModes.get(userId) ?? { egress: 'unknown', isolation: false, trash: false };
+export const sandboxCaps = (userId: string): SandboxCaps => egressModes.get(userId) ?? DEFAULT_CAPS;
+
+/** 跨进程（api / 多 worker）从 Redis 读取并回填沙箱能力，Redis 不可用时静默回退本地缓存 */
+export async function loadSandboxCaps(userId: string): Promise<SandboxCaps> {
+  const local = egressModes.get(userId);
+  if (local) return local;
+  try {
+    const raw = await redis.get(capsRedisKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw) as SandboxCaps;
+      if (parsed && typeof parsed.egress === 'string') {
+        egressModes.set(userId, parsed);
+        return parsed;
+      }
+    }
+  } catch {}
+  return DEFAULT_CAPS;
+}
 
 async function waitHealthy(sb: Sandbox, userId?: string) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try {
       const h = await sb.call<{ egress?: string; isolation?: boolean; trash?: boolean }>('/health', {}, 2000);
-      if (userId) egressModes.set(userId, { egress: h?.egress ?? 'off', isolation: h?.isolation === true, trash: h?.trash === true });
+      if (userId) {
+        const caps: SandboxCaps = { egress: h?.egress ?? 'off', isolation: h?.isolation === true, trash: h?.trash === true };
+        egressModes.set(userId, caps);
+        await redis.set(capsRedisKey(userId), JSON.stringify(caps), 'EX', SANDBOX_STATE_TTL_SEC).catch(() => {});
+      }
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 300));
@@ -115,6 +142,16 @@ const vncTargets = new Map<string, VncTarget>();
 export async function getVncTarget(userId = 'default'): Promise<VncTarget | null> {
   if (config.sandboxDriver !== 'docker') return null;
   await getSandbox(userId);
+  try {
+    const raw = await redis.get(vncRedisKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw) as VncTarget;
+      if (parsed?.host && parsed?.port && parsed?.password) {
+        vncTargets.set(userId, parsed);
+        return parsed;
+      }
+    }
+  } catch {}
   return vncTargets.get(userId) ?? null;
 }
 
@@ -176,7 +213,11 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
     vncPort = info.NetworkSettings.Ports['6080/tcp']?.[0]?.HostPort;
   }
   if (!port) throw new Error('无法获取执行环境端口');
-  if (vncPort) vncTargets.set(userId, { host, port: Number(vncPort), password: token.slice(0, 8) });
+  if (vncPort) {
+    const target: VncTarget = { host, port: Number(vncPort), password: token.slice(0, 8) };
+    vncTargets.set(userId, target);
+    await redis.set(vncRedisKey(userId), JSON.stringify(target), 'EX', SANDBOX_STATE_TTL_SEC).catch(() => {});
+  }
   const sb = new HttpSandbox(`http://${host}:${port}`, token);
   await waitHealthy(sb, userId);
   return sb;
@@ -242,6 +283,8 @@ export async function sandboxCall<T = any>(userId: string, route: Parameters<San
     if (e?.name === 'TimeoutError' || !/fetch failed|ECONNREFUSED|socket/i.test(String(e?.message) + String(e?.cause))) throw e;
     cache.delete(userId);
     egressModes.delete(userId);
+    vncTargets.delete(userId);
+    await redis.del(capsRedisKey(userId), vncRedisKey(userId)).catch(() => {});
     return (await getSandbox(userId)).call<T>(route, body, timeoutMs);
   }
 }
@@ -344,6 +387,7 @@ export async function destroySandbox(teamId: string) {
   cache.delete(teamId);
   egressModes.delete(teamId);
   vncTargets.delete(teamId);
+  await redis.del(capsRedisKey(teamId), vncRedisKey(teamId)).catch(() => {});
   if (config.sandboxDriver !== 'docker') return;
   const name = `${config.sandboxPrefix}-${teamId}`;
   const volume = config.sandboxPrefix === 'openbot-sandbox' ? `openbot-ws-${teamId}` : `${config.sandboxPrefix}-ws-${teamId}`;
