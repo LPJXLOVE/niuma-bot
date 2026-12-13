@@ -77,6 +77,17 @@ export async function getWebhookDelivery(routineId: string, deliveryId: string):
   return null;
 }
 
+export async function getWebhookDeliveryByRunId(routineId: string, runId: string): Promise<WebhookDeliveryRecord | null> {
+  try {
+    const rows = await redis.lrange(logKey(routineId), 0, MAX_DELIVERIES - 1);
+    for (const s of rows) {
+      const r = JSON.parse(s) as WebhookDeliveryRecord;
+      if (r.runId === runId) return r;
+    }
+  } catch {}
+  return null;
+}
+
 export async function clearWebhookDeliveries(routineId: string) {
   await redis.del(logKey(routineId)).catch(() => {});
 }

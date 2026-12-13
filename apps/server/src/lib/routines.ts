@@ -296,9 +296,10 @@ export async function cleanupConversationRoutines(conversationId: string, isGrou
 }
 
 /** 运行一次定时任务（定时、测试、Webhook、邮件都走这里），结果进入它自己的对话或群聊 */
-export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 'webhook' | 'email' | 'github' | 'event'; extra?: string; title?: string; attachments?: any[] }) {
-  const [conv] = r.conversationId
-    ? await db.select().from(schema.conversations).where(eq(schema.conversations.id, r.conversationId))
+export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 'webhook' | 'email' | 'github' | 'event'; extra?: string; title?: string; attachments?: any[]; conversationId?: string }) {
+  const reuseConvId = opts.conversationId ?? null;
+  const [conv] = (reuseConvId ?? r.conversationId)
+    ? await db.select().from(schema.conversations).where(eq(schema.conversations.id, (reuseConvId ?? r.conversationId)!))
     : [];
   const isGroup = conv?.kind === 'group';
 
@@ -313,7 +314,7 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
     if (!members.length) throw bad('群聊没有可用成员');
     await takeQuota(r, members[0].teamId);
     let targetConv = conv;
-    if (await getRoutineNewTopic(r.id)) {
+    if (!reuseConvId && (await getRoutineNewTopic(r.id))) {
       const stamp = new Date().toLocaleDateString('sv-SE', { timeZone: r.timezone || 'Asia/Shanghai' });
       const topicTitle = `${r.name} · ${stamp}`.slice(0, 60);
       targetConv = await createGroupTopic(root, { title: topicTitle, goal: r.prompt.replace(/\s+/g, ' ').slice(0, 140) });
@@ -356,12 +357,12 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   if (!bot) throw bad('Bot 不存在');
   await takeQuota(r, bot.teamId);
   const perEvent = opts.source === 'email' || opts.source === 'github';
-  const freshConv = perEvent || (await getRoutineNewTopic(r.id));
+  const freshConv = !reuseConvId && (perEvent || (await getRoutineNewTopic(r.id)));
   const stamp = new Date().toLocaleDateString('sv-SE', { timeZone: r.timezone || 'Asia/Shanghai' });
   const res = await startRun({
     botId: r.botId,
-    // 邮件、GitHub 或开启「每次触发新开对话」的定时任务，每次新开独立对话，避免上下文无限滚雪球
-    conversationId: freshConv ? null : r.conversationId,
+    // 邮件、GitHub 或开启「每次触发新开对话」的定时任务，每次新开独立对话，避免上下文无限滚雪球；失败重试时留在原对话
+    conversationId: reuseConvId ?? (freshConv ? null : r.conversationId),
     text,
     trigger: 'routine',
     routineId: r.id,
@@ -370,7 +371,7 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   });
   await db
     .update(schema.routines)
-    .set({ lastRunAt: new Date(), ...(freshConv ? {} : { conversationId: res.conversationId }), ...(r.triggerType === 'once' && opts.source === 'cron' ? { enabled: false } : {}) })
+    .set({ lastRunAt: new Date(), ...(reuseConvId || freshConv ? {} : { conversationId: res.conversationId }), ...(r.triggerType === 'once' && opts.source === 'cron' ? { enabled: false } : {}) })
     .where(eq(schema.routines.id, r.id));
   await pruneHistory(r.id);
   const { publishTeam } = await import('./notify.js');

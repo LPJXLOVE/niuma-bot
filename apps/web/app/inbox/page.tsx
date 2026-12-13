@@ -535,10 +535,10 @@ export default function InboxPage() {
     }
   }
 
-  async function rerunRoutine(routineId: string) {
+  async function rerunRoutine(routineId: string, retryRunId?: string) {
     setRoutineBusyId(routineId);
     try {
-      await api(`/api/routines/${routineId}/run`, { method: 'POST' });
+      await api(`/api/routines/${routineId}/run`, { method: 'POST', body: retryRunId ? { retryRunId } : {} });
       await load();
       window.dispatchEvent(new Event('openbot:refresh'));
     } catch (e: any) {
@@ -889,7 +889,7 @@ export default function InboxPage() {
                       </div>
                       <p className="line-clamp-2 text-xs text-muted">{r.error}</p>
                       <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                        <button type="button" onClick={() => void rerunRoutine(r.routineId)} className="btn-primary h-8 px-3 text-xs">
+                        <button type="button" onClick={() => void rerunRoutine(r.routineId, r.runId)} className="btn-primary h-8 px-3 text-xs">
                           {t('inbox.rerunNow')}
                         </button>
                         <button type="button" onClick={() => void dismissFailure('routine', r.runId)} className="btn h-8 px-3 text-xs">

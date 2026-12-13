@@ -19,7 +19,7 @@ import { fetchGrokSharePreview, parseGrokShareLink } from '../lib/grok-share-lin
 import { readLocalGrokBots, requireLocalRosterAccess } from '../lib/grok-local-roster.js';
 import { eventSourceSchema, eventSourceStatus, pollEventSource, previewEventSource } from '../lib/event-source.js';
 import { createRoutine, deleteRoutine, fireRoutine, getRoutineWebhookFilter, listBotRoutines, rotateWebhookKey, routineBody, routineHistory, routinePatch, serializeRoutine, serializeRoutineWithOpts, updateRoutine, webhookKeyOf, webhookPublicBaseUrl } from '../lib/routines.js';
-import { getWebhookDelivery, listWebhookDeliveries, recordWebhookDelivery } from '../lib/webhook-deliveries.js';
+import { getWebhookDelivery, getWebhookDeliveryByRunId, listWebhookDeliveries, recordWebhookDelivery } from '../lib/webhook-deliveries.js';
 import { formatWebhookPayload, matchesWebhookFilter, pickEventHeaders } from '../lib/webhook-rules.js';
 import { enqueueWebhook } from '../lib/webhook-queue.js';
 import { botOf, childOf, providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
@@ -736,10 +736,60 @@ export async function botRoutes(app: FastifyInstance) {
     await deleteRoutine(req.params.rid);
     return { ok: true };
   });
-  /** 测试：立即运行一次（会执行真实操作） */
-  app.post<{ Params: { rid: string } }>('/api/routines/:rid/run', async (req) => {
+  /** 测试或重试：立即运行一次（带 retryRunId 时留在原对话并恢复原 Webhook/事件数据） */
+  app.post<{ Params: { rid: string }; Body: { retryRunId?: string } | null }>('/api/routines/:rid/run', async (req) => {
     const r = await childOf(req, schema.routines, req.params.rid, '定时任务');
-    return fireRoutine(r, { source: 'test' });
+    const retryRunId = typeof req.body?.retryRunId === 'string' ? req.body.retryRunId.trim() : '';
+    if (!retryRunId) return fireRoutine(r, { source: 'test' });
+
+    const [failedRun] = await db
+      .select()
+      .from(schema.runs)
+      .where(and(eq(schema.runs.id, retryRunId), eq(schema.runs.routineId, r.id)));
+    if (!failedRun) return fireRoutine(r, { source: 'test' });
+
+    const source: 'test' | 'webhook' | 'email' | 'github' | 'event' =
+      r.triggerType === 'webhook' ? 'webhook' : r.triggerType === 'email' ? 'email' : r.triggerType === 'github' ? 'github' : r.triggerType === 'event_source' ? 'event' : 'test';
+    let extra: string | undefined;
+    let delivery: Awaited<ReturnType<typeof getWebhookDeliveryByRunId>> = null;
+
+    if (r.triggerType === 'webhook') {
+      delivery = await getWebhookDeliveryByRunId(r.id, retryRunId);
+      if (delivery) {
+        const rawBody = delivery.replayBody ?? delivery.bodyPreview ?? '';
+        extra = formatWebhookPayload(delivery.headers, rawBody);
+      }
+    }
+    // 兜底（Redis 投递日志过期，或邮件/GitHub/条件触发任务）：从原对话失败前的触发消息里提取 --- 后面的原始事件载荷
+    if (!extra && failedRun.conversationId) {
+      const userMsgs = await db
+        .select({ content: schema.messages.content, createdAt: schema.messages.createdAt })
+        .from(schema.messages)
+        .where(and(eq(schema.messages.conversationId, failedRun.conversationId), eq(schema.messages.role, 'user')))
+        .orderBy(desc(schema.messages.seq))
+        .limit(10);
+      const cutoff = failedRun.createdAt.getTime() + 5_000;
+      const picked = userMsgs.find((m) => m.createdAt.getTime() <= cutoff) ?? userMsgs[0];
+      const c: any = (picked?.content as any)?.content;
+      const rawText = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('\n') : '';
+      const sep = rawText.indexOf('\n\n---\n');
+      if (sep >= 0) extra = rawText.slice(sep + '\n\n---\n'.length);
+    }
+
+    const res = await fireRoutine(r, { source, extra, conversationId: failedRun.conversationId });
+    if (r.triggerType === 'webhook' && delivery) {
+      const rawBody = delivery.replayBody ?? delivery.bodyPreview ?? '';
+      await recordWebhookDelivery(r.id, {
+        status: 200,
+        outcome: 'triggered',
+        runId: res.runId,
+        conversationId: res.conversationId,
+        reason: `重试 ${retryRunId}`,
+        headers: delivery.headers,
+        rawBody,
+      });
+    }
+    return res;
   });
   /** 最近 20 次运行记录 */
   app.get<{ Params: { rid: string } }>('/api/routines/:rid/runs', async (req) => {
