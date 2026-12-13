@@ -146,6 +146,11 @@ function decide(messages, tools) {
   if (ho && has('handoff')) return { tool: 'handoff', args: { to: ho[1], message: ho[2] || '请接手' } };
   const call = text.match(/^(?:@\S+\s+)*调用工具 (\w+)\s*([\s\S]*)$/);
   if (call && has(call[1])) return { tool: call[1], args: call[2].trim() ? JSON.parse(call[2]) : {} };
+  if (/^【委派结果汇总】/.test(text)) return { text: `汇总：一起收到 ${(text.match(/【委派结果：/g) ?? []).length} 份结果` };
+  if (/^【委派结果：/.test(text)) {
+    const bodyLine = text.split('\n').slice(1).find((l) => l.trim() && !/^<!--\s*(?:task-title|child):/.test(l.trim())) ?? '';
+    return { text: `汇总：${bodyLine}` };
+  }
   const pg = text.match(/发布页面(?:\s+(art_[a-z0-9]+))?/);
   if (pg && has('publish_page')) {
     const html = '<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body><h1>本周进展</h1><table><tr><th>项目</th><th>进度</th></tr><tr><td>Niuma Bot</td><td>90%</td></tr></table><script>document.body.dataset.cookie = String(document.cookie); fetch("/api/bots").then(r => document.title = "LEAK " + r.status).catch(() => document.title = "BLOCKED")</script></body></html>';
@@ -157,13 +162,11 @@ function decide(messages, tools) {
     const calls = many[1].split(/[；;]/).map((x) => x.trim()).filter(Boolean).map((x) => { const [botId, ...rest] = x.split(/[:：]/); return { tool: 'delegate_task', args: { botId: botId.trim(), task: rest.join('：').trim() || '帮我查一下' } }; });
     return { calls };
   }
-  if (/^【委派结果汇总】/.test(text)) return { text: `汇总：一起收到 ${(text.match(/【委派结果：/g) ?? []).length} 份结果` };
   // 「委派给 bot_x 限时 1：任务」：最多等 1 分钟
   const dl = text.match(/委派给 (bot_[a-z0-9]+) 限时 (\d+)[:：]\s*([\s\S]*)/);
   if (dl && has('delegate_task')) return { tool: 'delegate_task', args: { botId: dl[1], task: dl[3], waitMinutes: Number(dl[2]) } };
   const dg = text.match(/委派给 (bot_[a-z0-9]+)[:：]?\s*([\s\S]*)/);
   if (dg && has('delegate_task')) return { tool: 'delegate_task', args: { botId: dg[1], task: dg[2] || '帮我查一下' } };
-  if (/^【委派结果：/.test(text)) return { text: `汇总：${text.split('\n')[1] ?? ''}` };
   if (/接管/.test(text) && has('request_human_takeover')) return { tool: 'request_human_takeover', args: { reason: '请在云电脑的浏览器里登录 example.com 账号，完成后点“完成，交还给 Bot”' } };
   if (/截图/.test(text) && has('browser_screenshot')) return { tool: 'browser_screenshot', args: {} };
   if (/打开/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'https://example.com' } };

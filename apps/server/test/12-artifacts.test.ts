@@ -60,8 +60,15 @@ describe('成果：网页报告与文件', () => {
 
   it('显式交付由命令生成的文件，并拒绝不存在的路径', async () => {
     const directory = '/workspace/verified-deliveries';
-    const paths = ['clip.mp4', 'cover.jpg', '发布包.zip'].map((name) => `${directory}/${name}`);
-    const command = `mkdir -p ${directory} && ${paths.map((path) => `printf data > "${path}"`).join(' && ')}`;
+    const fixtures: { path: string; bytes: Buffer }[] = [
+      { path: `${directory}/clip.mp4`, bytes: Buffer.from('data') },
+      // 合法最小 JPEG / ZIP 文件头，符合交付质检门禁（deliverable-check.ts）
+      { path: `${directory}/cover.jpg`, bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) },
+      { path: `${directory}/发布包.zip`, bytes: Buffer.from([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]) },
+    ];
+    const paths = fixtures.map((f) => f.path);
+    const writes = fixtures.map((f) => `printf '%s' '${f.bytes.toString('base64')}' | base64 -d > "${f.path}"`);
+    const command = `mkdir -p ${directory} && ${writes.join(' && ')}`;
     const run = await chat(c, bot, `调用工具 bash ${JSON.stringify({ command })}`);
     await waitRun(c, run.conversationId);
     await chat(c, bot, `调用工具 deliver_files ${JSON.stringify({ paths: [...paths, `${directory}/不存在.mp4`] })}`, run.conversationId);
@@ -70,10 +77,10 @@ describe('成果：网页报告与文件', () => {
     assert.equal(output.unavailable.length, 1);
     const entries = await c.ok('GET', `/api/conversations/${run.conversationId}/artifacts`);
     assert.deepEqual(new Set(entries.map((entry: any) => entry.id)), new Set(output.files.map((file: any) => file.id)));
-    for (const path of paths) {
-      const response = await fetch(`${API}/api/bots/${bot}/media?path=${encodeURIComponent(path)}&download=1`, { headers: { cookie: c.cookie } });
+    for (const fixture of fixtures) {
+      const response = await fetch(`${API}/api/bots/${bot}/media?path=${encodeURIComponent(fixture.path)}&download=1`, { headers: { cookie: c.cookie } });
       assert.equal(response.status, 200);
-      assert.equal(await response.text(), 'data');
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), fixture.bytes);
     }
   });
 

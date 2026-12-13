@@ -1,51 +1,32 @@
 import { MAX_SELECTOR_MEMORIES, contextualRecallQuery } from '../lib/memory-selector.js';
 import { memoryOwner, ownedBy } from '../lib/memory-owner.js';
-import { asSchema, stepCountIs, streamText, type ModelMessage, type ToolSet, experimental_createSteering as createSteering } from 'ai';
-import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
+import { asSchema, stepCountIs, streamText, type ModelMessage, experimental_createSteering as createSteering } from 'ai';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
 import { redis, createRedis } from '../lib/redis.js';
-import { getFallbackModelForBot, getModelForBot } from '../models/registry.js';
-import { isContextOverflowError, windowFromOverflowError } from '../models/resilient-fetch.js';
-import { isFallbackWorthyError, type RetryNotice } from '../models/resilient-fetch.js';
-import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
-import { decide, requestApproval, type RunContext } from './approval.js';
+import { getFallbackModelForBot, getModelForBot, supportsImagesInToolResults } from '../models/registry.js';
+import { isContextOverflowError, isFallbackWorthyError, windowFromOverflowError, type RetryNotice } from '../models/resilient-fetch.js';
+import { cancelKey, nextSeq } from '../queue/index.js';
+import type { RunContext } from './approval.js';
 import { skillMatchHint } from '../lib/skill-match.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
-import { supportsImagesInToolResults } from '../models/registry.js';
-import { deliveryTools, emailTools, imageTools, memoryTools, pageTools, reviewTools, routineTools, factoryTools, sandboxTools, skillInstallTools, skillSaveTools, skillTools, teamRoster, teamTools, vaultTools } from './tools/builtin.js';
-import { modelCloudTools, modelMobileTools } from './cloud-tools.js';
-import { subtaskTools } from './subtask.js';
-import { registerFile } from '../lib/artifacts.js';
-import { addUserNames, afterGroupRun, completeFanoutTask, groupHistoryFor, groupMembers, groupPromptForAgent, renderBoard } from '../lib/groups.js';
-import { groupTools } from './group-tools.js';
-import { tool } from 'ai';
-import { z } from 'zod';
-import { scrub, sensitiveStrings } from '../lib/vault.js';
-import { audit } from '../lib/audit.js';
-import { maybeNotifyQuota, normalizeUsage, usageRecorder } from '../lib/usage.js';
+import { teamRoster } from './tools/builtin.js';
+import { addUserNames, groupHistoryFor, groupMembers, renderBoard } from '../lib/groups.js';
+import { sensitiveStrings } from '../lib/vault.js';
+import { normalizeUsage, usageRecorder } from '../lib/usage.js';
 import { toolTitle } from './tool-names.js';
-import { initialGroups, mcpPreloadGroups, toolsUsedIn, wantsImage, withToolLoading } from './toolsets.js';
+import { wantsImage } from './toolsets.js';
 import { connectMcpServers } from './tools/mcp.js';
 import { sandboxCall } from '../sandbox/index.js';
-import { flushReflections, scheduleReflection } from '../lib/reflect.js';
-import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
+import { flushReflections } from '../lib/reflect.js';
 import { touchMemories } from '../lib/memory-service.js';
 import { listRecentEpisodes } from '../lib/episodes.js';
 import { selectRelevantContext } from '../lib/memory-selector.js';
 import { attachMemoryContext, deduplicateMemoryContext, makeMemoryContext, memorySnapshot, recentRecallContext, replayMemoryContexts } from '../lib/memory-context.js';
-import { normalizeResources } from '../lib/collab.js';
-import { runExternalAgent } from './external.js';
-import { engineLabel } from './adapters/types.js';
 import { guardTools } from './guard.js';
-import { userFormTools } from '../lib/user-forms.js';
-import { secretRequestTools } from '../lib/secret-requests.js';
-import { buildPortableHandoff, shouldRolloverGroupSession } from '../lib/context-handoff.js';
 import { annotateStaleBotReferences } from '../lib/bot-health.js';
-import { buildDelegationFailureSummary } from '../lib/delegation.js';
-import { webSearchTools } from './tools/web-search.js';
-import { localNodeTools } from './tools/local-node.js';
 import { connectorsForBot, toolPrefix, type Connector } from '../lib/connectors.js';
 import { markPrivateData, markTainted } from '../lib/auto-review.js';
 import { attachmentsOf, copyToDir, copyToSandbox, resolveForModel } from './attachments.js';
@@ -57,9 +38,14 @@ import { contextWindowOf, mayTruncateSilently, rememberWindow } from './context-
 import { inspectScreen } from './visual-check.js';
 import { progressAuditHooks } from './progress-audit.js';
 import { getSlots, waitingKey } from '../lib/slots.js';
-import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
-import { isPatrolRun, notifyPatrolFindings, PATROL_TOOL, patrolTools } from '../lib/patrol.js';
+import { notify, publishTeam } from '../lib/notify.js';
+import { isPatrolRun } from '../lib/patrol.js';
 import { forgetIntent, noteIntent, resetIntent } from '../lib/approval-evidence.js';
+import { executeExternalEngineRun, groupContext } from './run-external.js';
+import { finalizeRun } from './run-finalize.js';
+import { assembleRunTools } from './run-tools.js';
+
+export { interruptStalledRun, recoverStalledRun } from './run-recovery.js';
 
 /** 用户在消息里 @连接器：优先用它的工具 */
 function mentionHint(text: string, connectors: Connector[]) {
@@ -72,69 +58,6 @@ function slim(value: unknown): unknown {
   return JSON.parse(
     JSON.stringify(value ?? null, (k, v) => (k === 'base64' ? '[image]' : typeof v === 'string' && v.length > 20_000 ? v.slice(0, 20_000) + '…' : v)),
   );
-}
-
-/** BullMQ 已确认工作进程丢失。保留已写入的结果，结束旧审批，不重放可能有副作用的工具。 */
-export async function interruptStalledRun(runId: string) {
-  const error = '执行进程中断，请检查已完成的工作后重试';
-  const [original] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
-  if (!original || !['running', 'waiting_approval'].includes(original.status)) return false;
-  const { listFollowups, removeFollowups, drainFollowups } = await import('../lib/followups.js');
-  const alreadySent = (await listFollowups(original.conversationId)).filter((f) =>
-    f.runId === runId && ['sending', 'delivered'].includes(f.status));
-  const interrupted = await db.transaction(async (tx) => {
-    const [run] = await tx.update(schema.runs).set({ status: 'failed', error, finishedAt: new Date() })
-      .where(and(eq(schema.runs.id, runId), inArray(schema.runs.status, ['running', 'waiting_approval']))).returning();
-    if (!run) return null;
-    // 连带清理同对话下残留的 cloud / reflect 内联子任务记录，防止主进程崩溃后留下永远停不掉的僵尸 running 行
-    await tx.update(schema.runs).set({ status: 'failed', error, finishedAt: new Date() })
-      .where(and(
-        eq(schema.runs.conversationId, run.conversationId),
-        inArray(schema.runs.trigger, ['cloud', 'reflect']),
-        inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']),
-      ));
-    await tx.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() })
-      .where(and(eq(schema.approvals.runId, runId), eq(schema.approvals.status, 'pending')));
-    const [last] = await tx.select({ seq: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, run.conversationId));
-    let seq = (last?.seq ?? 0) + 1;
-    if (alreadySent.length) await tx.insert(schema.messages).values(alreadySent.map((f) => ({
-      id: newId('msg'), runId, conversationId: run.conversationId, authorUserId: f.authorUserId, role: 'user' as const,
-      content: { role: 'user', content: f.text }, seq: seq++,
-    })));
-    await tx.insert(schema.messages).values({
-      id: newId('msg'), runId, conversationId: run.conversationId, authorBotId: run.botId, role: 'assistant',
-      content: { role: 'assistant', content: `⚠️ 任务失败：${error}` }, seq,
-    });
-    return run;
-  });
-  if (!interrupted) return false;
-  const run = interrupted;
-  const { releaseBotLock } = await import('../lib/run-control.js');
-  const [bot] = await db.select().from(schema.bots).where(eq(schema.bots.id, run.botId));
-  await releaseBotLock(run.botId, runId);
-  await publish(run.conversationId, { type: 'run-end', runId, status: 'failed', error });
-  if (alreadySent.length) await removeFollowups(run.conversationId, alreadySent.map((f) => f.id));
-  await drainFollowups(run.conversationId).catch((e) => console.error('[followup]', e));
-  if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId: run.conversationId });
-  if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, error, startRun);
-  else if (bot) await deliverDelegation(run, bot.name, 'failed', error);
-  return true;
-}
-
-/** 当进程在写入最终状态后退出，只补发已持久化的委派结果。 */
-export async function recoverStalledRun(runId: string) {
-  if (await interruptStalledRun(runId)) return;
-  const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
-  if (!run?.parentConversationId || !run.parentBotId || run.fanoutId) return;
-  const status = run.status;
-  if (status !== 'succeeded' && status !== 'failed' && status !== 'cancelled') return;
-  const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
-  if (!bot) return;
-  const saved = status === 'succeeded'
-    ? await db.select({ content: schema.messages.content }).from(schema.messages)
-      .where(and(eq(schema.messages.runId, runId), eq(schema.messages.role, 'assistant'))).orderBy(asc(schema.messages.seq))
-    : [];
-  await deliverDelegation(run, bot.name, status, status === 'succeeded' ? fullReply(saved.map((m) => m.content)) : (run.error ?? '任务中断'));
 }
 
 export async function executeRun(runId: string) {
@@ -375,127 +298,25 @@ export async function executeRun(runId: string) {
 
     // ---------- 本机 Agent 引擎（Codex / Claude Code / Antigravity / ACP） ----------
     if (activeBot!.engine !== 'model') {
-      const lastUser = [...history].reverse().find((m) => m.role === 'user');
-      const c = (lastUser?.content as any)?.content;
-      // 群聊：把它上次发言之后群里的内容作为任务；每个成员按引擎隔离会话，避免切换引擎时把旧引擎的 sessionId 传给新 CLI
-      const sessions = conv?.agentSessions ?? {};
-      const engineKey = group ? `${activeBot!.id}:${activeBot!.engine}` : `engine:${activeBot!.engine}`;
-      // 旧的 agentSessionId / 无引擎后缀的键已由迁移 0026 归入对应引擎，这里不再回退，避免跨引擎误用
-      let sessionId: string | null = sessions[engineKey] ?? null;
-
-      // 如果没有可续接的本机 CLI 会话（例如中途切换了引擎），或刚从其他引擎切回来，生成结构化的便携式上下文交接摘要
-      let priorRecap = '';
-      if (group && sessionId) {
-        // 群聊长会话防膨胀：上轮输入 token 超过阈值时自动滚动重开 CLI 会话，靠看板 + 便携摘要无缝续接
-        const [lastSucceeded] = await db
-          .select({ inputTokens: schema.runs.inputTokens })
-          .from(schema.runs)
-          .where(
-            and(
-              eq(schema.runs.conversationId, conversationId),
-              eq(schema.runs.botId, activeBot!.id),
-              eq(schema.runs.status, 'succeeded'),
-            ),
-          )
-          .orderBy(desc(schema.runs.createdAt))
-          .limit(1);
-        if (shouldRolloverGroupSession(lastSucceeded?.inputTokens)) {
-          console.log(
-            `[agent] ${activeBot!.name}：群聊 CLI 会话上轮输入 ${((lastSucceeded!.inputTokens ?? 0) / 1e6).toFixed(2)}M tokens，自动滚动开新会话并注入摘要`,
-          );
-          sessionId = null;
-          await db
-            .update(schema.conversations)
-            .set({ agentSessions: sql`${schema.conversations.agentSessions} - ${engineKey}::text` })
-            .where(eq(schema.conversations.id, conversationId));
-          priorRecap = buildPortableHandoff(history, {
-            botName: activeBot!.name,
-            authorNames: names,
-            fromLabel: '群聊长会话自动压缩续接',
-            beforeSeq: lastUser?.seq,
-          });
-        }
-      } else if (!group && lastUser) {
-        if (!sessionId) {
-          priorRecap = buildPortableHandoff(history, {
-            botName: activeBot!.name,
-            fromLabel: override?.handoffFromLabel,
-            beforeSeq: lastUser.seq,
-          });
-        } else if (override?.handoffFromSeq && override.handoffFromSeq < lastUser.seq) {
-          // 切回之前用过的本机引擎时，把中间其他引擎产生的增量对话交接给它
-          priorRecap = buildPortableHandoff(history, {
-            botName: activeBot!.name,
-            fromLabel: override.handoffFromLabel,
-            afterSeq: override.handoffFromSeq,
-            beforeSeq: lastUser.seq,
-          });
-        }
-      }
-
-      const rawPrompt = typeof c === 'string' ? c : (c ?? []).map((p: any) => p.text ?? '').join('');
-      const prompt = group
-        ? `${groupContext(conv!, members, activeBot!.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(history, activeBot!.id, names)}`
-        : boardText
-          ? `${boardText}\n\n## 当前子任务\n${rawPrompt}`
-          : rawPrompt;
-      const callAgent = (sid: string | null, recap: string) =>
-        runExternalAgent(ctx, {
-          prompt: `${team}${recap}\n\n## 当前请求\n${prompt}`,
-          attachments: attachmentsOf(c),
-          sessionId: sid,
-          sessionKey: engineKey,
-          memories,
-          teamMemories,
-          userProfile,
-          queryEmbedding,
-          skills,
-        });
-      let r = await callAgent(sessionId, priorRecap);
-      if (r.staleSession) {
-        // 续接的会话在 CLI 里已不存在（文件被删、ID 来自别的引擎……）：丢弃它，用上下文交接摘要重开一个新会话
-        console.warn(`[agent] ${activeBot!.name}：会话 ${sessionId} 无法续接，改开新会话`);
-        await db
-          .update(schema.conversations)
-          .set({ agentSessions: sql`${schema.conversations.agentSessions} - ${engineKey}::text` })
-          .where(eq(schema.conversations.id, conversationId));
-        const recap = lastUser
-          ? buildPortableHandoff(history, {
-              botName: activeBot!.name,
-              ...(group ? { authorNames: names } : {}),
-              fromLabel: override?.handoffFromLabel,
-              beforeSeq: lastUser.seq,
-            })
-          : '';
-        r = await callAgent(null, recap);
-      }
-      let seq = await nextSeq(conversationId);
-      if (r.messages.length) {
-        await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot!.id, content: stripNul(m) as any, seq: seq++ })));
-      }
-      await db.update(schema.runs).set({ usage: r.usage as any, ...normalizeUsage(r.usage) }).where(eq(schema.runs.id, runId));
-      const results = new Map<string, boolean>();
-      for (const m of r.messages) for (const p of m.content) if (p.type === 'tool-result') results.set(p.toolCallId, p.output?.type === 'error-text');
-      for (const m of r.messages)
-        for (const p of m.content) {
-          if (p.type !== 'tool-call' || results.get(p.toolCallId)) continue;
-          const inp = p.input as any;
-          const paths: string[] = p.toolName === 'edit_files' ? (inp?.changes ?? []).filter((c: any) => c.kind !== 'delete').map((c: any) => c.path) : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(p.toolName) && inp?.file_path ? [inp.file_path] : [];
-          for (const fp of paths) await registerFile(activeBot!, conversationId, fp).catch(() => {});
-        }
-      for (const m of r.messages)
-        for (const p of m.content)
-          if (p.type === 'tool-call')
-            await audit({
-              teamId: activeBot!.teamId,
-              actor: { type: 'bot', id: activeBot!.id, name: activeBot!.name },
-              action: 'tool.call',
-              target: { type: 'conversation', id: conversationId },
-              summary: `${toolTitle(p.toolName)}（${engineLabel(activeBot!.engine)}）`,
-              detail: { tool: p.toolName, runId, input: p.input },
-              status: results.get(p.toolCallId) ? 'error' : 'ok',
-            });
-      if (r.failure) throw new Error(r.failure);
+      await executeExternalEngineRun({
+        ctx,
+        runId,
+        conversationId,
+        activeBot: activeBot!,
+        conv,
+        group,
+        override,
+        members,
+        names,
+        boardText,
+        team,
+        history,
+        memories,
+        teamMemories,
+        userProfile,
+        queryEmbedding,
+        skills,
+      });
       return;
     }
 
@@ -570,93 +391,28 @@ export async function executeRun(runId: string) {
     const modelMessages = await resolveForModel(withContext, workspace.kind === 'local' ? { localRoot: workspace.root, nativePdf: supportsPdfInput(model) } : {});
     if (recalled?.memories.length) touchMemories({ bot: recalled.memories.map((m) => m.id) });
 
-    // 配置了图片生成模型才给 Bot 这个工具（没配置时让模型看到只会白白浪费一轮）
-    const imageOn = !!(await (await import('../lib/image-gen.js')).resolveImageTarget(bot).catch(() => null));
-    const activeBrowserBackend = await (await import('./tools/browser-backend.js')).browserBackend(userId);
-    const cloud = await modelCloudTools(ctx);
-    const mobile = await modelMobileTools(ctx);
-    let tools: ToolSet = {
-      ...cloud.tools,
-      ...await localNodeTools(ctx),
-      ...mobile.tools,
-      ...await webSearchTools(ctx),
-      ...userFormTools(ctx, { notify: true }),
-      ...secretRequestTools(ctx),
-      ...pageTools(ctx),
-      ...deliveryTools(ctx),
-      ...(imageOn ? imageTools(ctx) : {}),
-      ...reviewTools(ctx),
-      ...memoryTools(ctx),
-      ...skillTools(ctx, skills.map((s) => s.name)),
-      ...skillSaveTools(ctx),
-      ...skillInstallTools(ctx),
-      // 定时任务自己触发的运行里不给：避免定时任务再去创建定时任务
-      ...(run.trigger === 'routine' ? {} : routineTools(ctx)),
-      ...(patrol ? patrolTools(ctx) : {}),
-      ...emailTools(ctx),
-      // 流水线自己触发的运行里不给：避免流水线再去创建 / 运行流水线
-      ...(run.trigger === 'factory' ? {} : factoryTools(ctx)),
-      ...teamTools(ctx),
-      ...mcp.tools,
-      ...(group ? groupTools(ctx, conv!, members, run, startRun) : {}),
-    };
-    if (bot.enabledTools) {
-      const allow = new Set(bot.enabledTools);
-      // 能用 bash 就能申请网络授权：命令的网络出口默认是关着的，没有这个工具就只能被拦
-      if (allow.has('bash')) allow.add('request_network_access');
-      // 申请任务级授权本身什么也不做，只是请用户批准范围：总是可用
-      allow.add('request_task_permissions');
-      // 改动单本身就是请用户审批（提单时会弹审批卡片）；回报结果只是记账：总是可用
-      allow.add('propose_changes');
-      allow.add('report_changes');
-      allow.add(PATROL_TOOL);
-      tools = Object.fromEntries(Object.entries(tools).filter(([n]) => allow.has(n) || n.startsWith('mcp__') || (n === 'cloud_task' && cloud.delegated) || (n === 'mobile_task' && mobile.delegated)));
-    }
-    // 在「连接与工具」里被禁用的 MCP 工具：直接拿掉，模型看不到
-    for (const [k, v] of Object.entries(bot.agentConfig?.mcpToolPolicy ?? {})) if (v === 'block') delete tools[k];
-    // 临时子 Agent（run_subtask）：每个子任务使用独立 browserOwner 构造隔离的沙箱/浏览器工具（兼容 cloudDelegate 且并发不抢标签页）
-    const buildSubtaskSandboxTools = async (subCtx: RunContext): Promise<ToolSet> => {
-      let direct: ToolSet = { ...sandboxTools(subCtx), ...vaultTools(subCtx), ...deliveryTools(subCtx) };
-      if (workspace.kind === 'local') {
-        const { withoutCloudOnly } = await import('../lib/workspace.js');
-        direct = withoutCloudOnly(direct, cloud.local ?? { browser: false, commands: false });
-      }
-      if (bot.enabledTools) {
-        const allow = new Set(bot.enabledTools);
-        if (allow.has('bash')) allow.add('request_network_access');
-        allow.add('request_task_permissions');
-        direct = Object.fromEntries(Object.entries(direct).filter(([n]) => allow.has(n)));
-      }
-      return direct;
-    };
-    const subtaskPool: ToolSet = { ...tools, ...(cloud.delegated ? await buildSubtaskSandboxTools(ctx) : {}) };
-    tools = {
-      ...tools,
-      ...subtaskTools(ctx, {
-        model,
-        providerId: activeBot!.providerId ?? run.providerId ?? null,
-        modelId: activeBot!.modelId ?? run.modelId ?? null,
-        poolTools: subtaskPool,
-        buildTools: buildSubtaskSandboxTools,
-      }),
-    };
-    // 按任务加载工具：浏览器、保险箱、团队协作按需加载（工具定义是每次请求最大的固定开销）
     const lastText = (() => {
       const c = (lastUser?.content as any)?.content;
       return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
     })();
-    const groups = initialGroups({ text: lastText, usedTools: toolsUsedIn(history), isPrimary: bot.isPrimary, trigger: run.trigger });
-    if (roster.some((member) => lastText.toLowerCase().includes(`@${member.name.toLowerCase()}`))) groups.add('team');
-    // 体积大的 MCP 连接器按需加载：这次提到了它（或 Bot 本身就是为它设的）、或对话里用过，就预先加载
-    for (const g of mcpPreloadGroups(tools, { text: `${lastText}\n${bot.name}\n${bot.role ?? ''}`, usedTools: toolsUsedIn(history) })) groups.add(g);
-    // 动态只读注入当前浏览器身份：仅当绑定了非默认身份且真正启用 browser 分组时注入（平时 0 token）
-    const { getBrowserProfileHint } = await import('../lib/browser-profiles.js');
-    const customProfileId = bot.agentConfig?.browserProfileId;
-    const browserProfileHint = groups.has('browser') ? await getBrowserProfileHint(bot.teamId, customProfileId) : null;
-    const loading = withToolLoading(tools, groups, {
-      onEnable: async (newly) => (newly.includes('browser') ? getBrowserProfileHint(bot.teamId, customProfileId) : null),
+    const { tools, loading, imageOn, activeBrowserBackend, cloud, browserProfileHint } = await assembleRunTools({
+      ctx,
+      bot,
+      activeBot: activeBot!,
+      run,
+      conv,
+      group,
+      patrol,
+      userId,
+      workspaceKind: workspace.kind,
+      model,
+      members,
+      roster,
+      skills,
+      history,
+      lastText,
+      mcpTools: mcp.tools,
     });
-    tools = loading.tools;
 
     // 追加消息：Bot 工作时你又发的话，下一步开始前交给它（只有模型 API 的单聊支持）
     const fu = await import('../lib/followups.js');
@@ -1107,107 +863,6 @@ export async function executeRun(runId: string) {
     await releaseLock();
     if (slots && holding) slots.release();
     await mcp.close();
-    // Bot 在云电脑里改过的记忆文件：校验后回写数据库（在结束通知之前，下一次运行立刻能用上）
-    if (bot) await syncMemoryAtRunEnd(bot, userId, runId).catch((e) => console.error('[memory-files]', e?.message ?? e));
-    await db.update(schema.runs).set({ status, error, finishedAt: new Date() }).where(eq(schema.runs.id, runId));
-    // 运行已经结束：自动收敛该次运行残留的待审批项，避免僵尸记录一直挂在数据库里
-    await db.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() })
-      .where(and(eq(schema.approvals.runId, runId), eq(schema.approvals.status, 'pending')));
-    await publish(conversationId, { type: 'run-end', runId, status, error });
-    import('../lib/delegation.js').then((m) => m.promoteDeliveries(conversationId)).catch((e) => console.error('[deliver]', e));
-    // 流水线的一步：这一步做完了就走下一步
-    import('../lib/factories.js').then((m) => m.onConversationRunEnded(conversationId, status)).catch((e) => console.error('[factory]', e));
-    // 还没交给 Bot 的追加消息：这一轮结束了，接着处理
-    import('../lib/followups.js').then((m) => m.drainFollowups(conversationId)).catch((e) => console.error('[followup]', e));
-    if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId: run.conversationId });
-    if (bot && status === 'cancelled') {
-      if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));
-      else await deliverDelegation(run, bot.name, status, '任务已停止').catch((e) => console.error('[deliver]', e));
-    }
-    if (bot && status !== 'cancelled') {
-      const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
-      // 委派任务：把结果送回委派方（失败时自动附带中断前已落盘的文件与最后实质汇报，避免父 Bot 漏查产物）
-      const failureSummary = async () => {
-        const arts = await db
-          .select({ path: schema.artifacts.path })
-          .from(schema.artifacts)
-          .where(eq(schema.artifacts.conversationId, conversationId))
-          .orderBy(desc(schema.artifacts.updatedAt))
-          .limit(12)
-          .catch(() => []);
-        return buildDelegationFailureSummary(error ?? '未知错误', {
-          artifactPaths: arts.map((a) => a.path).filter((p): p is string => !!p),
-          tailMessages: tail,
-        });
-      };
-      if (run.fanoutId) {
-        const result = status === 'succeeded' ? fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : await failureSummary();
-        await completeFanoutTask(run.fanoutId, runId, status === 'succeeded', result, startRun).catch((e) => console.error('[fanout]', e));
-      } else if (run.parentConversationId && run.parentBotId) {
-        const result = status === 'succeeded' ? fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : await failureSummary();
-        await deliverDelegation(run, bot.name, status, result)
-          .catch((e) => console.error('[deliver]', e));
-      }
-      const label = run.trigger === 'routine' ? '定时任务' : run.trigger === 'delegate' ? '委派任务' : '任务';
-      // 并行分派的子任务不单独通知（结果会汇总回群里）；委派任务做完了也不单独通知，结果交给委派方汇报（失败照常通知）
-      // 回答别的 Bot 的问题（exchange）也不单独通知
-      // 流水线的每一步也不单独通知（整条结束或停下时通知一次）
-      // 巡视做完了不发「完成」：有发现时发一条汇总（没有发现什么都不发）；失败照常通知
-      const quiet = !!run.fanoutId || run.trigger === 'exchange' || run.trigger === 'factory' || (run.trigger === 'delegate' && status === 'succeeded') || (patrol && status === 'succeeded');
-      if (patrol) await notifyPatrolFindings(bot.id, runId, conversationId).catch((e) => console.error('[patrol]', e?.message ?? e));
-      if (!quiet) await notify({
-        botId: bot.id,
-        conversationId,
-        runId,
-        kind: status === 'succeeded' ? 'done' : 'failed',
-        title: status === 'succeeded' ? `${label}完成` : `${label}失败`,
-        body: status === 'succeeded' ? summarizeReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)) : (error ?? ''),
-      }).catch((e) => console.error('[notify]', e));
-      await maybeNotifyQuota(bot.teamId, bot.id, conversationId).catch((e) => console.error('[quota-notify]', e));
-    }
-    // 对话告一段落后复盘（用户还在继续聊，下一次运行结束时会重新计时；普通群聊不做无反馈后台复盘，省成本且防串群污染，仅在收到差评/反馈时定向复盘对应 Bot）
-    if (bot && !group && run.trigger === 'user' && status !== 'cancelled') {
-      await scheduleReflection(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
-    }
-    if (bot && group) {
-      await afterGroupRun(conv!, run, bot, status, startRun).catch((e) => console.error('[group]', e));
-    }
-    if (bot) {
-      const tail = await db.select().from(schema.messages).where(eq(schema.messages.runId, runId)).orderBy(asc(schema.messages.seq));
-      const { telegramRunEnded } = await import('../lib/telegram/service.js');
-      await telegramRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[telegram]', e));
-      const { feishuRunEnded } = await import('../lib/feishu/service.js');
-      await feishuRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[feishu]', e));
-      const { wecomRunEnded } = await import('../lib/wecom/service.js');
-      await wecomRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[wecom]', e));
-      const { imessageRunEnded } = await import('../lib/imessage.js');
-      await imessageRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[imessage]', e));
-      const { slackRunEnded } = await import('../lib/slack/service.js');
-      await slackRunEnded(conversationId, bot, status, fullReply(tail.filter((m) => m.role === 'assistant').map((m) => m.content)), error).catch((e) => console.error('[slack]', e));
-    }
+    await finalizeRun({ run, bot, conv, userId, group, patrol, status, error });
   }
-}
-
-/** 群聊里给 Bot 的说明：成员、怎么接力 */
-function groupContext(conv: typeof schema.conversations.$inferSelect, members: (typeof schema.bots.$inferSelect)[], selfId: string) {
-  const others = members.filter((m) => m.id !== selfId);
-  const coordinator = members[0];
-  const isCoordinator = coordinator?.id === selfId;
-  return [
-    `## 群聊「${conv.title}」`,
-    `你和以下成员在同一个群聊里协作（用户也在）：`,
-    ...others.map((m) => `- ${m.name}${m.role ? `：${m.role.replace(/\s+/g, ' ').slice(0, 80)}` : ''}`),
-    '规则：别人发言以「[名字]：」开头；用户用 @名字 点名谁回答。只回答自己负责的部分，不要重复别人说过的内容，保持简洁。',
-    others.length
-      ? '分工方式：可以拆开同时做的，用 ask_members 并行分派（结果会自动汇总回来）；只需要某一个人接着做的，用 handoff 交给他。都不需要时自己回答，不要为了交接而交接。'
-      : '',
-    '用 board_update 维护群聊看板：多人协作开始时写当期目标和分工，完成关键阶段或交付文件后及时把最新状态写回任务和备注（不要让看板停留在过时状态）；看板和共享产出所有成员都能看到。',
-    isCoordinator
-      ? '产线项目设定自动维护（你作为协调者主责）：成员技能、保险箱凭据名和共享目录文件已由系统自动实时感知，无需手抄；只需把人为约定的共享工作目录（workdir）、实测过的脚本/API 调用注意事项（capabilities）以及用户拍板的长期 SOP/规范（sop）用 board_update 的 project 字段增量沉淀下来（保留已有有效条目，不放单期进度）。'
-      : '产线项目设定（跨期共享）：成员技能、保险箱凭据名和目录文件已由系统自动感知；project 一般由协调者维护，但当你亲手建好共享目录或验证了新的脚本/API 注意事项时，也可以用 board_update 的 project 字段补充对应字段（保留已有有效内容）。',
-    '记忆优先级：本群的「产线项目设定」「实时环境与能力」与群看板优先于你的个人长期记忆；个人记忆仅用于了解用户跨群通用偏好。本群的工作目录、SOP 和期次进展请用 board_update 维护，不要用 remember 写进个人长期记忆（以免污染单聊和其他群）。',
-    '重要：协作对象已经是本群成员时，必须用 handoff（顺序交接，对方直接在群里发言让用户可见）或 ask_members（并行派发并自动同步看板），不要对本群成员用私聊委派 delegate_task。',
-  ]
-    .filter(Boolean)
-    .join('\n');
 }
