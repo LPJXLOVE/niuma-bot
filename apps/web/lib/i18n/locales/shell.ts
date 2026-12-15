@@ -94,6 +94,7 @@ export const shellMessages = {
   'sidebar.primaryBadge': { 'zh-CN': '主', en: 'Primary' },
   'sidebar.waitingApproval': { 'zh-CN': '🛡️ 等待你批准', en: '🛡️ Waiting for approval' },
   'sidebar.working': { 'zh-CN': '正在工作…', en: 'Working…' },
+  'sidebar.draftPrefix': { 'zh-CN': '[草稿]', en: '[Draft]' },
   'sidebar.noMessages': { 'zh-CN': '还没有消息', en: 'No messages yet' },
   'sidebar.inGroup': { 'zh-CN': '在群聊「{title}」协作', en: 'Working in “{title}”' },
   'sidebar.noModelWarning': { 'zh-CN': '⚠️ 未配置模型', en: '⚠️ No model configured' },

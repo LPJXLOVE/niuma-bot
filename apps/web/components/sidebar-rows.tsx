@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import type { useRouter } from 'next/navigation';
 import { api, botHref, botReady, groupTopicHref, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
+import { useDraftPreview } from '@/lib/drafts';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { Avatar } from './avatar';
@@ -143,6 +144,10 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
   const press = useLongPress(openMenu);
   const muted = prefs.muted.includes(b.id);
   const pinned = prefs.pinned.includes(b.id);
+  const draft = useDraftPreview([
+    b.lastConversationId ? `conv:${b.lastConversationId}` : null,
+    `bot:${b.id}:new`,
+  ], b.id);
   return (
     <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
       <Link
@@ -183,7 +188,18 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
                 </span>
               )}
               <span className="truncate">
-                {b.waiting ? t('sidebar.waitingApproval') : b.busy ? t('sidebar.working') : b.preview || (b.groupTitle ? t('sidebar.inGroup', { title: b.groupTitle }) : null) || (botReady(b) ? t('sidebar.noMessages') : t('sidebar.noModelWarning'))}
+                {b.waiting ? (
+                  t('sidebar.waitingApproval')
+                ) : b.busy ? (
+                  t('sidebar.working')
+                ) : draft ? (
+                  <>
+                    <span className="mr-1 font-medium text-err">{t('sidebar.draftPrefix')}</span>
+                    {draft}
+                  </>
+                ) : (
+                  b.preview || (b.groupTitle ? t('sidebar.inGroup', { title: b.groupTitle }) : null) || (botReady(b) ? t('sidebar.noMessages') : t('sidebar.noModelWarning'))
+                )}
               </span>
             </span>
             {b.unread > 0 && !active && (
@@ -222,6 +238,11 @@ export function GroupRow({
   const showTree = expanded && hasMultipleTopics;
   const targetHref = groupTopicHref(g.id, topics.find((t) => t.busy)?.id ?? g.latestTopicId);
   const visibleTopics = topics.slice(0, 6);
+  const groupDraft = useDraftPreview([
+    g.latestTopicId ? `conv:${g.latestTopicId}` : null,
+    `conv:${g.id}`,
+    ...topics.map((topic) => `conv:${topic.id}`),
+  ]);
 
   return (
     <div className="space-y-0.5">
@@ -267,7 +288,18 @@ export function GroupRow({
                   <span className="relative inline-flex size-2 rounded-full bg-accent" />
                 </span>
               )}
-              <span className="truncate">{g.busy ? t('sidebar.discussing') : g.preview || t('sidebar.botCount', { count: g.members.length })}</span>
+              <span className="truncate">
+                {g.busy ? (
+                  t('sidebar.discussing')
+                ) : groupDraft ? (
+                  <>
+                    <span className="mr-1 font-medium text-err">{t('sidebar.draftPrefix')}</span>
+                    {groupDraft}
+                  </>
+                ) : (
+                  g.preview || t('sidebar.botCount', { count: g.members.length })
+                )}
+              </span>
             </span>
           </span>
         </Link>

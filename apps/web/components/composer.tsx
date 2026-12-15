@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { kindOf, uploadFiles, type Attachment, type Skill } from '@/lib/api';
+import { readDraft, writeDraft } from '@/lib/drafts';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { Avatar } from './avatar';
@@ -12,14 +13,17 @@ export interface Mentionable { id: string; name: string; avatar: string; descrip
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
-  name: string; disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
+export function Composer({ name, draftKey, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
+  name: string;
+  /** 草稿持久化键：按会话隔离保存未发送的输入内容 */
+  draftKey?: string;
+  disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
   onSend: (t: string, atts: Attachment[], previews: Record<string, string>, opts?: { interrupt?: boolean }) => void;
   onStop: () => void; skills: Skill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
   /** 从外面填入文字：编辑消息（替换）、引用（加在前面）、追加（如点击成员 @点名） */
-  fillRef?: React.RefObject<((text: string, mode: 'replace' | 'quote' | 'append') => void) | null>;
+  fillRef?: React.RefObject<((text: string, mode: 'replace' | 'quote' | 'append', opts?: { persist?: boolean }) => void) | null>;
   /** 输入框上方的提示条（比如「正在编辑消息」），带取消 */
   banner?: { text: string; onCancel: () => void } | null;
   /** Bot 工作时，输入框上方的说明；「排队」按钮的文字 */
@@ -37,6 +41,18 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   const resolvedMentionLabel = mentionLabel ?? tc('composer.defaultMentionLabel');
   const resolvedQueueLabel = queueLabel ?? tc('composer.defaultQueueLabel');
   const [text, setText] = useState('');
+  const textRef = useRef('');
+  const updateText = (next: string | ((prev: string) => string), persist = !banner) => {
+    const value = typeof next === 'function' ? next(textRef.current) : next;
+    textRef.current = value;
+    setText(value);
+    if (persist) writeDraft(draftKey, value);
+  };
+  useEffect(() => {
+    const loaded = readDraft(draftKey);
+    textRef.current = loaded;
+    setText(loaded);
+  }, [draftKey]);
   const [menu, setMenu] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
   // 断网时不让发（发了也会失败），恢复后自动可以发
@@ -55,7 +71,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   const at = mentions.length ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
   const atList = at ? mentions.filter((m) => m.name.toLowerCase().includes(at[1].toLowerCase())) : [];
   const pickMention = (m: Mentionable) => {
-    setText(text.replace(/@([^\s@]*)$/, `@${m.name} `));
+    updateText(text.replace(/@([^\s@]*)$/, `@${m.name} `));
     ref.current?.focus();
   };
 
@@ -83,13 +99,14 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
   };
   addFilesRef.current = addFiles;
   if (fillRef) {
-    fillRef.current = (t, mode) => {
+    fillRef.current = (t, mode, opts) => {
       const quoted = t.trim().split('\n').slice(0, 12).map((l) => `> ${l}`).join('\n');
-      setText((prev) => {
+      const shouldPersist = opts?.persist ?? !banner;
+      updateText((prev) => {
         if (mode === 'replace') return t;
         if (mode === 'append') return prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? `${prev} ${t}` : `${prev}${t}`;
         return `${quoted}\n\n${prev}`;
-      });
+      }, shouldPersist);
       requestAnimationFrame(() => {
         const el = ref.current;
         if (!el) return;
@@ -107,7 +124,11 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
     if (!canSend) return;
     const previews = Object.fromEntries(ready.filter((f) => f.preview).map((f) => [f.att!.id, f.preview!]));
     onSend(text.trim(), ready.map((f) => f.att!), previews, { interrupt });
-    setText('');
+    if (banner) {
+      updateText(readDraft(draftKey), false);
+    } else {
+      updateText('', true);
+    }
     setFiles([]);
   };
 
@@ -158,7 +179,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
               )}
               {(menu ? skills : slash).length > 0 && <div className="px-3 pt-2 pb-1 text-xs text-muted">{tc('composer.skills')}</div>}
               {(menu ? skills : slash).map((s) => (
-                <button key={s.id} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { setText(`/${s.name} `); setMenu(false); ref.current?.focus(); }}>
+                <button key={s.id} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { updateText(`/${s.name} `); setMenu(false); ref.current?.focus(); }}>
                   <span className="font-mono">/{s.name}</span> <span className="text-sm text-muted">{s.description}</span>
                 </button>
               ))}
@@ -175,7 +196,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
           {banner && (
             <div className="mx-1.5 mt-0.5 mb-1 flex items-center gap-2 rounded-2xl bg-accent-soft px-3 py-1.5 text-xs text-accent">
               <span className="min-w-0 flex-1 truncate">{banner.text}</span>
-              <button type="button" className="shrink-0 rounded-full p-0.5 hover:bg-panel" onClick={() => { banner.onCancel(); setText(''); }} aria-label={t('cancel')} title={tc('composer.cancelEsc')}><XIcon className="size-3.5" /></button>
+              <button type="button" className="shrink-0 rounded-full p-0.5 hover:bg-panel" onClick={() => { banner.onCancel(); updateText(readDraft(draftKey), false); }} aria-label={t('cancel')} title={tc('composer.cancelEsc')}><XIcon className="size-3.5" /></button>
             </div>
           )}
           {files.length > 0 && (
@@ -212,7 +233,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
               aria-label={tc('composer.messageAria')}
               value={text}
               disabled={disabled}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => updateText(e.target.value)}
               onPaste={(e) => {
                 const pasted = [...e.clipboardData.files];
                 if (pasted.length) { e.preventDefault(); addFiles(pasted); }
@@ -226,7 +247,7 @@ export function Composer({ name, disabled, running, onSend, onStop, skills, addF
                 if (e.key === 'Escape' && banner) {
                   e.preventDefault();
                   banner.onCancel();
-                  setText('');
+                  updateText(readDraft(draftKey), false);
                   return;
                 }
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) {

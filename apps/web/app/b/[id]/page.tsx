@@ -408,7 +408,7 @@ function BotChatPage({ botId }: { botId: string }) {
       .map(([k, items]) => [k, labels[k], items] as const);
   }, [convs, tc]);
 
-  const fillRef = useRef<((text: string, mode: 'replace' | 'quote' | 'append') => void) | null>(null);
+  const fillRef = useRef<((text: string, mode: 'replace' | 'quote' | 'append', opts?: { persist?: boolean }) => void) | null>(null);
   const [editing, setEditing] = useState<{ id: string } | null>(null);
   const [returnDelegation, setReturnDelegation] = useState(true);
   const [returningDelegation, setReturningDelegation] = useState(false);
@@ -676,7 +676,7 @@ function BotChatPage({ botId }: { botId: string }) {
               const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
               if (t.trim()) send(t.trim());
             } : undefined}
-            onEdit={canRewrite ? (id, text) => { setEditing({ id }); fillRef.current?.(text, 'replace'); } : undefined}
+            onEdit={canRewrite ? (id, text) => { setEditing({ id }); fillRef.current?.(text, 'replace', { persist: false }); } : undefined}
             onQuote={(text) => fillRef.current?.(text, 'quote')}
             editingId={editing?.id} />}
           {currentDetail && !runId && <LearnedStrip items={learned} onChange={() => convId && loadDetail(convId)} />}
@@ -791,6 +791,7 @@ function BotChatPage({ botId }: { botId: string }) {
           )}
           <Composer
             name={bot?.name ?? ''}
+            draftKey={ready ? (convId ? `conv:${convId}` : `bot:${botId}:new`) : undefined}
             disabled={!bot || !ready}
             sending={submitting}
             running={!!runId}

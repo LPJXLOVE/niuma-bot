@@ -602,6 +602,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
 
       <Composer
         name={d ? t('chat.composerName', { name: d.isTopic ? d.title : groupTitle }) : ''}
+        draftKey={`conv:${id}`}
         disabled={!d}
         running={!!runId}
         onSend={send}
