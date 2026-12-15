@@ -11,6 +11,7 @@ const SETTINGS_TABS = [
   { href: '/vault', labelKey: 'settings.vault' },
   { href: '/usage', labelKey: 'settings.usage' },
   { href: '/team', labelKey: 'settings.team' },
+  { href: '/market', labelKey: 'settings.market' },
   { href: '/audit', labelKey: 'settings.audit', adminOnly: true },
   { href: '/account', labelKey: 'settings.account' },
 ] as const;

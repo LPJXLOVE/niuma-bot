@@ -95,7 +95,15 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
     await scheduleReflection(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
   }
   if (bot && group) {
-    await afterGroupRun(conv!, run, bot, status, startRun).catch((e) => console.error('[group]', e));
+    const continued = await afterGroupRun(conv!, run, bot, status, startRun).catch((e) => {
+      console.error('[group]', e);
+      return false;
+    });
+    if (!continued) {
+      import('../lib/market.js')
+        .then((m) => m.onMarketGroupIdle(conversationId, status, runId))
+        .catch((e) => console.error('[market]', e));
+    }
   }
   if (bot) {
     await notifyChannelsRunEnded(conversationId, bot, status, assistantFullReply, error);

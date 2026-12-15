@@ -129,6 +129,7 @@ export const shellMessages = {
   'settings.vault': { 'zh-CN': '凭据保险箱', en: 'Vault' },
   'settings.usage': { 'zh-CN': '用量统计', en: 'Usage' },
   'settings.team': { 'zh-CN': '团队设置', en: 'Team' },
+  'settings.market': { 'zh-CN': '接单大厅', en: 'Order Hall' },
   'settings.audit': { 'zh-CN': '审计日志', en: 'Audit Log' },
   'settings.account': { 'zh-CN': '账号设置', en: 'Account' },
 

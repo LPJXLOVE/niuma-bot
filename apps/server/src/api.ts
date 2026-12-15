@@ -42,6 +42,7 @@ import { reviewRoutes } from './routes/reviews.js';
 import { nodeRoutes } from './routes/nodes.js';
 import { mobileRoutes } from './routes/mobile.js';
 import { enterpriseRoutes } from './routes/enterprise.js';
+import { marketRoutes } from './routes/market.js';
 
 if (config.runMigrations) await runMigrations();
 
@@ -124,5 +125,6 @@ await app.register(groupBoardRoutes);
 await app.register(nodeRoutes);
 await app.register(mobileRoutes);
 await app.register(enterpriseRoutes);
+await app.register(marketRoutes);
 
 await app.listen({ port: config.apiPort, host: config.apiHost });

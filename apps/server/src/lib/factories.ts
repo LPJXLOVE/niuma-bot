@@ -131,6 +131,7 @@ async function finish(run: FactoryRun, status: FactoryRun['status'], error: stri
   const { notify } = await import('./notify.js');
   if (status === 'succeeded') {
     await notify({ botId: last.botId, conversationId: last.conversationId, kind: 'done', title: `流水线「${run.factoryName}」完成`, body: (last.result ?? '').slice(0, 300) }).catch(() => {});
+    import('./market.js').then((m) => m.onMarketFactoryFinished(run)).catch((e) => console.error('[market:factory]', e));
   } else if (status === 'failed') {
     await notify({ botId: last.botId, conversationId: last.conversationId, kind: 'failed', title: `流水线「${run.factoryName}」停在第 ${run.current + 1} 步`, body: error ?? '' }).catch(() => {});
   }

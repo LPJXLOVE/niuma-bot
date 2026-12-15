@@ -251,17 +251,15 @@ async function insertNote(convId: string, text: string) {
 }
 
 /** 一个 Bot 发言结束后：决定下一个发言者 */
-export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSelect, bot: { id: string; name: string }, status: string, startRun: StartRun) {
+export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSelect, bot: { id: string; name: string }, status: string, startRun: StartRun): Promise<boolean> {
   const handoffRaw = await redis.getdel(HANDOFF(run.id));
   // 1. 用户插话优先
   if ((await redis.llen(INBOX(conv.id))) && (await redis.lrange(INBOX(conv.id), 0, -1)).some((r) => r.includes('"kind":"user"'))) {
-    await drain(conv, startRun);
-    return;
+    return drain(conv, startRun);
   }
   if (status !== 'succeeded') {
     await redis.del(QUEUE(conv.id), ORIGIN(conv.id));
-    await drain(conv, startRun);
-    return;
+    return drain(conv, startRun);
   }
   const runs = await db.select().from(schema.runs).where(eq(schema.runs.conversationId, conv.id)).orderBy(asc(schema.runs.createdAt));
   let lastOrigin = -1;
@@ -301,7 +299,7 @@ export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSe
   if (next && turns >= MAX_GROUP_TURNS) {
     await redis.del(QUEUE(conv.id), ORIGIN(conv.id));
     await insertNote(conv.id, `【群聊提示】Bot 之间已经连续接力 ${MAX_GROUP_TURNS} 次，先停下来等你的指示。`);
-    return;
+    return false;
   }
   if (next && members.some((m) => m.id === next!.botId)) {
     await startRun(
@@ -309,10 +307,10 @@ export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSe
         ? { botId: next.botId, conversationId: conv.id, text: next.note, trigger: 'group' }
         : { botId: next.botId, conversationId: conv.id, text: '', trigger: 'group', noMessage: true },
     );
-    return;
+    return true;
   }
   // 5. 并行分派的结果等着唤醒
-  await drain(conv, startRun);
+  return drain(conv, startRun);
 }
 
 // ---------------- 看板 ----------------

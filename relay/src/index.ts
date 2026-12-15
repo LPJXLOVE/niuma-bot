@@ -12,13 +12,14 @@ import { bytesToB64, clientIp, err, isDev, json, randomHex, type Env } from './u
 export { DeviceRelay } from './device-relay.js';
 
 const ROUTINE_HOOK_RE = /^\/api\/webhooks\/routines\/[A-Za-z0-9_-]{1,100}$/;
+const MARKET_HOOK_RE = /^\/api\/webhooks\/market\/(orders|ping)$/;
 const BODY_MAX = 1024 * 1024;
 /** 转给本机的请求头：去掉 Cookie、Cloudflare 内部头、代理头（由中转重新设置） */
 const DROP_HEADERS = /^(host|cookie|connection|content-length|transfer-encoding|upgrade|keep-alive|te|trailer|proxy-.*|forwarded|x-forwarded-.*|x-real-ip|cf-.*|cdn-loop|x-relay-.*)$/i;
 
 async function handleWebhook(req: Request, env: Env, hostname: string, path: string, search: string): Promise<Response> {
   if (!validHostname(hostname)) return err(404, 'not found');
-  if (req.method !== 'POST' || !ROUTINE_HOOK_RE.test(path)) return err(404, 'not found');
+  if (req.method !== 'POST' || (!ROUTINE_HOOK_RE.test(path) && !MARKET_HOOK_RE.test(path))) return err(404, 'not found');
   const len = Number(req.headers.get('content-length') ?? 0);
   if (len > BODY_MAX) return err(413, '请求体超过 1MB');
   const body = new Uint8Array(await req.arrayBuffer());
