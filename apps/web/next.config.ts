@@ -33,6 +33,10 @@ const nextConfig: NextConfig = {
     if (process.env.NODE_ENV === 'production' || process.env.NEXT_PUBLIC_API_URL) return [];
     return [{ source: '/api/:path*', destination: 'http://127.0.0.1:4000/api/:path*' }];
   },
+  experimental: {
+    // 避免导入 GitHub 多文件技能等较慢接口在开发代理层 30s 被直接截断成 HTTP 500
+    proxyTimeout: 120_000,
+  },
   output: 'standalone',
   allowedDevOrigins: ['127.0.0.1', ...new Set(lanDevOrigins)],
   devIndicators: false,

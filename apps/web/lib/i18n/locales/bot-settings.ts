@@ -687,6 +687,8 @@ Output the list directly without intro or summary.`,
   'skills.shadowedHidden': { 'zh-CN': '已隐藏 {count} 个已纳管项', en: '{count} already in Bot hidden' },
   'skills.shadowedShow': { 'zh-CN': '显示', en: 'Show' },
   'skills.shadowedHide': { 'zh-CN': '隐藏已纳管项', en: 'Hide managed' },
+  'skills.importPickTitle': { 'zh-CN': '这个仓库包含 {count} 个技能，请选择要导入的一个：', en: 'This repository contains {count} skills. Pick one to import:' },
+  'skills.importPickSearch': { 'zh-CN': '搜索仓库里的技能…', en: 'Filter skills in repository…' },
 
   // ---------------- McpTab ----------------
   'mcp.policy.default': { 'zh-CN': '默认', en: 'Default' },

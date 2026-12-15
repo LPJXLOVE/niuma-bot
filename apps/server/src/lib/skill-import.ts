@@ -14,7 +14,8 @@ const TTL_SEC = 30 * 60;
 const MAX_SKILL_MD = 500 * 1024;
 const MAX_ZIP = 25 * 1024 * 1024;
 
-export interface ImportPreview { token: string; name: string; description: string; content: string; files: SkillFile[]; warnings: string[] }
+export interface ImportCandidate { name: string; description: string; path: string; url: string }
+export interface ImportPreview { token: string; name: string; description: string; content: string; files: SkillFile[]; warnings: string[]; candidates?: ImportCandidate[] }
 export interface ImportMeta { botId: string; name: string; description: string; content: string }
 export const importDirOf = (token: string) => path.join(importRoot, token);
 const metaKey = (token: string) => `skill-import:${token}`;
@@ -77,50 +78,221 @@ export function parseGithubUrl(url: string) {
   throw bad('链接要指向仓库、文件夹（tree）或 SKILL.md（blob）');
 }
 
+const IGNORED_DIRS = new Set(['.git', '.github', '.vscode', '.idea', 'node_modules', '__MACOSX', '.pytest_cache', '__pycache__']);
+const IGNORED_FILES = new Set([
+  '.gitignore', '.gitattributes', '.ds_store', '.editorconfig', '.npmrc',
+  'license', 'license.md', 'license.txt', 'changelog.md', 'code_of_conduct.md', 'contributing.md',
+]);
+
+/** 过滤 Git 仓库里的非技能杂项文件（CI、编辑器配置、许可证、缓存等），避免污染技能包 */
+export function isRepoNoisePath(relPath: string): boolean {
+  const segs = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!segs.length) return true;
+  for (let i = 0; i < segs.length - 1; i++) {
+    if (IGNORED_DIRS.has(segs[i])) return true;
+  }
+  const base = segs[segs.length - 1].toLowerCase();
+  if (IGNORED_FILES.has(base)) return true;
+  return false;
+}
+
+function classifyNetworkError(err: unknown): string {
+  const e = err as any;
+  const name = e?.name ?? '';
+  const code = e?.cause?.code ?? e?.code ?? '';
+  if (name === 'TimeoutError' || name === 'AbortError' || code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT') {
+    return '连接 GitHub 超时，请检查网络或代理后重试';
+  }
+  if (code) return `连不上 GitHub（${code}），请检查网络或代理后重试`;
+  return '连不上 GitHub，请稍后再试';
+}
+
 async function ghFetch(url: string, asJson: boolean) {
   const base = (process.env.GITHUB_API_BASE || 'https://api.github.com').replace(/\/$/, '');
   const headers: Record<string, string> = { 'user-agent': 'openbot', ...(asJson ? { accept: 'application/vnd.github+json' } : {}) };
   if (process.env.GITHUB_TOKEN && url.startsWith(base)) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  let res: Response;
-  try { res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) }); } catch { throw bad('连不上 GitHub，请稍后再试', 502); }
+  let res: Response | null = null;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  if (!res) {
+    console.warn('[skill-import] ghFetch failed:', url, (lastErr as any)?.cause?.code ?? (lastErr as any)?.message ?? lastErr);
+    throw bad(classifyNetworkError(lastErr), 502);
+  }
   if (res.status === 404) throw bad('找不到这个地址：仓库不存在、不是公开的，或路径写错了', 404);
   if (res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0')) throw bad('GitHub 访问太频繁了，请过一会儿再试', 429);
   if (!res.ok) throw bad(`GitHub 返回了错误（${res.status}）`, 502);
   return res;
 }
 
-async function fetchGithub(url: string, warnings: string[]): Promise<Raw> {
+type GithubFetchResult =
+  | { kind: 'raw'; raw: Raw }
+  | { kind: 'candidates'; candidates: ImportCandidate[] };
+
+/** 优先走 codeload 单次 zip 下载（1 次请求、不消耗 GitHub API 限额、避免多连接闪断）；失败时返回 null 回退到 Contents API */
+async function tryFetchGithubZip(owner: string, repo: string, ref: string, dir: string[], warnings: string[]): Promise<GithubFetchResult | null> {
+  if (process.env.GITHUB_API_BASE || process.env.GITHUB_TOKEN) return null;
+  const zipUrl = `https://codeload.github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zip/${encodeURIComponent(ref || 'HEAD')}`;
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      res = await fetch(zipUrl, { headers: { 'user-agent': 'openbot' }, signal: AbortSignal.timeout(30_000) });
+      break;
+    } catch {
+      if (attempt < 1) await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  if (!res || !res.ok) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_ZIP) return null;
+
+  const entries: { name: string; repoRel: string; size: number }[] = [];
+  let rootPrefix = '';
+  try {
+    unzipSync(new Uint8Array(buf), {
+      filter: (f) => {
+        if (f.name.endsWith('/')) return false;
+        const slash = f.name.indexOf('/');
+        if (slash < 0) return false;
+        if (!rootPrefix) rootPrefix = f.name.slice(0, slash);
+        const repoRel = f.name.slice(slash + 1);
+        if (!repoRel || isRepoNoisePath(repoRel)) return false;
+        entries.push({ name: f.name, repoRel, size: f.originalSize });
+        return false;
+      },
+    });
+  } catch {
+    return null;
+  }
+
+  const subPrefix = dir.length ? `${dir.join('/')}/` : '';
+  const scoped = subPrefix
+    ? entries.filter((e) => e.repoRel.startsWith(subPrefix)).map((e) => ({ ...e, rel: e.repoRel.slice(subPrefix.length) }))
+    : entries.map((e) => ({ ...e, rel: e.repoRel }));
+
+  if (!scoped.length) return null;
+
+  let targetPrefix = '';
+  let mdEntry = scoped.find((e) => /^skill\.md$/i.test(e.rel));
+
+  // 根目录没有 SKILL.md 时：扫描子目录里的 SKILL.md（单技能自动定位，多技能返回候选列表供点选）
+  if (!mdEntry) {
+    const nestedMds = scoped
+      .filter((e) => /^skill\.md$/i.test(path.posix.basename(e.rel)))
+      .sort((a, b) => a.rel.split('/').length - b.rel.split('/').length || a.rel.localeCompare(b.rel));
+    if (!nestedMds.length) throw bad('这个文件夹里没有 SKILL.md');
+    if (nestedMds.length === 1) {
+      mdEntry = nestedMds[0];
+      targetPrefix = mdEntry.rel.slice(0, mdEntry.rel.length - path.posix.basename(mdEntry.rel).length);
+      warnings.push(`已自动定位到子目录 ${targetPrefix.replace(/\/$/, '')}/SKILL.md`);
+    } else {
+      // 多技能仓库：直接从内存 zip 中提取所有候选技能的 name 和 description
+      const keepMds = new Set(nestedMds.slice(0, 60).map((e) => e.name));
+      const extracted = unzipSync(new Uint8Array(buf), { filter: (f) => keepMds.has(f.name) });
+      // 从 zip 顶层目录推断分支名（codeload 命名格式：<repo>-<ref>），否则用传入 ref 或 HEAD
+      const guessedRef = ref || (rootPrefix.startsWith(`${repo}-`) ? rootPrefix.slice(repo.length + 1) : 'HEAD');
+      const candidates: ImportCandidate[] = nestedMds.slice(0, 60).map((e) => {
+        const subDir = e.repoRel.slice(0, e.repoRel.length - path.posix.basename(e.repoRel).length).replace(/\/$/, '');
+        const parsed = parseSkillMd(Buffer.from(extracted[e.name]).toString('utf8'));
+        const folderName = subDir.split('/').filter(Boolean).pop() ?? repo;
+        return {
+          name: parsed.name || folderName,
+          description: parsed.description,
+          path: subDir,
+          url: `https://github.com/${owner}/${repo}/tree/${encodeURIComponent(guessedRef)}/${subDir.split('/').map(encodeURIComponent).join('/')}`,
+        };
+      });
+      return { kind: 'candidates', candidates };
+    }
+  }
+
+  if (mdEntry.size > MAX_SKILL_MD) throw bad('SKILL.md 太大了');
+  const others = scoped
+    .filter((e) => e.rel.startsWith(targetPrefix) && e.name !== mdEntry!.name)
+    .map((e) => ({ ...e, rel: e.rel.slice(targetPrefix.length) }));
+
+  if (others.length > MAX_FILES) throw bad(`文件太多了：一个技能最多附带 ${MAX_FILES} 个文件`);
+  let total = 0;
+  for (const it of others) {
+    if (it.size > MAX_FILE_BYTES) throw bad(`文件 ${it.rel} 太大了（单个不能超过 ${MAX_FILE_BYTES / 1024 / 1024} MB）`);
+    total += it.size;
+  }
+  if (total > MAX_TOTAL_BYTES) throw bad(`文件总大小超过了 ${MAX_TOTAL_BYTES / 1024 / 1024} MB`);
+
+  const keep = new Set([mdEntry.name, ...others.map((e) => e.name)]);
+  const out = unzipSync(new Uint8Array(buf), { filter: (f) => keep.has(f.name) });
+  const files = new Map<string, Buffer>();
+  for (const it of others) files.set(it.rel, Buffer.from(out[it.name]));
+  const finalFolder = targetPrefix ? targetPrefix.split('/').filter(Boolean).pop() : dir[dir.length - 1];
+  return { kind: 'raw', raw: { name: finalFolder ?? repo, files, skillMd: Buffer.from(out[mdEntry.name]).toString('utf8') } };
+}
+
+async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+}
+
+async function fetchGithub(url: string, warnings: string[]): Promise<GithubFetchResult> {
   const { owner, repo, ref, dir } = parseGithubUrl(url);
+  const zipped = await tryFetchGithubZip(owner, repo, ref, dir, warnings);
+  if (zipped) return zipped;
+
   const base = (process.env.GITHUB_API_BASE || 'https://api.github.com').replace(/\/$/, '');
   const api = (p: string) => `${base}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${p.split('/').filter(Boolean).map(encodeURIComponent).join('/')}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`;
   const files = new Map<string, Buffer>();
+  const toDownload: { rel: string; downloadUrl: string; isMd: boolean }[] = [];
   let total = 0;
   let count = 0;
+
   const walk = async (rel: string): Promise<void> => {
     const list: any = await (await ghFetch(api(rel ? `${dir.join('/')}/${rel}`.replace(/^\//, '') : dir.join('/')), true)).json();
     if (!Array.isArray(list)) throw bad('这个地址指向的是单个文件，请换成文件夹或 SKILL.md 所在的文件夹');
     if (!rel && !list.some((x: any) => x.type === 'file' && x.name === 'SKILL.md')) throw bad('这个文件夹里没有 SKILL.md');
+    const subdirs: string[] = [];
     for (const it of list) {
       const r = rel ? `${rel}/${it.name}` : it.name;
-      if (it.type === 'dir') { await walk(r); continue; }
+      if (it.type === 'dir') {
+        if (!IGNORED_DIRS.has(it.name)) subdirs.push(r);
+        continue;
+      }
       if (it.type !== 'file') { warnings.push(`已跳过 ${r}（不是普通文件）`); continue; }
       const isMd = r === 'SKILL.md';
       if (!isMd) {
+        if (isRepoNoisePath(r)) continue;
         if (++count > MAX_FILES) throw bad(`文件太多了：一个技能最多附带 ${MAX_FILES} 个文件`);
         if (it.size > MAX_FILE_BYTES) throw bad(`文件 ${r} 太大了（单个不能超过 ${MAX_FILE_BYTES / 1024 / 1024} MB）`);
         total += it.size;
         if (total > MAX_TOTAL_BYTES) throw bad(`文件总大小超过了 ${MAX_TOTAL_BYTES / 1024 / 1024} MB`);
       }
       if (!it.download_url) throw bad(`无法下载 ${r}`);
-      const buf = Buffer.from(await (await ghFetch(it.download_url, false)).arrayBuffer());
-      if (buf.length > (isMd ? MAX_SKILL_MD : MAX_FILE_BYTES)) throw bad(`文件 ${r} 太大了`);
-      files.set(r, buf);
+      toDownload.push({ rel: r, downloadUrl: it.download_url, isMd });
     }
+    if (subdirs.length) await mapLimit(subdirs, 4, (sub) => walk(sub));
   };
+
   await walk('');
+  await mapLimit(toDownload, 4, async ({ rel, downloadUrl, isMd }) => {
+    const buf = Buffer.from(await (await ghFetch(downloadUrl, false)).arrayBuffer());
+    if (buf.length > (isMd ? MAX_SKILL_MD : MAX_FILE_BYTES)) throw bad(`文件 ${rel} 太大了`);
+    files.set(rel, buf);
+  });
+
   const md = files.get('SKILL.md')!;
   files.delete('SKILL.md');
-  return { name: dir[dir.length - 1] ?? repo, files, skillMd: md.toString('utf8') };
+  return { kind: 'raw', raw: { name: dir[dir.length - 1] ?? repo, files, skillMd: md.toString('utf8') } };
 }
 
 async function fromZip(buf: Buffer, warnings: string[]): Promise<Raw> {
@@ -172,7 +344,13 @@ export async function previewImport(botId: string, src: ImportSource): Promise<I
   await sweep();
   const warnings: string[] = [];
   let raw: Raw;
-  if (src.type === 'github') raw = await fetchGithub(src.url, warnings);
+  if (src.type === 'github') {
+    const res = await fetchGithub(src.url, warnings);
+    if (res.kind === 'candidates') {
+      return { token: '', name: '', description: '', content: '', files: [], warnings, candidates: res.candidates };
+    }
+    raw = res.raw;
+  }
   else if (src.type === 'zip') raw = await fromZip(await src.file(), warnings);
   else if (src.type === 'raw') {
     if (src.skillMd.length > MAX_SKILL_MD) throw bad('SKILL.md 太大了');

@@ -11,6 +11,7 @@ import {
   readDiscoveredSkillContent,
   readDiscoveredSkillRaw,
 } from '../src/lib/skill-discover.js';
+import { isRepoNoisePath } from '../src/lib/skill-import.js';
 
 async function withTempDirs(fn: (home: string, cwd: string) => Promise<void>) {
   const root = await mkdtemp(path.join(tmpdir(), 'openbot-skill-discover-'));
@@ -158,4 +159,14 @@ it('支持按 id 预览正文、读取原始文件包、以及按名称展开已
     const inactive = await findActiveDiscoveredSkillByName({ id: 'bot_m', engine: 'model' }, 'audit-deck', { homeDir: home, cwd: null });
     assert.equal(inactive, null);
   });
+});
+
+it('isRepoNoisePath 过滤仓库杂项文件但保留正常技能资产', () => {
+  assert.equal(isRepoNoisePath('.gitignore'), true);
+  assert.equal(isRepoNoisePath('LICENSE'), true);
+  assert.equal(isRepoNoisePath('.github/workflows/ci.yml'), true);
+  assert.equal(isRepoNoisePath('node_modules/pkg/index.js'), true);
+  assert.equal(isRepoNoisePath('scripts/check.py'), false);
+  assert.equal(isRepoNoisePath('references/rules.md'), false);
+  assert.equal(isRepoNoisePath('SKILL.md'), false);
 });

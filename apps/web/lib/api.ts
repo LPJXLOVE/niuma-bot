@@ -237,7 +237,8 @@ export interface TeamSkill {
 }
 export interface SkillPolicy { memberPublish: boolean; canPublish: boolean; admin: boolean }
 export interface SkillHistoryItem { index: number; content: string; description: string; at: string; by: string }
-export interface SkillImportPreview { token: string; name: string; description: string; content: string; files: SkillFile[]; warnings: string[] }
+export interface SkillImportCandidate { name: string; description: string; path: string; url: string }
+export interface SkillImportPreview { token: string; name: string; description: string; content: string; files: SkillFile[]; warnings: string[]; candidates?: SkillImportCandidate[] }
 export interface DiscoveredSkill {
   id: string;
   name: string;

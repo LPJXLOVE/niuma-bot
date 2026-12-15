@@ -59,6 +59,10 @@ export async function installSkill(bot: Bot, src: { url?: string; path?: string 
   if (!!src.url === !!src.path) throw bad('url 和 path 二选一');
   const source: ImportSource = src.url ? { type: 'github', url: src.url } : await readSandboxSkill(bot.teamId, src.path!);
   const preview = await previewImport(bot.id, source);
+  if (preview.candidates?.length) {
+    const list = preview.candidates.slice(0, 10).map((c) => `- ${c.name}: ${c.url}`).join('\n');
+    throw bad(`这个仓库里包含 ${preview.candidates.length} 个技能，请指定具体子目录链接：\n${list}`);
+  }
   try {
     const name = opts.name ? normalizeName(opts.name) : preview.name;
     if (!name) throw bad('没能确定技能名，请用 name 参数指定');

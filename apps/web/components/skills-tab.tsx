@@ -4,7 +4,7 @@ import { Dialog } from '@/components/dialog';
 import { UserIcon, UsersIcon } from '@/components/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { API_URL, api, relTime, uploadFiles, type DiscoveredSkill, type DiscoveredSkillContent, type DiscoveredSkillList, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillLintWarning, type SkillPolicy, type TeamSkill } from '@/lib/api';
+import { API_URL, api, relTime, uploadFiles, type DiscoveredSkill, type DiscoveredSkillContent, type DiscoveredSkillList, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportCandidate, type SkillImportPreview, type SkillLintWarning, type SkillPolicy, type TeamSkill } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { Markdown } from '@/components/markdown';
@@ -525,6 +525,8 @@ function ImportDialog({ botId, onDone, onCancel }: { botId: string; onDone: () =
   const [zip, setZip] = useState<File | null>(null);
   const [text, setText] = useState('');
   const [pv, setPv] = useState<SkillImportPreview | null>(null);
+  const [candidates, setCandidates] = useState<SkillImportCandidate[] | null>(null);
+  const [candQuery, setCandQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -532,14 +534,22 @@ function ImportDialog({ botId, onDone, onCancel }: { botId: string; onDone: () =
 
   const ready = type === 'github' ? !!url.trim() : type === 'zip' ? !!zip : !!text.trim();
 
-  async function preview() {
+  async function preview(overrideUrl?: string) {
     setBusy(true); setError(null); setConflict(false);
     try {
       let source: any;
-      if (type === 'github') source = { type: 'github', url: url.trim() };
+      if (type === 'github' || overrideUrl) source = { type: 'github', url: (overrideUrl ?? url).trim() };
       else if (type === 'zip') { const [u] = await uploadFiles([zip!]); source = { type: 'zip', uploadId: u.id }; }
       else source = { type: 'text', content: text };
-      setPv(await api<SkillImportPreview>(`/api/bots/${botId}/skills/import-preview`, { method: 'POST', body: { source } }));
+      const res = await api<SkillImportPreview>(`/api/bots/${botId}/skills/import-preview`, { method: 'POST', body: { source } });
+      if (res.candidates?.length) {
+        setCandidates(res.candidates);
+        setCandQuery('');
+        setPv(null);
+      } else {
+        setCandidates(null);
+        setPv(res);
+      }
     } catch (e: any) { setError(e.message); }
     setBusy(false);
   }
@@ -568,10 +578,15 @@ function ImportDialog({ botId, onDone, onCancel }: { botId: string; onDone: () =
       onClose={onCancel}
       busy={busy}
       footer={
-        !pv ? (
+        candidates ? (
+          <>
+            <button type="button" className="btn" disabled={busy} onClick={() => { setCandidates(null); setError(null); }}>{t('back')}</button>
+            <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t('cancel')}</button>
+          </>
+        ) : !pv ? (
           <>
             <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t('cancel')}</button>
-            <button type="button" className="btn-primary" disabled={!ready || busy} onClick={preview}>{busy ? m('skills.parsing') : m('skills.nextStep')}</button>
+            <button type="button" className="btn-primary" disabled={!ready || busy} onClick={() => preview()}>{busy ? m('skills.parsing') : m('skills.nextStep')}</button>
           </>
         ) : (
           <>
@@ -584,7 +599,43 @@ function ImportDialog({ botId, onDone, onCancel }: { botId: string; onDone: () =
       }
     >
       <div className="space-y-3">
-        {!pv ? (
+        {candidates ? (
+          <>
+            <div className="text-xs text-muted">{m('skills.importPickTitle', { count: candidates.length })}</div>
+            {candidates.length >= 6 && (
+              <input
+                type="search"
+                className="input h-8 text-xs"
+                placeholder={m('skills.importPickSearch')}
+                value={candQuery}
+                onChange={(e) => setCandQuery(e.target.value)}
+              />
+            )}
+            <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+              {candidates
+                .filter((c) => {
+                  const q = candQuery.trim().toLowerCase();
+                  return !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q) || c.path.toLowerCase().includes(q);
+                })
+                .map((c) => (
+                  <button
+                    key={c.path}
+                    type="button"
+                    disabled={busy}
+                    className="block w-full rounded-xl border border-line p-2.5 text-left transition hover:border-accent/50 hover:bg-hover disabled:opacity-50"
+                    onClick={() => { setUrl(c.url); void preview(c.url); }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-medium">/{c.name}</span>
+                      <span className="truncate font-mono text-[11px] text-muted">{c.path}</span>
+                    </div>
+                    {c.description && <div className="mt-0.5 line-clamp-2 text-xs text-muted">{c.description}</div>}
+                  </button>
+                ))}
+            </div>
+            {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
+          </>
+        ) : !pv ? (
           <>
             <div className="flex w-fit rounded-full bg-hover p-0.5 text-xs">
               {(['github', 'zip', 'text'] as Src[]).map((k) => (
