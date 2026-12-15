@@ -238,6 +238,27 @@ export interface TeamSkill {
 export interface SkillPolicy { memberPublish: boolean; canPublish: boolean; admin: boolean }
 export interface SkillHistoryItem { index: number; content: string; description: string; at: string; by: string }
 export interface SkillImportPreview { token: string; name: string; description: string; content: string; files: SkillFile[]; warnings: string[] }
+export interface DiscoveredSkill {
+  id: string;
+  name: string;
+  description: string;
+  scope: 'workspace' | 'global';
+  source: string;
+  path: string;
+  activeForEngine: boolean;
+  shadowedByBot: boolean;
+  disableModelInvocation: boolean;
+  fileCount: number;
+}
+export interface DiscoveredSkillList {
+  items: DiscoveredSkill[];
+  scannedRoots: string[];
+}
+export interface DiscoveredSkillContent {
+  skill: DiscoveredSkill;
+  content: string;
+  files: SkillFile[];
+}
 export type GithubEvent = 'pull_request' | 'issues' | 'comment' | 'review' | 'push' | 'ci';
 export interface EventFilter { field: string; op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'in' | 'exists' | 'older_than'; value?: string | number | boolean | (string | number)[] }
 export interface EventSourceConfig { everyMinutes: number; connectorId: string; tool: string; args?: Record<string, unknown>; itemsPath?: string; idField?: string; fireOn: 'new' | 'changed'; filter?: EventFilter[]; classify?: { fire: string; minConfidence?: number }; cooldownMinutes?: number }

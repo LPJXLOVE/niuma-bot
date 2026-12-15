@@ -8,6 +8,7 @@ import { actorOf, auditReq } from '../lib/audit.js';
 import { newId } from '../lib/id.js';
 import { defaultAgentCwd, uploadsDir } from '../lib/paths.js';
 import { syncNativeSkills } from '../lib/skill-native.js';
+import { discoverBotSkills, readDiscoveredSkillContent, readDiscoveredSkillRaw } from '../lib/skill-discover.js';
 import { finishImport, importDirOf, normalizeName, previewImport, takeImport } from '../lib/skill-import.js';
 import { contentTypeOf, listFiles, readSkillFile, removeSkillFile, replaceDir, skillDir, teamSkillDir, writeSkillFile } from '../lib/skill-files.js';
 import { deleteTeamSkill, filesOf, getHistory, getPublishPolicy, getSource, getTeamSkills, isPrivate, publishTeamSkill, purgeSkill, recordHistory, saveTeamSkills, setPublishPolicy, setSource, skillUsage, visibleTo } from '../lib/skills.js';
@@ -59,6 +60,43 @@ export async function skillRoutes(app: FastifyInstance) {
   app.post('/api/skills/lint', async (req) => {
     const { content } = z.object({ content: z.string() }).parse(req.body);
     return { warnings: lintSkill(content) };
+  });
+
+  // ---------- 自动识别本机 / 工作区原生技能（只读发现 + 按需纳管） ----------
+  app.get<{ Params: { id: string }; Querystring: { refresh?: string } }>('/api/bots/:id/skills/discovered', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const rows = await db.select({ name: schema.skills.name }).from(schema.skills).where(eq(schema.skills.botId, bot.id));
+    return discoverBotSkills(bot, rows.map((r) => r.name), { refresh: req.query.refresh === '1' || req.query.refresh === 'true' });
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { id?: string } }>('/api/bots/:id/skills/discovered/content', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const discId = req.query.id?.trim();
+    if (!discId) throw err('缺少技能 id', 400);
+    const rows = await db.select({ name: schema.skills.name }).from(schema.skills).where(eq(schema.skills.botId, bot.id));
+    const res = await readDiscoveredSkillContent(bot, rows.map((r) => r.name), discId);
+    if (!res) throw err('未找到该本机技能，请刷新后重试', 404);
+    return res;
+  });
+
+  app.post<{ Params: { id: string } }>('/api/bots/:id/skills/import-discovered', async (req) => {
+    const bot = await botOf(req, req.params.id);
+    const b = z.object({ id: z.string().min(1), name: z.string().optional(), overwrite: z.boolean().optional() }).parse(req.body);
+    const raw = await readDiscoveredSkillRaw(bot, b.id);
+    if (!raw) throw err('未找到该本机技能，请刷新后重试', 404);
+    const preview = await previewImport(bot.id, { type: 'raw', name: raw.name, skillMd: raw.skillMd, files: raw.files });
+    try {
+      const name = b.name !== undefined ? b.name.trim() : preview.name;
+      if (!name) throw err('无法确定技能名，请指定名称', 400);
+      if (normalizeName(name) !== name) throw err('技能名只能包含字母、数字、下划线、短横线或中文', 400);
+      const { skill, created } = await upsertSkill(bot.id, { name, description: preview.description, content: preview.content }, !!b.overwrite, byOf(req));
+      await replaceDir(importDirOf(preview.token), skillDir(skill.id));
+      await syncBotNativeSkills(bot.id);
+      await auditReq(req, { action: created ? 'skill.create' : 'skill.update', target: { type: 'skill', id: skill.id }, summary: `从本机纳管技能「${name}」` });
+      return detail(skill);
+    } finally {
+      await finishImport(preview.token);
+    }
   });
 
   // ---------- 技能列表 / 增删改 ----------
@@ -185,6 +223,7 @@ export async function skillRoutes(app: FastifyInstance) {
     const { skill, created } = await upsertSkill(bot.id, { name, description: b.description ?? meta.description, content: meta.content }, !!b.overwrite, byOf(req));
     await replaceDir(importDirOf(b.token), skillDir(skill.id));
     await finishImport(b.token);
+    await syncBotNativeSkills(bot.id);
     await auditReq(req, { action: created ? 'skill.create' : 'skill.update', target: { type: 'skill', id: skill.id }, summary: `导入技能「${name}」` });
     return detail(skill);
   });

@@ -4,7 +4,7 @@ import { Dialog } from '@/components/dialog';
 import { UserIcon, UsersIcon } from '@/components/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { API_URL, api, relTime, uploadFiles, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillLintWarning, type SkillPolicy, type TeamSkill } from '@/lib/api';
+import { API_URL, api, relTime, uploadFiles, type DiscoveredSkill, type DiscoveredSkillContent, type DiscoveredSkillList, type Skill, type SkillFile, type SkillHistoryItem, type SkillImportPreview, type SkillLintWarning, type SkillPolicy, type TeamSkill } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { Markdown } from '@/components/markdown';
@@ -22,6 +22,9 @@ export function SkillsTab({ botId }: { botId: string }) {
   const confirmDelete = useDeleteConfirmation();
   const router = useRouter();
   const [list, setList] = useState<Skill[]>([]);
+  const [discovered, setDiscovered] = useState<DiscoveredSkill[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<DiscoveredSkill | null>(null);
   const [team, setTeam] = useState<TeamSkill[]>([]);
   const [policy, setPolicy] = useState<SkillPolicy>({ memberPublish: true, canPublish: true, admin: false });
   const [edit, setEdit] = useState<Partial<Skill> | null>(null);
@@ -35,12 +38,23 @@ export function SkillsTab({ botId }: { botId: string }) {
   const [menuId, setMenuId] = useState<string | null>(null);
 
   const load = useCallback(() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setList), [botId]);
+  const loadDiscovered = useCallback(async (refresh = false) => {
+    setDiscovering(true);
+    try {
+      const r = await api<DiscoveredSkillList>(`/api/bots/${botId}/skills/discovered${refresh ? '?refresh=1' : ''}`);
+      setDiscovered(r.items ?? []);
+    } catch {
+      setDiscovered([]);
+    } finally {
+      setDiscovering(false);
+    }
+  }, [botId]);
   const notifyChanged = useCallback(() => {
     window.dispatchEvent(new CustomEvent('openbot:skills', { detail: { botId } }));
   }, [botId]);
   const loadTeam = useCallback(() => api<TeamSkill[]>('/api/team-skills').then(setTeam).catch(() => setTeam([])), []);
   const loadPolicy = useCallback(() => api<SkillPolicy>('/api/team-skills/policy').then(setPolicy).catch(() => {}), []);
-  useEffect(() => { load(); loadTeam(); loadPolicy(); }, [load, loadTeam, loadPolicy]);
+  useEffect(() => { load(); loadDiscovered(); loadTeam(); loadPolicy(); }, [load, loadDiscovered, loadTeam, loadPolicy]);
 
   // 点击空白处收起更多菜单
   useEffect(() => {
@@ -95,10 +109,31 @@ export function SkillsTab({ botId }: { botId: string }) {
   };
   const install = (teamSkillId: string, overwrite = false) =>
     run('ins' + teamSkillId, async () => { await api(`/api/bots/${botId}/skills/install`, { method: 'POST', body: { teamSkillId, overwrite } }); await load(); notifyChanged(); }, overwrite ? m('skills.updated') : m('skills.added'));
-  const tryRun = (s: Skill) => router.push(`/b/${botId}?new=1&draft=${encodeURIComponent('/' + s.name + ' ')}`);
+  const tryRun = (s: { name: string }) => router.push(`/b/${botId}?new=1&draft=${encodeURIComponent('/' + s.name + ' ')}`);
+  const importDiscovered = (item: DiscoveredSkill, overwrite = false) =>
+    run(
+      'disc' + item.id,
+      async () => {
+        await api(`/api/bots/${botId}/skills/import-discovered`, { method: 'POST', body: { id: item.id, overwrite } });
+        await Promise.all([load(), loadDiscovered(true)]);
+        notifyChanged();
+      },
+      m('skills.discoveredForkedNotice', { name: item.name }),
+    );
+
+  const handleImportDiscovered = (item: DiscoveredSkill) => {
+    if (item.shadowedByBot && !confirm(m('skills.discoveredOverwriteConfirm', { name: item.name }))) return;
+    void importDiscovered(item, item.shadowedByBot);
+  };
+
+  // 按用户心智分层：1) 工作区已生效 2) 本机全局继承（已生效） 3) 其他工具可安装（未生效）
+  const workspaceActive = discovered.filter((x) => x.scope === 'workspace' && x.activeForEngine);
+  const inheritedActive = discovered.filter((x) => x.scope === 'global' && x.activeForEngine);
+  const otherInstallable = discovered.filter((x) => !x.activeForEngine);
+  const hasAnyActive = list.length > 0 || workspaceActive.some((x) => !x.shadowedByBot) || inheritedActive.some((x) => !x.shadowedByBot);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted">{m('skills.introPrefix')}<code className="rounded bg-code px-1">{m('skills.introCode')}</code>{m('skills.introSuffix')}</p>
         <div className="flex shrink-0 gap-2">
@@ -108,8 +143,6 @@ export function SkillsTab({ botId }: { botId: string }) {
       </div>
       {notice && <div className="text-xs text-ok">{notice}</div>}
       {error && !edit && !importing && <div className="text-xs text-err">{error}</div>}
-
-      <TeamLibrary team={team} list={list} policy={policy} busy={busy} onInstall={install} onChanged={() => { loadTeam(); load(); }} onPolicy={loadPolicy} setError={setError} />
 
       {importing && <ImportDialog botId={botId} onDone={() => { setImporting(false); void load().then(notifyChanged); }} onCancel={() => setImporting(false)} />}
       {edit && (
@@ -247,8 +280,85 @@ export function SkillsTab({ botId }: { botId: string }) {
             );
           })}
         </div>
-      ) : (
+      ) : !hasAnyActive ? (
         <div className="card p-5 text-center text-sm text-muted">{m('skills.empty')}</div>
+      ) : null}
+
+      {/* 工作区已生效技能（高相关，默认展开） */}
+      {workspaceActive.length > 0 && (
+        <DiscoveredGroupCard
+          title={m('skills.workspaceTitle')}
+          hint={m('skills.workspaceHint')}
+          items={workspaceActive}
+          mode="active"
+          defaultOpen
+          showToolBadge={false}
+          loading={discovering}
+          busy={busy}
+          onRefresh={() => loadDiscovered(true)}
+          onPreview={(item) => setPreviewTarget(item)}
+          onTryRun={(item) => tryRun(item)}
+          onImport={handleImportDiscovered}
+        />
+      )}
+
+      {/* 本机全局环境继承（背景池，默认折叠） */}
+      {inheritedActive.length > 0 && (
+        <DiscoveredGroupCard
+          title={m('skills.inheritedTitle')}
+          hint={m('skills.inheritedHint')}
+          items={inheritedActive}
+          mode="active"
+          defaultOpen={false}
+          showToolBadge={false}
+          loading={discovering}
+          busy={busy}
+          onRefresh={() => loadDiscovered(true)}
+          onPreview={(item) => setPreviewTarget(item)}
+          onTryRun={(item) => tryRun(item)}
+          onImport={handleImportDiscovered}
+        />
+      )}
+
+      {/* 第二大区：添加更多技能（团队/个人库 + 本机其他工具发现的技能） */}
+      <div className="space-y-2.5 pt-2">
+        <div className="flex items-center gap-2 text-[11px] font-medium text-muted">
+          <span>{m('skills.sectionAddMore')}</span>
+          <span className="h-px flex-1 bg-line" />
+        </div>
+
+        <TeamLibrary team={team} list={list} policy={policy} busy={busy} onInstall={install} onChanged={() => { loadTeam(); load(); }} onPolicy={loadPolicy} setError={setError} />
+
+        {otherInstallable.length > 0 && (
+          <DiscoveredGroupCard
+            title={m('skills.otherToolsTitle')}
+            hint={m('skills.otherToolsHint')}
+            items={otherInstallable}
+            mode="installable"
+            defaultOpen={false}
+            showToolBadge
+            loading={discovering}
+            busy={busy}
+            onRefresh={() => loadDiscovered(true)}
+            onPreview={(item) => setPreviewTarget(item)}
+            onTryRun={(item) => tryRun(item)}
+            onImport={handleImportDiscovered}
+          />
+        )}
+      </div>
+
+      {previewTarget && (
+        <DiscoveredPreviewDialog
+          botId={botId}
+          item={previewTarget}
+          busy={busy === 'disc' + previewTarget.id}
+          onClose={() => setPreviewTarget(null)}
+          onImport={() => {
+            const target = previewTarget;
+            setPreviewTarget(null);
+            handleImportDiscovered(target);
+          }}
+        />
       )}
     </div>
   );
@@ -701,6 +811,301 @@ function PublishSkillDialog({
         )}
 
         {error && <div className="rounded-lg bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
+      </div>
+    </Dialog>
+  );
+}
+
+/** 把目录路径转成易懂的工具名，裸路径放到 tooltip 和预览弹窗里 */
+function toolLabelOfSource(source: string): string {
+  if (source.includes('.claude')) return 'Claude Code';
+  if (source.includes('.codex')) return 'Codex';
+  if (source.includes('.gemini/antigravity')) return 'Antigravity';
+  if (source.includes('.agents')) return 'Agents / Codex';
+  if (source.includes('.dsh')) return 'DeepSeek';
+  if (source.includes('.codebuddy')) return 'CodeBuddy';
+  return source;
+}
+
+/** 对大列表按名称前缀（如 figma- / fal- / gsap-）零成本提取快筛胶囊（同一前缀出现 >= 3 个才展示） */
+function extractPrefixChips(items: DiscoveredSkill[]): Array<{ prefix: string; count: number }> {
+  if (items.length < 10) return [];
+  const counts = new Map<string, number>();
+  for (const it of items) {
+    const idx = it.name.indexOf('-');
+    if (idx < 2) continue;
+    const prefix = it.name.slice(0, idx).toLowerCase();
+    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .filter(([, count]) => count >= 3)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 10)
+    .map(([prefix, count]) => ({ prefix, count }));
+}
+
+function DiscoveredGroupCard({
+  title,
+  hint,
+  items,
+  mode,
+  defaultOpen,
+  showToolBadge,
+  loading,
+  busy,
+  onRefresh,
+  onPreview,
+  onTryRun,
+  onImport,
+}: {
+  title: string;
+  hint: string;
+  items: DiscoveredSkill[];
+  mode: 'active' | 'installable';
+  defaultOpen: boolean;
+  showToolBadge: boolean;
+  loading: boolean;
+  busy: string | null;
+  onRefresh: () => void;
+  onPreview: (item: DiscoveredSkill) => void;
+  onTryRun: (item: DiscoveredSkill) => void;
+  onImport: (item: DiscoveredSkill) => void;
+}) {
+  const { t } = useI18n();
+  const m = useMessages(botSettingsMessages);
+  const [open, setOpen] = useState(defaultOpen);
+  const [query, setQuery] = useState('');
+  const [prefix, setPrefix] = useState<string | null>(null);
+  const [showShadowed, setShowShadowed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  const shadowedCount = items.filter((x) => x.shadowedByBot).length;
+  const activeItems = showShadowed ? items : items.filter((x) => !x.shadowedByBot);
+  const displayCount = items.length - shadowedCount;
+  const sources = [...new Set(items.map((x) => x.source))];
+  const chips = extractPrefixChips(activeItems);
+
+  const q = query.trim().toLowerCase();
+  const filtered = activeItems.filter((item) => {
+    if (prefix && !item.name.toLowerCase().startsWith(prefix + '-')) return false;
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q) ||
+      toolLabelOfSource(item.source).toLowerCase().includes(q)
+    );
+  });
+
+  const LIMIT = 20;
+  const visible = showAll || q || prefix ? filtered : filtered.slice(0, LIMIT);
+  const remaining = filtered.length - visible.length;
+
+  return (
+    <div className="card p-3">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium"
+        onClick={() => setOpen(!open)}
+      >
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span>{title}</span>
+          <span className="font-normal text-muted">({displayCount})</span>
+          {!showToolBadge && sources.length > 0 && (
+            <span className="truncate font-mono text-[11px] font-normal text-muted/80" title={sources.join(' · ')}>
+              · {sources.join(' · ')}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 text-muted">{open ? t('collapse') : t('expand')}</span>
+      </button>
+
+      {open && (
+        <div className="mt-3 space-y-2.5 border-t border-line pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed text-muted">
+            <span>{hint}</span>
+            {shadowedCount > 0 && (
+              <button
+                type="button"
+                className="shrink-0 text-accent hover:underline"
+                onClick={() => setShowShadowed(!showShadowed)}
+              >
+                {showShadowed ? m('skills.shadowedHide') : `${m('skills.shadowedHidden', { count: shadowedCount })} · ${m('skills.shadowedShow')}`}
+              </button>
+            )}
+          </div>
+
+          {(activeItems.length >= 6 || loading) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                className="input h-8 min-w-[180px] flex-1 text-xs"
+                placeholder={m('skills.discoveredSearch')}
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); setShowAll(false); }}
+              />
+              <button type="button" className="btn h-8 px-2.5 text-xs" disabled={loading} onClick={onRefresh}>
+                {loading ? m('skills.discoveredRefreshing') : m('skills.discoveredRefresh')}
+              </button>
+            </div>
+          )}
+
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                className={`rounded-full px-2.5 py-0.5 text-[11px] transition ${prefix === null ? 'bg-accent-soft font-medium text-accent' : 'bg-active text-muted hover:text-fg'}`}
+                onClick={() => { setPrefix(null); setShowAll(false); }}
+              >
+                {m('skills.prefixAll')} ({activeItems.length})
+              </button>
+              {chips.map((c) => (
+                <button
+                  key={c.prefix}
+                  type="button"
+                  className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] transition ${prefix === c.prefix ? 'bg-accent-soft font-medium text-accent' : 'bg-active text-muted hover:text-fg'}`}
+                  onClick={() => { setPrefix(prefix === c.prefix ? null : c.prefix); setShowAll(false); }}
+                >
+                  {c.prefix} ({c.count})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filtered.length === 0 ? (
+            <div className="py-3 text-center text-xs text-muted">{m('skills.discoveredNoMatch')}</div>
+          ) : (
+            <div className="space-y-1.5">
+              {visible.map((item) => (
+                <div key={item.id} className="space-y-1 rounded-xl border border-line p-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          className="font-mono text-xs font-medium hover:text-accent hover:underline"
+                          title={item.path}
+                          onClick={() => onPreview(item)}
+                        >
+                          /{item.name}
+                        </button>
+                        {item.shadowedByBot && <Badge>{m('skills.discoveredShadowedBadge')}</Badge>}
+                        {showToolBadge && <Badge>{toolLabelOfSource(item.source)}</Badge>}
+                        {item.disableModelInvocation && <Badge>{m('skills.discoveredManualOnlyBadge')}</Badge>}
+                        {item.fileCount > 0 && <Badge>{m('skills.filesShort', { count: item.fileCount })}</Badge>}
+                      </div>
+                      {item.description && <div className="mt-0.5 line-clamp-2 text-xs text-muted">{item.description}</div>}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {mode === 'active' && !item.shadowedByBot && (
+                        <button type="button" className="btn h-7 px-2 text-xs" onClick={() => onTryRun(item)}>
+                          {m('skills.tryRunBtn')}
+                        </button>
+                      )}
+                      <button type="button" className="btn h-7 px-2 text-xs" onClick={() => onPreview(item)}>
+                        {m('skills.discoveredPreviewBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn h-7 px-2 text-xs"
+                        disabled={busy === 'disc' + item.id}
+                        title={mode === 'active' ? m('skills.discoveredForkTitle') : undefined}
+                        onClick={() => onImport(item)}
+                      >
+                        {item.shadowedByBot
+                          ? m('skills.discoveredOverwriteBtn')
+                          : mode === 'active'
+                            ? m('skills.discoveredForkBtn')
+                            : m('skills.discoveredInstallBtn')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {remaining > 0 && (
+                <button
+                  type="button"
+                  className="btn w-full py-1.5 text-xs text-muted"
+                  onClick={() => setShowAll(true)}
+                >
+                  {m('skills.discoveredShowMore', { count: remaining })}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DiscoveredPreviewDialog({
+  botId,
+  item,
+  busy,
+  onClose,
+  onImport,
+}: {
+  botId: string;
+  item: DiscoveredSkill;
+  busy: boolean;
+  onClose: () => void;
+  onImport: () => void;
+}) {
+  const { t } = useI18n();
+  const m = useMessages(botSettingsMessages);
+  const [data, setData] = useState<DiscoveredSkillContent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    api<DiscoveredSkillContent>(`/api/bots/${botId}/skills/discovered/content?id=${encodeURIComponent(item.id)}`)
+      .then(setData)
+      .catch((e) => setError(e.message));
+  }, [botId, item.id]);
+
+  return (
+    <Dialog
+      title={m('skills.discoveredPreviewTitle', { name: item.name })}
+      description={item.path}
+      className="max-w-2xl"
+      onClose={onClose}
+      dismissOnBackdrop
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>{t('close')}</button>
+          <button type="button" className="btn-primary" disabled={busy} onClick={onImport}>
+            {item.shadowedByBot
+              ? m('skills.discoveredOverwriteBtn')
+              : item.activeForEngine
+                ? m('skills.discoveredForkBtn')
+                : m('skills.discoveredInstallBtn')}
+          </button>
+        </>
+      }
+    >
+      <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1 text-sm">
+        {error && <div className="text-xs text-err">{error}</div>}
+        {!data && !error && <div className="text-xs text-muted">{m('skills.discoveredLoading')}</div>}
+        {data && (
+          <>
+            {data.files.length > 0 && (
+              <div className="rounded-xl border border-line bg-hover/40 p-2.5">
+                <div className="mb-1 text-xs font-medium text-muted">{m('skills.importFilesHeader', { count: data.files.length })}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {data.files.map((f) => (
+                    <span key={f.path} className="rounded bg-code px-1.5 py-0.5 font-mono text-[11px]">
+                      {f.path} ({fmtSize(f.size)})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="prose-sm">
+              <Markdown text={data.content} />
+            </div>
+          </>
+        )}
       </div>
     </Dialog>
   );

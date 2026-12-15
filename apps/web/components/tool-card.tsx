@@ -15,6 +15,16 @@ import { ReviewCard } from './review-card';
 import { Markdown } from './markdown';
 import { delegationStatusLabel, type ReturnedDelegation } from './delegation-result';
 
+/** 识别本机引擎通过 read_file / Read / view_file 读取原生 SKILL.md 的调用，运行时直接显性展示为“使用技能” */
+export function detectSkillRead(name: string, input: any): string | null {
+  if (!input || typeof input !== 'object') return null;
+  if (name !== 'read_file' && name !== 'Read' && name !== 'view_file' && name !== 'cloud_read_file') return null;
+  const p = typeof input.path === 'string' ? input.path : typeof input.file_path === 'string' ? input.file_path : typeof input.Path === 'string' ? input.Path : '';
+  if (!p) return null;
+  const m = /(?:^|[\\/])skills[\\/]([^\\/]+)[\\/]SKILL\.md$/i.exec(p.trim());
+  return m ? m[1] : null;
+}
+
 export function summarize(name: string, input: any, locale: Locale = getLocale()): string {
   if (!input || typeof input !== 'object') return '';
   if (name === 'bash') return input.command;
@@ -277,7 +287,9 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
     if (raw && typeof raw === 'object') newGroup = raw;
   }
   const failure = pending ? null : failureOf(output, isError, locale);
-  const summary = shortenPaths(summarize(name, input, locale) ?? '');
+  const readSkillName = detectSkillRead(name, input);
+  const displayLabel = readSkillName ? toolLabel('use_skill', locale) : toolLabel(name, locale);
+  const summary = readSkillName ?? shortenPaths(summarize(name, input, locale) ?? '');
   const media = pending ? [] : producedMedia(name, input as any, output, !failure);
   const sep = isEn ? ', ' : '、';
   return (
@@ -286,7 +298,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
         <span className={`flex size-5 shrink-0 items-center justify-center rounded-full ${pending ? '' : failure ? 'bg-err/10 text-err' : 'bg-accent-soft text-accent'}`}>
           {pending ? <span className="size-3 animate-spin rounded-full border-2 border-muted/40 border-t-accent" /> : failure ? <XIcon className="size-3" /> : <CheckIcon className="size-3" />}
         </span>
-        <span className="shrink-0 font-medium">{toolLabel(name, locale)}</span>
+        <span className="shrink-0 font-medium">{displayLabel}</span>
         {resolvedDelegation && <span className="min-w-0 truncate">{resolvedDelegation.name}</span>}
         {resolvedDelegation && <span className={`shrink-0 text-xs ${resolvedDelegation.status === '失败' ? 'text-err' : 'text-muted'}`}>{delegationStatusLabel(resolvedDelegation.status, locale)}</span>}
         {summary && !resolvedDelegation && <span className="truncate font-mono text-xs opacity-80">{summary}</span>}

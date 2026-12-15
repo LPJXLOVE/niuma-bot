@@ -22,7 +22,7 @@ import { FailedSend, FollowupList } from '@/components/followups';
 import { ApprovalCard } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
-import { api, botReady, engineLabel, groupTopicHref, mediaUrl, MEMORY_KIND_LABEL, memoryKindLabel, refreshSidebar, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type DecideOpts, type Conversation, type ConversationDetail, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
+import { api, botReady, engineLabel, groupTopicHref, mediaUrl, MEMORY_KIND_LABEL, memoryKindLabel, refreshSidebar, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type DecideOpts, type Conversation, type ConversationDetail, type DiscoveredSkill, type DiscoveredSkillList, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
 import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { useConversationRun } from '@/lib/conversation-run';
 import { useI18n, useMessages } from '@/lib/i18n';
@@ -82,6 +82,7 @@ function BotChatPage({ botId }: { botId: string }) {
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [discoveredSkills, setDiscoveredSkills] = useState<DiscoveredSkill[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [enginePickerOpen, setEnginePickerOpen] = useState(false);
@@ -136,6 +137,7 @@ function BotChatPage({ botId }: { botId: string }) {
     setError(null);
     api<Bot>(`/api/bots/${botId}`).then(setBot).catch((e) => setError(e.message));
     api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => setSkills([]));
+    api<DiscoveredSkillList>(`/api/bots/${botId}/skills/discovered`).then((r) => setDiscoveredSkills(r.items ?? [])).catch(() => setDiscoveredSkills([]));
     // ?new=1：直接开新对话（侧栏右键菜单、⌘⇧O）；?screen=1：打开云电脑画面
     const wantNew = searchParams.get('new') === '1';
     const draft = searchParams.get('draft');
@@ -165,6 +167,7 @@ function BotChatPage({ botId }: { botId: string }) {
       const targetBotId = (ev as CustomEvent<{ botId?: string }>).detail?.botId;
       if (targetBotId && targetBotId !== botId) return;
       api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => {});
+      api<DiscoveredSkillList>(`/api/bots/${botId}/skills/discovered`).then((r) => setDiscoveredSkills(r.items ?? [])).catch(() => {});
     };
     window.addEventListener('openbot:skills', onSkillsChanged);
     return () => window.removeEventListener('openbot:skills', onSkillsChanged);
@@ -804,6 +807,7 @@ function BotChatPage({ botId }: { botId: string }) {
             onSend={send}
             onStop={stop}
             skills={skills}
+            discoveredSkills={discoveredSkills}
             addFilesRef={addFilesRef}
             fillRef={fillRef}
             banner={editing ? { text: tc('page.editBanner'), onCancel: () => setEditing(null) } : null}

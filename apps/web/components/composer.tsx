@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { kindOf, uploadFiles, type Attachment, type Skill } from '@/lib/api';
+import { kindOf, uploadFiles, type Attachment, type DiscoveredSkill, type Skill } from '@/lib/api';
 import { readDraft, writeDraft } from '@/lib/drafts';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
@@ -13,7 +13,7 @@ export interface Mentionable { id: string; name: string; avatar: string; descrip
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, draftKey, disabled, running, onSend, onStop, skills, addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
+export function Composer({ name, draftKey, disabled, running, onSend, onStop, skills, discoveredSkills = [], addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
   name: string;
   /** 草稿持久化键：按会话隔离保存未发送的输入内容 */
   draftKey?: string;
@@ -21,7 +21,7 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
   onSend: (t: string, atts: Attachment[], previews: Record<string, string>, opts?: { interrupt?: boolean }) => void;
-  onStop: () => void; skills: Skill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
+  onStop: () => void; skills: Skill[]; discoveredSkills?: DiscoveredSkill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
   /** 从外面填入文字：编辑消息（替换）、引用（加在前面）、追加（如点击成员 @点名） */
   fillRef?: React.RefObject<((text: string, mode: 'replace' | 'quote' | 'append', opts?: { persist?: boolean }) => void) | null>;
   /** 输入框上方的提示条（比如「正在编辑消息」），带取消 */
@@ -66,7 +66,23 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
   }, []);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const slash = text.startsWith('/') && !text.includes(' ') ? skills.filter((s) => s.name.startsWith(text.slice(1))) : [];
+  const slashQuery = text.startsWith('/') && !text.includes(' ') ? text.slice(1).toLowerCase() : null;
+  type SlashOption = { id: string; name: string; description: string; scope?: 'workspace' | 'global' };
+  const slash: SlashOption[] = slashQuery === null
+    ? []
+    : (() => {
+        const matches = (s: { name: string; description: string }) =>
+          !slashQuery || s.name.toLowerCase().includes(slashQuery) || s.description.toLowerCase().includes(slashQuery);
+        const managed: SlashOption[] = skills
+          .filter(matches)
+          .map((s) => ({ id: s.id, name: s.name, description: s.description }));
+        const ext: SlashOption[] = discoveredSkills
+          .filter((d) => d.activeForEngine && !d.shadowedByBot && matches(d))
+          .map((d) => ({ id: `disc:${d.id}`, name: d.name, description: d.description, scope: d.scope }));
+        const limit = slashQuery ? 25 : 12;
+        return [...managed, ...ext].slice(0, limit);
+      })();
+  const menuSkills: SlashOption[] = skills.map((s) => ({ id: s.id, name: s.name, description: s.description }));
   // 群聊：输入 @ 时提示成员
   const at = mentions.length ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
   const atList = at ? mentions.filter((m) => m.name.toLowerCase().includes(at[1].toLowerCase())) : [];
@@ -177,10 +193,16 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
                   )}
                 </>
               )}
-              {(menu ? skills : slash).length > 0 && <div className="px-3 pt-2 pb-1 text-xs text-muted">{tc('composer.skills')}</div>}
-              {(menu ? skills : slash).map((s) => (
-                <button key={s.id} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { updateText(`/${s.name} `); setMenu(false); ref.current?.focus(); }}>
-                  <span className="font-mono">/{s.name}</span> <span className="text-sm text-muted">{s.description}</span>
+              {(menu ? menuSkills : slash).length > 0 && <div className="px-3 pt-2 pb-1 text-xs text-muted">{tc('composer.skills')}</div>}
+              {(menu ? menuSkills : slash).map((s) => (
+                <button key={s.id} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-hover" onClick={() => { updateText(`/${s.name} `); setMenu(false); ref.current?.focus(); }}>
+                  <span className="shrink-0 font-mono">/{s.name}</span>
+                  {s.description && <span className="min-w-0 flex-1 truncate text-sm text-muted">{s.description}</span>}
+                  {s.scope && (
+                    <span className="shrink-0 rounded-full bg-active px-1.5 py-0.5 text-[10px] text-muted">
+                      {s.scope === 'workspace' ? tc('composer.skillWorkspace') : tc('composer.skillLocal')}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>

@@ -31,11 +31,11 @@ function unquote(v: string) {
   return s;
 }
 
-/** SKILL.md：可选的 YAML 头（name / description）+ 正文 */
-export function parseSkillMd(text: string): { name: string; description: string; body: string; hasFrontmatter: boolean } {
+/** SKILL.md：可选的 YAML 头（name / description / disable-model-invocation）+ 正文 */
+export function parseSkillMd(text: string): { name: string; description: string; body: string; hasFrontmatter: boolean; disableModelInvocation: boolean } {
   const t = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(t);
-  if (!m) return { name: '', description: '', body: t.trim(), hasFrontmatter: false };
+  if (!m) return { name: '', description: '', body: t.trim(), hasFrontmatter: false, disableModelInvocation: false };
   const fm: Record<string, string> = {};
   let key = '';
   let block: string | null = null; // 块标量：'>' 折叠，'|' 保留换行
@@ -50,7 +50,14 @@ export function parseSkillMd(text: string): { name: string; description: string;
       fm[key] = fm[key] ? fm[key] + (block === '|' ? '\n' : ' ') + piece : piece;
     }
   }
-  return { name: fm.name ?? '', description: fm.description ?? '', body: t.slice(m[0].length).trim(), hasFrontmatter: true };
+  const disableRaw = (fm['disable-model-invocation'] ?? '').trim().toLowerCase();
+  return {
+    name: fm.name ?? '',
+    description: fm.description ?? '',
+    body: t.slice(m[0].length).trim(),
+    hasFrontmatter: true,
+    disableModelInvocation: disableRaw === 'true' || disableRaw === 'yes' || disableRaw === '1',
+  };
 }
 
 interface Raw { name: string; files: Map<string, Buffer>; skillMd: string }

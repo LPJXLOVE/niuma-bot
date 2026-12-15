@@ -163,6 +163,8 @@ export const chatMessages = {
   'composer.uploadMediaOrFile': { 'zh-CN': '上传图片、视频或文件', en: 'Upload images, videos, or files' },
   'composer.switchEngine': { 'zh-CN': '⇄ 切换本对话引擎 / 模型', en: '⇄ Switch engine / model' },
   'composer.skills': { 'zh-CN': '技能', en: 'Skills' },
+  'composer.skillWorkspace': { 'zh-CN': '工作区', en: 'Workspace' },
+  'composer.skillLocal': { 'zh-CN': '本机', en: 'Local' },
   'composer.offline': {
     'zh-CN': '网络已断开。恢复连接后就能发送，Bot 那边的任务不受影响。',
     en: 'You are offline. Sending will resume once reconnected; running bot tasks are unaffected.',

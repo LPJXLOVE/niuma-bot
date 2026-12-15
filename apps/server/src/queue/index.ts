@@ -1,4 +1,5 @@
 import { listFiles, skillDir } from '../lib/skill-files.js';
+import { findActiveDiscoveredSkillByName } from '../lib/skill-discover.js';
 import { createHash } from 'node:crypto';
 import { Queue } from 'bullmq';
 import { and, desc, eq, gte, inArray, max } from 'drizzle-orm';
@@ -109,15 +110,22 @@ export async function nextSeq(conversationId: string): Promise<number> {
   return (r?.m ?? 0) + 1;
 }
 
-/** 把用户输入的 /技能名 展开成明确的指令 */
+/** 把用户输入的 /技能名 展开成明确的指令（优先 Bot 托管技能，其次当前本机引擎已生效的原生技能） */
 async function expandSlashSkill(botId: string, text: string): Promise<string> {
   const m = text.match(/^\/(\S+)\s*([\s\S]*)$/);
   if (!m) return text;
   const [s] = await db.select().from(schema.skills).where(and(eq(schema.skills.botId, botId), eq(schema.skills.name, m[1])));
-  if (!s) return text;
-  const hasFiles = (await listFiles(skillDir(s.id))).length > 0;
-  const fileNote = hasFiles ? '\n（这个技能附带文件，需要时调用 use_skill 获取。）' : '';
-  return `【用户调用了技能 /${s.name}】\n<skill name="${s.name}">\n${s.content}\n</skill>${fileNote}\n\n${m[2] || '（无额外输入）'}`;
+  if (s) {
+    const hasFiles = (await listFiles(skillDir(s.id))).length > 0;
+    const fileNote = hasFiles ? '\n（这个技能附带文件，需要时调用 use_skill 获取。）' : '';
+    return `【用户调用了技能 /${s.name}】\n<skill name="${s.name}">\n${s.content}\n</skill>${fileNote}\n\n${m[2] || '（无额外输入）'}`;
+  }
+  const [bot] = await db.select({ id: schema.bots.id, engine: schema.bots.engine, agentConfig: schema.bots.agentConfig }).from(schema.bots).where(eq(schema.bots.id, botId)).limit(1);
+  if (!bot) return text;
+  const disc = await findActiveDiscoveredSkillByName(bot, m[1]).catch(() => null);
+  if (!disc) return text;
+  const fileNote = disc.fileCount > 0 ? `\n（这个本机技能附带 ${disc.fileCount} 个文件，位于 ${disc.path} 目录内。）` : '';
+  return `【用户调用了技能 /${disc.name}】\n<skill name="${disc.name}">\n${disc.content}\n</skill>${fileNote}\n\n${m[2] || '（无额外输入）'}`;
 }
 
 /** 新建一次运行：写入用户消息 → 创建 run → 投递到队列 */
