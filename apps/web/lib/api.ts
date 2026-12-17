@@ -73,6 +73,9 @@ export const teamRoleLabel = (role: TeamRole, locale: Locale = getLocale()) => t
 
 // ---------- 类型（共享核心契约由 @openbot/contracts 提供并在顶部重导出） ----------
 export interface Provider { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; models: string[]; /** 图片生成模型（和对话模型分开登记） */ imageModels: string[]; /** 单张图片估价（美元，用户填） */ imagePriceUsd: number | null }
+export interface ImportableProviderSummary { id: string; name: string; kind: ProviderKind; baseUrl: string | null; apiKeyMasked: string | null; hasApiKey: boolean; modelsCount: number; imageModelsCount: number; conflict: boolean }
+export interface ProviderImportSource { teamId: string; teamName: string; role: TeamRole; providers: ImportableProviderSummary[]; webSearch: { configured: boolean; enabled: boolean; conflict: boolean } }
+export interface ProviderImportResult { imported: number; overwritten: number; skipped: number; webSearch: 'imported' | 'overwritten' | 'skipped' | 'none' }
 export interface McpServer { name: string; type: 'stdio' | 'http'; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; /** 停用（比如从模板导入、还没确认的本地命令） */ disabled?: boolean }
 export interface WebSearchStatus { configured: boolean; provider: 'tavily'; enabled: boolean }
 export interface McpToolInfo { name: string; description: string; key: string }

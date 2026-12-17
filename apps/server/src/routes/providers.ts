@@ -2,11 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateText } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
-import { auditReq } from '../lib/audit.js';
+import { actorOf, audit, auditReq } from '../lib/audit.js';
 import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { newId } from '../lib/id.js';
 import { antigravityModels, claudeModels, codexModels } from '../lib/agent-models.js';
@@ -18,6 +18,8 @@ import { ACP_PRESET_LIST, getAcpPreset } from '../agent/adapters/acp-presets.js'
 import { buildModel, fetchRemoteModels, listModels, providerPresets } from '../models/registry.js';
 import { providerOf, requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { isImageModelId, assertImageQuota, generateImage, imageDimensions, recordImage } from '../lib/image-gen.js';
+import { setSetting } from '../lib/settings.js';
+import { getWebSearchConfig, WEB_SEARCH_KEY } from '../lib/web-search.js';
 
 const providerBody = z.object({
   name: z.string().min(1),
@@ -42,6 +44,26 @@ const present = (p: typeof schema.providers.$inferSelect) => {
   const { apiKeyEnc, ...rest } = p;
   return { ...rest, apiKeyMasked: apiKeyEnc ? maskKey(decrypt(apiKeyEnc)) : null };
 };
+
+const normBaseUrl = (url: string | null | undefined) => (url ?? '').trim().replace(/\/+$/, '').toLowerCase();
+const normName = (name: string) => name.trim().toLowerCase();
+
+function findConflictProvider(
+  candidate: { kind: string; baseUrl: string | null; name: string },
+  existing: (typeof schema.providers.$inferSelect)[],
+) {
+  const candUrl = normBaseUrl(candidate.baseUrl);
+  const candName = normName(candidate.name);
+  return existing.find((e) => {
+    if (e.kind !== candidate.kind) return false;
+    const existUrl = normBaseUrl(e.baseUrl);
+    if (candUrl && existUrl && candUrl === existUrl) return true;
+    if (candName === normName(e.name)) return true;
+    return false;
+  });
+}
+
+const ADMIN_ROLES = ['owner', 'admin'] as const;
 
 
 
@@ -215,7 +237,232 @@ export async function providerRoutes(app: FastifyInstance) {
     (await db.select().from(schema.providers).where(eq(schema.providers.teamId, tenant(req).teamId)).orderBy(schema.providers.createdAt)).map(present),
   );
 
+  /** 列出当前用户同时担任管理员（owner/admin）的其他团队及其可导入的 API 配置 */
+  app.get('/api/providers/import-sources', async (req) => {
+    const t = requireTeamAdmin(req);
+    if (!t.userId) return [];
+
+    const sourceTeams = await db
+      .select({ id: schema.teams.id, name: schema.teams.name, role: schema.memberships.role })
+      .from(schema.memberships)
+      .innerJoin(schema.teams, eq(schema.teams.id, schema.memberships.teamId))
+      .where(
+        and(
+          eq(schema.memberships.userId, t.userId),
+          ne(schema.memberships.teamId, t.teamId),
+          inArray(schema.memberships.role, [...ADMIN_ROLES]),
+        ),
+      )
+      .orderBy(asc(schema.memberships.createdAt));
+
+    if (!sourceTeams.length) return [];
+
+    const sourceIds = sourceTeams.map((s) => s.id);
+    const [targetProviders, targetWebSearch, allSourceProviders, sourceWebSearches] = await Promise.all([
+      db.select().from(schema.providers).where(eq(schema.providers.teamId, t.teamId)),
+      getWebSearchConfig(t.teamId),
+      db.select().from(schema.providers).where(inArray(schema.providers.teamId, sourceIds)).orderBy(asc(schema.providers.createdAt)),
+      Promise.all(sourceIds.map((id) => getWebSearchConfig(id))),
+    ]);
+
+    const providersByTeam = new Map<string, (typeof schema.providers.$inferSelect)[]>();
+    for (const p of allSourceProviders) {
+      const arr = providersByTeam.get(p.teamId) ?? [];
+      arr.push(p);
+      providersByTeam.set(p.teamId, arr);
+    }
+
+    return sourceTeams
+      .map((s, idx) => {
+        const srcProviders = (providersByTeam.get(s.id) ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          kind: p.kind,
+          baseUrl: p.baseUrl,
+          apiKeyMasked: p.apiKeyEnc ? maskKey(decrypt(p.apiKeyEnc)) : null,
+          hasApiKey: !!p.apiKeyEnc,
+          modelsCount: p.models.length,
+          imageModelsCount: p.imageModels.length,
+          conflict: !!findConflictProvider(p, targetProviders),
+        }));
+        const srcWs = sourceWebSearches[idx];
+        const webSearch = {
+          configured: !!srcWs?.apiKeyEnc,
+          enabled: srcWs?.enabled ?? false,
+          conflict: !!targetWebSearch?.apiKeyEnc,
+        };
+        return {
+          teamId: s.id,
+          teamName: s.name,
+          role: s.role,
+          providers: srcProviders,
+          webSearch,
+        };
+      })
+      .filter((s) => s.providers.length > 0 || s.webSearch.configured);
+  });
+
+  /** 从其他团队一键导入模型服务商与联网搜索配置（要求操作者在源团队和目标团队均为管理员） */
+  app.post('/api/providers/import', async (req, reply) => {
+    const t = requireTeamAdmin(req);
+    if (!t.userId) return reply.code(403).send({ error: '仅登录管理员可从其他团队导入配置' });
+
+    const b = z
+      .object({
+        sourceTeamId: z.string().min(1),
+        providerIds: z.array(z.string().min(1)).max(100).default([]),
+        includeWebSearch: z.boolean().default(false),
+        onConflict: z.enum(['skip', 'overwrite']).default('skip'),
+      })
+      .parse(req.body);
+
+    if (b.sourceTeamId === t.teamId) {
+      return reply.code(400).send({ error: '不能从当前团队导入到自身' });
+    }
+    if (b.providerIds.length === 0 && !b.includeWebSearch) {
+      return reply.code(400).send({ error: '请至少选择一项要导入的配置' });
+    }
+
+    const [srcMember] = await db
+      .select({ role: schema.memberships.role, teamName: schema.teams.name })
+      .from(schema.memberships)
+      .innerJoin(schema.teams, eq(schema.teams.id, schema.memberships.teamId))
+      .where(and(eq(schema.memberships.teamId, b.sourceTeamId), eq(schema.memberships.userId, t.userId)));
+
+    if (!srcMember) {
+      return reply.code(404).send({ error: '源团队不存在或无权访问' });
+    }
+    if (srcMember.role !== 'owner' && srcMember.role !== 'admin') {
+      return reply.code(403).send({ error: '只有同时担任源团队和目标团队的管理员才能导入 API 配置' });
+    }
+
+    const [[targetTeam], targetProviders, selectedProviders, targetWebSearch, sourceWebSearch] = await Promise.all([
+      db.select({ name: schema.teams.name }).from(schema.teams).where(eq(schema.teams.id, t.teamId)),
+      db.select().from(schema.providers).where(eq(schema.providers.teamId, t.teamId)),
+      b.providerIds.length
+        ? db
+            .select()
+            .from(schema.providers)
+            .where(and(eq(schema.providers.teamId, b.sourceTeamId), inArray(schema.providers.id, b.providerIds)))
+            .orderBy(asc(schema.providers.createdAt))
+        : Promise.resolve([]),
+      b.includeWebSearch ? getWebSearchConfig(t.teamId) : Promise.resolve(null),
+      b.includeWebSearch ? getWebSearchConfig(b.sourceTeamId) : Promise.resolve(null),
+    ]);
+
+    const importedNames: string[] = [];
+    const overwrittenNames: string[] = [];
+    const skippedNames: string[] = [];
+    const workingExisting = [...targetProviders];
+
+    for (const src of selectedProviders) {
+      const conflict = findConflictProvider(src, workingExisting);
+      if (conflict) {
+        if (b.onConflict === 'skip') {
+          skippedNames.push(src.name);
+          continue;
+        }
+        const [updated] = await db
+          .update(schema.providers)
+          .set({
+            name: src.name,
+            kind: src.kind,
+            baseUrl: src.baseUrl,
+            apiKeyEnc: src.apiKeyEnc,
+            models: src.models,
+            imageModels: src.imageModels,
+            imagePriceUsd: src.imagePriceUsd,
+          })
+          .where(eq(schema.providers.id, conflict.id))
+          .returning();
+        const idx = workingExisting.findIndex((x) => x.id === conflict.id);
+        if (idx >= 0 && updated) workingExisting[idx] = updated;
+        overwrittenNames.push(src.name);
+      } else {
+        const [created] = await db
+          .insert(schema.providers)
+          .values({
+            id: newId('prov'),
+            teamId: t.teamId,
+            name: src.name,
+            kind: src.kind,
+            baseUrl: src.baseUrl,
+            apiKeyEnc: src.apiKeyEnc,
+            models: src.models,
+            imageModels: src.imageModels,
+            imagePriceUsd: src.imagePriceUsd,
+          })
+          .returning();
+        if (created) workingExisting.push(created);
+        importedNames.push(src.name);
+      }
+    }
+
+    let webSearchResult: 'imported' | 'overwritten' | 'skipped' | 'none' = 'none';
+    if (b.includeWebSearch && sourceWebSearch?.apiKeyEnc) {
+      if (targetWebSearch?.apiKeyEnc && b.onConflict === 'skip') {
+        webSearchResult = 'skipped';
+      } else {
+        await setSetting(WEB_SEARCH_KEY(t.teamId), {
+          provider: sourceWebSearch.provider,
+          enabled: sourceWebSearch.enabled,
+          apiKeyEnc: sourceWebSearch.apiKeyEnc,
+        });
+        webSearchResult = targetWebSearch?.apiKeyEnc ? 'overwritten' : 'imported';
+      }
+    }
+
+    const changedProviders = [...importedNames, ...overwrittenNames];
+    const webSearchChanged = webSearchResult === 'imported' || webSearchResult === 'overwritten';
+    if (changedProviders.length > 0 || webSearchChanged) {
+      const parts: string[] = [];
+      if (changedProviders.length > 0) parts.push(`${changedProviders.length} 个模型服务商（${changedProviders.join('、')}）`);
+      if (webSearchChanged) parts.push('联网搜索（Tavily）');
+      const itemsSummary = parts.join(' 和 ');
+      const targetTeamName = targetTeam?.name ?? t.teamId;
+
+      await Promise.all([
+        auditReq(req, {
+          action: 'provider.import',
+          target: { type: 'team', id: b.sourceTeamId },
+          summary: `从团队「${srcMember.teamName}」导入了 ${itemsSummary}`,
+          detail: {
+            sourceTeamId: b.sourceTeamId,
+            sourceTeamName: srcMember.teamName,
+            imported: importedNames,
+            overwritten: overwrittenNames,
+            skipped: skippedNames,
+            webSearch: webSearchResult,
+            onConflict: b.onConflict,
+          },
+        }),
+        audit({
+          teamId: b.sourceTeamId,
+          actor: actorOf(req),
+          action: 'provider.export',
+          target: { type: 'team', id: t.teamId },
+          summary: `将 ${itemsSummary} 复制导入至团队「${targetTeamName}」`,
+          detail: {
+            targetTeamId: t.teamId,
+            targetTeamName,
+            imported: importedNames,
+            overwritten: overwrittenNames,
+            webSearch: webSearchResult,
+          },
+        }),
+      ]);
+    }
+
+    return {
+      imported: importedNames.length,
+      overwritten: overwrittenNames.length,
+      skipped: skippedNames.length,
+      webSearch: webSearchResult,
+    };
+  });
+
   app.post('/api/providers', async (req) => {
+    requireTeamAdmin(req);
     const b = providerBody.parse(req.body);
     const baseUrl = normalizeBaseUrl(b.kind, b.baseUrl);
     const [p] = await db
@@ -227,6 +474,7 @@ export async function providerRoutes(app: FastifyInstance) {
   });
 
   app.patch<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
+    requireTeamAdmin(req);
     const saved = await providerOf(req, req.params.id);
     const b = providerBody.partial().parse(req.body);
     const patch: Partial<typeof schema.providers.$inferInsert> = {};
@@ -245,6 +493,7 @@ export async function providerRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
+    requireTeamAdmin(req);
     const gone = await providerOf(req, req.params.id);
     await auditReq(req, { action: 'provider.delete', target: { type: 'provider', id: gone.id }, summary: `删除模型服务商「${gone.name}」` });
     await db.delete(schema.providers).where(eq(schema.providers.id, req.params.id));

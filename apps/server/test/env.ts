@@ -2,7 +2,7 @@ import path from 'node:path';
 import os from 'node:os';
 /** 测试环境配置：和开发环境完全隔离（独立数据库、Redis 库、端口、云电脑前缀） */
 export const T = {
-  apiPort: 4100,
+  apiPort: Number(process.env.TEST_API_PORT ?? 4100),
   mockPort: 11998,
   telegramPort: 11997,
   feishuPort: 11995,

@@ -2,12 +2,13 @@
 import { useDeleteConfirmation } from '@/components/delete-confirmation';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shell';
-import { EditIcon, PlusIcon, RefreshIcon, TrashIcon } from '@/components/icons';
-import { api, type AuthState, type Bot, type Provider } from '@/lib/api';
+import { CopyIcon, EditIcon, PlusIcon, RefreshIcon, TrashIcon } from '@/components/icons';
+import { api, type AuthState, type Bot, type Provider, type ProviderImportResult, type ProviderImportSource } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
 import { Editor, Notice, empty, toDraft, usersOf, type Draft, type Note, type Preset } from './editor';
 import { ImageModelsTab } from './image-models';
+import { ImportFromTeamDialog } from './import-dialog';
 import { LocalAgentsTab } from './local-agents';
 import { WebSearchTab } from './web-search';
 
@@ -21,6 +22,10 @@ export default function ModelsPage() {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [importSources, setImportSources] = useState<ProviderImportSource[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [searchVersion, setSearchVersion] = useState(0);
   const [localCount, setLocalCount] = useState(0);
   const [tab, setTabState] = useState<Tab>('chat');
   /** 正在编辑：'new' = 新建；'preset:名字' = 从预设新建；否则是服务商 id */
@@ -28,11 +33,18 @@ export default function ModelsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const load = () => api<Provider[]>('/api/providers').then(setList).catch((e) => setError(e.message));
+  const loadImportSources = () => api<ProviderImportSource[]>('/api/providers/import-sources').then(setImportSources).catch(() => setImportSources([]));
   useEffect(() => {
     load();
     api<Preset[]>('/api/provider-presets').then(setPresets).catch(() => {});
     api<Bot[]>('/api/bots').then(setBots).catch(() => {});
-    api<AuthState>('/api/auth/state').then((a) => setIsAdmin(a.team?.role === 'owner' || a.team?.role === 'admin')).catch(() => {});
+    api<AuthState>('/api/auth/state')
+      .then((a) => {
+        const admin = a.team?.role === 'owner' || a.team?.role === 'admin';
+        setIsAdmin(admin);
+        if (admin) loadImportSources();
+      })
+      .catch(() => {});
     const initial = new URLSearchParams(location.search).get('tab');
     if (initial === 'image' || initial === 'search' || initial === 'local') setTabState(initial);
   }, []);
@@ -52,7 +64,33 @@ export default function ModelsPage() {
     catch (e: any) { setError(e.message); }
   }
 
-  const saved = () => { setEditing(null); load(); };
+  const saved = () => {
+    setEditing(null);
+    load();
+    if (isAdmin) loadImportSources();
+  };
+
+  function handleImported(res: ProviderImportResult) {
+    setImporting(false);
+    setError(null);
+    load();
+    loadImportSources();
+    if (res.webSearch === 'imported' || res.webSearch === 'overwritten') {
+      setSearchVersion((v) => v + 1);
+    }
+    const parts: string[] = [];
+    if (res.imported > 0) parts.push(t('models.import.partImported', { n: res.imported }));
+    if (res.overwritten > 0) parts.push(t('models.import.partOverwritten', { n: res.overwritten }));
+    if (res.skipped > 0) parts.push(t('models.import.partSkipped', { n: res.skipped }));
+    if (res.webSearch === 'imported') parts.push(t('models.import.partWebSearchImported'));
+    else if (res.webSearch === 'overwritten') parts.push(t('models.import.partWebSearchOverwritten'));
+    else if (res.webSearch === 'skipped') parts.push(t('models.import.partWebSearchSkipped'));
+    setImportNotice(
+      parts.length > 0 && (res.imported > 0 || res.overwritten > 0 || res.webSearch === 'imported' || res.webSearch === 'overwritten')
+        ? t('models.import.doneSummary', { parts: parts.join(tc('activity.listSep')) })
+        : t('models.import.nothingChanged'),
+    );
+  }
   const activeDraft: Draft | null = (() => {
     if (!editing) return null;
     if (editing.key === 'new') return { ...empty };
@@ -78,9 +116,20 @@ export default function ModelsPage() {
                 </button>
               ))}
             </div>
-            {tab === 'chat' ? (
-              <button className="btn-primary h-8 px-3 text-xs" onClick={() => setEditing({ key: 'new' })}>
-                <PlusIcon className="size-3.5" /> {t('models.addProvider')}
+            {tab === 'chat' && isAdmin ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {importSources.length > 0 && (
+                  <button className="btn h-8 px-3 text-xs" onClick={() => setImporting(true)}>
+                    <CopyIcon className="size-3.5" /> {t('models.import.btn')}
+                  </button>
+                )}
+                <button className="btn-primary h-8 px-3 text-xs" onClick={() => setEditing({ key: 'new' })}>
+                  <PlusIcon className="size-3.5" /> {t('models.addProvider')}
+                </button>
+              </div>
+            ) : tab === 'search' && isAdmin && importSources.length > 0 ? (
+              <button className="btn h-8 px-3 text-xs" onClick={() => setImporting(true)}>
+                <CopyIcon className="size-3.5" /> {t('models.import.btn')}
               </button>
             ) : tab === 'local' ? (
               <p className="text-xs text-muted">{t('models.localHint')}</p>
@@ -88,7 +137,15 @@ export default function ModelsPage() {
           </div>
 
           {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-sm text-err">{error}</div>}
-          {tab === 'search' && <WebSearchTab isAdmin={isAdmin} />}
+          {importNotice && (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-accent-soft px-3 py-2 text-sm text-accent">
+              <span>{importNotice}</span>
+              <button type="button" className="text-xs opacity-70 hover:opacity-100" onClick={() => setImportNotice(null)}>
+                ✕
+              </button>
+            </div>
+          )}
+          {tab === 'search' && <WebSearchTab key={searchVersion} isAdmin={isAdmin} />}
           {tab === 'local' && <LocalAgentsTab isAdmin={isAdmin} onCount={setLocalCount} />}
           {tab !== 'search' && tab !== 'local' && list === null && <div className="card p-6 text-center text-muted">{tc('loading')}</div>}
 
@@ -102,15 +159,22 @@ export default function ModelsPage() {
                 <div className="card space-y-3 p-8 text-center">
                   <div className="text-sm font-medium">{t('models.emptyTitle')}</div>
                   <p className="mx-auto max-w-sm text-xs text-muted">{t('models.emptyDesc')}</p>
-                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-                    {presets.map((pr) => <button key={pr.name} className="btn h-8 px-3 text-xs" onClick={() => setEditing({ key: `preset:${pr.name}` })}>{pr.name}</button>)}
-                    <button className="btn-primary h-8 px-3.5 text-xs" onClick={() => setEditing({ key: 'new' })}>{t('models.customConnect')}</button>
-                  </div>
+                  {isAdmin && (
+                    <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                      {importSources.length > 0 && (
+                        <button className="btn-primary h-8 px-3.5 text-xs" onClick={() => setImporting(true)}>
+                          <CopyIcon className="size-3.5" /> {t('models.import.btn')}
+                        </button>
+                      )}
+                      {presets.map((pr) => <button key={pr.name} className="btn h-8 px-3 text-xs" onClick={() => setEditing({ key: `preset:${pr.name}` })}>{pr.name}</button>)}
+                      <button className={importSources.length > 0 ? 'btn h-8 px-3.5 text-xs' : 'btn-primary h-8 px-3.5 text-xs'} onClick={() => setEditing({ key: 'new' })}>{t('models.customConnect')}</button>
+                    </div>
+                  )}
                 </div>
               )}
               <div className="space-y-3">
                 {list.map((p) => (
-                  <ProviderCard key={p.id} p={p} users={usersOf(p, bots)} onEdit={() => setEditing({ key: p.id })} onImages={() => setTab('image')} onChanged={load} onRemove={() => remove(p)} />
+                  <ProviderCard key={p.id} p={p} isAdmin={isAdmin} users={usersOf(p, bots)} onEdit={() => setEditing({ key: p.id })} onImages={() => setTab('image')} onChanged={load} onRemove={() => remove(p)} />
                 ))}
               </div>
             </>
@@ -128,11 +192,19 @@ export default function ModelsPage() {
           onSaved={saved}
         />
       )}
+
+      {importing && importSources.length > 0 && (
+        <ImportFromTeamDialog
+          sources={importSources}
+          onClose={() => setImporting(false)}
+          onImported={handleImported}
+        />
+      )}
     </div>
   );
 }
 
-function ProviderCard({ p, users, onEdit, onImages, onChanged, onRemove }: { p: Provider; users: Bot[]; onEdit: () => void; onImages: () => void; onChanged: () => void; onRemove: () => void }) {
+function ProviderCard({ p, isAdmin, users, onEdit, onImages, onChanged, onRemove }: { p: Provider; isAdmin: boolean; users: Bot[]; onEdit: () => void; onImages: () => void; onChanged: () => void; onRemove: () => void }) {
   const { t: tc } = useI18n();
   const t = useMessages(pagesMessages);
   const [model, setModel] = useState(p.models[0] ?? '');
@@ -172,9 +244,9 @@ function ProviderCard({ p, users, onEdit, onImages, onChanged, onRemove }: { p: 
           <div className="mt-0.5 truncate font-mono text-xs text-muted">{p.baseUrl ?? t('models.defaultBaseUrl')} · {p.apiKeyMasked ?? t('models.noKey')}</div>
         </div>
         <div className="flex shrink-0 gap-0.5">
-          <button className="icon-btn" onClick={onEdit} title={tc('edit')} aria-label={tc('edit')}><EditIcon className="size-4" /></button>
+          {isAdmin && <button className="icon-btn" onClick={onEdit} title={tc('edit')} aria-label={tc('edit')}><EditIcon className="size-4" /></button>}
           <button className="icon-btn" onClick={fetchModels} disabled={busy === 'fetch'} title={t('models.fetchModelsTitle')} aria-label={t('models.fetchModelsAria')}><RefreshIcon className={`size-4 ${busy === 'fetch' ? 'animate-spin' : ''}`} /></button>
-          <button className="icon-btn hover:text-err" onClick={onRemove} title={tc('delete')} aria-label={tc('delete')}><TrashIcon className="size-4" /></button>
+          {isAdmin && <button className="icon-btn hover:text-err" onClick={onRemove} title={tc('delete')} aria-label={tc('delete')}><TrashIcon className="size-4" /></button>}
         </div>
       </div>
 
