@@ -153,4 +153,28 @@ describe('群聊协作', () => {
       .join('\n');
     assert.match(toolText, /alreadyBusy|防止重复派活/, 'ask_members 应实时检测到研究员在忙并拦截重复派活');
   });
+
+  it('群聊接力链中途停止后按 runId 重试，成功后仍自动交回协调者', async () => {
+    const before = (await c.ok('GET', `/api/conversations/${group}`)).messages.length;
+    await c.ok('POST', '/api/chat', { conversationId: group, text: '@小助理 交给 研究员：耗时任务E' });
+    // 等研究员接手并运行
+    let researcherRunId = '';
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const cur = await c.ok('GET', `/api/conversations/${group}`);
+      const r = (cur.activeRuns ?? []).find((x: any) => x.botId === b);
+      if (r) { researcherRunId = r.id; break; }
+      await sleep(150);
+    }
+    assert.ok(researcherRunId, '应获取到研究员的 runId');
+    await c.ok('POST', `/api/runs/${researcherRunId}/cancel`);
+    await settle(c, group);
+
+    // 按失败/停止的 runId 重试：应保留原交回协调者的 GroupChain
+    const retried = await c.ok('POST', `/api/runs/${researcherRunId}/retry`, { prompt: '继续完成：已搞定' });
+    assert.ok(retried.runId, '应成功创建重试运行');
+    const d = await settle(c, group);
+    const tailText = d.messages.slice(before).map(msgText).join('\n');
+    assert.match(tailText, /【交回：研究员 → 小助理】/, '按 runId 重试成功后应自动继承原接力链并交回协调者');
+  });
 });

@@ -81,17 +81,17 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, authors, feedback, onRegenerate, onRetry, onResume, onFormFallbackSend, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats, workdirSnapshots }: {
+export function MessageList({ messages, speakers, busyBotIds, authors, feedback, onRegenerate, onRetry, onResume, onFormFallbackSend, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats, workdirSnapshots }: {
   workdirSnapshots?: string[];
   userForms?: UserForm[];
   secretRequests?: SecretRequest[];
   runStats?: Record<string, RunStat>;
-  delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
+  delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; busyBotIds?: Set<string>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
   /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
   editingId?: string | null;
-  /** 最后一轮没做完时「再试一次」（不支持重新生成的 Bot：重发上一条消息） */ onRetry?: () => void;
-  /** 最后一轮中途中断且已有实质进展时「从断点继续」 */ onResume?: (prompt: string) => void;
+  /** 没做完时「再试一次」（群聊按各 Bot 最新失败轮独立触发，透传目标 botId / runId） */ onRetry?: (target?: { botId?: string; runId?: string }) => void;
+  /** 中途中断且已有实质进展时「从断点继续」（群聊透传目标 botId / runId） */ onResume?: (prompt: string, target?: { botId?: string; runId?: string }) => void;
   /** 超时/跳过表单补填后作为消息继续发送 */ onFormFallbackSend?: (text: string) => void | Promise<void>;
 }) {
   const { locale } = useI18n();
@@ -212,8 +212,14 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
   let lastTime = 0;
   let lastSpeaker: string | null = null;
   let lastUserTime = 0;
-  // 最后一轮回复才能重新生成
+  // 最后一轮回复才能重新生成；群聊里按每个 Bot 各自最新一轮独立判断是否允许重试
   const lastVisible = visible[visible.length - 1];
+  const lastMsgByBot = new Map<string, StoredMessage>();
+  if (speakers) {
+    for (const m of visible) {
+      if (m.role === 'assistant' && m.authorBotId) lastMsgByBot.set(m.authorBotId, m);
+    }
+  }
   const out: React.ReactNode[] = [];
   // 连续的助理消息（同一个说话的 Bot）合成一轮
   let group: StoredMessage[] = [];
@@ -286,17 +292,25 @@ export function MessageList({ messages, speakers, authors, feedback, onRegenerat
           onFormFallbackSend={onFormFallbackSend} />
         {(() => {
           const finalText = splitFinal(steps).final.map((x) => (x.kind === 'text' ? x.text : '')).join('\n\n').trim();
+          const lastMsgText = userText(msgs[msgs.length - 1]?.content.content).trim();
           const isLast = msgs.includes(lastVisible);
-          const ended = /^⚠️ 任务(失败|已停止)/.test(finalText);
-          const retry = isLast && ended ? (onRegenerate ?? onRetry) : undefined;
-          const canResume = isLast && ended && !!onResume && hasCheckpointProgress(steps);
+          const isLastOfBot = !!(who && lastMsgByBot.get(who.id) && msgs.includes(lastMsgByBot.get(who.id)!));
+          const botIdle = !who || !busyBotIds?.has(who.id);
+          const canOfferRetry = speakers ? (isLastOfBot && botIdle) : isLast;
+          const ended = /^⚠️ 任务(失败|已停止)/.test(lastMsgText) || /(?:^|\n)⚠️ 任务(失败|已停止)/.test(finalText);
+          const failedRunId = [...msgs].reverse().find((m) => m.runId)?.runId ?? undefined;
+          const target = who || failedRunId ? { botId: who?.id, runId: failedRunId } : undefined;
+          const retry = canOfferRetry && ended
+            ? (onRegenerate ?? (onRetry ? () => onRetry(target) : undefined))
+            : undefined;
+          const canResume = canOfferRetry && ended && !!onResume && hasCheckpointProgress(steps);
           if (canResume || retry) {
             return (
               <div className="flex flex-wrap items-center gap-2 pl-0.5">
                 {canResume && (
                   <button
                     type="button"
-                    onClick={() => onResume(buildResumePrompt(steps, locale))}
+                    onClick={() => onResume(buildResumePrompt(steps, locale), target)}
                     className="inline-flex items-center gap-1 rounded-full bg-accent px-3 py-1 text-xs font-medium text-white transition hover:brightness-95"
                   >
                     {tc('msg.resumeFromCheckpoint')}

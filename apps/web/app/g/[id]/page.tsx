@@ -543,35 +543,44 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               </div>
             </div>
           )}
-          {d && (() => {
-            const lastBotMsg = [...d.messages].reverse().find((m) => m.role === 'assistant');
-            const failedMember = lastBotMsg?.authorBotId ? members.find((m) => m.id === lastBotMsg.authorBotId) : undefined;
-            const prefix = failedMember && failedMember.id !== members[0]?.id ? `@${failedMember.name} ` : '';
-            return (
-              <MessageList
-                messages={d.messages.filter((message) => !message.runId || !activeRunIds.has(message.runId) || message.role === 'user')}
-                userForms={d.userForms}
-                workdirSnapshots={d.workdirSnapshots}
-                secretRequests={d.secretRequests}
-                runStats={d.runStats}
-                speakers={speakers}
-                authors={d.authors}
-                feedback={feedback}
-                onResume={!runId ? (prompt) => send(`${prefix}${prompt}`) : undefined}
-                onRetry={!runId ? () => {
-                  if (prefix) {
-                    send(`${prefix}${t('chat.retryPrompt')}`);
-                    return;
-                  }
-                  const last = [...d.messages].reverse().find((m) => m.role === 'user');
-                  const c = last?.content.content;
-                  const txt = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n') : '';
-                  if (txt.trim()) send(txt.trim());
-                } : undefined}
-                onFormFallbackSend={(text) => send(text)}
-              />
-            );
-          })()}
+          {d && (
+            <MessageList
+              messages={d.messages.filter((message) => !message.runId || !activeRunIds.has(message.runId) || message.role === 'user')}
+              userForms={d.userForms}
+              workdirSnapshots={d.workdirSnapshots}
+              secretRequests={d.secretRequests}
+              runStats={d.runStats}
+              speakers={speakers}
+              busyBotIds={busyBotIds}
+              authors={d.authors}
+              feedback={feedback}
+              onResume={(prompt, target) => {
+                if (target?.runId) {
+                  setError(null);
+                  void api(`/api/runs/${target.runId}/retry`, { method: 'POST', body: { prompt } })
+                    .then(() => load())
+                    .catch((e: any) => setError(e?.message ?? String(e)));
+                  return;
+                }
+                const member = target?.botId ? members.find((m) => m.id === target.botId) : undefined;
+                const prefix = member ? `@${member.name} ` : '';
+                void send(`${prefix}${prompt}`);
+              }}
+              onRetry={(target) => {
+                if (target?.runId) {
+                  setError(null);
+                  void api(`/api/runs/${target.runId}/retry`, { method: 'POST', body: {} })
+                    .then(() => load())
+                    .catch((e: any) => setError(e?.message ?? String(e)));
+                  return;
+                }
+                const member = target?.botId ? members.find((m) => m.id === target.botId) : undefined;
+                const prefix = member ? `@${member.name} ` : '';
+                void send(`${prefix}${t('chat.retryPrompt')}`);
+              }}
+              onFormFallbackSend={(text) => send(text)}
+            />
+          )}
           {d && !runId && <LearnedStrip items={learned} showBot onChange={() => void load()} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
           {activeRuns.map((active) => {

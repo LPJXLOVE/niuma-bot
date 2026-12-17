@@ -147,6 +147,7 @@ export type InboxItem =
   | { id?: string; enqueuedAt?: number; kind: 'wake'; botId: string; note?: string; routineId?: string; trigger?: 'group' | 'routine'; chain?: GroupChain };
 
 const CHAIN_KEY = (runId: string) => `group:chain:${runId}`;
+const FAILED_CHAIN_KEY = (runId: string) => `group:failed-chain:${runId}`;
 const INBOX_KEY = (convId: string) => `group:inbox:${convId}`;
 const HANDOFF_KEY = (runId: string) => `group:handoff:${runId}`;
 const LOCK = (convId: string) => `group:lock:${convId}`;
@@ -168,9 +169,68 @@ async function writeInbox(convId: string, items: InboxItem[]): Promise<void> {
   else await setSetting(INBOX_KEY(convId), items);
 }
 
-/** 清理某次运行关联的持久化交接与链条状态（崩溃恢复或取消时调用） */
-export async function clearRunGroupState(runId: string): Promise<void> {
+/** 清理某次运行关联的持久化交接与链条状态；若为失败/中断且原链有后续交接，则保留快照供「重试」继承 */
+export async function clearRunGroupState(runId: string, opts?: { preserveChainForRetry?: boolean }): Promise<void> {
+  if (opts?.preserveChainForRetry) {
+    const chain = await getSetting<GroupChain>(CHAIN_KEY(runId));
+    if (chain && (chain.queue.length || chain.returnToCoordinator)) {
+      await setSetting(FAILED_CHAIN_KEY(runId), chain);
+    }
+  }
   await Promise.all([deleteSetting(HANDOFF_KEY(runId)), deleteSetting(CHAIN_KEY(runId))]);
+}
+
+/** 群聊按失败 runId 重试：保留原目标 Bot，并继承该次运行原本挂载的 GroupChain（后续队列 / 交回协调者） */
+export async function retryGroupRun(
+  conv: Conv,
+  failedRun: typeof schema.runs.$inferSelect,
+  opts: { prompt?: string; authorUserId?: string | null },
+  startRun: StartRun,
+): Promise<{ conversationId: string; runId: string }> {
+  if (conv.kind !== 'group') throw Object.assign(new Error('仅群聊支持按运行重试'), { statusCode: 400 });
+  if (failedRun.status !== 'failed' && failedRun.status !== 'cancelled') {
+    throw Object.assign(new Error('只能重试已失败或已停止的任务'), { statusCode: 400 });
+  }
+  const members = await groupMembers(conv);
+  const member = members.find((m) => m.id === failedRun.botId);
+  if (!member) throw Object.assign(new Error('该 Bot 已不在群聊中'), { statusCode: 404 });
+
+  const savedChain = await getSetting<GroupChain>(FAILED_CHAIN_KEY(failedRun.id));
+  let text = opts.prompt?.trim() ?? '';
+  if (!text) {
+    const [triggerMsg] = await db
+      .select({ content: schema.messages.content })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, conv.id), eq(schema.messages.role, 'user'), eq(schema.messages.runId, failedRun.id)))
+      .orderBy(asc(schema.messages.seq))
+      .limit(1);
+    const raw = (triggerMsg?.content as any)?.content;
+    const rawText = typeof raw === 'string'
+      ? raw
+      : Array.isArray(raw)
+        ? raw.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('\n')
+        : '';
+    const cleaned = rawText.trim();
+    text = cleaned && !cleaned.startsWith('【')
+      ? cleaned
+      : '请重新尝试并完成上一轮因中断未完成的任务。';
+  }
+  const hasMention = text.includes(`@${member.name}`);
+  const finalText = hasMention ? text : `@${member.name} ${text}`;
+
+  const started = await startRun({
+    botId: member.id,
+    conversationId: conv.id,
+    text: finalText,
+    trigger: 'user',
+    authorUserId: opts.authorUserId ?? null,
+  });
+  if (savedChain) {
+    await attachChain(started.runId, savedChain);
+    await deleteSetting(FAILED_CHAIN_KEY(failedRun.id));
+  }
+  await dropStaleUserInboxForBot(conv, member.id).catch(() => {});
+  return started;
 }
 
 export async function groupMembers(conv: Conv) {
@@ -362,7 +422,7 @@ export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSe
     getSetting<StoredHandoff>(HANDOFF_KEY(run.id)),
     getSetting<GroupChain>(CHAIN_KEY(run.id)),
   ]);
-  await clearRunGroupState(run.id);
+  await clearRunGroupState(run.id, { preserveChainForRetry: status !== 'succeeded' });
   const chain: GroupChain = chainSaved ?? { queue: [] };
 
   // 1. 若有用户给刚空闲的 Bot（或其他空闲 Bot）发了插话，优先响应

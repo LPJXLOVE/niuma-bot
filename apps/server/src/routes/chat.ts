@@ -664,6 +664,15 @@ export async function chatRoutes(app: FastifyInstance) {
     return { ok: true, stoppedDelegations };
   });
 
+  /** 群聊按失败/已停止的 runId 重试：保留目标 Bot 并继承原接力链（后续队列 / 交回协调者） */
+  app.post<{ Params: { id: string } }>('/api/runs/:id/retry', async (req) => {
+    const run = await runOf(req, req.params.id);
+    const conv = await conversationOf(req, run.conversationId);
+    const { prompt } = z.object({ prompt: z.string().max(20_000).optional() }).parse(req.body ?? {});
+    const { retryGroupRun } = await import('../lib/groups.js');
+    return retryGroupRun(conv, run, { prompt, authorUserId: tenant(req).userId }, startRun);
+  });
+
   /** 对话没在跑、但派出去的任务还在做：一起停掉 */
   app.post<{ Params: { id: string } }>('/api/conversations/:id/stop-delegations', async (req) => {
     await conversationOf(req, req.params.id);
