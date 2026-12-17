@@ -62,6 +62,11 @@ process.on('exit', killAllAgents);
 class Transcript {
   messages: Msg[] = [];
   private parts: any[] = [];
+  private committed = 0;
+  constructor(private onCommitted?: (batch: Msg[]) => void) {}
+  get committedCount() {
+    return this.committed;
+  }
   text(t: string) {
     if (!t.trim()) return;
     const last = this.parts[this.parts.length - 1];
@@ -84,6 +89,11 @@ class Transcript {
       role: 'tool',
       content: [{ type: 'tool-result', toolCallId, toolName, output: isError ? { type: 'error-text', value } : { type: 'text', value } }],
     });
+    if (this.onCommitted && this.messages.length > this.committed) {
+      const batch = this.messages.slice(this.committed);
+      this.committed = this.messages.length;
+      this.onCommitted(batch);
+    }
   }
   flush() {
     if (this.parts.length) this.messages.push({ role: 'assistant', content: this.parts });
@@ -306,6 +316,8 @@ export async function runExternalAgent(
     userProfile?: MemoryRow[];
     queryEmbedding?: number[] | null;
     skills: { id: string; name: string; description: string; content: string }[];
+    /** 每完成一步工具调用后立即回调，用于增量持久化防止长任务崩溃丢进度 */
+    onStepPersist?: (batch: Msg[]) => void;
   },
 ) {
   const { bot, runId, conversationId } = ctx;
@@ -327,7 +339,7 @@ export async function runExternalAgent(
   // 技能同步成本机 Agent 原生的技能文件夹；失败不影响运行
   await syncNativeSkills(cwd, bot.engine, opts.skills).catch((e) => console.error('[skills] 同步失败', e?.message ?? e));
 
-  const t = new Transcript();
+  const t = new Transcript(opts.onStepPersist);
   let sessionId = opts.sessionId;
   let failure: string | null = null;
   let ignoreNonZeroExit = false;
@@ -912,7 +924,7 @@ export async function runExternalAgent(
     failure = `${spec.command} 在工具调用尚未完成时中断退出`;
   }
   const staleSession = !!failure && isStaleSessionFailure({ resumed: !!opts.sessionId, stderr, failure, engine: bot.engine, turns: (usage as any)?.turns });
-  return { messages: t.messages, usage, failure, staleSession };
+  return { messages: t.messages, persistedCount: t.committedCount, usage, failure, staleSession };
 }
 
 // ---------- Codex 事件 → 工具调用 ----------

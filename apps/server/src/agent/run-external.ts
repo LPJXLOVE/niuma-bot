@@ -130,6 +130,18 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
     : boardText
       ? `${boardText}\n\n## 当前子任务\n${rawPrompt}`
       : rawPrompt;
+  let persistChain = Promise.resolve();
+  const enqueuePersist = (batch: { role: 'assistant' | 'tool'; content: any[] }[]) => {
+    if (!batch.length) return;
+    persistChain = persistChain.then(() =>
+      appendMessages(
+        conversationId,
+        batch.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot.id, content: stripNul(m) as any })),
+      ),
+    ).catch((err: any) => {
+      console.error('[run-external] 增量持久化步骤失败', err?.message ?? err);
+    });
+  };
   const callAgent = (sid: string | null, recap: string) =>
     runExternalAgent(ctx, {
       prompt: `${team}${recap}\n\n## 当前请求\n${prompt}`,
@@ -141,6 +153,7 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
       userProfile,
       queryEmbedding,
       skills,
+      onStepPersist: enqueuePersist,
     });
   let r = await callAgent(sessionId, priorRecap);
   if (r.staleSession) {
@@ -160,10 +173,12 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
       : '';
     r = await callAgent(null, recap);
   }
-  if (r.messages.length) {
+  await persistChain;
+  const remaining = r.messages.slice('persistedCount' in r && typeof r.persistedCount === 'number' ? r.persistedCount : 0);
+  if (remaining.length) {
     await appendMessages(
       conversationId,
-      r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot.id, content: stripNul(m) as any })),
+      remaining.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot.id, content: stripNul(m) as any })),
     );
   }
   await db.update(schema.runs).set({ usage: r.usage as any, ...normalizeUsage(r.usage) }).where(eq(schema.runs.id, runId));
