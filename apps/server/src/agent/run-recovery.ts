@@ -4,13 +4,53 @@ import { publish } from '../lib/events.js';
 import { clearRunGroupState, completeFanoutTask, drain } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
 import { fullReply, publishTeam } from '../lib/notify.js';
-import { deliverDelegation, startRun } from '../queue/index.js';
+import { redis } from '../lib/redis.js';
+import { deliverDelegation, runQueue, startRun } from '../queue/index.js';
 
-/** BullMQ 已确认工作进程丢失。保留已写入的结果，结束旧审批，不重放可能有副作用的工具。 */
+const AUTO_WAKE_TRIGGERS = new Set(['user', 'group', 'routine', 'delegate']);
+
+/**
+ * 进程重启/崩溃自愈（借鉴 Managed Agents wake(sessionId)）：
+ * 若中断的运行尚未执行任何工具调用（严格无副作用）且未自动恢复过，直接无感重入队续跑；
+ * 否则保留已增量落盘的已完成步骤，结束旧审批并标为失败，交由用户确认后从断点继续。
+ */
 export async function interruptStalledRun(runId: string) {
   const error = '执行进程中断，请检查已完成的工作后重试';
   const [original] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId));
   if (!original || !['running', 'waiting_approval'].includes(original.status)) return false;
+
+  // 0 次工具调用且仅允许自动恢复一次：严格无副作用，直接 wake 重入队
+  if (original.status === 'running' && AUTO_WAKE_TRIGGERS.has(original.trigger)) {
+    const [hadTool] = await db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.runId, runId), eq(schema.messages.role, 'tool')))
+      .limit(1);
+    if (!hadTool) {
+      const firstWake = await redis.set(`run:autorecovered:${runId}`, '1', 'EX', 600, 'NX').catch(() => null);
+      if (firstWake === 'OK') {
+        const [requeued] = await db
+          .update(schema.runs)
+          .set({ status: 'queued' })
+          .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')))
+          .returning();
+        if (requeued) {
+          const { releaseBotLock } = await import('../lib/run-control.js');
+          await releaseBotLock(requeued.botId, runId);
+          await publish(requeued.conversationId, {
+            type: 'run-queued',
+            runId,
+            botId: requeued.botId,
+            createdAt: requeued.createdAt.toISOString(),
+            reason: '服务重启，正在自动恢复任务',
+          });
+          await runQueue.add('run', { runId }, { jobId: `${runId}-wake-${Date.now()}`, removeOnComplete: 1000, removeOnFail: 1000 });
+          console.log(`[recovery] 无副作用任务自动唤醒续跑：${runId}`);
+          return true;
+        }
+      }
+    }
+  }
   const { listFollowups, removeFollowups, drainFollowups } = await import('../lib/followups.js');
   const alreadySent = (await listFollowups(original.conversationId)).filter((f) =>
     f.runId === runId && ['sending', 'delivered'].includes(f.status));
