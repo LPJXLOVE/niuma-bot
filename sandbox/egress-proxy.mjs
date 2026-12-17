@@ -141,13 +141,28 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
     return want.length === got.length && timingSafeEqual(want, got) ? tag : null;
   }
 
+  function redactText(str, needles) {
+    let out = str;
+    for (const n of needles) {
+      if (n.length >= 6) out = out.split(n).join('***');
+    }
+    return out;
+  }
+
   /**
    * 零暴露凭据注入：沙箱内只持有不透明占位符（如 NIUMA_SECRET_REF_xxx），
    * 代理在请求发往绑定域名时才把请求头里的占位符替换成真实凭据；若发往未绑定域名则直接拦截。
    */
   function applySecretRules(headers, targetHost, rules) {
-    if (!rules?.length) return { ok: true, headers };
+    if (!rules?.length) return { ok: true, headers, usedValues: [] };
     const out = { ...headers };
+    const usedValues = [];
+    const addNeedle = (val) => {
+      if (!val || val.length < 6) return;
+      if (!usedValues.includes(val)) usedValues.push(val);
+      const enc = encodeURIComponent(val);
+      if (enc !== val && !usedValues.includes(enc)) usedValues.push(enc);
+    };
     for (const [k, v] of Object.entries(out)) {
       if (v === undefined) continue;
       const replaceOne = (str) => {
@@ -158,6 +173,7 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
             return { blocked: true, reason: `凭据占位符仅允许发往绑定域名，已拦截发往 ${targetHost} 的请求` };
           }
           cur = cur.split(rule.placeholder).join(rule.value);
+          addNeedle(rule.value);
         }
         return { blocked: false, value: cur };
       };
@@ -175,7 +191,7 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
         out[k] = r.value;
       }
     }
-    return { ok: true, headers: out };
+    return { ok: true, headers: out, usedValues };
   }
 
   /** 这次请求能不能出去：返回 { ok, tag, reason } */
@@ -241,18 +257,45 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
     }
     // 连解析好的地址；Host 按目标域名（/__https/ 网关走上游 TLS，普通代理走 HTTP）
     const reqFn = target.proto === 'https' ? https.request : http.request;
+    const upHeaders = { ...injected.headers, host: target.hostHeader };
+    if (injected.usedValues.length) {
+      for (const hk of Object.keys(upHeaders)) {
+        if (hk.toLowerCase() === 'accept-encoding') delete upHeaders[hk];
+      }
+      upHeaders['accept-encoding'] = 'identity';
+    }
     const up = reqFn(
       {
         host: r0.ip,
         port: target.port,
         method: req.method,
         path: target.path,
-        headers: { ...injected.headers, host: target.hostHeader },
+        headers: upHeaders,
         ...(target.proto === 'https' ? { servername: target.host } : {}),
       },
       (r) => {
-        res.writeHead(r.statusCode ?? 502, r.headers);
-        r.pipe(res);
+        if (!injected.usedValues.length) {
+          res.writeHead(r.statusCode ?? 502, r.headers);
+          r.pipe(res);
+          return;
+        }
+        // 注入过真实凭据的响应：对响应头与响应体回显做脱敏，防止上游回显把明文凭据漏回沙箱
+        const cleanHeaders = {};
+        for (const [hk, hv] of Object.entries(r.headers)) {
+          const lower = hk.toLowerCase();
+          if (hv === undefined || lower === 'content-length' || lower === 'transfer-encoding') continue;
+          cleanHeaders[hk] = Array.isArray(hv)
+            ? hv.map((item) => redactText(String(item), injected.usedValues))
+            : redactText(String(hv), injected.usedValues);
+        }
+        const chunks = [];
+        r.on('data', (d) => chunks.push(d));
+        r.on('end', () => {
+          const scrubbed = Buffer.from(redactText(Buffer.concat(chunks).toString('utf8'), injected.usedValues), 'utf8');
+          cleanHeaders['content-length'] = String(scrubbed.length);
+          res.writeHead(r.statusCode ?? 502, cleanHeaders);
+          res.end(scrubbed);
+        });
       },
     );
     // 客户端没等响应就走了：上游连接也断掉（req 的 close 在请求体读完就会触发，不能用它）

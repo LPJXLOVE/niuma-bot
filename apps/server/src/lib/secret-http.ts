@@ -117,6 +117,13 @@ export async function executeSecretHttp(opts: SecretHttpInput) {
           if (encoded !== resolved.value) redactNeedles.push(encoded);
         }
       }
+      if (!resolved.domains?.length && opts.allowHosts.some((h) => h.trim() === '*')) {
+        return {
+          ok: false,
+          error: `凭据「${name}」未绑定域名，且当前网络权限为全开放（*），为防止凭据外泄已拦截；请先在保险箱为该凭据绑定允许的域名`,
+          networkBlocked: [targetHost],
+        };
+      }
       if (resolved.domains && !hostMatches(targetHost, resolved.domains)) {
         return {
           ok: false,
@@ -187,10 +194,13 @@ export async function executeSecretHttp(opts: SecretHttpInput) {
   const timeoutMs = Math.min(Math.max(opts.timeoutSec ?? 30, 1), 120) * 1000;
   const reqHeaders: Record<string, string> = {};
   for (const [k, v] of Object.entries(injectedHeaders)) {
-    if (k.toLowerCase() === 'host') continue;
+    const lower = k.toLowerCase();
+    if (lower === 'host' || lower === 'accept-encoding') continue;
     reqHeaders[k] = v;
   }
   reqHeaders.host = u.host;
+  // 强制 identity 明文响应，避免 gzip/br 压缩字节导致响应乱码及回显脱敏失效
+  reqHeaders['accept-encoding'] = 'identity';
   if (injectedBody !== undefined && !Object.keys(reqHeaders).some((k) => k.toLowerCase() === 'content-length')) {
     reqHeaders['content-length'] = String(Buffer.byteLength(injectedBody, 'utf8'));
   }

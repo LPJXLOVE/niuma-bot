@@ -89,10 +89,12 @@ describe('Managed Agents 加固：零暴露凭据代理 + 结构化检查点', (
         req.end();
       });
 
-    // 1. 绑定域名：上游收到注入后的真实凭据
+    // 1. 绑定域名：上游收到注入后的真实凭据，且代理把上游回显的凭据脱敏为 ***
     const good = await sendViaProxy(`http://api.good.test:${upstream.port}/v1/data`);
     assert.equal(good.status, 200);
     assert.equal(upstream.received.at(-1)?.auth, `Bearer ${realValue}`);
+    assert.ok(!good.body.includes(realValue), '代理响应体不得把明文凭据回传给沙箱');
+    assert.match(good.body, /\*\*\*/);
 
     // 2. 未绑定域名：代理直接 403 拦截，上游完全收不到请求
     const countBefore = upstream.received.length;
@@ -132,12 +134,24 @@ describe('Managed Agents 加固：零暴露凭据代理 + 结构化检查点', (
     assert.match(String(wrongDomain.error), /仅绑定域名/);
     assert.equal(auditLog.length, 0, '被拦截请求不能产生凭据使用审计');
 
-    // 3. 单次 DNS 解析绑定 IP（防 DNS Rebinding）+ Header/Query/Body 全注入 + 明文与 URL 编码回显均脱敏
+    // 2.5 未绑定域名的凭据在 allowHosts=['*'] 全开放模式下拦截，防止外泄
+    const unboundBlocked = await executeSecretHttp({
+      url: `http://any.test:${upstream.port}/leak`,
+      headers: { Authorization: 'Bearer {{secret:UNBOUND}}' },
+      allowHosts: ['*'],
+      resolveSecret: async () => ({ id: 'sec_2', value: realSecret, domains: null }),
+      onSecretUsed: async (n) => { auditLog.push(n); },
+      blockPrivate: false,
+    });
+    assert.match(String(unboundBlocked.error), /未绑定域名/);
+    assert.equal(auditLog.length, 0);
+
+    // 3. 单次 DNS 解析绑定 IP（防 DNS Rebinding）+ Header/Query/Body 全注入 + 强制 identity + 明文与 URL 编码回显均脱敏
     let lookupCalls = 0;
     const ok = await executeSecretHttp({
       url: `http://api.allowed.test:${upstream.port}/ok?token={{secret:API_KEY}}`,
       method: 'POST',
-      headers: { Authorization: 'Bearer {{secret:API_KEY}}', 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer {{secret:API_KEY}}', 'Content-Type': 'application/json', 'Accept-Encoding': 'gzip, br' },
       body: JSON.stringify({ key: '{{secret:API_KEY}}' }),
       allowHosts: ['api.allowed.test'],
       resolveSecret,

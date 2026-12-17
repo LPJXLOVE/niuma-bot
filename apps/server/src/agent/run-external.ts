@@ -135,6 +135,12 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
   }
 
   const rawPrompt = typeof c === 'string' ? c : (c ?? []).map((part: any) => part.text ?? '').join('');
+  const lastSpokenSeq = group
+    ? ([...history].reverse().find((m) => m.role === 'assistant' && m.authorBotId === activeBot.id)?.seq ?? 0)
+    : 0;
+  // 群里某成员若长时间未发言（lastSpokenSeq < checkpoint.seq），即使它已有旧 CLI session，
+  // 也要补注一次 checkpointBlock，避免 recentHistory 截断后出现 lastSpokenSeq..checkpoint.seq 的上下文断层
+  const needsCheckpointForResume = Boolean(group && checkpoint.seq > 0 && lastSpokenSeq < checkpoint.seq);
   const prompt = group
     ? `${groupContext(conv!, members, activeBot.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(recentHistory, activeBot.id, names)}`
     : boardText
@@ -154,7 +160,7 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
   };
   const callAgent = (sid: string | null, recap: string) =>
     runExternalAgent(ctx, {
-      prompt: `${team}${sid ? '' : checkpointBlock}${recap}\n\n## 当前请求\n${prompt}`,
+      prompt: `${team}${!sid || needsCheckpointForResume ? checkpointBlock : ''}${recap}\n\n## 当前请求\n${prompt}`,
       attachments: attachmentsOf(c),
       sessionId: sid,
       sessionKey: engineKey,
