@@ -35,6 +35,55 @@ async function snapshotOnce(bot: RunContext['bot'], runId: string) {
   await takeSnapshot(bot, runId).then((r) => { if (!r.ok) console.warn('[snapshot]', bot.id, r.reason); }).catch((e) => console.error('[snapshot] 出错', e?.message ?? e));
 }
 
+/** 宿主侧零暴露 HTTP 请求工具（不依赖 Docker 云电脑，云端模型与本机 CLI MCP 桥共用） */
+export function httpRequestTools(ctx: RunContext): ToolSet {
+  return {
+    http_request: tool({
+      description:
+        '在宿主机安全发起 HTTP/HTTPS 请求（零凭据暴露）：请求头、URL 查询参数或请求体中可用 {{secret:凭据名}} 引用保险箱凭据，由宿主机校验绑定域名、网络白名单并单次 DNS 绑定 IP 后直接注入，沙箱与环境变量中不会出现明文密钥。调用外部 API 时优先于 bash+curl 使用。',
+      inputSchema: z.object({
+        url: z.string().describe('目标 http:// 或 https:// 网址（查询参数支持 {{secret:名称}}）'),
+        method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']).optional().describe('HTTP 方法，默认 GET'),
+        headers: z.record(z.string(), z.string()).optional().describe('请求头，可用 {{secret:名称}} 注入保险箱凭据'),
+        body: z.string().optional().describe('请求体（字符串 / JSON 文本，支持 {{secret:名称}}）'),
+        timeoutSec: z.number().int().min(1).max(120).optional().describe('超时秒数，默认 30'),
+      }),
+      execute: async ({ url, method, headers, body, timeoutSec }) => {
+        const [{ executeSecretHttp }, { egressAllowList, secretDomains }] = await Promise.all([
+          import('../../lib/secret-http.js'),
+          import('../../lib/egress.js'),
+        ]);
+        const allowHosts = await egressAllowList(ctx.bot, ctx.conversationId);
+        return executeSecretHttp({
+          url,
+          method,
+          headers,
+          body,
+          timeoutSec,
+          allowHosts,
+          resolveSecret: async (name) => {
+            const s = await getSecret(ctx.bot.teamId, name);
+            if (!s) return null;
+            const value = typeof s.value === 'string' ? s.value : (s.value.password ?? s.value.value ?? '');
+            if (!value) return null;
+            return { id: s.row.id, value, domains: secretDomains(s.row.domain ?? null) };
+          },
+          onSecretUsed: async (name, id) => {
+            await audit({
+              teamId: ctx.bot.teamId,
+              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+              action: 'secret.use',
+              target: { type: 'secret', id },
+              summary: `通过零暴露 HTTP 代理使用凭据 ${name}`,
+              detail: { runId: ctx.runId },
+            });
+          },
+        });
+      },
+    }),
+  };
+}
+
 export function sandboxTools(ctx: RunContext): ToolSet {
   // as：以这个 Bot 的身份在云电脑里执行（每个 Bot 是独立的 Linux 用户，看不到其他 Bot 的私有目录）；浏览器用 owner 区分标签页
   const call = async (route: Parameters<typeof sandboxCall>[1], body: unknown, timeoutMs?: number) => {
@@ -267,49 +316,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       inputSchema: z.object({ path: z.string().optional().describe('默认 /workspace') }),
       execute: async (input) => (await local())?.list(input) ?? call('/fs/list', input),
     }),
-    http_request: tool({
-      description:
-        '在宿主机安全发起 HTTP/HTTPS 请求（零凭据暴露）：请求头、URL 查询参数或请求体中可用 {{secret:凭据名}} 引用保险箱凭据，由宿主机校验绑定域名、网络白名单并单次 DNS 绑定 IP 后直接注入，沙箱与环境变量中不会出现明文密钥。调用外部 API 时优先于 bash+curl 使用。',
-      inputSchema: z.object({
-        url: z.string().describe('目标 http:// 或 https:// 网址（查询参数支持 {{secret:名称}}）'),
-        method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']).optional().describe('HTTP 方法，默认 GET'),
-        headers: z.record(z.string(), z.string()).optional().describe('请求头，可用 {{secret:名称}} 注入保险箱凭据'),
-        body: z.string().optional().describe('请求体（字符串 / JSON 文本，支持 {{secret:名称}}）'),
-        timeoutSec: z.number().int().min(1).max(120).optional().describe('超时秒数，默认 30'),
-      }),
-      execute: async ({ url, method, headers, body, timeoutSec }) => {
-        const [{ executeSecretHttp }, { egressAllowList, secretDomains }] = await Promise.all([
-          import('../../lib/secret-http.js'),
-          import('../../lib/egress.js'),
-        ]);
-        const allowHosts = await egressAllowList(ctx.bot, ctx.conversationId);
-        return executeSecretHttp({
-          url,
-          method,
-          headers,
-          body,
-          timeoutSec,
-          allowHosts,
-          resolveSecret: async (name) => {
-            const s = await getSecret(ctx.bot.teamId, name);
-            if (!s) return null;
-            const value = typeof s.value === 'string' ? s.value : (s.value.password ?? s.value.value ?? '');
-            if (!value) return null;
-            return { id: s.row.id, value, domains: secretDomains(s.row.domain ?? null) };
-          },
-          onSecretUsed: async (name, id) => {
-            await audit({
-              teamId: ctx.bot.teamId,
-              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
-              action: 'secret.use',
-              target: { type: 'secret', id },
-              summary: `通过零暴露 HTTP 代理使用凭据 ${name}`,
-              detail: { runId: ctx.runId },
-            });
-          },
-        });
-      },
-    }),
+    ...httpRequestTools(ctx),
     browser_navigate: tool({
       description:
         '用当前浏览器（云电脑或用户本机 Chrome 扩展，以系统提示为准）打开网址。返回页面标题、正文文本和可交互元素列表，每个元素前的 [编号] 用于点击、输入等操作（iframe 里的元素编号形如 2.5）。浏览器的登录状态会保留。',

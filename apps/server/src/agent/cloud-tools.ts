@@ -24,6 +24,7 @@ import { groupTools } from './group-tools.js';
 import { guardTools } from './guard.js';
 import { groupMembers } from '../lib/groups.js';
 import { deliveryTools, pageTools, sandboxTools, teamTools, vaultTools } from './tools/builtin.js';
+import { httpRequestTools } from './tools/sandbox.js';
 import { mobileTools } from './tools/mobile.js';
 import { getEngineCapabilities } from './adapters/types.js';
 import { userFormTools } from '../lib/user-forms.js';
@@ -354,6 +355,7 @@ async function bridgeTeamTools(ctx: RunContext) {
   // 没有原生提问工具的引擎（Codex、DeepSeek Harness、通用 ACP）：通过桥提供表单工具，靠指令引导模型在需要用户拿主意时使用
   const form: ToolSet = getEngineCapabilities(ctx.bot.engine).question.via === 'bridge' ? userFormTools(ctx, { notify: true }) : {};
   const secretReq: ToolSet = ctx.trigger !== 'exchange' ? secretRequestTools(ctx) : {};
+  const hostHttp: ToolSet = ctx.trigger !== 'exchange' ? httpRequestTools(ctx) : {};
   let groupSet: ToolSet = {};
   if (ctx.trigger !== 'exchange') {
     const [[conv], [run]] = await Promise.all([
@@ -367,8 +369,8 @@ async function bridgeTeamTools(ctx: RunContext) {
   }
   const groupNames = new Set(Object.keys(groupSet));
   return Object.fromEntries(
-    Object.entries({ ...teamTools(ctx), ...groupSet, ...deliveryTools(ctx), ...form, ...secretReq } as ToolSet).filter(([name]) =>
-      name !== 'get_current_time' && (name === USER_FORM_TOOL || name === SECRET_REQUEST_TOOL || groupNames.has(name) || !ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))),
+    Object.entries({ ...teamTools(ctx), ...groupSet, ...deliveryTools(ctx), ...form, ...secretReq, ...hostHttp } as ToolSet).filter(([name]) =>
+      name !== 'get_current_time' && (name === USER_FORM_TOOL || name === SECRET_REQUEST_TOOL || name === 'http_request' || groupNames.has(name) || !ctx.bot.enabledTools || ctx.bot.enabledTools.includes(name))),
   );
 }
 
