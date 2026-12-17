@@ -218,6 +218,38 @@ export async function executeRun(runId: string) {
   // 排查卡在哪里、下一轮接着做时都要用到；没做完的那一步不写（工具调用没有结果，历史会不合法）
   const completedSteps: ModelMessage[][] = [];
   let persistedSteps = false;
+  let persistedStepCount = 0;
+  let stepPersistChain = Promise.resolve();
+  const persistCompletedSteps = () => {
+    stepPersistChain = stepPersistChain.then(async () => {
+      if (persistedStepCount >= completedSteps.length) return;
+      const from = persistedStepCount;
+      const to = completedSteps.length;
+      const { listFollowups, removeFollowups } = await import('../lib/followups.js');
+      const items = deliveredByStep.size
+        ? new Map((await listFollowups(conversationId)).map((f) => [f.id, f]))
+        : new Map<string, any>();
+      const placed: string[] = [];
+      const rows: Omit<typeof schema.messages.$inferInsert, 'seq'>[] = [];
+      for (let i = from; i < to; i++) {
+        for (const id of deliveredByStep.get(i) ?? []) {
+          const f = items.get(id);
+          if (!f) continue;
+          placed.push(id);
+          rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any });
+        }
+        for (const m of completedSteps[i]) {
+          rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: run.botId, content: stripNul(m) as any });
+        }
+      }
+      if (rows.length) await appendMessages(conversationId, rows);
+      if (placed.length) await removeFollowups(conversationId, placed);
+      persistedStepCount = to;
+    }).catch((err: any) => {
+      console.error('[run] 增量持久化步骤失败', err?.message ?? err);
+    });
+    return stepPersistChain;
+  };
   // 追加消息是在第几步之前交给 Bot 的：写记录时插在那一步前面。
   // 步数按整次运行算（切换备用模型、撑爆后接着做会再调一次模型，新一次的步数从 0 开始，要加上之前完成的步数）
   const deliveredByStep = new Map<number, string[]>();
@@ -552,6 +584,7 @@ export async function executeRun(runId: string) {
         onLanguageModelCallEnd: usageRecorder({ runId }),
         onStepEnd: (st) => {
           completedSteps.push(st.response.messages as ModelMessage[]);
+          void persistCompletedSteps();
           const used = (st as any).usage?.inputTokens;
           if (typeof used === 'number' && used > 0) lastOkInput = used;
         },
@@ -767,31 +800,21 @@ export async function executeRun(runId: string) {
       }
     }
 
-    // 等追加消息都有了结果（交给 Bot / 没来得及），再写记录
+    // 等追加消息都有了结果（交给 Bot / 没来得及），并刷完所有已完成步骤的增量持久化
     followSub?.disconnect();
     await steerChain;
     await Promise.all(outcomes);
     const responseMessages = [...preFallbackMessages, ...(await result.responseMessages)];
-    if (deliveredByStep.size) {
-      // 追加消息按交给 Bot 的位置插进这一轮的记录：第 N 步之前
-      const items = new Map((await fu.listFollowups(conversationId)).map((f) => [f.id, f]));
-      const rows: Omit<typeof schema.messages.$inferInsert, 'seq'>[] = [];
-      // 整次运行的所有步骤（含切换备用模型、撑爆接着做之前完成的），不只是最后一次调用的
-      completedSteps.forEach((msgs, i) => {
-        for (const id of deliveredByStep.get(i) ?? []) {
-          const f = items.get(id);
-          if (f) rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any });
-        }
-        for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any });
-      });
-      if (rows.length) await appendMessages(conversationId, rows);
-      await fu.removeFollowups(conversationId, [...deliveredByStep.values()].flat());
-      persistedFollowups = true;
-    } else if (responseMessages.length) {
+    await persistCompletedSteps();
+    if (persistedStepCount === 0 && responseMessages.length) {
       await appendMessages(
         conversationId,
         responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any })),
       );
+    }
+    if (deliveredByStep.size) {
+      await fu.removeFollowups(conversationId, [...deliveredByStep.values()].flat());
+      persistedFollowups = true;
     }
     persistedSteps = true;
     const total = await result.totalUsage;
@@ -814,27 +837,11 @@ export async function executeRun(runId: string) {
       status = 'failed';
       error = e?.responseBody ? `${e.message}: ${String(e.responseBody).slice(0, 500)}` : (e?.message ?? String(e));
     }
-    // 已经完成的步骤：停止 / 失败也写进记录（追加消息按交给 Bot 的位置插在对应步骤前面）
-    if (!persistedSteps && completedSteps.length) {
-      try {
-        const { listFollowups, removeFollowups } = await import('../lib/followups.js');
-        const items = new Map((await listFollowups(conversationId)).filter((f) => f.status === 'delivered' && f.runId === runId).map((f) => [f.id, f]));
-        const placed: string[] = [];
-        const rows: Omit<typeof schema.messages.$inferInsert, 'seq'>[] = [];
-        completedSteps.forEach((msgs, i) => {
-          for (const id of deliveredByStep.get(i) ?? []) {
-            const f = items.get(id);
-            if (!f) continue;
-            placed.push(id);
-            rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any });
-          }
-          for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: run.botId, content: stripNul(m) as any });
-        });
-        if (rows.length) await appendMessages(conversationId, rows);
-        if (placed.length) await removeFollowups(conversationId, placed);
-      } catch (err: any) {
-        console.error('[run] 保存已完成的步骤失败', err?.message ?? err);
-      }
+    // 刷完尚未落盘的已完成步骤（已增量落盘的不重复写入）
+    if (!persistedSteps && completedSteps.length > persistedStepCount) {
+      await persistCompletedSteps();
+    } else {
+      await stepPersistChain;
     }
     // 已经交给 Bot 的追加消息：这一轮失败 / 停止也要留在记录里
     if (!persistedFollowups) {
