@@ -141,6 +141,21 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
     return want.length === got.length && timingSafeEqual(want, got) ? tag : null;
   }
 
+  const MAX_REDACT_BYTES = 2 * 1024 * 1024;
+  function isTextContentType(ct) {
+    if (!ct) return true;
+    const base = String(ct).split(';', 1)[0].trim().toLowerCase();
+    return (
+      base.startsWith('text/') ||
+      base === 'application/json' ||
+      base.endsWith('+json') ||
+      base === 'application/xml' ||
+      base.endsWith('+xml') ||
+      base === 'application/javascript' ||
+      base === 'application/x-www-form-urlencoded'
+    );
+  }
+
   function redactText(str, needles) {
     let out = str;
     for (const n of needles) {
@@ -279,18 +294,45 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
           r.pipe(res);
           return;
         }
-        // 注入过真实凭据的响应：对响应头与响应体回显做脱敏，防止上游回显把明文凭据漏回沙箱
+        // 注入过真实凭据的响应：响应头一律脱敏；仅对 ≤2MB 的文本类响应体做脱敏，二进制/大文件直接流式透传防损坏与 OOM
+        const textResponse = isTextContentType(r.headers['content-type']);
         const cleanHeaders = {};
         for (const [hk, hv] of Object.entries(r.headers)) {
           const lower = hk.toLowerCase();
-          if (hv === undefined || lower === 'content-length' || lower === 'transfer-encoding') continue;
+          if (hv === undefined) continue;
+          if (textResponse && (lower === 'content-length' || lower === 'transfer-encoding')) continue;
           cleanHeaders[hk] = Array.isArray(hv)
             ? hv.map((item) => redactText(String(item), injected.usedValues))
             : redactText(String(hv), injected.usedValues);
         }
+        if (!textResponse) {
+          res.writeHead(r.statusCode ?? 502, cleanHeaders);
+          r.pipe(res);
+          return;
+        }
         const chunks = [];
-        r.on('data', (d) => chunks.push(d));
+        let bufferedBytes = 0;
+        let streaming = false;
+        r.on('data', (d) => {
+          if (streaming) {
+            res.write(d);
+            return;
+          }
+          chunks.push(d);
+          bufferedBytes += d.length;
+          if (bufferedBytes > MAX_REDACT_BYTES) {
+            streaming = true;
+            res.writeHead(r.statusCode ?? 502, cleanHeaders);
+            const prefix = Buffer.from(redactText(Buffer.concat(chunks).toString('utf8'), injected.usedValues), 'utf8');
+            chunks.length = 0;
+            res.write(prefix);
+          }
+        });
         r.on('end', () => {
+          if (streaming) {
+            res.end();
+            return;
+          }
           const scrubbed = Buffer.from(redactText(Buffer.concat(chunks).toString('utf8'), injected.usedValues), 'utf8');
           cleanHeaders['content-length'] = String(scrubbed.length);
           res.writeHead(r.statusCode ?? 502, cleanHeaders);

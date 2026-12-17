@@ -306,7 +306,11 @@ export function buildStructuralCheckpoint(rows: Row[], prevSummary: string | nul
     }
   }
   const sections: string[] = [];
-  if (prevSummary?.trim()) sections.push(`### 更早阶段摘要\n${prevSummary.trim().slice(0, 2400)}`);
+  if (prevSummary?.trim()) {
+    // 拍平旧摘要里可能存在的「### 更早阶段摘要」标题，避免多轮滚动后出现套娃嵌套
+    const flattenedPrev = prevSummary.trim().replace(/^###\s*更早阶段摘要\s*\n+/, '');
+    sections.push(`### 更早阶段摘要\n${flattenedPrev.slice(0, 2400)}`);
+  }
   if (userDirectives.length) sections.push(`### 阶段指令与交接\n${userDirectives.slice(-12).join('\n')}`);
   if (botConclusions.length) sections.push(`### 阶段结论与进展\n${botConclusions.slice(-12).join('\n')}`);
   if (paths.size) sections.push(`### 涉及产物路径\n${[...paths].slice(-20).map((p) => `- ${p}`).join('\n')}`);

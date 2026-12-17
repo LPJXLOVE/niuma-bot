@@ -15,6 +15,8 @@ after(async () => {
   await pool.end();
 });
 
+const BINARY_SAMPLE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0x01, 0x80, 0x99]);
+
 function startEchoServer(): Promise<{
   server: http.Server;
   port: number;
@@ -22,6 +24,12 @@ function startEchoServer(): Promise<{
 }> {
   const received: { path: string; host?: string; auth?: string; body: string }[] = [];
   const server = http.createServer((req, res) => {
+    if (req.url === '/binary') {
+      received.push({ path: req.url, host: req.headers.host, auth: req.headers.authorization, body: '' });
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(BINARY_SAMPLE.length) });
+      res.end(BINARY_SAMPLE);
+      return;
+    }
     let body = '';
     req.setEncoding('utf8');
     req.on('data', (c) => (body += c));
@@ -104,6 +112,30 @@ describe('Managed Agents 加固：零暴露凭据代理 + 结构化检查点', (
     assert.equal(upstream.received.at(-1)?.auth, `Bearer ${realValue}`);
     assert.ok(!good.body.includes(realValue), '代理响应体不得把明文凭据回传给沙箱');
     assert.match(good.body, /\*\*\*/);
+
+    // 1.5 二进制下载：注入凭据后流式透传，字节原样无损（不被 UTF-8 脱敏破坏）
+    const binBuf = await new Promise<Buffer>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port: proxyPort,
+          method: 'GET',
+          path: `http://api.good.test:${upstream.port}/binary`,
+          headers: {
+            'x-openbot-proxy-auth': gwEnv.OPENBOT_PROXY_AUTH,
+            authorization: `Bearer ${placeholder}`,
+          },
+        },
+        (res) => {
+          const parts: Buffer[] = [];
+          res.on('data', (c: Buffer) => parts.push(c));
+          res.on('end', () => resolve(Buffer.concat(parts)));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.deepEqual(binBuf, BINARY_SAMPLE, '二进制响应必须逐字节无损透传');
 
     // 2. 未绑定域名：代理直接 403 拦截，上游完全收不到请求
     const countBefore = upstream.received.length;
@@ -206,6 +238,9 @@ describe('Managed Agents 加固：零暴露凭据代理 + 结构化检查点', (
     assert.match(cp, /16 秒卡顿/);
     assert.match(cp, /\[剪辑\] 最终结论：已消除 16 秒处 0\.8s 静音卡顿/);
     assert.match(cp, /\/workspace\/tech-shorts\/final\.mp4/);
+    // 多轮滚动压缩不得嵌套多层「### 更早阶段摘要」
+    const cp2 = buildStructuralCheckpoint(rows, cp, names);
+    assert.equal((cp2.match(/### 更早阶段摘要/g) ?? []).length, 1);
   });
 
   it('ensureStructuralCheckpoint（真实 Postgres）：未超 token 预算不写库保缓存；超预算并发单调推进不回滚', async () => {

@@ -40,7 +40,10 @@ function rawTools(ctx: RunContext): ToolSet {
   let tools: ToolSet = { ...sandboxTools(ctx), ...vaultTools(ctx), ...pageTools(ctx), ...deliveryTools(ctx), ...(ctx.patrol ? patrolTools(ctx) : {}) };
   if (ctx.bot.enabledTools) {
     const allow = new Set(ctx.bot.enabledTools);
-    if (allow.has('bash')) allow.add('request_network_access');
+    if (allow.has('bash')) {
+      allow.add('request_network_access');
+      allow.add('http_request');
+    }
     // 申请任务级授权本身什么也不做，只是请用户批准范围：总是可用
     allow.add('request_task_permissions');
     // 改动单本身就是请用户审批；回报结果只是记账：总是可用
