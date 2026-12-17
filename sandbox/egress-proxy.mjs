@@ -10,6 +10,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 // 内网、回环、链路本地（含云厂商元数据 169.254.169.254）、运营商 NAT、组播等：
@@ -44,10 +45,38 @@ export function parseTarget(method, url) {
     const m = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(url);
     return m ? { host: m[1], port: Number(m[2]) } : null;
   }
+  const gw = /^\/__https\/([^/?#]+)(\/.*)?$/.exec(url);
+  if (gw) {
+    try {
+      const u = new URL(`https://${gw[1]}${gw[2] || '/'}`);
+      return { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port || 443) };
+    } catch {
+      return null;
+    }
+  }
   try {
     const u = new URL(url);
     if (u.protocol !== 'http:') return null;
     return { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port || 80) };
+  } catch {
+    return null;
+  }
+}
+
+function parseHttpTarget(url) {
+  const gw = /^\/__https\/([^/?#]+)(\/.*)?$/.exec(url);
+  if (gw) {
+    try {
+      const u = new URL(`https://${gw[1]}${gw[2] || '/'}`);
+      return { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port || 443), proto: 'https', path: u.pathname + u.search, hostHeader: u.host };
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'http:') return null;
+    return { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port || 80), proto: 'http', path: u.pathname + u.search, hostHeader: u.host };
   } catch {
     return null;
   }
@@ -69,8 +98,8 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
 
   const passFor = (tag) => createHmac('sha256', secret).update(`egress:${tag}`).digest('hex').slice(0, 32);
 
-  function setPolicy(tag, hosts) {
-    policies.set(tag, { hosts: [...new Set(hosts)], at: Date.now() });
+  function setPolicy(tag, hosts, secretRules = []) {
+    policies.set(tag, { hosts: [...new Set(hosts)], secretRules: Array.isArray(secretRules) ? secretRules : [], at: Date.now() });
     // 顺手清掉很久没用的（后台进程可能比命令活得久，所以按时间而不是按命令结束清）
     for (const [k, v] of policies) if (Date.now() - v.at > policyTtlMs) policies.delete(k);
   }
@@ -83,18 +112,25 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
   }
 
   /** 给一条命令用的环境变量 */
-  function envFor(tag, port) {
-    const url = `http://${encodeURIComponent(tag)}:${passFor(tag)}@127.0.0.1:${port}`;
-    return {
+  function envFor(tag, port, opts = {}) {
+    const pass = passFor(tag);
+    const url = `http://${encodeURIComponent(tag)}:${pass}@127.0.0.1:${port}`;
+    const base = {
       HTTP_PROXY: url, HTTPS_PROXY: url, http_proxy: url, https_proxy: url,
       NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1',
       // Node 自带的 fetch 默认不读代理变量
       NODE_USE_ENV_PROXY: '1',
     };
+    if (opts?.hasSecretRules) {
+      base.OPENBOT_HTTPS_GATEWAY = `http://127.0.0.1:${port}/__https`;
+      base.OPENBOT_PROXY_AUTH = `Basic ${Buffer.from(`${encodeURIComponent(tag)}:${pass}`).toString('base64')}`;
+    }
+    return base;
   }
 
   function identify(req) {
-    const m = /^Basic\s+(.+)$/i.exec(String(req.headers['proxy-authorization'] ?? ''));
+    const header = String(req.headers['proxy-authorization'] ?? req.headers['x-openbot-proxy-auth'] ?? '');
+    const m = /^Basic\s+(.+)$/i.exec(header);
     if (!m) return null;
     const raw = Buffer.from(m[1], 'base64').toString('utf8');
     const i = raw.indexOf(':');
@@ -103,6 +139,43 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
     const want = Buffer.from(passFor(tag));
     const got = Buffer.from(raw.slice(i + 1));
     return want.length === got.length && timingSafeEqual(want, got) ? tag : null;
+  }
+
+  /**
+   * 零暴露凭据注入：沙箱内只持有不透明占位符（如 NIUMA_SECRET_REF_xxx），
+   * 代理在请求发往绑定域名时才把请求头里的占位符替换成真实凭据；若发往未绑定域名则直接拦截。
+   */
+  function applySecretRules(headers, targetHost, rules) {
+    if (!rules?.length) return { ok: true, headers };
+    const out = { ...headers };
+    for (const [k, v] of Object.entries(out)) {
+      if (v === undefined) continue;
+      const replaceOne = (str) => {
+        let cur = str;
+        for (const rule of rules) {
+          if (!rule.placeholder || !cur.includes(rule.placeholder)) continue;
+          if (!hostAllowed(targetHost, rule.hosts ?? [])) {
+            return { blocked: true, reason: `凭据占位符仅允许发往绑定域名，已拦截发往 ${targetHost} 的请求` };
+          }
+          cur = cur.split(rule.placeholder).join(rule.value);
+        }
+        return { blocked: false, value: cur };
+      };
+      if (Array.isArray(v)) {
+        const nextArr = [];
+        for (const item of v) {
+          const r = replaceOne(String(item));
+          if (r.blocked) return { ok: false, reason: r.reason };
+          nextArr.push(r.value);
+        }
+        out[k] = nextArr;
+      } else {
+        const r = replaceOne(String(v));
+        if (r.blocked) return { ok: false, reason: r.reason };
+        out[k] = r.value;
+      }
+    }
+    return { ok: true, headers: out };
   }
 
   /** 这次请求能不能出去：返回 { ok, tag, reason } */
@@ -141,7 +214,7 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
   const server = http.createServer(async (req, res) => {
     req.on('error', () => res.destroy());
     res.on('error', () => {});
-    const target = parseTarget(req.method, req.url);
+    const target = parseHttpTarget(req.url);
     if (!target) {
       res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end('只支持代理请求（CONNECT 或 http:// 绝对网址）\n');
@@ -158,13 +231,30 @@ export function createEgressProxy({ secret, policyTtlMs = 6 * 3600_000, blockPri
     }
     const headers = { ...req.headers };
     delete headers['proxy-authorization'];
+    delete headers['x-openbot-proxy-auth'];
     delete headers['proxy-connection'];
-    const u = new URL(req.url);
-    // 连解析好的地址；Host 按网址里的域名（代理请求的绝对网址为准，客户端的 Host 头不算）
-    const up = http.request({ host: r0.ip, port: target.port, method: req.method, path: u.pathname + u.search, headers: { ...headers, host: u.host } }, (r) => {
-      res.writeHead(r.statusCode ?? 502, r.headers);
-      r.pipe(res);
-    });
+    const policy = policies.get(c.tag);
+    const injected = applySecretRules(headers, target.host, policy?.secretRules);
+    if (!injected.ok) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'x-openbot-egress': 'blocked' });
+      return res.end(message(injected.reason, false));
+    }
+    // 连解析好的地址；Host 按目标域名（/__https/ 网关走上游 TLS，普通代理走 HTTP）
+    const reqFn = target.proto === 'https' ? https.request : http.request;
+    const up = reqFn(
+      {
+        host: r0.ip,
+        port: target.port,
+        method: req.method,
+        path: target.path,
+        headers: { ...injected.headers, host: target.hostHeader },
+        ...(target.proto === 'https' ? { servername: target.host } : {}),
+      },
+      (r) => {
+        res.writeHead(r.statusCode ?? 502, r.headers);
+        r.pipe(res);
+      },
+    );
     // 客户端没等响应就走了：上游连接也断掉（req 的 close 在请求体读完就会触发，不能用它）
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
     up.on('error', (e) => {

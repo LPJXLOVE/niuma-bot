@@ -73,24 +73,44 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           .array(z.string())
           .optional()
           .describe('要注入为环境变量的保险箱凭据名。令牌类注入为 $名称；登录类注入为 $名称_USERNAME 和 $名称_PASSWORD。命令里用变量引用，不要把值打印出来'),
+        proxySecrets: z
+          .boolean()
+          .optional()
+          .describe('仅云电脑可用：设为 true 时环境变量只拿到不透明占位符，通过 $OPENBOT_HTTPS_GATEWAY/<域名><路径> + x-openbot-proxy-auth 头由出站代理注入真实凭据，实现零明文暴露'),
       }),
-      execute: async ({ command, cwd, timeoutSec = 120, secrets }) => {
+      execute: async ({ command, cwd, timeoutSec = 120, secrets, proxySecrets }) => {
         const { botWorkspace, NO_CLOUD_FOR_COMMANDS } = await import('../../lib/workspace.js');
         const ws = await botWorkspace(ctx.bot, ctx.userId);
         const { localExec, localExecSupported } = await import('../../lib/local-exec.js');
         if (ws.kind === 'local' && !localExecSupported()) return { error: NO_CLOUD_FOR_COMMANDS };
+        const { egressAllowList, restrictForSecrets, secretDomains } = await import('../../lib/egress.js');
+        const { randomBytes } = await import('node:crypto');
         let env: Record<string, string> = {};
         const secretDomainList: (string | null)[] = [];
+        const secretRules: { placeholder: string; value: string; hosts: string[] }[] = [];
+        const useProxySecrets = Boolean(proxySecrets && ws.kind !== 'local');
         for (const name of secrets ?? []) {
           const s = await getSecret(ctx.bot.teamId, name);
           if (!s) return { error: `保险箱里没有名为 ${name} 的凭据，请先调用 list_secrets` };
-          env = { ...env, ...secretEnv(name, s.value) };
+          const domains = secretDomains(s.row.domain ?? null);
           secretDomainList.push(s.row.domain ?? null);
-          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: `以环境变量使用凭据 ${name}`, detail: { runId: ctx.runId } });
+          if (useProxySecrets) {
+            if (!domains?.length) {
+              return { error: `凭据「${name}」未绑定域名，无法启用 proxySecrets 零暴露代理模式，请先在保险箱绑定域名或改用 http_request` };
+            }
+            const rawEnv = secretEnv(name, s.value);
+            for (const [k, v] of Object.entries(rawEnv)) {
+              const placeholder = `OPENBOT_SECRET_REF_${randomBytes(12).toString('hex')}`;
+              env[k] = placeholder;
+              secretRules.push({ placeholder, value: v, hosts: domains });
+            }
+          } else {
+            env = { ...env, ...secretEnv(name, s.value) };
+          }
+          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: useProxySecrets ? `通过沙箱代理占位符使用凭据 ${name}` : `以环境变量使用凭据 ${name}`, detail: { runId: ctx.runId } });
         }
         // tag：用户点“停止”时按运行结束这些命令；egress：这次命令能连的域名（沙箱代理按它放行）
         // 带了绑定域名的凭据：这条命令只能连凭据允许的域名（见 restrictForSecrets）
-        const { egressAllowList, restrictForSecrets, secretDomains } = await import('../../lib/egress.js');
         const bound = secretDomainList.map(secretDomains);
         const secretBound = bound.some((b) => b !== null);
         const egress = restrictForSecrets(await egressAllowList(ctx.bot, ctx.conversationId), bound, ctx.bot.approvalRules);
@@ -104,7 +124,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
             return { error: e?.message ?? String(e) };
           }
         } else {
-          r = await call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId, egress }, timeoutSec * 1000 + 10_000);
+          r = await call('/exec', { command, cwd, timeoutMs: timeoutSec * 1000, env, tag: ctx.runId, egress, ...(secretRules.length ? { secretRules } : {}) }, timeoutSec * 1000 + 10_000);
         }
         if (Array.isArray(r?.egressBlocked) && r.egressBlocked.length) {
           const { egressBlocked, ...rest } = r;
@@ -246,6 +266,49 @@ export function sandboxTools(ctx: RunContext): ToolSet {
       description: '列出工作区里某个目录的内容',
       inputSchema: z.object({ path: z.string().optional().describe('默认 /workspace') }),
       execute: async (input) => (await local())?.list(input) ?? call('/fs/list', input),
+    }),
+    http_request: tool({
+      description:
+        '在宿主机安全发起 HTTP/HTTPS 请求（零凭据暴露）：请求头、URL 查询参数或请求体中可用 {{secret:凭据名}} 引用保险箱凭据，由宿主机校验绑定域名、网络白名单并单次 DNS 绑定 IP 后直接注入，沙箱与环境变量中不会出现明文密钥。调用外部 API 时优先于 bash+curl 使用。',
+      inputSchema: z.object({
+        url: z.string().describe('目标 http:// 或 https:// 网址（查询参数支持 {{secret:名称}}）'),
+        method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']).optional().describe('HTTP 方法，默认 GET'),
+        headers: z.record(z.string(), z.string()).optional().describe('请求头，可用 {{secret:名称}} 注入保险箱凭据'),
+        body: z.string().optional().describe('请求体（字符串 / JSON 文本，支持 {{secret:名称}}）'),
+        timeoutSec: z.number().int().min(1).max(120).optional().describe('超时秒数，默认 30'),
+      }),
+      execute: async ({ url, method, headers, body, timeoutSec }) => {
+        const [{ executeSecretHttp }, { egressAllowList, secretDomains }] = await Promise.all([
+          import('../../lib/secret-http.js'),
+          import('../../lib/egress.js'),
+        ]);
+        const allowHosts = await egressAllowList(ctx.bot, ctx.conversationId);
+        return executeSecretHttp({
+          url,
+          method,
+          headers,
+          body,
+          timeoutSec,
+          allowHosts,
+          resolveSecret: async (name) => {
+            const s = await getSecret(ctx.bot.teamId, name);
+            if (!s) return null;
+            const value = typeof s.value === 'string' ? s.value : (s.value.password ?? s.value.value ?? '');
+            if (!value) return null;
+            return { id: s.row.id, value, domains: secretDomains(s.row.domain ?? null) };
+          },
+          onSecretUsed: async (name, id) => {
+            await audit({
+              teamId: ctx.bot.teamId,
+              actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name },
+              action: 'secret.use',
+              target: { type: 'secret', id },
+              summary: `通过零暴露 HTTP 代理使用凭据 ${name}`,
+              detail: { runId: ctx.runId },
+            });
+          },
+        });
+      },
     }),
     browser_navigate: tool({
       description:

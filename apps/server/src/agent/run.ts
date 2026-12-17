@@ -1,7 +1,7 @@
 import { MAX_SELECTOR_MEMORIES, contextualRecallQuery } from '../lib/memory-selector.js';
 import { memoryOwner, ownedBy } from '../lib/memory-owner.js';
 import { asSchema, stepCountIs, streamText, type ModelMessage, experimental_createSteering as createSteering } from 'ai';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
 import { newId } from '../lib/id.js';
@@ -286,8 +286,18 @@ export async function executeRun(runId: string) {
     if (run.trigger === 'user' || run.trigger === 'group') await flushReflections(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
     const ownerUserId = await memoryOwner({ teamId: bot.teamId, conversationId, runId });
     ctx.memoryOwnerUserId = ownerUserId;
+    // 若会话已有持久化 Checkpoint，只从 contextSummarySeq 前回溯 20 条开始增量加载，避免千条长群聊每次全表扫描
+    const historyFloorSeq = conv && conv.contextSummarySeq > 20 ? conv.contextSummarySeq - 20 : 0;
     const [history, rawMemories, teamMemories, userProfile, skills, roster] = await Promise.all([
-      db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(asc(schema.messages.seq)),
+      db
+        .select()
+        .from(schema.messages)
+        .where(
+          historyFloorSeq > 0
+            ? and(eq(schema.messages.conversationId, conversationId), gt(schema.messages.seq, historyFloorSeq))
+            : eq(schema.messages.conversationId, conversationId),
+        )
+        .orderBy(asc(schema.messages.seq)),
       // 最多取 1000 条；提示词里按预算放全文或只放标题，其余用 recall 读
       db.select().from(schema.memories).where(and(eq(schema.memories.botId, bot.id), eq(schema.memories.trust, 'trusted'), ownedBy(schema.memories.ownerUserId, ownerUserId))).orderBy(desc(schema.memories.updatedAt)).limit(MAX_SELECTOR_MEMORIES),
       db.select().from(schema.teamMemories).where(eq(schema.teamMemories.teamId, bot.teamId)).orderBy(desc(schema.teamMemories.updatedAt)).limit(100),

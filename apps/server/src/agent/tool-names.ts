@@ -1,5 +1,5 @@
 const NAMES: Record<string, string> = {
-  bash: '执行命令', Bash: '执行命令', write_file: '写入文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件',
+  bash: '执行命令', Bash: '执行命令', http_request: '发起 HTTP 请求', write_file: '写入文件', Write: '写入文件', Edit: '编辑文件', MultiEdit: '编辑文件',
   read_file: '读取文件', Read: '读取文件', list_files: '列出文件', Glob: '查找文件', Grep: '搜索内容', edit_files: '修改文件',
   browser_navigate: '打开网页', browser_snapshot: '读取页面', browser_click: '点击网页', browser_type: '在网页输入', browser_press: '按键',
   browser_scroll: '滚动', browser_back: '后退', browser_screenshot: '截图', cloud_screen_record: '云电脑录屏', cloud_clipboard: '云电脑剪贴板', WebFetch: '抓取网页', WebSearch: '网页搜索', web_search: '网页搜索', web_fetch: '读取网页',

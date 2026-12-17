@@ -1,5 +1,5 @@
 import { generateText, type LanguageModel, type ModelMessage } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, eq, lt } from 'drizzle-orm';
 import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
 import { usageRecorder } from '../lib/usage.js';
@@ -238,14 +238,15 @@ export async function fitContext(model: LanguageModel, conv: typeof schema.conve
         model,
         maxOutputTokens: 1500,
         onLanguageModelCallEnd: usageRecorder({ botId: conv.botId, conversationId: conv.id, kind: 'context-summary' }),
-        prompt: `请把下面这段对话压缩成一份简洁的中文工作摘要，供你之后继续工作时参考。保留：用户的目标和要求、已做出的决定、已完成的步骤和关键结果（文件路径、数据、链接）、还没完成的事项。不要编造。\n\n${summary ? `【更早的摘要】\n${summary}\n\n` : ''}【对话】\n${transcript(old).slice(0, budget * 2)}`,
+        prompt: `请把下面这段对话压缩成一份结构化的中文阶段检查点（Checkpoint），供后续云端模型与外部 Agent 共享使用。严格按以下 4 节输出，保留真实文件路径、数据、链接，不要编造：\n### 目标与要求\n### 已做决定\n### 已完成与产物\n### 待办与卡点\n\n${summary ? `【更早的检查点】\n${summary}\n\n` : ''}【新增对话】\n${transcript(old).slice(0, budget * 2)}`,
       });
       summary = r.text.trim();
       rows = rows.slice(cut);
+      const nextSeq = old[old.length - 1].seq;
       await db
         .update(schema.conversations)
-        .set({ contextSummary: summary, contextSummarySeq: old[old.length - 1].seq })
-        .where(eq(schema.conversations.id, conv.id));
+        .set({ contextSummary: summary, contextSummarySeq: nextSeq })
+        .where(and(eq(schema.conversations.id, conv.id), lt(schema.conversations.contextSummarySeq, nextSeq)));
       // 同步沉淀到情景记忆层，让跨会话 recall_history 能检索到压缩后的对话摘要与交付物
       void import('../lib/episodes.js')
         .then(({ recordEpisodeForConversation }) => recordEpisodeForConversation(conv.id, conv.botId, summary))
@@ -258,4 +259,100 @@ export async function fitContext(model: LanguageModel, conv: typeof schema.conve
     sanitizeMessageToolNames(i < lastUserIdx ? trimOldToolOutput(r.content as ModelMessage) : (r.content as ModelMessage)),
   );
   return { messages, summary };
+}
+
+const STRUCTURAL_COMPACT_THRESHOLD = 80;
+const STRUCTURAL_KEEP_RECENT = 40;
+const PATH_RE = /\/workspace\/[^\s"'`，。；）)\]>`]+/g;
+
+function extractPlainText(content: any): string {
+  const c = content?.content;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) {
+    return c.filter((p: any) => p?.type === 'text' && typeof p.text === 'string').map((p: any) => p.text).join('\n');
+  }
+  return '';
+}
+
+function extractTailSummary(raw: string, maxLen = 180): string {
+  const flat = raw.replace(/\s+/g, ' ').trim();
+  if (flat.length <= maxLen) return flat;
+  // 优先取最后一段实质结论，避免只截取开头寒暄（「好的，我来帮你看一下…」）
+  const paragraphs = raw
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter((p) => p.length >= 12);
+  const tail = paragraphs.at(-1) ?? flat;
+  return tail.length <= maxLen ? tail : `…${tail.slice(-maxLen)}`;
+}
+
+/**
+ * 零模型成本的结构化检查点（给外部 CLI Agent 为主的长对话使用，如 800+ 条消息的群聊）。
+ * 提取：用户关键指令、各成员尾段结论摘要、涉及的 /workspace 文件路径。
+ */
+export function buildStructuralCheckpoint(rows: Row[], prevSummary: string | null, names?: Map<string, string>): string {
+  const userDirectives: string[] = [];
+  const botConclusions: string[] = [];
+  const paths = new Set<string>();
+  for (const r of rows) {
+    const raw = extractPlainText(r.content).replace(/<!--[\s\S]*?-->/g, '').trim();
+    if (!raw) continue;
+    for (const m of raw.matchAll(PATH_RE)) paths.add(m[0]);
+    if (r.role === 'user') {
+      if (!raw.startsWith('【群聊提示】')) userDirectives.push(`- ${raw.replace(/\s+/g, ' ').slice(0, 160)}`);
+    } else if (r.role === 'assistant') {
+      const who = r.authorBotId && names?.get(r.authorBotId) ? `[${names.get(r.authorBotId)}] ` : '';
+      botConclusions.push(`- ${who}${extractTailSummary(raw, 180)}`);
+    }
+  }
+  const sections: string[] = [];
+  if (prevSummary?.trim()) sections.push(`### 更早阶段摘要\n${prevSummary.trim().slice(0, 2400)}`);
+  if (userDirectives.length) sections.push(`### 阶段指令与交接\n${userDirectives.slice(-12).join('\n')}`);
+  if (botConclusions.length) sections.push(`### 阶段结论与进展\n${botConclusions.slice(-12).join('\n')}`);
+  if (paths.size) sections.push(`### 涉及产物路径\n${[...paths].slice(-20).map((p) => `- ${p}`).join('\n')}`);
+  return sections.join('\n\n').slice(0, 5000);
+}
+
+/**
+ * 当外部 Agent 长会话累计超过阈值时生成结构化检查点：
+ * - 只有当未压缩历史同时超过 config.contextTokenBudget（与云端模型 fitContext 同一水位）时，才持久化推进
+ *   conversations.context_summary / context_summary_seq（采用单调条件防并发写覆盖），避免在混合群聊里提前
+ *   改写共享摘要、打断云端模型的前缀 Prompt Cache；
+ * - 未达到 token 预算时仅在内存返回轻量检查点供外部 CLI 冷启动使用，不写库。
+ */
+export async function ensureStructuralCheckpoint(
+  conv: typeof schema.conversations.$inferSelect,
+  history: Row[],
+  names?: Map<string, string>,
+): Promise<{ summary: string | null; seq: number }> {
+  const curSeq = conv.contextSummarySeq ?? 0;
+  const uncompacted = history.filter((r) => r.seq > curSeq);
+  if (uncompacted.length < STRUCTURAL_COMPACT_THRESHOLD) {
+    return { summary: conv.contextSummary ?? null, seq: curSeq };
+  }
+  let cutIdx = uncompacted.length - STRUCTURAL_KEEP_RECENT;
+  while (cutIdx > 0 && uncompacted[cutIdx].role !== 'user') cutIdx--;
+  if (cutIdx <= 0) return { summary: conv.contextSummary ?? null, seq: curSeq };
+  const old = uncompacted.slice(0, cutIdx);
+  const summary = buildStructuralCheckpoint(old, conv.contextSummary ?? null, names);
+  const nextSeq = old[old.length - 1].seq;
+  if (!summary) return { summary: conv.contextSummary ?? null, seq: curSeq };
+
+  const uncompactedTokens = uncompacted.reduce((n, r) => n + estimateTokens(r.content), 0);
+  if (uncompactedTokens <= config.contextTokenBudget) {
+    return { summary, seq: nextSeq };
+  }
+
+  const [updated] = await db
+    .update(schema.conversations)
+    .set({ contextSummary: summary, contextSummarySeq: nextSeq })
+    .where(and(eq(schema.conversations.id, conv.id), lt(schema.conversations.contextSummarySeq, nextSeq)))
+    .returning({ contextSummary: schema.conversations.contextSummary, contextSummarySeq: schema.conversations.contextSummarySeq });
+  if (updated) return { summary: updated.contextSummary ?? summary, seq: updated.contextSummarySeq };
+  // 已有并发成员推进到更新的检查点，直接读取最新结果
+  const [latest] = await db
+    .select({ contextSummary: schema.conversations.contextSummary, contextSummarySeq: schema.conversations.contextSummarySeq })
+    .from(schema.conversations)
+    .where(eq(schema.conversations.id, conv.id));
+  return { summary: latest?.contextSummary ?? conv.contextSummary ?? null, seq: latest?.contextSummarySeq ?? curSeq };
 }

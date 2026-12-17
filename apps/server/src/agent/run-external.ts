@@ -12,6 +12,7 @@ import { appendMessages } from '../queue/index.js';
 import { engineLabel } from './adapters/types.js';
 import type { RunContext } from './approval.js';
 import { attachmentsOf } from './attachments.js';
+import { ensureStructuralCheckpoint } from './context.js';
 import { runExternalAgent } from './external.js';
 import { toolTitle } from './tool-names.js';
 
@@ -74,10 +75,19 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
   // 旧的 agentSessionId / 无引擎后缀的键已由迁移 0026 归入对应引擎，这里不再回退，避免跨引擎误用
   let sessionId: string | null = sessions[engineKey] ?? null;
 
-  // 如果没有可续接的本机 CLI 会话（例如中途切换了引擎），或刚从其他引擎切回来，生成结构化的便携式上下文交接摘要
+  // 先计算/加载共享结构化检查点，后续交接摘要与群聊增量只扫描 checkpoint 之后的消息，避免重复注入
+  const checkpoint = conv
+    ? await ensureStructuralCheckpoint(conv, history, names).catch(() => ({ summary: conv.contextSummary ?? null, seq: conv.contextSummarySeq ?? 0 }))
+    : { summary: null, seq: 0 };
+  const recentHistory = checkpoint.seq > 0 ? history.filter((r) => r.seq > checkpoint.seq) : history;
+  const checkpointBlock = checkpoint.summary
+    ? `\n\n## 会话阶段检查点（已压缩至 seq ${checkpoint.seq}）\n${checkpoint.summary}`
+    : '';
+
+  // 如果没有可续接的本机 CLI 会话（例如中途切换了引擎），或刚从其他引擎切回来，仅对检查点之后的增量生成便携式交接摘要
   let priorRecap = '';
   if (group && sessionId) {
-    // 群聊长会话防膨胀：上轮输入 token 超过阈值时自动滚动重开 CLI 会话，靠看板 + 便携摘要无缝续接
+    // 群聊长会话防膨胀：上轮输入 token 超过阈值时自动滚动重开 CLI 会话，靠看板 + 检查点 + 增量摘要无缝续接
     const [lastSucceeded] = await db
       .select({ inputTokens: schema.runs.inputTokens })
       .from(schema.runs)
@@ -99,7 +109,7 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
         .update(schema.conversations)
         .set({ agentSessions: sql`${schema.conversations.agentSessions} - ${engineKey}::text` })
         .where(eq(schema.conversations.id, conversationId));
-      priorRecap = buildPortableHandoff(history, {
+      priorRecap = buildPortableHandoff(recentHistory, {
         botName: activeBot.name,
         authorNames: names,
         fromLabel: '群聊长会话自动压缩续接',
@@ -108,14 +118,14 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
     }
   } else if (!group && lastUser) {
     if (!sessionId) {
-      priorRecap = buildPortableHandoff(history, {
+      priorRecap = buildPortableHandoff(recentHistory, {
         botName: activeBot.name,
         fromLabel: override?.handoffFromLabel,
         beforeSeq: lastUser.seq,
       });
     } else if (override?.handoffFromSeq && override.handoffFromSeq < lastUser.seq) {
       // 切回之前用过的本机引擎时，把中间其他引擎产生的增量对话交接给它
-      priorRecap = buildPortableHandoff(history, {
+      priorRecap = buildPortableHandoff(recentHistory, {
         botName: activeBot.name,
         fromLabel: override.handoffFromLabel,
         afterSeq: override.handoffFromSeq,
@@ -126,7 +136,7 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
 
   const rawPrompt = typeof c === 'string' ? c : (c ?? []).map((part: any) => part.text ?? '').join('');
   const prompt = group
-    ? `${groupContext(conv!, members, activeBot.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(history, activeBot.id, names)}`
+    ? `${groupContext(conv!, members, activeBot.id)}\n\n${boardText}\n\n## 群聊新消息\n${groupPromptForAgent(recentHistory, activeBot.id, names)}`
     : boardText
       ? `${boardText}\n\n## 当前子任务\n${rawPrompt}`
       : rawPrompt;
@@ -144,7 +154,7 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
   };
   const callAgent = (sid: string | null, recap: string) =>
     runExternalAgent(ctx, {
-      prompt: `${team}${recap}\n\n## 当前请求\n${prompt}`,
+      prompt: `${team}${sid ? '' : checkpointBlock}${recap}\n\n## 当前请求\n${prompt}`,
       attachments: attachmentsOf(c),
       sessionId: sid,
       sessionKey: engineKey,
@@ -164,7 +174,7 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
       .set({ agentSessions: sql`${schema.conversations.agentSessions} - ${engineKey}::text` })
       .where(eq(schema.conversations.id, conversationId));
     const recap = lastUser
-      ? buildPortableHandoff(history, {
+      ? buildPortableHandoff(recentHistory, {
           botName: activeBot.name,
           ...(group ? { authorNames: names } : {}),
           fromLabel: override?.handoffFromLabel,
