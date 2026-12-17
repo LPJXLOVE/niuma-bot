@@ -1,10 +1,19 @@
+import './unit-env.js';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { describe, it } from 'node:test';
-import { buildStructuralCheckpoint } from '../src/agent/context.js';
-import { executeSecretHttp } from '../src/lib/secret-http.js';
+import { after, describe, it } from 'node:test';
+import { eq } from 'drizzle-orm';
+
+const { buildStructuralCheckpoint, ensureStructuralCheckpoint } = await import('../src/agent/context.js');
+const { executeSecretHttp } = await import('../src/lib/secret-http.js');
+const { db, pool, schema } = await import('../src/db/index.js');
+const { newId } = await import('../src/lib/id.js');
 // @ts-expect-error sandbox/egress-proxy.mjs is plain ESM
-import { createEgressProxy } from '../../../sandbox/egress-proxy.mjs';
+const { createEgressProxy } = await import('../../../sandbox/egress-proxy.mjs');
+
+after(async () => {
+  await pool.end();
+});
 
 function startEchoServer(): Promise<{
   server: http.Server;
@@ -197,5 +206,53 @@ describe('Managed Agents 加固：零暴露凭据代理 + 结构化检查点', (
     assert.match(cp, /16 秒卡顿/);
     assert.match(cp, /\[剪辑\] 最终结论：已消除 16 秒处 0\.8s 静音卡顿/);
     assert.match(cp, /\/workspace\/tech-shorts\/final\.mp4/);
+  });
+
+  it('ensureStructuralCheckpoint（真实 Postgres）：未超 token 预算不写库保缓存；超预算并发单调推进不回滚', async () => {
+    const teamId = newId('team');
+    const botId = newId('bot');
+    const convId = newId('conv');
+    await db.insert(schema.teams).values({ id: teamId, name: 'Checkpoint Test Team' });
+    await db.insert(schema.bots).values({ id: botId, teamId, name: 'TestBot', isPrimary: true });
+    const [conv] = await db
+      .insert(schema.conversations)
+      .values({ id: convId, botId, title: 'Checkpoint Test', contextSummarySeq: 0 })
+      .returning();
+
+    try {
+      // 1. 90 条短消息（远低于 contextTokenBudget）：仅返回内存检查点，绝不写库打断云端模型 Prompt Cache
+      const shortRows: any[] = Array.from({ length: 90 }, (_, i) => ({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        seq: i + 1,
+        authorBotId: i % 2 === 0 ? null : botId,
+        content: { role: i % 2 === 0 ? 'user' : 'assistant', content: `短消息 #${i + 1} /workspace/out_${i + 1}.txt` },
+      }));
+      const memCp = await ensureStructuralCheckpoint(conv, shortRows);
+      assert.ok(memCp.summary && memCp.seq > 0, '应返回内存检查点供外部 CLI 冷启动使用');
+      const [afterShort] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, convId));
+      assert.equal(afterShort.contextSummarySeq, 0, '未超 token 预算时不得推进 DB contextSummarySeq');
+      assert.equal(afterShort.contextSummary, null);
+
+      // 2. 90 条大消息（超过 contextTokenBudget）：并发写入单调推进，且后发较早 seq 不会回滚
+      const bigPad = '这是一段用于超过上下文预算的真实长文本负载。'.repeat(180);
+      const bigRows: any[] = Array.from({ length: 90 }, (_, i) => ({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        seq: i + 1,
+        authorBotId: i % 2 === 0 ? null : botId,
+        content: { role: i % 2 === 0 ? 'user' : 'assistant', content: `${bigPad}\n\n最终产物 /workspace/big_${i + 1}.mp4` },
+      }));
+      const [c1, c2] = await Promise.all([
+        ensureStructuralCheckpoint(conv, bigRows),
+        ensureStructuralCheckpoint(conv, bigRows.slice(0, 84)),
+      ]);
+      const [afterBig] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, convId));
+      const maxSeq = Math.max(c1.seq, c2.seq);
+      assert.ok(afterBig.contextSummarySeq >= maxSeq && afterBig.contextSummarySeq > 0, '超预算时应单调持久化最大 seq');
+      assert.match(String(afterBig.contextSummary), /\/workspace\/big_/);
+    } finally {
+      await db.delete(schema.conversations).where(eq(schema.conversations.id, convId));
+      await db.delete(schema.bots).where(eq(schema.bots.id, botId));
+      await db.delete(schema.teams).where(eq(schema.teams.id, teamId));
+    }
   });
 });
