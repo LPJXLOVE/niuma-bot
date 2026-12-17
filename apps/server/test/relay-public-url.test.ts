@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { readRelayPublicUrl } from '../src/lib/relay-public-url.js';
+import { readRelayPublicUrl, writeRelayPublicUrl } from '../src/lib/relay-public-url.js';
 
 describe('外网回调地址：桌面端写在数据目录里', () => {
   const fresh = () => mkdtempSync(path.join(tmpdir(), 'relay-url-'));
@@ -46,6 +46,18 @@ describe('外网回调地址：桌面端写在数据目录里', () => {
         write(dir, bad);
         assert.equal(readRelayPublicUrl(dir), null, JSON.stringify(bad));
       }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('writeRelayPublicUrl 写入、校验并支持传 null 清除', () => {
+    const dir = fresh();
+    try {
+      assert.equal(writeRelayPublicUrl(dir, 'https://sync1234.niuma-user.app/'), 'https://sync1234.niuma-user.app');
+      assert.equal(readRelayPublicUrl(dir), 'https://sync1234.niuma-user.app');
+      assert.throws(() => writeRelayPublicUrl(dir, 'http://not-https.example'), /https/);
+      assert.throws(() => writeRelayPublicUrl(dir, 'https://has-path.example/a'), /https/);
+      assert.equal(writeRelayPublicUrl(dir, null), null);
+      assert.equal(readRelayPublicUrl(dir), null);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

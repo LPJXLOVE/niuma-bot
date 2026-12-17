@@ -44,13 +44,50 @@ const NO_BROWSER =
   '现在没有能用的浏览器：没有云电脑，也没有连上 Chrome 扩展。能用网页搜索就先用网页搜索把能做的做完；需要打开网页操作时，用一句话告诉用户：' +
   '在「云电脑与设备 → Chrome 扩展」装上 Niuma Bot 扩展，我就能用你自己的 Chrome 上网；或者开通云电脑。不要提 Docker、容器、镜像这些词，也不要反复重试。';
 
-export async function browserCall<T = any>(teamId: string, body: Record<string, unknown>, timeoutMs = 90_000): Promise<T> {
-  if ((await browserBackend(teamId)) === 'local') {
-    const res = await callNode(teamId, undefined, 'browser', body, timeoutMs);
-    if (!res.ok) throw new Error(res.error ?? '浏览器扩展执行失败');
-    return res.result as T;
+const browserMutexKey = (teamId: string, profile: string) => `browser:mutex:${teamId}:${profile}`;
+
+/** 工具层自动互斥：同一团队 + 同一浏览器身份（profile）下的并发浏览器操作自动排队，防止多 Bot 并行互相抢页面 */
+async function withBrowserMutex<T>(teamId: string, profile: string, timeoutMs: number, fn: () => Promise<T>): Promise<T> {
+  const key = browserMutexKey(teamId, profile);
+  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const ttlMs = Math.max(timeoutMs + 15_000, 60_000);
+  const waitUntil = Date.now() + Math.min(timeoutMs, 60_000);
+  let locked = false;
+  while (Date.now() < waitUntil) {
+    try {
+      if ((await redis.set(key, token, 'PX', ttlMs, 'NX')) === 'OK') {
+        locked = true;
+        break;
+      }
+    } catch {
+      // Redis 不可用时不阻塞工具本身
+      return fn();
+    }
+    await new Promise((r) => setTimeout(r, 150));
   }
-  if (!(await sandboxStatus().catch(() => ({ ready: false }))).ready) throw new Error(NO_BROWSER);
-  const proxy = body.proxy !== undefined ? body.proxy : await getBrowserProfileProxy(teamId, body.profile as string | undefined).catch(() => null);
-  return sandboxCall<T>(teamId, '/browser', { ...body, proxy }, timeoutMs);
+  if (!locked) throw new Error('浏览器正被另一个 Bot 占用，等待超时，请稍后再试');
+  try {
+    return await fn();
+  } finally {
+    await redis.eval(
+      'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+      1,
+      key,
+      token,
+    ).catch(() => {});
+  }
+}
+
+export async function browserCall<T = any>(teamId: string, body: Record<string, unknown>, timeoutMs = 90_000): Promise<T> {
+  const profile = typeof body.profile === 'string' && body.profile.trim() ? body.profile.trim() : 'default';
+  return withBrowserMutex(teamId, profile, timeoutMs, async () => {
+    if ((await browserBackend(teamId)) === 'local') {
+      const res = await callNode(teamId, undefined, 'browser', body, timeoutMs);
+      if (!res.ok) throw new Error(res.error ?? '浏览器扩展执行失败');
+      return res.result as T;
+    }
+    if (!(await sandboxStatus().catch(() => ({ ready: false }))).ready) throw new Error(NO_BROWSER);
+    const proxy = body.proxy !== undefined ? body.proxy : await getBrowserProfileProxy(teamId, body.profile as string | undefined).catch(() => null);
+    return sandboxCall<T>(teamId, '/browser', { ...body, proxy }, timeoutMs);
+  });
 }

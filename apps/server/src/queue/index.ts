@@ -110,6 +110,32 @@ export async function nextSeq(conversationId: string): Promise<number> {
   return (r?.m ?? 0) + 1;
 }
 
+type NewMessage = Omit<typeof schema.messages.$inferInsert, 'seq'>;
+
+/** 原子追加一批消息：在事务内锁住对话行，分配一段连续 seq 并整体落库，防止多 Bot 并发写消息时 seq 撞号或交错 */
+export async function appendMessages(conversationId: string, rows: NewMessage[]): Promise<void> {
+  if (!rows.length) return;
+  await db.transaction(async (tx) => {
+    await tx.select({ id: schema.conversations.id }).from(schema.conversations).where(eq(schema.conversations.id, conversationId)).for('update');
+    const [r] = await tx.select({ m: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, conversationId));
+    let seq = (r?.m ?? 0) + 1;
+    await tx.insert(schema.messages).values(rows.map((row) => ({ ...row, seq: seq++ })));
+  });
+}
+
+/** 原子把已有消息挪到对话末尾（群聊排队中的用户插话轮到执行时） */
+export async function moveMessagesToEnd(conversationId: string, messageIds: string[]): Promise<void> {
+  if (!messageIds.length) return;
+  await db.transaction(async (tx) => {
+    await tx.select({ id: schema.conversations.id }).from(schema.conversations).where(eq(schema.conversations.id, conversationId)).for('update');
+    const [r] = await tx.select({ m: max(schema.messages.seq) }).from(schema.messages).where(eq(schema.messages.conversationId, conversationId));
+    let seq = (r?.m ?? 0) + 1;
+    for (const id of messageIds) {
+      await tx.update(schema.messages).set({ seq: seq++ }).where(eq(schema.messages.id, id));
+    }
+  });
+}
+
 /** 把用户输入的 /技能名 展开成明确的指令（优先 Bot 托管技能，其次当前本机引擎已生效的原生技能） */
 async function expandSlashSkill(botId: string, text: string): Promise<string> {
   const m = text.match(/^\/(\S+)\s*([\s\S]*)$/);
@@ -176,7 +202,7 @@ export async function startRun(opts: {
   const existing = await db.transaction(async (tx) => {
     if (opts.conversationId) {
       // 用户消息和多个委派结果可能同时到达同一个对话。
-      const [conversation] = await tx.select({ id: schema.conversations.id }).from(schema.conversations)
+      const [conversation] = await tx.select({ id: schema.conversations.id, kind: schema.conversations.kind }).from(schema.conversations)
         .where(eq(schema.conversations.id, conversationId)).for('update');
       if (!conversation) throw Object.assign(new Error('对话不存在'), { statusCode: 404 });
       if (opts.deliveryKey) {
@@ -184,8 +210,11 @@ export async function startRun(opts: {
           .where(and(eq(schema.runs.id, runId), eq(schema.runs.conversationId, conversationId))).limit(1);
         if (previous) return previous;
       }
-      const [active] = await tx.select({ id: schema.runs.id }).from(schema.runs)
-        .where(and(eq(schema.runs.conversationId, conversationId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']))).limit(1);
+      // 群聊按 (conversationId, botId) 互斥：不同 Bot 可并行工作；单聊等按 conversationId 互斥
+      const activeWhere = conversation.kind === 'group'
+        ? and(eq(schema.runs.conversationId, conversationId), eq(schema.runs.botId, opts.botId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']))
+        : and(eq(schema.runs.conversationId, conversationId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']));
+      const [active] = await tx.select({ id: schema.runs.id }).from(schema.runs).where(activeWhere).limit(1);
       if (active) throw Object.assign(new Error('这个对话还有任务在执行，请等待完成或先停止'), { statusCode: 409 });
     } else {
       await tx.insert(schema.conversations).values({

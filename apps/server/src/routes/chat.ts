@@ -11,7 +11,7 @@ import { actorOf } from '../lib/audit.js';
 import { decideApproval } from '../lib/approvals.js';
 import { approvalChannel, conversationStream, publish, streamEvent } from '../lib/events.js';
 import { createRedis, redis } from '../lib/redis.js';
-import { cancelKey, deliverDelegation, nextSeq, startRun } from '../queue/index.js';
+import { appendMessages, cancelKey, deliverDelegation, startRun } from '../queue/index.js';
 import { newId } from '../lib/id.js';
 import { undoKey } from '../lib/undo.js';
 import { sandboxCall } from '../sandbox/index.js';
@@ -122,7 +122,13 @@ export async function chatRoutes(app: FastifyInstance) {
       .from(schema.runs).innerJoin(schema.bots, eq(schema.bots.id, schema.runs.botId))
       .where(and(eq(schema.bots.teamId, teamId), inArray(schema.runs.parentConversationId, descendants),
         inArray(schema.runs.trigger, ['delegate', 'callback']), inArray(schema.runs.status, [...ACTIVE])));
-    const activeRun = activeRuns[0] ? { ...activeRuns[0], reason: activeRuns[0].status === 'queued' ? (await redis.get(`run:waitreason:${activeRuns[0].id}`)) ?? undefined : undefined } : null;
+    const enrichedActiveRuns = await Promise.all(
+      activeRuns.map(async (r) => ({
+        ...r,
+        reason: r.status === 'queued' ? (await redis.get(`run:waitreason:${r.id}`)) ?? undefined : undefined,
+      })),
+    );
+    const activeRun = enrichedActiveRuns[0] ?? null;
     // 问答对话（exchange）：提问方的对话在哪
     const [askedFrom] = conv.kind === 'exchange' && conv.parentConversationId
       ? await db.select({ botId: schema.conversations.botId, conversationId: schema.conversations.id, kind: schema.conversations.kind }).from(schema.conversations).where(eq(schema.conversations.id, conv.parentConversationId))
@@ -169,7 +175,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const memberNames = Object.fromEntries((groupMembers ?? []).map((b) => [b.id, b.name]));
     const displayTurns = buildDisplayTurns(displayMessages, conv.botId, memberNames);
     const enrichedApprovals = pending.map(enrichApproval);
-    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: displayMessages, displayTurns, activeRun, pendingApprovals: enrichedApprovals, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, delegationReturn, followups, activeDelegations: delegations };
+    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: displayMessages, displayTurns, activeRun, activeRuns: enrichedActiveRuns, pendingApprovals: enrichedApprovals, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, delegationReturn, followups, activeDelegations: delegations };
   });
 
   /**
@@ -288,32 +294,44 @@ export async function chatRoutes(app: FastifyInstance) {
     if (!b.text.trim() && !b.attachments.length) throw Object.assign(new Error('消息不能为空'), { statusCode: 400 });
     const { teamId, userId } = tenant(req);
     let botId = b.botId;
+    let groupConv: typeof schema.conversations.$inferSelect | null = null;
+    let groupTrailingQueue: string[] = [];
+    const enqueueGroupUser = async (conv: typeof schema.conversations.$inferSelect, busyIds: string[], targetBotId?: string, queue?: string[]) => {
+      const groups = await import('../lib/groups.js');
+      // 目标 Bot 正在发言：消息先显示出来并按目标 Bot 排队；可选打断该 Bot
+      if (b.attachments.length) throw Object.assign(new Error('Bot 发言期间暂不支持发附件，请稍后再发或先打断'), { statusCode: 409 });
+      const messageId = newId('msg');
+      await appendMessages(conv.id, [{ id: messageId, conversationId: conv.id, role: 'user', authorUserId: userId, content: { role: 'user', content: b.text } as any }]);
+      if (b.interrupt && busyIds.length) {
+        const { cancelRun } = await import('../lib/run-control.js');
+        const busyRuns = await db.select().from(schema.runs).where(inArray(schema.runs.id, busyIds));
+        for (const r of busyRuns) await cancelRun(r);
+      }
+      await groups.enqueueInbox(conv, { kind: 'user', text: b.text, messageId, ...(targetBotId ? { targetBotId } : {}), ...(queue?.length ? { queue } : {}) }, startRun);
+      await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
+      return { conversationId: conv.id, queued: true, interrupted: b.interrupt };
+    };
     if (b.conversationId) {
       const conv = await conversationOf(req, b.conversationId);
       if (conv.kind === 'group') {
+        groupConv = conv;
         const groups = await import('../lib/groups.js');
-        const busy = (await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE])))).map((r) => r.id);
-        if (busy.length) {
-          // Bot 正在发言：消息先显示出来并排队；可选打断当前发言
-          if (b.attachments.length) throw Object.assign(new Error('Bot 发言期间暂不支持发附件，请稍后再发或先打断'), { statusCode: 409 });
-          const messageId = newId('msg');
-          await db.insert(schema.messages).values({ id: messageId, conversationId: conv.id, role: 'user', authorUserId: userId, content: { role: 'user', content: b.text } as any, seq: await nextSeq(conv.id) });
-          if (b.interrupt) {
-            for (const id of busy) {
-              await redis.set(cancelKey(id), '1', 'EX', 3600);
-              const pend = await db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, id), eq(schema.approvals.status, 'pending')));
-              for (const a of pend) {
-                await db.update(schema.approvals).set({ status: 'denied', decidedAt: new Date() }).where(and(eq(schema.approvals.id, a.id), eq(schema.approvals.status, 'pending')));
-                await redis.rpush(approvalChannel(a.id), 'denied');
-              }
-            }
-          }
-          await groups.enqueueInbox(conv, { kind: 'user', text: b.text, messageId }, startRun);
-          await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
-          return { conversationId: conv.id, queued: true, interrupted: b.interrupt };
+        const busyRuns = await db
+          .select({ id: schema.runs.id, botId: schema.runs.botId })
+          .from(schema.runs)
+          .where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, [...ACTIVE])));
+        const speakers = await groups.resolveSpeakers(conv, b.text);
+        const targetBotId = speakers[0];
+        groupTrailingQueue = speakers.slice(1);
+        const busyForTarget = targetBotId ? busyRuns.filter((r) => r.botId === targetBotId) : busyRuns;
+        if (busyForTarget.length) return enqueueGroupUser(conv, busyForTarget.map((r) => r.id), targetBotId, groupTrailingQueue);
+        if (b.interrupt && busyRuns.length) {
+          const { cancelRun } = await import('../lib/run-control.js');
+          const allBusy = await db.select().from(schema.runs).where(inArray(schema.runs.id, busyRuns.map((r) => r.id)));
+          for (const r of allBusy) await cancelRun(r);
         }
-        // 群聊：按 @ 决定谁回答，其余排队
-        botId = await groups.planSpeakers(conv, b.text);
+        // 目标 Bot 空闲：即使其他 Bot 正在工作，也立即并行启动目标 Bot
+        botId = targetBotId;
       } else if (botId && conv.botId !== botId) {
         throw Object.assign(new Error('对话不属于这个 Bot'), { statusCode: 400 });
       } else botId = conv.botId;
@@ -340,23 +358,35 @@ export async function chatRoutes(app: FastifyInstance) {
       Object.assign(a, { name: u.name, mediaType: u.mediaType, size: u.size });
     }
     if (b.conversationId) {
-      const active = (await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, b.conversationId), inArray(schema.runs.status, [...ACTIVE])))).map((r) => r.id);
-      if (active.length) return asFollowup(b.conversationId, active);
+      const activeWhere = groupConv
+        ? and(eq(schema.runs.conversationId, b.conversationId), eq(schema.runs.botId, botId), inArray(schema.runs.status, [...ACTIVE]))
+        : and(eq(schema.runs.conversationId, b.conversationId), inArray(schema.runs.status, [...ACTIVE]));
+      const active = (await db.select({ id: schema.runs.id }).from(schema.runs).where(activeWhere)).map((r) => r.id);
+      if (active.length) return groupConv ? enqueueGroupUser(groupConv, active, botId, groupTrailingQueue) : asFollowup(b.conversationId, active);
     }
     const pendingReturn = b.conversationId && b.returnDelegation ? await pendingDelegationReturn(b.conversationId).catch(() => null) : null;
     try {
-      return await startRun({
+      const res = await startRun({
         ...b, botId, trigger: 'user', authorUserId: userId,
         ...(pendingReturn ? {
           parent: { runId: pendingReturn.parentRunId ?? undefined, conversationId: pendingReturn.parentConversationId, botId: pendingReturn.parentBotId, depth: pendingReturn.depth },
           transfer: pendingReturn.transfer,
         } : {}),
       });
+      if (groupConv) {
+        const { attachChain, dropStaleUserInboxForBot } = await import('../lib/groups.js');
+        if (groupTrailingQueue.length) await attachChain(res.runId, { queue: groupTrailingQueue });
+        await dropStaleUserInboxForBot(groupConv, botId).catch(() => {});
+      }
+      return res;
     } catch (e: any) {
-      // 刚好有任务开始了（比如委派结果送回来）：也当作追加消息
+      // 刚好有任务开始了（比如委派结果送回来或群聊目标 Bot 刚忙起来）：群聊进 inbox，单聊进追加消息
       if (e?.statusCode === 409 && b.conversationId) {
-        const active = (await db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.conversationId, b.conversationId), inArray(schema.runs.status, [...ACTIVE])))).map((r) => r.id);
-        return asFollowup(b.conversationId, active);
+        const activeWhere = groupConv
+          ? and(eq(schema.runs.conversationId, b.conversationId), eq(schema.runs.botId, botId), inArray(schema.runs.status, [...ACTIVE]))
+          : and(eq(schema.runs.conversationId, b.conversationId), inArray(schema.runs.status, [...ACTIVE]));
+        const active = (await db.select({ id: schema.runs.id }).from(schema.runs).where(activeWhere)).map((r) => r.id);
+        return groupConv ? enqueueGroupUser(groupConv, active, botId, groupTrailingQueue) : asFollowup(b.conversationId, active);
       }
       throw e;
     }
@@ -846,20 +876,28 @@ export async function chatRoutes(app: FastifyInstance) {
     try {
       // 在读数据库前固定游标，此后发生的事件都会有机会被读取。
       const [latest] = await redis.xrevrange(key, '+', '-', 'COUNT', 1);
-      const [[activeRun], pending, followups] = await Promise.all([
+      const [activeRunRows, pending, followups] = await Promise.all([
         db.select({ id: schema.runs.id, botId: schema.runs.botId, status: schema.runs.status, createdAt: schema.runs.createdAt })
-          .from(schema.runs).where(and(eq(schema.runs.conversationId, req.params.id), inArray(schema.runs.status, [...ACTIVE]))).limit(1),
+          .from(schema.runs).where(and(eq(schema.runs.conversationId, req.params.id), inArray(schema.runs.status, [...ACTIVE])))
+          .orderBy(asc(schema.runs.createdAt)),
         db.select().from(schema.approvals).where(and(eq(schema.approvals.conversationId, req.params.id), eq(schema.approvals.status, 'pending'), ne(schema.approvals.toolName, USER_FORM_TOOL), ne(schema.approvals.toolName, SECRET_REQUEST_TOOL))),
         listFollowups(req.params.id),
       ]);
-      const pendingApprovals = pending.filter((approval) => approval.runId === activeRun?.id);
+      const activeRunIds = new Set(activeRunRows.map((r) => r.id));
+      const pendingApprovals = pending.filter((approval) => activeRunIds.has(approval.runId));
       let cursor = latest?.[0] ?? '0-0';
-      const entries = activeRun && latest ? await redis.xrange(key, '-', cursor) : [];
+      const entries = activeRunRows.length && latest ? await redis.xrange(key, '-', cursor) : [];
       const events = entries.map(([, fields]) => streamEvent(fields)).filter((e) =>
-        'runId' in e && e.runId === activeRun?.id && ['text-delta', 'reasoning-delta', 'tool-call', 'tool-result'].includes(e.type),
+        'runId' in e && activeRunIds.has(e.runId) && ['text-delta', 'reasoning-delta', 'tool-call', 'tool-result'].includes(e.type),
       );
-      const reason = activeRun?.status === 'queued' ? (await redis.get(`run:waitreason:${activeRun.id}`)) ?? undefined : undefined;
-      await write(`data: ${JSON.stringify({ type: 'run-snapshot', activeRun: activeRun ? { ...activeRun, reason } : null, pendingApprovals, events, followups: followups.map(view) })}\n\n`);
+      const activeRuns = await Promise.all(
+        activeRunRows.map(async (r) => ({
+          ...r,
+          reason: r.status === 'queued' ? (await redis.get(`run:waitreason:${r.id}`)) ?? undefined : undefined,
+        })),
+      );
+      const activeRun = activeRuns[0] ?? null;
+      await write(`data: ${JSON.stringify({ type: 'run-snapshot', activeRun, activeRuns, pendingApprovals, events, followups: followups.map(view) })}\n\n`);
       while (!abort.signal.aborted) {
         const batches = await reader.xread('COUNT', 128, 'BLOCK', 15_000, 'STREAMS', key, cursor);
         if (!batches) await write(': ping\n\n');

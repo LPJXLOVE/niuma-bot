@@ -8,7 +8,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
-import { createGroupTopic, groupOutputs, planSpeakers, rootGroupOf } from './groups.js';
+import { attachChain, createGroupTopic, groupOutputs, resolveSpeakers, rootGroupOf } from './groups.js';
 import { newId } from './id.js';
 import { fullReply, notify, publishTeam } from './notify.js';
 import { redis } from './redis.js';
@@ -364,7 +364,8 @@ export async function dispatchMarketOrder(rawBody: string, parsedBody: unknown, 
       await publishTeam(authed.teamId, { type: 'groups-changed' }).catch(() => {});
     }
 
-    const speakerId = await planSpeakers(targetConv, prompt);
+    const speakers = await resolveSpeakers(targetConv, prompt);
+    const speakerId = speakers[0];
     const { startRun } = await import('../queue/index.js');
     const run = await startRun({
       botId: speakerId,
@@ -372,6 +373,7 @@ export async function dispatchMarketOrder(rawBody: string, parsedBody: unknown, 
       text: prompt,
       trigger: 'user',
     });
+    if (speakers.length > 1) await attachChain(run.runId, { queue: speakers.slice(1) });
 
     const binding: MarketOrderBinding = {
       orderId: payload.orderId,

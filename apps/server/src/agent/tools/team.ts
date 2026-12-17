@@ -349,7 +349,7 @@ export function teamTools(ctx: RunContext): ToolSet {
         }),
         execute: async ({ title, botIds, includeSelf, goal, project, openingMessage, routine }) => {
           try {
-            const { createGroup, planSpeakers } = await import('../../lib/groups.js');
+            const { attachChain, createGroup, resolveSpeakers } = await import('../../lib/groups.js');
             const { conv, members } = await createGroup(
               ctx.bot.teamId,
               { title, botIds, includeSelf, goal, project },
@@ -402,13 +402,15 @@ export function teamTools(ctx: RunContext): ToolSet {
             let startError: string | undefined;
             if (openingMessage) {
               try {
-                const speakerId = await planSpeakers(conv, openingMessage);
+                const speakers = await resolveSpeakers(conv, openingMessage);
+                const speakerId = speakers[0];
                 const speaker = members.find((m) => m.id === speakerId);
                 if (speaker && !speaker.ready) {
                   startError = `首位发言者「${speaker.name}」尚未配置模型，群聊已建好但未自动启动`;
                 } else {
                   const { startRun } = await import('../../queue/index.js');
                   const res = await startRun({ botId: speakerId, conversationId: conv.id, text: openingMessage, trigger: 'user' });
+                  if (speakers.length > 1) await attachChain(res.runId, { queue: speakers.slice(1) });
                   started = true;
                   runId = res.runId;
                 }

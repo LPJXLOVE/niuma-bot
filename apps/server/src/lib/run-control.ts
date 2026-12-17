@@ -14,6 +14,14 @@ type Run = typeof schema.runs.$inferSelect;
 /** 被连带停止的子任务：不把「已停止」送回委派方（委派方就是被你停掉的那个，不要再把它唤醒） */
 export const quietKey = (runId: string) => `run:quiet:${runId}`;
 
+/** 若该对话是群聊且 inbox 里有排队中的消息（如用户 @ 其他 Bot），在非正常收尾后唤醒下一轮 */
+async function drainGroupIfNeeded(conversationId: string): Promise<void> {
+  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+  if (!conv || conv.kind !== 'group') return;
+  const [{ drain }, { startRun }] = await Promise.all([import('./groups.js'), import('../queue/index.js')]);
+  await drain(conv, startRun).catch((e) => console.error('[group-drain]', e));
+}
+
 /** 兜底结束一条已无活跃进程认领的僵尸运行（并通知前端刷新状态） */
 async function finalizeOrphanRun(run: Run, opts: { quiet?: boolean }): Promise<boolean> {
   const { deliverDelegation } = await import('../queue/index.js');
@@ -42,6 +50,7 @@ async function finalizeOrphanRun(run: Run, opts: { quiet?: boolean }): Promise<b
     const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (bot) await deliverDelegation(run, bot.name, 'cancelled', '任务已停止').catch(() => {});
   }
+  await drainGroupIfNeeded(run.conversationId);
   return true;
 }
 
@@ -63,6 +72,7 @@ export async function cancelRun(run: Run, opts: { cascade?: boolean; quiet?: boo
         const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
         if (bot) await deliverDelegation(run, bot.name, 'cancelled', '任务在排队时已停止').catch(() => {});
       }
+      await drainGroupIfNeeded(run.conversationId);
     }
   } else if (run.status === 'running' || run.status === 'waiting_approval') {
     const isInline = (INLINE_TRIGGERS as readonly string[]).includes(run.trigger);

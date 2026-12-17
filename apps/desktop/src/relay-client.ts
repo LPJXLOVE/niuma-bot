@@ -18,6 +18,8 @@ export const RELAY_ORIGIN = (process.env.NIUMA_RELAY_ORIGIN || 'https://relay.ni
 export interface LocalTarget {
   /** 本机 API，如 http://127.0.0.1:4000 */
   apiBase: string;
+  /** 带原始本机主机名（如 http://localhost:4000）的 API 地址，供桌面端携带登录态同步 */
+  sessionApiBase?: string;
   /** 本机服务器的数据目录（写 relay/public-url.json） */
   dataDir: string | null;
 }
@@ -54,10 +56,14 @@ export class RelayClient {
     tick: (() => Promise<void>) | null;
   } | null = null;
   private state: RelayUiState = { phase: 'signed-out' };
+  private lastSyncedRemote: string | null = null;
+  private syncingRemoteKey: string | null = null;
+  private remoteSyncSeq = 0;
 
   constructor(private opts: {
     userDataDir: string;
     localTarget: () => LocalTarget | null;
+    syncRemotePublicUrl?: (apiBase: string, url: string | null) => Promise<boolean>;
     onState: (s: RelayUiState) => void;
     onActivity?: (a: TunnelActivity) => void;
   }) {}
@@ -74,15 +80,21 @@ export class RelayClient {
     }
     if (this.saved && this.saved.origin !== RELAY_ORIGIN) this.saved = null;
     if (this.saved) {
-      this.writePublicUrl(this.saved.publicUrl);
+      this.syncPublicUrl();
       this.startTunnel();
     }
     this.refresh();
   }
 
+  /** 确保本机服务器数据目录里的 relay/public-url.json 与当前已保存地址一致 */
+  syncPublicUrl() {
+    if (this.saved) this.writePublicUrl(this.saved.publicUrl);
+  }
+
   getState(): RelayUiState {
     if (!RELAY_ORIGIN) return { phase: 'unavailable', reason: 'not-configured' };
     if (!this.opts.localTarget()) return { phase: 'unavailable', reason: 'not-local' };
+    if (this.saved) this.syncPublicUrl();
     return this.state;
   }
 
@@ -303,6 +315,7 @@ export class RelayClient {
           this.refresh('这个地址已被停用');
           return;
         }
+        if (st.state === 'online') this.syncPublicUrl();
         this.refresh();
       },
       onActivity: this.opts.onActivity,
@@ -310,18 +323,41 @@ export class RelayClient {
     this.tunnel.start();
   }
 
-  /** 本机服务器从这个文件读 Webhook 的公网地址；null = 删除 */
+  /** 本机服务器从这个文件读 Webhook 的公网地址；null = 删除。拿不到 dataDir 时通过本机 API 同步 */
   private writePublicUrl(url: string | null) {
-    const dir = this.opts.localTarget()?.dataDir;
-    if (!dir) return;
-    const file = path.join(dir, 'relay', 'public-url.json');
-    try {
-      if (url) {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, JSON.stringify({ url }));
-      } else {
-        fs.rmSync(file, { force: true });
-      }
-    } catch { /* 写不了就只是网页里显示本机地址 */ }
+    const target = this.opts.localTarget();
+    if (!target) return;
+    const dir = target.dataDir;
+    if (dir) {
+      const file = path.join(dir, 'relay', 'public-url.json');
+      try {
+        if (url) {
+          const content = JSON.stringify({ url });
+          try {
+            if (fs.readFileSync(file, 'utf8') === content) return;
+          } catch {
+            // 文件不存在或不可读，下面重新写入
+          }
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, content);
+        } else {
+          fs.rmSync(file, { force: true });
+        }
+        return;
+      } catch { /* 写不了就退回到本机 API 同步 */ }
+    }
+    const syncRemote = this.opts.syncRemotePublicUrl;
+    const apiBase = target.sessionApiBase || target.apiBase;
+    if (!syncRemote || !apiBase) return;
+    const key = `${apiBase}|${url ?? ''}`;
+    if (this.lastSyncedRemote === key || this.syncingRemoteKey === key) return;
+    const seq = ++this.remoteSyncSeq;
+    this.syncingRemoteKey = key;
+    void syncRemote(apiBase, url).then((ok) => {
+      if (this.syncingRemoteKey === key) this.syncingRemoteKey = null;
+      if (ok && seq === this.remoteSyncSeq) this.lastSyncedRemote = key;
+    }).catch(() => {
+      if (this.syncingRemoteKey === key) this.syncingRemoteKey = null;
+    });
   }
 }

@@ -11,8 +11,10 @@ type Progress =
 
 type RunChange<T extends string> = { type: T; runId: string; botId?: string; createdAt?: string; reason?: string };
 
+type ActiveRun = NonNullable<ConversationDetail['activeRun']>;
+
 type Event = Progress
-  | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; pendingApprovals: Approval[]; events: Progress[]; followups?: Followup[] }
+  | { type: 'run-snapshot'; activeRun: ConversationDetail['activeRun']; activeRuns?: ActiveRun[]; pendingApprovals: Approval[]; events: Progress[]; followups?: Followup[] }
   | RunChange<'run-start'> | RunChange<'run-queued'>
   | { type: 'run-status'; runId: string; status?: string | null }
   | { type: 'run-end'; runId: string }
@@ -41,14 +43,21 @@ function append(live: LiveSeg[], event: Progress): LiveSeg[] {
   return live;
 }
 
-const empty = { run: null, live: [], approvals: [], conversationId: null, synced: false, followups: null } as {
-  run: ConversationDetail['activeRun']; live: LiveSeg[]; approvals: Approval[]; conversationId: string | null; synced: boolean;
-  /** 追加消息（收到事件后才有；之前用对话详情里的） */ followups: Followup[] | null;
+type RunStreamState = {
+  runs: ActiveRun[];
+  liveByRun: Record<string, LiveSeg[]>;
+  approvals: Approval[];
+  conversationId: string | null;
+  synced: boolean;
+  /** 追加消息（收到事件后才有；之前用对话详情里的） */
+  followups: Followup[] | null;
 };
 
-/** 运行状态只由同一条事件流更新，历史消息请求不会覆盖新事件。 */
+const empty: RunStreamState = { runs: [], liveByRun: {}, approvals: [], conversationId: null, synced: false, followups: null };
+
+/** 运行状态只由同一条事件流更新，历史消息请求不会覆盖新事件；支持群聊多 Bot 并行流。 */
 export function useConversationRun(id: string | null, onEvent: (event: Event) => void) {
-  const [state, setState] = useState(empty);
+  const [state, setState] = useState<RunStreamState>(empty);
   const notify = useEffectEvent((sourceId: string, event: Event) => {
     if (sourceId === id) onEvent(event);
   });
@@ -56,36 +65,73 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
   useEffect(() => {
     if (!id) return;
     const source = openEvents(eventsUrl(id));
-    const reset = { ...empty, conversationId: id };
+    const reset: RunStreamState = { ...empty, conversationId: id };
     setState(reset);
     source.onmessage = ({ data }) => {
       const event: Event = JSON.parse(data);
       setState((current) => {
         if (event.type === 'run-snapshot') {
-          return { ...reset, followups: event.followups ?? current.followups, synced: true, run: event.activeRun, live: event.events.reduce<LiveSeg[]>(append, []), approvals: event.pendingApprovals };
+          const runs = event.activeRuns ?? (event.activeRun ? [event.activeRun] : []);
+          const liveByRun: Record<string, LiveSeg[]> = {};
+          for (const e of event.events) {
+            liveByRun[e.runId] = append(liveByRun[e.runId] ?? [], e);
+          }
+          return { ...reset, followups: event.followups ?? current.followups, synced: true, runs, liveByRun, approvals: event.pendingApprovals };
         }
         if (event.type === 'run-start' || event.type === 'run-queued') {
-          const run = { id: event.runId, botId: event.botId, createdAt: event.createdAt, status: event.type === 'run-queued' ? 'queued' : 'running', reason: event.type === 'run-queued' ? event.reason : undefined };
-          if (current.run?.id !== event.runId) return { ...reset, followups: current.followups, synced: true, run };
-          // 排队中又收到一次（带上了排队原因）：更新原因
-          return event.type === 'run-start' || event.reason ? { ...current, run } : current;
+          const incoming: ActiveRun = {
+            id: event.runId,
+            botId: event.botId,
+            createdAt: event.createdAt,
+            status: event.type === 'run-queued' ? 'queued' : 'running',
+            reason: event.type === 'run-queued' ? event.reason : undefined,
+          };
+          const idx = current.runs.findIndex((r) => r.id === event.runId);
+          if (idx < 0) {
+            return {
+              ...current,
+              synced: true,
+              runs: [...current.runs, incoming],
+              liveByRun: { ...current.liveByRun, [event.runId]: current.liveByRun[event.runId] ?? [] },
+            };
+          }
+          // 排队中又收到一次（带上了排队原因）或转为 running：更新对应 run
+          if (event.type === 'run-start' || event.reason) {
+            const nextRuns = current.runs.map((r, i) => (i === idx ? { ...r, ...incoming } : r));
+            return { ...current, runs: nextRuns };
+          }
+          return current;
         }
         if (event.type === 'conversation-updated') return current;
         if (event.type === 'followups') return { ...current, followups: event.items };
-        if (event.type === 'run-end') return current.run?.id === event.runId ? { ...reset, followups: current.followups, synced: true } : current;
+        if (event.type === 'run-end') {
+          if (!current.runs.some((r) => r.id === event.runId)) return current;
+          const nextRuns = current.runs.filter((r) => r.id !== event.runId);
+          const nextLive = { ...current.liveByRun };
+          delete nextLive[event.runId];
+          const nextApprovals = current.approvals.filter((a) => a.runId !== event.runId);
+          return { ...current, synced: true, runs: nextRuns, liveByRun: nextLive, approvals: nextApprovals };
+        }
         if (event.type === 'approval-resolved') return { ...current, approvals: current.approvals.filter((a) => a.id !== event.approvalId) };
-        if (!('runId' in event) || current.run?.id !== event.runId) return current;
+        if (!('runId' in event) || !current.runs.some((r) => r.id === event.runId)) return current;
         if (event.type === 'run-status') {
-          return { ...current, run: current.run ? { ...current.run, statusText: event.status || undefined } as any : current.run };
+          return {
+            ...current,
+            runs: current.runs.map((r) => (r.id === event.runId ? { ...r, statusText: event.status || undefined } : r)),
+          };
         }
         if (event.type === 'approval-request') {
           if (current.approvals.some((a) => a.id === event.approvalId)) return current;
-          const { approvalId: id, runId, toolName, input, reason, proposedRule, proposedReplaces, evidence } = event;
-          return { ...current, approvals: [...current.approvals, { id, runId, toolName, input, reason, proposedRule, proposedReplaces, evidence, status: 'pending' }] };
+          const { approvalId: aid, runId, toolName, input, reason, proposedRule, proposedReplaces, evidence } = event;
+          return { ...current, approvals: [...current.approvals, { id: aid, runId, toolName, input, reason, proposedRule, proposedReplaces, evidence, status: 'pending' }] };
         }
-        // 收到新的正文/工具进展时清除临时重连提示
-        const nextRun = (current.run as any)?.statusText ? { ...current.run, statusText: undefined } as any : current.run;
-        return { ...current, run: nextRun, live: append(current.live, event) };
+        // 收到新的正文/工具进展时清除对应 run 的临时重连提示
+        const nextRuns = current.runs.map((r) => (r.id === event.runId && r.statusText ? { ...r, statusText: undefined } : r));
+        return {
+          ...current,
+          runs: nextRuns,
+          liveByRun: { ...current.liveByRun, [event.runId]: append(current.liveByRun[event.runId] ?? [], event) },
+        };
       });
       notify(id, event);
     };
@@ -93,6 +139,13 @@ export function useConversationRun(id: string | null, onEvent: (event: Event) =>
   }, [id]);
 
   const visible = id === state.conversationId ? state : empty;
-  return { ...visible, dismissApproval: (approvalId: string) => setState((current) => current.conversationId === id
-    ? { ...current, approvals: current.approvals.filter((approval) => approval.id !== approvalId) } : current) };
+  const run = visible.runs[0] ?? null;
+  const live = run ? (visible.liveByRun[run.id] ?? []) : [];
+  return {
+    ...visible,
+    run,
+    live,
+    dismissApproval: (approvalId: string) => setState((current) => current.conversationId === id
+      ? { ...current, approvals: current.approvals.filter((approval) => approval.id !== approvalId) } : current),
+  };
 }

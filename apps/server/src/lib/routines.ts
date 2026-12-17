@@ -308,7 +308,7 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
   const text = `【${r.patrol ? '巡视' : '定时任务'}：${r.name}】${label}\n${r.prompt}${r.patrol ? `\n\n${PATROL_INSTRUCTION}` : ''}${opts.extra ? `\n\n---\n${opts.extra}` : ''}`;
 
   if (isGroup && conv) {
-    const { createGroupTopic, enqueueInbox, groupMembers, planSpeakers, rootGroupOf } = await import('./groups.js');
+    const { attachChain, createGroupTopic, enqueueInbox, groupMembers, resolveSpeakers, rootGroupOf } = await import('./groups.js');
     const root = await rootGroupOf(conv);
     const members = await groupMembers(root);
     if (!members.length) throw bad('群聊没有可用成员');
@@ -321,7 +321,9 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
       const { publishTeam } = await import('./notify.js');
       await publishTeam(members[0].teamId, { type: 'groups-changed' }).catch(() => {});
     }
-    const speakerId = (await planSpeakers(targetConv, r.prompt)) || members[0].id;
+    const speakers = await resolveSpeakers(targetConv, r.prompt);
+    const speakerId = speakers[0] || members[0].id;
+    const trailingQueue = speakers.slice(1);
     let res: { conversationId: string; runId: string; queued?: boolean };
     try {
       res = await startRun({
@@ -332,10 +334,15 @@ export async function fireRoutine(r: Routine, opts: { source: 'cron' | 'test' | 
         routineId: r.id,
         attachments: opts.attachments,
       });
+      if (trailingQueue.length) await attachChain(res.runId, { queue: trailingQueue });
     } catch (e: any) {
       if (e?.statusCode === 409) {
-        // 群聊正在发言：排进群聊 inbox，等当前轮结束后自动运行，不丢任务
-        await enqueueInbox(targetConv, { kind: 'wake', botId: speakerId, note: text, routineId: r.id, trigger: 'routine' }, startRun);
+        // 目标 Bot 正在发言：排进群聊 inbox 并保留后续链条，等它空闲后自动运行，不丢任务
+        await enqueueInbox(
+          targetConv,
+          { kind: 'wake', botId: speakerId, note: text, routineId: r.id, trigger: 'routine', ...(trailingQueue.length ? { chain: { queue: trailingQueue } } : {}) },
+          startRun,
+        );
         res = { conversationId: targetConv.id, runId: '', queued: true };
       } else {
         throw e;

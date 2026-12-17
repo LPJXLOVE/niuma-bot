@@ -8,7 +8,7 @@ import { groupPromptForAgent } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
 import { stripNul } from '../lib/strip-nul.js';
 import { normalizeUsage } from '../lib/usage.js';
-import { nextSeq } from '../queue/index.js';
+import { appendMessages } from '../queue/index.js';
 import { engineLabel } from './adapters/types.js';
 import type { RunContext } from './approval.js';
 import { attachmentsOf } from './attachments.js';
@@ -160,9 +160,11 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
       : '';
     r = await callAgent(null, recap);
   }
-  let seq = await nextSeq(conversationId);
   if (r.messages.length) {
-    await db.insert(schema.messages).values(r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot.id, content: stripNul(m) as any, seq: seq++ })));
+    await appendMessages(
+      conversationId,
+      r.messages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role, authorBotId: activeBot.id, content: stripNul(m) as any })),
+    );
   }
   await db.update(schema.runs).set({ usage: r.usage as any, ...normalizeUsage(r.usage) }).where(eq(schema.runs.id, runId));
   const results = new Map<string, boolean>();

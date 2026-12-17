@@ -8,7 +8,7 @@ import { newId } from '../lib/id.js';
 import { redis, createRedis } from '../lib/redis.js';
 import { getFallbackModelForBot, getModelForBot, supportsImagesInToolResults } from '../models/registry.js';
 import { isContextOverflowError, isFallbackWorthyError, windowFromOverflowError, type RetryNotice } from '../models/resilient-fetch.js';
-import { cancelKey, nextSeq } from '../queue/index.js';
+import { appendMessages, cancelKey } from '../queue/index.js';
 import type { RunContext } from './approval.js';
 import { skillMatchHint } from '../lib/skill-match.js';
 import { STABLE_PROMPT, buildTaskContext, teamContext } from './prompt.js';
@@ -194,7 +194,7 @@ export async function executeRun(runId: string) {
   const members = group ? await groupMembers(conv) : [];
   const names = new Map(members.map((m) => [m.id, m.name]));
   if (group) await addUserNames(names, conv!.id);
-  let boardText = group ? await renderBoard(conv!, names, { members }).catch(() => '') : '';
+  let boardText = group ? await renderBoard(conv!, names, { members, excludeRunId: runId }).catch(() => '') : '';
   // 群聊并行分派（ask_members）开启的子线程（kind='thread'）同样需要继承所属群聊的产线项目设定与看板上下文
   if (!group && conv?.kind === 'thread' && conv.parentConversationId) {
     const [parentConv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conv.parentConversationId));
@@ -772,25 +772,25 @@ export async function executeRun(runId: string) {
     await steerChain;
     await Promise.all(outcomes);
     const responseMessages = [...preFallbackMessages, ...(await result.responseMessages)];
-    let seq = await nextSeq(conversationId);
     if (deliveredByStep.size) {
       // 追加消息按交给 Bot 的位置插进这一轮的记录：第 N 步之前
       const items = new Map((await fu.listFollowups(conversationId)).map((f) => [f.id, f]));
-      const rows: (typeof schema.messages.$inferInsert)[] = [];
+      const rows: Omit<typeof schema.messages.$inferInsert, 'seq'>[] = [];
       // 整次运行的所有步骤（含切换备用模型、撑爆接着做之前完成的），不只是最后一次调用的
       completedSteps.forEach((msgs, i) => {
         for (const id of deliveredByStep.get(i) ?? []) {
           const f = items.get(id);
-          if (f) rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: seq++ });
+          if (f) rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any });
         }
-        for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any, seq: seq++ });
+        for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any });
       });
-      if (rows.length) await db.insert(schema.messages).values(rows);
+      if (rows.length) await appendMessages(conversationId, rows);
       await fu.removeFollowups(conversationId, [...deliveredByStep.values()].flat());
       persistedFollowups = true;
     } else if (responseMessages.length) {
-      await db.insert(schema.messages).values(
-        responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any, seq: seq++ })),
+      await appendMessages(
+        conversationId,
+        responseMessages.map((m) => ({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: bot.id, content: stripNul(m) as any })),
       );
     }
     persistedSteps = true;
@@ -820,18 +820,17 @@ export async function executeRun(runId: string) {
         const { listFollowups, removeFollowups } = await import('../lib/followups.js');
         const items = new Map((await listFollowups(conversationId)).filter((f) => f.status === 'delivered' && f.runId === runId).map((f) => [f.id, f]));
         const placed: string[] = [];
-        let seq = await nextSeq(conversationId);
-        const rows: (typeof schema.messages.$inferInsert)[] = [];
+        const rows: Omit<typeof schema.messages.$inferInsert, 'seq'>[] = [];
         completedSteps.forEach((msgs, i) => {
           for (const id of deliveredByStep.get(i) ?? []) {
             const f = items.get(id);
             if (!f) continue;
             placed.push(id);
-            rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: seq++ });
+            rows.push({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any });
           }
-          for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: run.botId, content: stripNul(m) as any, seq: seq++ });
+          for (const m of msgs) rows.push({ id: newId('msg'), conversationId, runId, role: m.role as 'assistant' | 'tool', authorBotId: run.botId, content: stripNul(m) as any });
         });
-        if (rows.length) await db.insert(schema.messages).values(rows);
+        if (rows.length) await appendMessages(conversationId, rows);
         if (placed.length) await removeFollowups(conversationId, placed);
       } catch (err: any) {
         console.error('[run] 保存已完成的步骤失败', err?.message ?? err);
@@ -841,21 +840,23 @@ export async function executeRun(runId: string) {
     if (!persistedFollowups) {
       const { listFollowups, removeFollowups } = await import('../lib/followups.js');
       const delivered = (await listFollowups(conversationId)).filter((f) => f.status === 'delivered' && f.runId === runId);
-      for (const f of delivered) {
-        await db.insert(schema.messages).values({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any, seq: await nextSeq(conversationId) });
+      if (delivered.length) {
+        await appendMessages(
+          conversationId,
+          delivered.map((f) => ({ id: newId('msg'), conversationId, runId, role: 'user', authorUserId: f.authorUserId, content: { role: 'user', content: f.text } as any })),
+        );
       }
       await removeFollowups(conversationId, delivered.map((f) => f.id));
     }
     // 把失败信息作为助手消息记下来，保证对话可以继续
-    await db.insert(schema.messages).values({
+    await appendMessages(conversationId, [{
       id: newId('msg'),
       conversationId,
       runId,
       authorBotId: run.botId,
       role: 'assistant',
       content: { role: 'assistant', content: `⚠️ 任务${status === 'cancelled' ? '已停止' : `失败：${error}`}` } as any,
-      seq: await nextSeq(conversationId),
-    });
+    }]);
   } finally {
     stopFollowing();
     forgetIntent(runId);

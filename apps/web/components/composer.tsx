@@ -13,13 +13,15 @@ export interface Mentionable { id: string; name: string; avatar: string; descrip
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, draftKey, disabled, running, onSend, onStop, skills, discoveredSkills = [], addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
+export function Composer({ name, draftKey, disabled, running, onSend, onStop, skills, discoveredSkills = [], addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, isDraftBusy, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
   name: string;
   /** 草稿持久化键：按会话隔离保存未发送的输入内容 */
   draftKey?: string;
   disabled: boolean; running: boolean; mentions?: Mentionable[]; mentionLabel?: string;
   /** 群聊：Bot 发言期间也能发消息（排队或打断） */
   queueWhileRunning?: boolean;
+  /** 可选：判断当前草稿的目标 Bot 是否正在忙（群聊多 Bot 并行时，目标空闲直接显示「发送」而非「打断 / 排队」） */
+  isDraftBusy?: (text: string) => boolean;
   onSend: (t: string, atts: Attachment[], previews: Record<string, string>, opts?: { interrupt?: boolean }) => void;
   onStop: () => void; skills: Skill[]; discoveredSkills?: DiscoveredSkill[]; addFilesRef: React.RefObject<((files: File[]) => void) | null>;
   /** 从外面填入文字：编辑消息（替换）、引用（加在前面）、追加（如点击成员 @点名） */
@@ -83,11 +85,13 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
         return [...managed, ...ext].slice(0, limit);
       })();
   const menuSkills: SlashOption[] = skills.map((s) => ({ id: s.id, name: s.name, description: s.description }));
-  // 群聊：输入 @ 时提示成员
-  const at = mentions.length ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
-  const atList = at ? mentions.filter((m) => m.name.toLowerCase().includes(at[1].toLowerCase())) : [];
+  // 群聊：输入 @ 时提示成员（支持带空格的 Bot 名称，已完整命中 "@名称 " 后自动收起）
+  const at = mentions.length ? /(?:^|\s)@([^\n@]{0,30})$/.exec(text) : null;
+  const atQuery = at && !mentions.some((m) => at[1].startsWith(`${m.name} `)) ? at[1] : null;
+  const atList = atQuery !== null ? mentions.filter((m) => m.name.toLowerCase().includes(atQuery.toLowerCase())) : [];
   const pickMention = (m: Mentionable) => {
-    updateText(text.replace(/@([^\s@]*)$/, `@${m.name} `));
+    if (atQuery === null) return;
+    updateText(`${text.slice(0, text.length - atQuery.length - 1)}@${m.name} `);
     ref.current?.focus();
   };
 
@@ -278,12 +282,12 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
                 }
               }}
             />
-            {running && queueWhileRunning && text.trim() ? (
+            {running && queueWhileRunning && text.trim() && (isDraftBusy ? isDraftBusy(text) : true) ? (
               <>
                 <button className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1.5 text-sm transition hover:bg-hover disabled:cursor-default disabled:opacity-50 max-md:min-h-11" disabled={!canSend} onClick={() => submit(true)} title={tc('composer.interruptTitle')}>{tc('composer.interrupt')}</button>
                 <button className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-accent px-3 text-sm text-white transition hover:brightness-95 disabled:cursor-default disabled:bg-active disabled:text-muted max-md:h-11" disabled={!canSend} onClick={() => submit(false)} title={tc('composer.queueTitle')}>{resolvedQueueLabel} <SendIcon className="size-4" /></button>
               </>
-            ) : running ? (
+            ) : running && !(queueWhileRunning && text.trim()) ? (
               <button className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-fg text-bg transition hover:opacity-80 disabled:cursor-default disabled:opacity-60 max-md:size-11" onClick={onStop} disabled={stopping} title={stopping ? tc('composer.stopping') : t('stop')} aria-label={stopping ? tc('composer.stoppingAria') : t('stop')}>
                 {stopping ? <span className="size-4 animate-spin rounded-full border-2 border-bg/40 border-t-bg" /> : <StopIcon />}
               </button>

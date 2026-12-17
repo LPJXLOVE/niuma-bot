@@ -173,7 +173,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     router.replace(groupTopicHref(routeGroupId, id === routeGroupId ? null : id));
   }, [openNewTopic, routeGroupId, id, router]);
 
-  const { run: streamedRun, synced, live, approvals, dismissApproval } = useConversationRun(id, (event) => {
+  const { runs: streamedRuns, liveByRun, synced, approvals, dismissApproval } = useConversationRun(id, (event) => {
     if (['run-snapshot', 'run-start', 'run-end', 'tool-result'].includes(event.type)) setBoardKey((key) => key + 1);
     if (['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) load().catch((e) => setError(e.message));
     if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') {
@@ -189,24 +189,33 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     }
     if (event.type === 'run-end') refreshSidebar();
   });
-  const run = synced ? streamedRun : d?.activeRun;
-  const runId = run?.id ?? null;
-  const activeForms = d?.userForms?.filter((form) => form.runId === runId) ?? [];
-  const activeSecretRequests = d?.secretRequests?.filter((req) => req.runId === runId) ?? [];
-  const liveBot = run?.botId ?? null;
+  const activeRuns = useMemo(
+    () => (synced ? streamedRuns : (d?.activeRuns ?? (d?.activeRun ? [d.activeRun] : []))),
+    [synced, streamedRuns, d?.activeRuns, d?.activeRun],
+  );
+  const activeRunIds = useMemo(() => new Set(activeRuns.map((r) => r.id)), [activeRuns]);
+  const busyBotIds = useMemo(() => new Set(activeRuns.map((r) => r.botId).filter((x): x is string => !!x)), [activeRuns]);
+  const runId = activeRuns[0]?.id ?? null;
+  const liveBot = activeRuns[0]?.botId ?? null;
 
-  const { hasNew, toBottom } = useStickToBottom(scroller, [d, live, approvals, pending], id);
+  const { hasNew, toBottom } = useStickToBottom(scroller, [d, liveByRun, activeRuns, approvals, pending], id);
 
   const members = d?.groupMembers ?? [];
   const speakers = useMemo(() => new Map<string, Speaker>(members.map((m) => [m.id, m])), [members]);
-  const lb = liveBot ? speakers.get(liveBot) : undefined;
-  const runInfo: RunInfo = {
-    bot: lb,
-    avatarSize: 22,
-    startedAt: run?.createdAt,
-    queued: run?.status === 'queued',
-    waitingForInput: activeForms.some((form) => form.status === 'pending'),
-    waiting: approvals[0] ? (approvals[0].toolName === 'request_human_takeover' ? tChat('page.takeoverCloud') : toolLabel(approvals[0].toolName, locale)) : null,
+  const runInfoFor = (r: (typeof activeRuns)[number]): RunInfo => {
+    const bot = r.botId ? speakers.get(r.botId) : undefined;
+    const runApprovals = approvals.filter((a) => a.runId === r.id);
+    const runForms = d?.userForms?.filter((form) => form.runId === r.id) ?? [];
+    return {
+      bot,
+      avatarSize: 22,
+      startedAt: r.createdAt,
+      queued: r.status === 'queued',
+      queueReason: r.reason,
+      statusText: r.statusText,
+      waitingForInput: runForms.some((form) => form.status === 'pending'),
+      waiting: runApprovals[0] ? (runApprovals[0].toolName === 'request_human_takeover' ? tChat('page.takeoverCloud') : toolLabel(runApprovals[0].toolName, locale)) : null,
+    };
   };
 
   const rootGroupId = d?.rootGroupId ?? topicsData?.rootGroupId ?? routeGroupId;
@@ -540,7 +549,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
             const prefix = failedMember && failedMember.id !== members[0]?.id ? `@${failedMember.name} ` : '';
             return (
               <MessageList
-                messages={d.messages.filter((message) => !runId || message.runId !== runId || message.role === 'user')}
+                messages={d.messages.filter((message) => !message.runId || !activeRunIds.has(message.runId) || message.role === 'user')}
                 userForms={d.userForms}
                 workdirSnapshots={d.workdirSnapshots}
                 secretRequests={d.secretRequests}
@@ -565,35 +574,102 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           })()}
           {d && !runId && <LearnedStrip items={learned} showBot onChange={() => void load()} />}
           {pending && <UserBubble text={pending.text} attachments={pending.attachments} localPreviews={pending.previews} />}
-          {(live.length > 0 || activeForms.length > 0 || activeSecretRequests.length > 0) && (
-            <BotContext.Provider value={liveBot}>
-              <div className="space-y-1.5">
-                {lb && <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted"><Avatar id={lb.id} emoji={lb.avatar} size={20} /> {lb.name}</div>}
-                <Turn userForms={activeForms} secretRequests={activeSecretRequests} steps={liveSteps(live)} live={!!runId} streaming={!!runId} runInfo={runInfo} onFormFallbackSend={(text) => send(text)} />
-              </div>
-            </BotContext.Provider>
-          )}
-          {approvals.map((a) =>
-            a.toolName === 'request_human_takeover' ? (
-              <div key={a.id} className="space-y-3 rounded-2xl border border-accent/40 bg-accent-soft p-4">
-                <div className="font-medium">{tChat('page.takeoverTitle', { name: lb?.name ?? 'Bot' })}</div>
-                <p className="text-sm">{String((a.input as any)?.reason ?? '')}</p>
-                <div className="flex flex-wrap gap-2">
-                  {(a.input as any)?.target === 'mobile' ? (
-                    <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setScreen({ open: false, control: false }); setMobileScreen({ open: true, control: true, deviceId: (a.input as any)?.deviceId }); }}><SmartphoneIcon className="size-4" /> 打开手机画面</button>
-                  ) : (
-                    <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setMobileScreen({ open: false, control: false }); setScreen({ open: true, control: true }); }}><MonitorIcon className="size-4" /> {tChat('page.openLiveView')}</button>
+          {activeRuns.map((active) => {
+            const runLive = liveByRun[active.id] ?? [];
+            const runForms = d?.userForms?.filter((form) => form.runId === active.id) ?? [];
+            const runSecrets = d?.secretRequests?.filter((req) => req.runId === active.id) ?? [];
+            const runApprovals = approvals.filter((a) => a.runId === active.id);
+            const runBot = active.botId ? speakers.get(active.botId) : undefined;
+            const info = runInfoFor(active);
+            const hasLiveContent = runLive.length > 0 || runForms.length > 0 || runSecrets.length > 0;
+            return (
+              <BotContext.Provider key={active.id} value={active.botId ?? null}>
+                <div className="space-y-1.5">
+                  {hasLiveContent ? (
+                    <>
+                      {runBot && (
+                        <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-muted">
+                          <Avatar id={runBot.id} emoji={runBot.avatar} size={20} />
+                          <span>{runBot.name}</span>
+                          {activeRuns.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => void api(`/api/runs/${active.id}/cancel`, { method: 'POST' })}
+                              className="ml-auto cursor-pointer rounded-full border border-line px-2 py-0.5 text-[11px] font-normal text-muted transition hover:bg-hover hover:text-fg"
+                            >
+                              {tc('stop')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <Turn userForms={runForms} secretRequests={runSecrets} steps={liveSteps(runLive)} live streaming runInfo={info} onFormFallbackSend={(text) => send(text)} />
+                    </>
+                  ) : runApprovals.length === 0 ? (
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1"><RunLine info={info} /></div>
+                      {activeRuns.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => void api(`/api/runs/${active.id}/cancel`, { method: 'POST' })}
+                          className="shrink-0 cursor-pointer rounded-full border border-line px-2 py-0.5 text-[11px] text-muted transition hover:bg-hover hover:text-fg"
+                        >
+                          {tc('stop')}
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                  {runApprovals.map((a) =>
+                    a.toolName === 'request_human_takeover' ? (
+                      <div key={a.id} className="space-y-3 rounded-2xl border border-accent/40 bg-accent-soft p-4">
+                        <div className="font-medium">{tChat('page.takeoverTitle', { name: runBot?.name ?? 'Bot' })}</div>
+                        <p className="text-sm">{String((a.input as any)?.reason ?? '')}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {(a.input as any)?.target === 'mobile' ? (
+                            <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setScreen({ open: false, control: false }); setMobileScreen({ open: true, control: true, deviceId: (a.input as any)?.deviceId }); }}><SmartphoneIcon className="size-4" /> 打开手机画面</button>
+                          ) : (
+                            <button className="btn" onClick={() => { setCanvasId(null); setSettings(false); setMobileScreen({ open: false, control: false }); setScreen({ open: true, control: true }); }}><MonitorIcon className="size-4" /> {tChat('page.openLiveView')}</button>
+                          )}
+                          <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tChat('page.handBackToBot')}</button>
+                          <button className="btn-danger" onClick={() => decide(a, 'deny')}>{tc('cancel')}</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <ApprovalCard key={a.id} a={a} who={runBot?.name ?? 'Bot'} onDecide={(decision, o) => decide(a, decision, o)} />
+                    ),
                   )}
-                  <button className="btn-primary" onClick={() => { decide(a, 'approve'); finishTakeover(); }}>{tChat('page.handBackToBot')}</button>
-                  <button className="btn-danger" onClick={() => decide(a, 'deny')}>{tc('cancel')}</button>
                 </div>
+              </BotContext.Provider>
+            );
+          })}
+          {!activeRuns.length && !!pending && <RunLine info={{ avatarSize: 22 }} />}
+          {d?.activeDelegations && d.activeDelegations.length > 0 && (
+            <div className="space-y-1.5 rounded-2xl border border-line bg-sidebar/60 px-3 py-2 text-xs">
+              <div className="text-[11px] font-medium text-muted">后台并行子任务（{d.activeDelegations.length}）</div>
+              <div className="flex flex-wrap gap-2">
+                {d.activeDelegations.map((sub) => {
+                  const sp = speakers.get(sub.botId);
+                  return (
+                    <div key={sub.runId} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel py-1 pr-1.5 pl-2">
+                      <span className="size-1.5 animate-pulse rounded-full bg-accent" />
+                      {sp && <Avatar id={sp.id} emoji={sp.avatar} size={16} />}
+                      <Link href={`/c/${sub.conversationId}`} className="font-medium text-fg hover:text-accent hover:underline">
+                        {sub.botName}
+                      </Link>
+                      <span className="text-[11px] text-muted">
+                        {sub.waitingForInput ? '等待回复' : sub.status === 'waiting_approval' ? '等待审批' : sub.status === 'queued' ? '排队中' : '运行中'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void api(`/api/runs/${sub.runId}/cancel`, { method: 'POST' }).then(() => load())}
+                        className="ml-0.5 cursor-pointer rounded-full px-1.5 py-0.5 text-[10px] text-muted transition hover:bg-hover hover:text-fg"
+                      >
+                        {tc('stop')}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
-            ) : (
-              <ApprovalCard key={a.id} a={a} who={lb?.name ?? 'Bot'} onDecide={(decision, o) => decide(a, decision, o)} />
-            ),
-          )}
-          {(!!runId || !!pending) && approvals.length === 0 && live.length === 0 && activeForms.length === 0 && activeSecretRequests.length === 0 && (
-            <RunLine info={runInfo} />
+            </div>
           )}
           {error && <div className="mx-auto w-fit rounded-full bg-err/10 px-3 py-1.5 text-sm text-err">{error}</div>}
           <JumpToLatest show={hasNew} onClick={toBottom} />
@@ -604,9 +680,30 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
         name={d ? t('chat.composerName', { name: d.isTopic ? d.title : groupTitle }) : ''}
         draftKey={`conv:${id}`}
         disabled={!d}
-        running={!!runId}
+        running={activeRuns.length > 0}
+        isDraftBusy={(draft) => {
+          const found: { id: string; at: number }[] = [];
+          const used: [number, number][] = [];
+          for (const m of [...members].sort((a, b) => b.name.length - a.name.length)) {
+            const token = `@${m.name}`;
+            let from = 0;
+            while (from < draft.length) {
+              const at = draft.indexOf(token, from);
+              if (at < 0) break;
+              const end = at + token.length;
+              if (!used.some(([s, e]) => at < e && end > s)) {
+                found.push({ id: m.id, at });
+                used.push([at, end]);
+                break;
+              }
+              from = at + 1;
+            }
+          }
+          const targetId = found.sort((a, b) => a.at - b.at)[0]?.id ?? members[0]?.id;
+          return Boolean(targetId && busyBotIds.has(targetId));
+        }}
         onSend={send}
-        onStop={() => runId && api(`/api/runs/${runId}/cancel`, { method: 'POST' })}
+        onStop={() => { void Promise.all(activeRuns.map((r) => api(`/api/runs/${r.id}/cancel`, { method: 'POST' }))); }}
         skills={[]}
         addFilesRef={addFilesRef}
         fillRef={fillRef}
@@ -626,6 +723,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
             project={topicsData ? topicsData.project : (d.groupProject ?? null)}
             members={members}
             liveBotId={liveBot}
+            liveBotIds={busyBotIds}
             refreshKey={boardKey}
             tab={workspaceTab}
             onTabChange={setWorkspaceTab}

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { API_URL, api, groupTopicHref, type GithubEvent, type Routine } from '@/lib/api';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
-import { RelayInlineEntry, RelayOfflineTag } from '@/components/relay-entry';
+import { RelayInlineEntry, RelayOfflineTag, useRelay } from '@/components/relay-entry';
 import { botSettingsMessages } from '@/lib/i18n/locales/bot-settings';
 import { EventSourceEditor, emptyEventSource, eventSourceReady } from '@/components/event-source-editor';
 import { Field, Segmented, Switch } from '@/components/settings-ui';
@@ -685,6 +685,10 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
   const [replayingId, setReplayingId] = useState<string | null>(null);
   const [copied, setCopied] = useState('');
 
+  const webhookPanelOpen = panel === 'webhook' && r.triggerType === 'webhook';
+  const { state: relayState, local: isLocalOrigin } = useRelay(webhookPanelOpen);
+  const relayPhase = relayState?.phase;
+
   const loadHook = useCallback(() => api<{ path: string; publicUrl?: string | null; key: string }>(`/api/routines/${r.id}/webhook`).then(setHook).catch(() => {}), [r.id]);
   const loadDeliveries = useCallback(() => api<WebhookDeliveryItem[]>(`/api/routines/${r.id}/webhook/deliveries`).then(setDeliveries).catch(() => {}), [r.id]);
 
@@ -697,6 +701,13 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
     }
   }, [autoExpandWebhook, r.triggerType, loadHook]);
 
+  // 外网回调状态变化（开启 / 断开）时同步刷新后端返回的 webhook 配置
+  useEffect(() => {
+    if (webhookPanelOpen && webhookTab === 'setup' && (relayPhase === 'on' || relayPhase === 'signed-out')) {
+      void loadHook();
+    }
+  }, [webhookPanelOpen, webhookTab, relayPhase, loadHook]);
+
   const openWebhookTab = (tab: 'setup' | 'test' | 'deliveries') => {
     if (panel === 'webhook' && webhookTab === tab) {
       setPanel(null);
@@ -704,14 +715,16 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
     }
     setPanel('webhook');
     setWebhookTab(tab);
-    if (tab === 'setup' && !hook) void loadHook();
+    if (tab === 'setup') void loadHook();
     if (tab === 'deliveries') void loadDeliveries();
   };
 
-  const base = hook?.publicUrl || API_URL || (typeof window !== 'undefined' ? window.location.origin : '');
+  const relayPublicUrl = isLocalOrigin && relayState?.phase === 'on' ? relayState.publicUrl.replace(/\/+$/, '') : null;
+  const publicUrl = hook?.publicUrl || relayPublicUrl;
+  const base = publicUrl || API_URL || (typeof window !== 'undefined' ? window.location.origin : '');
   const url = hook ? `${base}${hook.path}` : '';
   const urlWithKey = hook ? `${url}?key=${encodeURIComponent(hook.key)}` : '';
-  const isLocalOnly = !!hook && !hook.publicUrl && /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url);
+  const isLocalOnly = !!hook && !publicUrl && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
   const curlCmd = hook
     ? authMode === 'query'
       ? `curl -X POST '${urlWithKey}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"event":"test","message":"hello"}'`
@@ -819,7 +832,7 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
                   type="button"
                   onClick={() => {
                     setWebhookTab(id);
-                    if (id === 'setup' && !hook) void loadHook();
+                    if (id === 'setup') void loadHook();
                     if (id === 'deliveries') void loadDeliveries();
                   }}
                   className={`-mb-px border-b-2 py-2 text-xs transition ${webhookTab === id ? 'border-accent font-medium text-fg' : 'border-transparent text-muted hover:text-fg'}`}
@@ -859,7 +872,7 @@ function RoutineItem({ r, groupId, autoExpandWebhook, flash, onRun, onChanged, o
                     {m('routines.webhookModeQuery')}
                   </button>
                 </div>
-                {isLocalOnly ? <RelayInlineEntry onEnabled={loadHook} /> : hook && <RelayOfflineTag url={url} />}
+                {isLocalOnly ? <RelayInlineEntry onEnabled={loadHook} /> : hook && <RelayOfflineTag url={url} state={relayState} />}
               </div>
 
               {authMode === 'header' ? (

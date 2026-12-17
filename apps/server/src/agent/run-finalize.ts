@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { notifyChannelsRunEnded } from '../lib/channels.js';
 import { buildDelegationFailureSummary } from '../lib/delegation.js';
@@ -100,9 +100,16 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
       return false;
     });
     if (!continued) {
-      import('../lib/market.js')
-        .then((m) => m.onMarketGroupIdle(conversationId, status, runId))
-        .catch((e) => console.error('[market]', e));
+      const [stillActive] = await db
+        .select({ id: schema.runs.id })
+        .from(schema.runs)
+        .where(and(eq(schema.runs.conversationId, conversationId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))
+        .limit(1);
+      if (!stillActive) {
+        import('../lib/market.js')
+          .then((m) => m.onMarketGroupIdle(conversationId, status, runId))
+          .catch((e) => console.error('[market]', e));
+      }
     }
   }
   if (bot) {

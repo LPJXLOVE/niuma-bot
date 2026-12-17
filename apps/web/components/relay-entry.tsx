@@ -17,11 +17,11 @@ function isLocalPage() {
   return ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 }
 
-export function useRelay() {
+export function useRelay(enabled = true) {
   const bridge = typeof window === 'undefined' ? undefined : getDesktopBridge()?.relay;
   const [state, setState] = useState<RelayUiState | null>(null);
   useEffect(() => {
-    if (!bridge) return;
+    if (!enabled || !bridge) return;
     let alive = true;
     let revision = 0;
     const sync = () => {
@@ -46,7 +46,7 @@ export function useRelay() {
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [bridge]);
+  }, [enabled, bridge]);
   return { bridge, state, local: isLocalPage() };
 }
 
@@ -168,10 +168,12 @@ export function RelayInlineEntry({ onEnabled }: { onEnabled: () => void }) {
 }
 
 /** Webhook 地址旁的离线标签 */
-export function RelayOfflineTag({ url }: { url: string }) {
+export function RelayOfflineTag({ url, state: providedState }: { url: string; state?: RelayUiState | null }) {
   const m = useMessages(relayMessages);
-  const { state } = useRelay();
-  if (state?.phase !== 'on' || !url.startsWith(state.publicUrl)) return null;
+  const { state: fetchedState } = useRelay(providedState === undefined);
+  const state = providedState === undefined ? fetchedState : providedState;
+  const publicUrl = state?.phase === 'on' ? state.publicUrl.replace(/\/+$/, '') : '';
+  if (state?.phase !== 'on' || !publicUrl || !url.startsWith(publicUrl)) return null;
   const online = state.tunnel === 'online';
   return (
     <span className="inline-flex items-center gap-2">

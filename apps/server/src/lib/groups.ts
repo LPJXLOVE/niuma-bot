@@ -11,14 +11,16 @@
  */
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { listConnectors } from './connectors.js';
 import { newId } from './id.js';
 import { redis } from './redis.js';
+import { deleteSetting, getSetting, setSetting } from './settings.js';
 import { peekSandboxDir } from '../sandbox/index.js';
 
-export const MAX_GROUP_TURNS = 8;
+/** 每条用户消息之后，Bot 之间最多连续接力次数（默认 20，可通过 MAX_GROUP_TURNS 调整） */
+export const MAX_GROUP_TURNS = Math.max(1, Math.floor(Number(process.env.MAX_GROUP_TURNS) || 20));
 export const MIN_GROUP_MEMBERS = 2;
 export const MAX_GROUP_MEMBERS = 6;
 type Conv = typeof schema.conversations.$inferSelect;
@@ -131,15 +133,45 @@ export async function createGroup(
  * - user：Bot 发言期间用户发的消息（已经显示，轮到时挪到当前发言之后）
  * - wake：唤醒某个成员，可附带一条说明（例如并行任务的汇总结果，轮到时才写入，保证顺序正确）
  */
-export type InboxItem =
-  | { kind: 'user'; text: string; messageId?: string }
-  | { kind: 'wake'; botId: string; note?: string; routineId?: string; trigger?: 'group' | 'routine' };
+export interface GroupChain {
+  /** 排在这条链后面的成员 ID 列表（如 @BotC @BotD 或 relay 模式剩下的成员） */
+  queue: string[];
+  /** 协调者把话交出去了：这条链结束时自动交回协调者汇总 */
+  returnToCoordinator?: boolean;
+  /** 本条接力链已经连续交接的次数（按链隔离，避免并行链互相干扰或被其他用户消息误清零） */
+  turns?: number;
+}
 
-const QUEUE = (convId: string) => `group:queue:${convId}`;
-const INBOX = (convId: string) => `group:inbox:${convId}`;
+export type InboxItem =
+  | { id?: string; enqueuedAt?: number; kind: 'user'; text: string; messageId?: string; targetBotId?: string; queue?: string[] }
+  | { id?: string; enqueuedAt?: number; kind: 'wake'; botId: string; note?: string; routineId?: string; trigger?: 'group' | 'routine'; chain?: GroupChain };
+
+const CHAIN_KEY = (runId: string) => `group:chain:${runId}`;
+const INBOX_KEY = (convId: string) => `group:inbox:${convId}`;
+const HANDOFF_KEY = (runId: string) => `group:handoff:${runId}`;
 const LOCK = (convId: string) => `group:lock:${convId}`;
-const ORIGIN = (convId: string) => `group:origin:${convId}`;
-const HANDOFF = (runId: string) => `group:handoff:${runId}`;
+const INBOX_MAX_AGE_MS = 2 * 3600_000;
+
+interface StoredHandoff { to: string; message: string; returnToCoordinator?: boolean }
+
+async function readInbox(convId: string): Promise<InboxItem[]> {
+  const list = await getSetting<InboxItem[]>(INBOX_KEY(convId));
+  if (!Array.isArray(list) || !list.length) return [];
+  const cutoff = Date.now() - INBOX_MAX_AGE_MS;
+  const fresh = list.filter((it) => !it.enqueuedAt || it.enqueuedAt >= cutoff);
+  if (fresh.length !== list.length) await writeInbox(convId, fresh);
+  return fresh;
+}
+
+async function writeInbox(convId: string, items: InboxItem[]): Promise<void> {
+  if (!items.length) await deleteSetting(INBOX_KEY(convId));
+  else await setSetting(INBOX_KEY(convId), items);
+}
+
+/** 清理某次运行关联的持久化交接与链条状态（崩溃恢复或取消时调用） */
+export async function clearRunGroupState(runId: string): Promise<void> {
+  await Promise.all([deleteSetting(HANDOFF_KEY(runId)), deleteSetting(CHAIN_KEY(runId))]);
+}
 
 export async function groupMembers(conv: Conv) {
   const ids = conv.members ?? [];
@@ -148,169 +180,261 @@ export async function groupMembers(conv: Conv) {
   return ids.map((id) => rows.find((r) => r.id === id)).filter((b): b is NonNullable<typeof b> => !!b);
 }
 
-/** 解析 @名字，按出现顺序返回成员 ID（去重） */
+/** 解析 @名字，按出现顺序返回成员 ID（去重，长名称优先且不重复命中已被长名称占用的区间） */
 export function parseMentions(text: string, members: { id: string; name: string }[]) {
   const found: { id: string; at: number }[] = [];
+  const used: [number, number][] = [];
   for (const m of [...members].sort((a, b) => b.name.length - a.name.length)) {
-    const at = text.indexOf(`@${m.name}`);
-    if (at >= 0 && !found.some((f) => f.id === m.id)) found.push({ id: m.id, at });
+    const token = `@${m.name}`;
+    let from = 0;
+    while (from < text.length) {
+      const at = text.indexOf(token, from);
+      if (at < 0) break;
+      const end = at + token.length;
+      if (!used.some(([s, e]) => at < e && end > s)) {
+        found.push({ id: m.id, at });
+        used.push([at, end]);
+        break;
+      }
+      from = at + 1;
+    }
   }
   return found.sort((a, b) => a.at - b.at).map((f) => f.id);
 }
 
-/** 用户发来新消息：决定谁回答，返回第一个发言者，其余排队 */
-export async function planSpeakers(conv: Conv, text: string) {
+/** 解析这条群聊消息应该由哪些 Bot 按顺序回答（不修改队列状态） */
+export async function resolveSpeakers(conv: Conv, text: string): Promise<string[]> {
   const [members, root] = await Promise.all([groupMembers(conv), rootGroupOf(conv)]);
   const mentioned = parseMentions(text, members);
   const isRelay = root.board?.project?.mode === 'relay';
-  const speakers = mentioned.length
+  return mentioned.length
     ? mentioned
     : isRelay
       ? members.map((m) => m.id)
       : [members[0]?.id].filter(Boolean);
-  await redis.del(QUEUE(conv.id), ORIGIN(conv.id));
-  if (speakers.length > 1) {
-    await redis.rpush(QUEUE(conv.id), ...speakers.slice(1));
-    await redis.expire(QUEUE(conv.id), 3600);
-  }
-  return speakers[0] as string;
 }
 
-export const requestHandoff = (runId: string, to: string, message: string) => redis.set(HANDOFF(runId), JSON.stringify({ to, message }), 'EX', 3600);
-/** 协调者把话交出去：链条结束时回到协调者 */
-export const markOrigin = (convId: string) => redis.set(ORIGIN(convId), '1', 'EX', 3600);
+/** 把接力链状态持久化绑定到具体的 runId（存在 Postgres，避免 Redis 重启丢链） */
+export async function attachChain(runId: string, chain: GroupChain | undefined) {
+  if (!chain || (!chain.queue.length && !chain.returnToCoordinator && !chain.turns)) return;
+  await setSetting(CHAIN_KEY(runId), chain);
+}
 
-async function isBusy(convId: string) {
-  const r = await db
-    .select({ id: schema.runs.id })
+export const requestHandoff = (runId: string, to: string, message: string, returnToCoordinator = false) =>
+  setSetting(HANDOFF_KEY(runId), { to, message, returnToCoordinator } satisfies StoredHandoff);
+
+async function busyBotIdsOf(convId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ botId: schema.runs.botId })
     .from(schema.runs)
-    .where(and(eq(schema.runs.conversationId, convId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))
-    .limit(1);
-  return r.length > 0;
+    .where(and(eq(schema.runs.conversationId, convId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])));
+  return new Set(rows.map((r) => r.botId));
 }
 
-/** 投递到 inbox，并尝试立即处理（对话空闲时） */
+/** 投递到持久化 inbox，并尝试立即处理（目标 Bot 空闲时） */
 export async function enqueueInbox(conv: Conv, item: InboxItem, startRun: StartRun) {
-  await redis.rpush(INBOX(conv.id), JSON.stringify(item));
-  await redis.expire(INBOX(conv.id), 24 * 3600);
+  const entry: InboxItem = { ...item, id: item.id ?? newId('inb'), enqueuedAt: item.enqueuedAt ?? Date.now() };
+  const list = await readInbox(conv.id);
+  list.push(entry);
+  await writeInbox(conv.id, list);
   await drain(conv, startRun);
 }
 
+/** 用户对某个空闲 Bot 直接发了新消息并立即执行时，作废 inbox 里积压的发给该 Bot 的旧用户插话，防止过期消息后续复活重复执行 */
+export async function dropStaleUserInboxForBot(conv: Conv, botId: string): Promise<void> {
+  const list = await readInbox(conv.id);
+  if (!list.length) return;
+  const kept: InboxItem[] = [];
+  let changed = false;
+  for (const item of list) {
+    if (item.kind === 'user') {
+      const target = item.targetBotId ?? (await resolveSpeakers(conv, item.text))[0];
+      if (target === botId) {
+        changed = true;
+        continue;
+      }
+    }
+    kept.push(item);
+  }
+  if (changed) await writeInbox(conv.id, kept);
+}
+
 /**
- * 对话空闲时：处理 inbox（用户插话优先）。
- * 用 Redis 锁避免“任务刚结束、用户刚好发消息”时重复开始。
+ * 对话空闲时：处理持久化 inbox（用户插话优先）。
+ * - 抢锁失败时短暂重试，避免「任务刚结束」与「用户刚发消息」同时调用 drain 导致唤醒丢失。
+ * - 先成功启动下一轮运行，再精确移除本次消费的 inbox 条目，避免 409 冲突或异常把用户 @ 消息吞掉。
  */
 export async function drain(conv: Conv, startRun: StartRun): Promise<boolean> {
-  const lock = await redis.set(LOCK(conv.id), '1', 'PX', 15_000, 'NX');
-  if (!lock) return false;
-  try {
-    if (await isBusy(conv.id)) return false;
-    const raw = await redis.lrange(INBOX(conv.id), 0, -1);
-    if (!raw.length) return false;
-    const items = raw.map((r) => JSON.parse(r) as InboxItem);
-    const users = items.filter((i) => i.kind === 'user') as Extract<InboxItem, { kind: 'user' }>[];
-    if (users.length) {
-      // 用户插话：作废之前排好的发言顺序和交接
-      const rest = items.filter((i) => i.kind !== 'user');
-      await redis.del(INBOX(conv.id));
-      if (rest.length) await redis.rpush(INBOX(conv.id), ...rest.map((r) => JSON.stringify(r)));
-      // 插话在 Bot 发言期间就显示了；现在轮到它，挪到刚才那段发言之后，保证上下文顺序
-      const { nextSeq } = await import('../queue/index.js');
-      for (const u of users) {
-        if (u.messageId) await db.update(schema.messages).set({ seq: await nextSeq(conv.id) }).where(eq(schema.messages.id, u.messageId));
-      }
-      const speaker = await planSpeakers(conv, users.map((u) => u.text).join('\n'));
-      await startRun({ botId: speaker, conversationId: conv.id, text: '', trigger: 'user', noMessage: true });
-      return true;
+  return (await drainDetailed(conv, startRun)).started;
+}
+
+async function drainDetailed(conv: Conv, startRun: StartRun): Promise<{ started: boolean; userWokenBots: Set<string> }> {
+  const userWokenBots = new Set<string>();
+  let locked = false;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (await redis.set(LOCK(conv.id), '1', 'PX', 15_000, 'NX')) {
+      locked = true;
+      break;
     }
-    const wake = items[0] as Extract<InboxItem, { kind: 'wake' }>;
-    await redis.lpop(INBOX(conv.id));
-    await startRun(
-      wake.note
-        ? {
-            botId: wake.botId,
-            conversationId: conv.id,
-            text: wake.note,
-            trigger: wake.trigger ?? 'group',
-            ...(wake.routineId ? { routineId: wake.routineId } : {}),
-          }
-        : { botId: wake.botId, conversationId: conv.id, text: '', trigger: 'group', noMessage: true },
-    );
-    return true;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  if (!locked) return { started: false, userWokenBots };
+  try {
+    const [freshConv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conv.id));
+    const currentConv = freshConv ?? conv;
+    let startedAny = false;
+    for (let step = 0; step < 10; step++) {
+      const items = await readInbox(conv.id);
+      if (!items.length) break;
+      const busyBots = await busyBotIdsOf(conv.id);
+
+      // 1. 用户插话优先：按目标 Bot 独立匹配，避免一个正在忙的 Bot 队头阻塞其他空闲 Bot 的 @ 消息
+      const userEntries = items.filter((e): e is Extract<InboxItem, { kind: 'user' }> => e.kind === 'user');
+      let targetBotId: string | null = null;
+      const resolvedUsers: { item: Extract<InboxItem, { kind: 'user' }>; botId: string; queue: string[] }[] = [];
+      for (const u of userEntries) {
+        let botId = u.targetBotId;
+        let queue = u.queue;
+        if (!botId) {
+          const speakers = await resolveSpeakers(currentConv, u.text);
+          botId = speakers[0];
+          queue = speakers.slice(1);
+        }
+        if (!botId) continue;
+        resolvedUsers.push({ item: u, botId, queue: queue ?? [] });
+        if (!targetBotId && !busyBots.has(botId)) targetBotId = botId;
+      }
+
+      if (targetBotId) {
+        const batch = resolvedUsers.filter((u) => u.botId === targetBotId);
+        const { moveMessagesToEnd } = await import('../queue/index.js');
+        await moveMessagesToEnd(conv.id, batch.map((u) => u.item.messageId).filter((id): id is string => !!id));
+        const started = await startRun({ botId: targetBotId, conversationId: conv.id, text: '', trigger: 'user', noMessage: true });
+        const trailingQueue = batch.flatMap((u) => u.queue);
+        if (trailingQueue.length) await attachChain(started.runId, { queue: trailingQueue });
+        const consumedIds = new Set(batch.map((u) => u.item.id));
+        const latest = await readInbox(conv.id);
+        await writeInbox(conv.id, latest.filter((it) => !it.id || !consumedIds.has(it.id)));
+        userWokenBots.add(targetBotId);
+        startedAny = true;
+        continue;
+      }
+
+      // 2. 唤醒事件：只唤醒当前空闲的目标 Bot
+      const wake = items.find(
+        (e): e is Extract<InboxItem, { kind: 'wake' }> =>
+          e.kind === 'wake' && !busyBots.has(e.botId),
+      );
+      if (!wake) break;
+      const started = await startRun(
+        wake.note
+          ? {
+              botId: wake.botId,
+              conversationId: conv.id,
+              text: wake.note,
+              trigger: wake.trigger ?? 'group',
+              ...(wake.routineId ? { routineId: wake.routineId } : {}),
+            }
+          : { botId: wake.botId, conversationId: conv.id, text: '', trigger: 'group', noMessage: true },
+      );
+      if (wake.chain) await attachChain(started.runId, wake.chain);
+      const latest = await readInbox(conv.id);
+      await writeInbox(conv.id, latest.filter((it) => it.id !== wake.id));
+      startedAny = true;
+    }
+    return { started: startedAny, userWokenBots };
   } catch (e: any) {
     if (e?.statusCode !== 409) throw e;
-    return false;
+    return { started: false, userWokenBots };
   } finally {
     await redis.del(LOCK(conv.id));
   }
 }
 
 async function insertNote(convId: string, text: string) {
-  const { nextSeq } = await import('../queue/index.js');
-  await db.insert(schema.messages).values({ id: newId('msg'), conversationId: convId, role: 'user', content: { role: 'user', content: text } as any, seq: await nextSeq(convId) });
+  const { appendMessages } = await import('../queue/index.js');
+  await appendMessages(convId, [{ id: newId('msg'), conversationId: convId, role: 'user', content: { role: 'user', content: text } as any }]);
 }
 
-/** 一个 Bot 发言结束后：决定下一个发言者 */
+/** 一个 Bot 发言结束后：决定这条接力链的下一个发言者，并唤醒 inbox 中等待该 Bot 的消息 */
 export async function afterGroupRun(conv: Conv, run: typeof schema.runs.$inferSelect, bot: { id: string; name: string }, status: string, startRun: StartRun): Promise<boolean> {
-  const handoffRaw = await redis.getdel(HANDOFF(run.id));
-  // 1. 用户插话优先
-  if ((await redis.llen(INBOX(conv.id))) && (await redis.lrange(INBOX(conv.id), 0, -1)).some((r) => r.includes('"kind":"user"'))) {
-    return drain(conv, startRun);
-  }
-  if (status !== 'succeeded') {
-    await redis.del(QUEUE(conv.id), ORIGIN(conv.id));
-    return drain(conv, startRun);
-  }
-  const runs = await db.select().from(schema.runs).where(eq(schema.runs.conversationId, conv.id)).orderBy(asc(schema.runs.createdAt));
-  let lastOrigin = -1;
-  for (let i = runs.length - 1; i >= 0; i--) {
-    if (runs[i].trigger === 'user' || runs[i].trigger === 'routine') {
-      lastOrigin = i;
-      break;
-    }
-  }
-  const turns = runs.slice(lastOrigin + 1).filter((r) => r.trigger === 'group').length;
+  const [handoff, chainSaved] = await Promise.all([
+    getSetting<StoredHandoff>(HANDOFF_KEY(run.id)),
+    getSetting<GroupChain>(CHAIN_KEY(run.id)),
+  ]);
+  await clearRunGroupState(run.id);
+  const chain: GroupChain = chainSaved ?? { queue: [] };
+
+  // 1. 若有用户给刚空闲的 Bot（或其他空闲 Bot）发了插话，优先响应
+  const drained = await drainDetailed(conv, startRun);
+  if (status !== 'succeeded') return drained.started;
+  // 若用户刚才明确给当前 Bot 发了新指令，说明要改方向，不再继续它上一轮残留的旧 handoff / 队列
+  if (drained.userWokenBots.has(bot.id)) return true;
+
+  const turns = chain.turns ?? 0;
   const members = await groupMembers(conv);
   const coordinator = members[0];
 
   let next: { botId: string; note?: string } | null = null;
-  if (handoffRaw) {
-    const h = JSON.parse(handoffRaw) as { to: string; message: string };
-    next = { botId: h.to, note: `【交接：${bot.name} → ${members.find((m) => m.id === h.to)?.name ?? '?'}】${h.message}` };
-  } else {
-    const queued = await redis.lpop(QUEUE(conv.id));
-    if (queued) {
-      const root = await rootGroupOf(conv);
-      const isRelay = root.board?.project?.mode === 'relay';
-      if (isRelay) {
-        const idx = members.findIndex((m) => m.id === queued);
-        const nextMember = members[idx];
-        next = {
-          botId: queued,
-          note: `【顺序接力 · 第 ${idx >= 0 ? idx + 1 : '?'}/${members.length} 棒：${bot.name} → ${nextMember?.name ?? '?'}】请承接上一步结果与产出，按群级 SOP 完成你负责的环节。`,
-        };
-      } else {
-        next = { botId: queued };
-      }
-    } else if (coordinator && bot.id !== coordinator.id && (await redis.getdel(ORIGIN(conv.id)))) {
-      next = { botId: coordinator.id, note: `【交回：${bot.name} → ${coordinator.name}】请结合大家的结果，给用户一个完整的结论。` };
+  let nextChain: GroupChain = { queue: [] };
+  if (handoff) {
+    next = { botId: handoff.to, note: `【交接：${bot.name} → ${members.find((m) => m.id === handoff.to)?.name ?? '?'}】${handoff.message}` };
+    nextChain = {
+      queue: chain.queue,
+      ...(chain.returnToCoordinator || handoff.returnToCoordinator ? { returnToCoordinator: true } : {}),
+      turns: turns + 1,
+    };
+  } else if (chain.queue.length > 0) {
+    const [queued, ...restQueue] = chain.queue;
+    const root = await rootGroupOf(conv);
+    const isRelay = root.board?.project?.mode === 'relay';
+    if (isRelay) {
+      const idx = members.findIndex((m) => m.id === queued);
+      const nextMember = members[idx];
+      next = {
+        botId: queued,
+        note: `【顺序接力 · 第 ${idx >= 0 ? idx + 1 : '?'}/${members.length} 棒：${bot.name} → ${nextMember?.name ?? '?'}】请承接上一步结果与产出，按群级 SOP 完成你负责的环节。`,
+      };
+    } else {
+      next = { botId: queued };
     }
+    nextChain = {
+      queue: restQueue,
+      ...(chain.returnToCoordinator ? { returnToCoordinator: true } : {}),
+      turns: turns + 1,
+    };
+  } else if (coordinator && bot.id !== coordinator.id && chain.returnToCoordinator) {
+    next = { botId: coordinator.id, note: `【交回：${bot.name} → ${coordinator.name}】请结合大家的结果，给用户一个完整的结论。` };
+    nextChain = { queue: [], turns: turns + 1 };
   }
+
   if (next && turns >= MAX_GROUP_TURNS) {
-    await redis.del(QUEUE(conv.id), ORIGIN(conv.id));
     await insertNote(conv.id, `【群聊提示】Bot 之间已经连续接力 ${MAX_GROUP_TURNS} 次，先停下来等你的指示。`);
-    return false;
+    return drained.started;
   }
   if (next && members.some((m) => m.id === next!.botId)) {
-    await startRun(
-      next.note
-        ? { botId: next.botId, conversationId: conv.id, text: next.note, trigger: 'group' }
-        : { botId: next.botId, conversationId: conv.id, text: '', trigger: 'group', noMessage: true },
-    );
-    return true;
+    try {
+      const started = await startRun(
+        next.note
+          ? { botId: next.botId, conversationId: conv.id, text: next.note, trigger: 'group' }
+          : { botId: next.botId, conversationId: conv.id, text: '', trigger: 'group', noMessage: true },
+      );
+      await attachChain(started.runId, nextChain);
+      return true;
+    } catch (e: any) {
+      // 目标 Bot 刚好正在并行工作：放进 inbox 并保留后续链条，等它空闲时立刻接力
+      if (e?.statusCode === 409) {
+        await enqueueInbox(
+          conv,
+          { kind: 'wake', botId: next.botId, ...(next.note ? { note: next.note } : {}), ...(nextChain.queue.length || nextChain.returnToCoordinator || nextChain.turns ? { chain: nextChain } : {}) },
+          startRun,
+        );
+        return true;
+      }
+      throw e;
+    }
   }
-  // 5. 并行分派的结果等着唤醒
-  return drain(conv, startRun);
+  return drained.started;
 }
 
 // ---------------- 看板 ----------------
@@ -605,13 +729,128 @@ export function renderProjectContext(project?: schema.GroupProject | null, opts?
   return `## 群聊项目设定（产线级共享事实源，所有期次与引擎通用；${tail}）\n${lines.join('\n')}`;
 }
 
+export interface ActiveGroupPeer {
+  runId: string;
+  botId: string;
+  status: string;
+  isFanout: boolean;
+  task: string | null;
+}
+
+/** 查出本群此刻正在并行工作的其他成员（含主线并行与 ask_members 子线程） */
+export async function activePeersInGroup(convId: string, excludeRunId?: string): Promise<ActiveGroupPeer[]> {
+  const active = await db
+    .select({
+      id: schema.runs.id,
+      botId: schema.runs.botId,
+      status: schema.runs.status,
+      trigger: schema.runs.trigger,
+      fanoutId: schema.runs.fanoutId,
+    })
+    .from(schema.runs)
+    .where(and(
+      or(
+        eq(schema.runs.conversationId, convId),
+        and(eq(schema.runs.parentConversationId, convId), sql`${schema.runs.fanoutId} is not null`),
+      ),
+      inArray(schema.runs.status, ['queued', 'running', 'waiting_approval']),
+    ));
+  const peers = active.filter((r) => r.id !== excludeRunId && r.trigger !== 'cloud' && r.trigger !== 'reflect');
+  if (!peers.length) return [];
+  const peerIds = peers.map((p) => p.id);
+  const triggerMsgs = await db
+    .select({ runId: schema.messages.runId, content: schema.messages.content })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.role, 'user'), inArray(schema.messages.runId, peerIds)));
+  const summaryByRun = new Map<string, string>();
+  for (const m of triggerMsgs) {
+    if (!m.runId || summaryByRun.has(m.runId)) continue;
+    const c: any = m.content;
+    const raw = typeof c?.content === 'string'
+      ? c.content
+      : Array.isArray(c?.content)
+        ? c.content.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join(' ')
+        : '';
+    const cleaned = raw.replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
+    if (cleaned) summaryByRun.set(m.runId, cleaned.slice(0, 120));
+  }
+  return peers.map((p) => ({
+    runId: p.id,
+    botId: p.botId,
+    status: p.status,
+    isFanout: Boolean(p.fanoutId),
+    task: summaryByRun.get(p.id) ?? null,
+  }));
+}
+
+export interface RecentPeerUpdate {
+  botId: string;
+  runId: string;
+  reply: string;
+}
+
+/** 查出「本次 run 启动之后」本群其他成员刚刚完成并落库的新回复，堵住刚做完的时间窗盲区 */
+export async function recentPeerUpdatesSince(convId: string, since: Date, excludeBotId: string): Promise<RecentPeerUpdate[]> {
+  const recentRuns = await db
+    .select({ id: schema.runs.id, botId: schema.runs.botId })
+    .from(schema.runs)
+    .where(and(
+      eq(schema.runs.conversationId, convId),
+      eq(schema.runs.status, 'succeeded'),
+      gt(schema.runs.finishedAt, since),
+    ))
+    .orderBy(desc(schema.runs.finishedAt))
+    .limit(10);
+  const peers = recentRuns.filter((r) => r.botId !== excludeBotId);
+  if (!peers.length) return [];
+  const msgs = await db
+    .select({ runId: schema.messages.runId, content: schema.messages.content, seq: schema.messages.seq })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, convId), eq(schema.messages.role, 'assistant'), inArray(schema.messages.runId, peers.map((p) => p.id))))
+    .orderBy(desc(schema.messages.seq));
+  const replyByRun = new Map<string, string>();
+  for (const m of msgs) {
+    if (!m.runId || replyByRun.has(m.runId)) continue;
+    const c: any = m.content;
+    const parts = typeof c?.content === 'string' ? [{ type: 'text', text: c.content }] : (c?.content ?? []);
+    const text = parts.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join(' ').replace(/\s+/g, ' ').trim();
+    if (text) replyByRun.set(m.runId, text.slice(0, 160));
+  }
+  const seenBots = new Set<string>();
+  const out: RecentPeerUpdate[] = [];
+  for (const p of peers) {
+    if (seenBots.has(p.botId)) continue;
+    const reply = replyByRun.get(p.id);
+    if (!reply) continue;
+    seenBots.add(p.botId);
+    out.push({ botId: p.botId, runId: p.id, reply });
+  }
+  return out;
+}
+
+/** 渲染本群此刻正在并行工作的其他成员摘要，避免协调者重复派活 */
+async function renderActivePeers(convId: string, names: Map<string, string>, excludeRunId?: string): Promise<string> {
+  const peers = await activePeersInGroup(convId, excludeRunId);
+  if (!peers.length) return '';
+  const statusLabel: Record<string, string> = { running: '运行中', queued: '排队中', waiting_approval: '等待审批' };
+  const lines = ['## 当前正在并行工作的成员（请勿重复派发同一任务）'];
+  for (const p of peers) {
+    const who = names.get(p.botId) ?? p.botId;
+    const st = statusLabel[p.status] ?? p.status;
+    const tag = p.isFanout ? `${st} · 并行子任务` : st;
+    lines.push(`- ${who}（${tag}）${p.task ? `：${p.task}` : ''}`);
+  }
+  return lines.join('\n');
+}
+
 /** 给 Bot 看的看板文字版（含群级共享项目设定与实时环境能力感知） */
-export async function renderBoard(conv: Conv, names: Map<string, string>, opts?: { readOnly?: boolean; members?: Bot[] }) {
+export async function renderBoard(conv: Conv, names: Map<string, string>, opts?: { readOnly?: boolean; members?: Bot[]; excludeRunId?: string }) {
   const root = await rootGroupOf(conv);
   const projectBlock = renderProjectContext(root.board?.project, opts);
-  const liveBlock = await collectGroupLiveFacts(conv, opts?.members)
-    .then(renderGroupLiveFacts)
-    .catch(() => '');
+  const [liveBlock, peersBlock] = await Promise.all([
+    collectGroupLiveFacts(conv, opts?.members).then(renderGroupLiveFacts).catch(() => ''),
+    renderActivePeers(conv.id, names, opts?.excludeRunId).catch(() => ''),
+  ]);
   const b = conv.board ?? emptyBoard();
   const outputs = await groupOutputs(conv.id, 15);
   const lines = [opts?.readOnly ? '## 所属群聊看板（只读参考）' : '## 群聊看板（当前话题共享工作区，用 board_update 维护）'];
@@ -625,7 +864,7 @@ export async function renderBoard(conv: Conv, names: Map<string, string>, opts?:
     lines.push('共享产出（可以直接读取 / 引用）：');
     for (const o of outputs) lines.push(`- ${names.get(o.botId ?? '') ?? '成员'}：${o.kind === 'page' ? `网页「${o.title}」(pageId ${o.id})` : o.path}`);
   }
-  return [projectBlock, liveBlock, lines.join('\n')].filter(Boolean).join('\n\n');
+  return [projectBlock, liveBlock, peersBlock, lines.join('\n')].filter(Boolean).join('\n\n');
 }
 
 /** 列出群聊空间下的所有期次/话题（包含根群聊本身与全部子话题，按最近活跃排序） */
@@ -796,8 +1035,17 @@ export async function completeFanoutTask(fanoutId: string, runId: string, ok: bo
 
 // ---------------- 视角转换 ----------------
 
-/** 群聊里从某个 Bot 的视角看历史：自己的消息原样保留，其他人的变成带名字的文字 */
+/** 群聊里从某个 Bot 的视角看历史：自己的消息原样保留，其他人的变成带名字的文字；并行乱序回复自动标注回应的主题 */
 export function groupHistoryFor(rows: Row[], botId: string, names: Map<string, string>): Row[] {
+  const triggerByRun = new Map<string, string>();
+  for (const r of rows) {
+    if (r.role === 'user' && r.runId && !triggerByRun.has(r.runId)) {
+      const c: any = r.content;
+      const raw = typeof c?.content === 'string' ? c.content : '';
+      const clean = raw.replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
+      if (clean) triggerByRun.set(r.runId, clean.slice(0, 40));
+    }
+  }
   const out: Row[] = [];
   const pushUserText = (base: Row, text: string) => {
     const prev = out.at(-1);
@@ -807,6 +1055,7 @@ export function groupHistoryFor(rows: Row[], botId: string, names: Map<string, s
     }
     out.push({ ...base, role: 'user', authorBotId: null, content: { role: 'user', content: text } as any });
   };
+  let lastUserRunId: string | null = null;
   for (const r of rows) {
     const c: any = r.content;
     if (r.authorBotId === botId) {
@@ -814,30 +1063,53 @@ export function groupHistoryFor(rows: Row[], botId: string, names: Map<string, s
       continue;
     }
     if (r.role === 'user') {
+      lastUserRunId = r.runId ?? null;
       if (typeof c.content === 'string') pushUserText(r, c.content.startsWith('【') ? c.content.replace(/<!--[\s\S]*?-->/g, '') : `${userTag(r, names)}：${c.content}`);
       else out.push({ ...r, content: { role: 'user', content: [{ type: 'text', text: `${userTag(r, names)}：` }, ...c.content] } as any });
       continue;
     }
     if (r.role === 'tool') continue;
     const name = names.get(r.authorBotId ?? '') ?? '其他成员';
+    const topic = r.runId && r.runId !== lastUserRunId ? triggerByRun.get(r.runId) : undefined;
+    const label = topic ? `${name}（回应：${topic}）` : name;
     const parts = typeof c.content === 'string' ? [{ type: 'text', text: c.content }] : (c.content ?? []);
     const text = parts.filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n').trim();
     const tools = parts.filter((p: any) => p.type === 'tool-call').map((p: any) => p.toolName);
-    const line = [text && `[${name}]：${text}`, tools.length ? `[${name}] 使用了工具：${tools.join('、')}` : ''].filter(Boolean).join('\n');
+    const line = [text && `[${label}]：${text}`, tools.length ? `[${name}] 使用了工具：${tools.join('、')}` : ''].filter(Boolean).join('\n');
     if (line) pushUserText(r, line);
   }
   if (out.at(-1)?.role !== 'user') out.push({ ...rows.at(-1)!, id: 'turn', role: 'user', authorBotId: null, content: { role: 'user', content: '（轮到你发言）' } as any });
   return out;
 }
 
-/** 本机 Agent：取它上次发言之后群里的新内容，作为这次的任务 */
+/** 本机 Agent：取它上次发言之后群里的新内容；若夹杂了其他成员的并行动态，则拆成「背景参考」与「本次指派」两段 */
 export function groupPromptForAgent(rows: Row[], botId: string, names: Map<string, string>) {
   const lastMine = rows.map((r) => r.authorBotId).lastIndexOf(botId);
-  const recent = groupHistoryFor(rows.slice(lastMine + 1), botId, names);
-  return recent
-    .map((r) => {
-      const c: any = r.content;
-      return typeof c.content === 'string' ? c.content : (c.content ?? []).filter((p: any) => p.type === 'text').map((p: any) => p.text).join('');
-    })
-    .join('\n\n');
+  const since = rows.slice(lastMine + 1);
+  const flatten = (list: Row[]) =>
+    groupHistoryFor(list, botId, names)
+      .map((r) => {
+        const c: any = r.content;
+        return typeof c.content === 'string' ? c.content : (c.content ?? []).filter((p: any) => p.type === 'text').map((p: any) => p.text).join('');
+      })
+      .filter(Boolean)
+      .join('\n\n');
+
+  let lastUserIdx = -1;
+  for (let i = since.length - 1; i >= 0; i--) {
+    if (since[i].role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx > 0) {
+    const bgRows = since.slice(0, lastUserIdx);
+    const directRows = since.slice(lastUserIdx);
+    const bg = flatten(bgRows);
+    const direct = flatten(directRows);
+    if (bg && direct) {
+      return `【你上次发言以来的群聊动态（背景参考，其中 @ 其他成员的指令由对方负责，不要抢做）】\n${bg}\n\n【本次指派给你的任务】\n${direct}`;
+    }
+  }
+  return flatten(since);
 }

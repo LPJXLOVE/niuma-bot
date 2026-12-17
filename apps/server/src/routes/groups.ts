@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import type { BoardTask } from '../db/schema.js';
 import { auditReq } from '../lib/audit.js';
-import { createGroupTopic, listGroupTopics, planSpeakers, rootGroupOf, sanitizeGroupProject, updateBoard } from '../lib/groups.js';
+import { attachChain, createGroupTopic, listGroupTopics, resolveSpeakers, rootGroupOf, sanitizeGroupProject, updateBoard } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
 import { publishTeam } from '../lib/notify.js';
 import { getSetting, setSetting } from '../lib/settings.js';
@@ -240,9 +240,11 @@ export async function groupRoutes(app: FastifyInstance) {
     let started = false;
     let runId: string | undefined;
     if (b.openingMessage) {
-      const speakerId = await planSpeakers(topic, b.openingMessage);
+      const speakers = await resolveSpeakers(topic, b.openingMessage);
+      const speakerId = speakers[0];
       const { startRun } = await import('../queue/index.js');
       const res = await startRun({ botId: speakerId, conversationId: topic.id, text: b.openingMessage, trigger: 'user' });
+      if (speakers.length > 1) await attachChain(res.runId, { queue: speakers.slice(1) });
       started = true;
       runId = res.runId;
     }

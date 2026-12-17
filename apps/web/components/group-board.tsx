@@ -59,6 +59,7 @@ export function GroupWorkspace({
   project,
   members,
   liveBotId,
+  liveBotIds,
   refreshKey,
   tab,
   onTabChange,
@@ -74,6 +75,7 @@ export function GroupWorkspace({
   project?: GroupProject | null;
   members: GroupMemberInfo[];
   liveBotId?: string | null;
+  liveBotIds?: Set<string>;
   refreshKey: number;
   tab: WorkspaceTab;
   onTabChange: (tab: WorkspaceTab) => void;
@@ -233,6 +235,7 @@ export function GroupWorkspace({
           groupId={spaceId}
           members={members}
           liveBotId={liveBotId}
+          liveBotIds={liveBotIds}
           busyInFanout={busyInFanout}
           onMention={onMention}
           onMembersChanged={onMembersChanged}
@@ -1085,6 +1088,7 @@ function GroupMembersTab({
   groupId,
   members,
   liveBotId,
+  liveBotIds,
   busyInFanout,
   onMention,
   onMembersChanged,
@@ -1093,6 +1097,7 @@ function GroupMembersTab({
   groupId: string;
   members: GroupMemberInfo[];
   liveBotId?: string | null;
+  liveBotIds?: Set<string>;
   busyInFanout: Set<string>;
   onMention?: (text: string) => void;
   onMembersChanged?: () => void;
@@ -1133,7 +1138,7 @@ function GroupMembersTab({
       <div className="space-y-2">
         {members.map((m, idx) => {
           const isCoord = idx === 0;
-          const speaking = liveBotId === m.id;
+          const speaking = Boolean(liveBotIds?.has(m.id) || liveBotId === m.id);
           const runningSub = busyInFanout.has(m.id);
           const unready = m.ready === false;
           return (

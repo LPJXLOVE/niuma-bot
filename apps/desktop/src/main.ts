@@ -333,6 +333,7 @@ function loadConfiguredServer(skipBoot = false) {
     return;
   }
   lastLoadError = null;
+  relayClient?.syncPublicUrl();
   void mainWindow.loadURL(config.serverUrl);
 }
 
@@ -779,7 +780,14 @@ function relayLocalTarget(): LocalTarget | null {
   const projectDir = config.localServices.projectDir;
   return {
     apiBase: `http://127.0.0.1:${u.port}`,
-    dataDir: bundled ? path.join(app.getPath('userData'), 'data') : projectDir ? path.join(projectDir, 'data') : null,
+    sessionApiBase: api,
+    dataDir: bundled
+      ? path.join(app.getPath('userData'), 'data')
+      : process.env.DATA_DIR
+        ? path.resolve(process.env.DATA_DIR)
+        : projectDir
+          ? path.join(projectDir, 'data')
+          : null,
   };
 }
 
@@ -925,6 +933,7 @@ function registerIpc() {
       ...config,
       localServices: { ...config.localServices, projectDir: chosen },
     });
+    relayClient?.syncPublicUrl();
     return { canceled: false, ok: true, dir: chosen, config };
   });
 
@@ -943,6 +952,7 @@ function registerIpc() {
         ...(typeof patch.autoStart === 'boolean' ? { autoStart: patch.autoStart } : {}),
       },
     });
+    relayClient?.syncPublicUrl();
     return { ok: true, config };
   });
 
@@ -1327,6 +1337,18 @@ app.whenReady().then(() => {
   relayClient = new RelayClient({
     userDataDir: app.getPath('userData'),
     localTarget: relayLocalTarget,
+    syncRemotePublicUrl: async (apiBase, url) => {
+      try {
+        const res = await session.defaultSession.fetch(`${apiBase}/api/settings/relay-public-url`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ url }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
     onState: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('relay:state', state);
     },

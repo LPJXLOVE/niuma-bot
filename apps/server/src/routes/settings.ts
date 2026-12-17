@@ -7,6 +7,14 @@ import { mailQueue } from '../queue/index.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { getImageLimit, imagesByModel, imagesLast24h, setImageLimit } from '../lib/image-gen.js';
 import { DIGEST_KEY, digestConfig, getDigestConfig, sendDigest, syncDigest } from '../lib/digest.js';
+import { dataDir } from '../lib/paths.js';
+import { writeRelayPublicUrl } from '../lib/relay-public-url.js';
+
+function isDirectLoopback(req: { socket?: { remoteAddress?: string }; headers: Record<string, unknown> }): boolean {
+  if (req.headers['x-forwarded-for'] || req.headers['x-forwarded-host']) return false;
+  const addr = req.socket?.remoteAddress ?? '';
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
 
 
 const mailboxBody = z.object({
@@ -105,5 +113,14 @@ export async function settingsRoutes(app: FastifyInstance) {
     await setImageLimit(teamId, dailyLimit);
     await auditReq(req, { action: 'settings.image-limit', summary: dailyLimit ? `图片生成上限设为 24 小时 ${dailyLimit} 张` : '取消图片生成的每日上限' });
     return { dailyLimit, last24h: await imagesLast24h(teamId) };
+  });
+
+  /** 桌面端通过本机回环同步 Niuma Relay 公网地址（解决打包版桌面端连本机开发服务时不知道数据目录的问题） */
+  app.put('/api/settings/relay-public-url', async (req, reply) => {
+    requireTeamAdmin(req);
+    if (!isDirectLoopback(req)) return reply.code(403).send({ error: '仅允许本机桌面端同步外网回调地址' });
+    const { url } = z.object({ url: z.string().nullable() }).parse(req.body);
+    const publicUrl = writeRelayPublicUrl(dataDir, url);
+    return { ok: true, publicUrl };
   });
 }

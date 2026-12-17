@@ -2,7 +2,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import type { schema } from '../db/index.js';
 import { normalizeResources } from '../lib/collab.js';
-import { dispatchFanout, markOrigin, mergeGroupProject, requestHandoff, updateBoard } from '../lib/groups.js';
+import { activePeersInGroup, dispatchFanout, mergeGroupProject, recentPeerUpdatesSince, requestHandoff, updateBoard } from '../lib/groups.js';
 import type { RunContext } from './approval.js';
 
 type Conv = typeof schema.conversations.$inferSelect;
@@ -75,13 +75,42 @@ export function groupTools(ctx: RunContext, conv: Conv, members: Bot[], run: Run
   if (!others.length) return tools;
   tools.handoff = tool({
     description: `把话头交给群聊里的另一个成员，他会在你发言结束后直接在群里发言（用户全程可见；一次只能交给一个人；需要多人同时做时用 ask_members）。群内成员协作优先用 handoff / ask_members，不要用私聊委派 delegate_task。可选：${others.map((m) => m.name).join('、')}`,
-    inputSchema: z.object({ to: z.string().describe('成员名字或 ID'), message: z.string().describe('需要他做什么、已经有了哪些信息') }),
-    execute: async ({ to, message }) => {
+    inputSchema: z.object({
+      to: z.string().describe('成员名字或 ID'),
+      message: z.string().describe('需要他做什么、已经有了哪些信息'),
+      force: z.boolean().optional().describe('仅当确认对方此刻正在做的任务与本次交接不重复、仍需排队接力时传 true'),
+    }),
+    execute: async ({ to, message, force }) => {
       if (to === ctx.bot.name || to === ctx.bot.id) return { error: '不能交接给自己。如果这部分该你做，直接做；否则交给其他成员。' };
       const target = find(to);
       if (!target) return { error: `群里没有「${to}」，可选：${others.map((m) => m.name).join('、')}` };
-      await requestHandoff(ctx.runId, target.id, message);
-      if (ctx.bot.id === coordinator?.id) await markOrigin(conv.id);
+      if (!force) {
+        const [peers, recent] = await Promise.all([
+          activePeersInGroup(conv.id, ctx.runId),
+          recentPeerUpdatesSince(conv.id, run.createdAt, ctx.bot.id),
+        ]);
+        const busy = peers.find((p) => p.botId === target.id);
+        if (busy) {
+          return {
+            ok: false,
+            alreadyBusy: true,
+            member: target.name,
+            currentTask: busy.task,
+            error: `「${target.name}」此刻正在本群并行工作${busy.task ? `（当前任务：${busy.task}）` : ''}。若与你要交接的是同一件事，请勿重复交接；若确认是不同的后续任务需要排队接力，请带 force: true 再调用 handoff。`,
+          };
+        }
+        const justDone = recent.find((u) => u.botId === target.id);
+        if (justDone) {
+          return {
+            ok: false,
+            recentlyCompleted: true,
+            member: target.name,
+            recentReply: justDone.reply,
+            error: `「${target.name}」在你本次思考期间刚刚在本群完成了新回复：「${justDone.reply}」。请先核对是否已经解决了你要交接的事项；若仍需他继续处理，请带 force: true 再调用 handoff。`,
+          };
+        }
+      }
+      await requestHandoff(ctx.runId, target.id, message, ctx.bot.id === coordinator?.id);
       return {
         ok: true,
         handedOffTo: target.name,
@@ -102,9 +131,10 @@ export function groupTools(ctx: RunContext, conv: Conv, members: Bot[], run: Run
         )
         .min(1)
         .max(5),
+      force: z.boolean().optional().describe('仅当确认忙碌中的成员正在做的任务与本次派发不重复时传 true'),
     }),
-    execute: async ({ tasks }) => {
-      const resolved: { botId: string; task: string; resources: string[] }[] = [];
+    execute: async ({ tasks, force }) => {
+      const resolved: { botId: string; memberName: string; task: string; resources: string[] }[] = [];
       for (const t of tasks) {
         const m = find(t.member);
         if (!m) return { error: `群里没有「${t.member}」，可选：${others.map((x) => x.name).join('、')}` };
@@ -115,9 +145,39 @@ export function groupTools(ctx: RunContext, conv: Conv, members: Bot[], run: Run
         } catch (e: any) {
           return { error: `给「${t.member}」的任务：${String(e?.message ?? e)}` };
         }
-        resolved.push({ botId: m.id, task: t.task, resources });
+        resolved.push({ botId: m.id, memberName: m.name, task: t.task, resources });
       }
-      const r = await dispatchFanout(conv, ctx.bot, run, resolved, startRun);
+      if (!force) {
+        const [peers, recent] = await Promise.all([
+          activePeersInGroup(conv.id, ctx.runId),
+          recentPeerUpdatesSince(conv.id, run.createdAt, ctx.bot.id),
+        ]);
+        const busyByBot = new Map(peers.map((p) => [p.botId, p]));
+        const recentByBot = new Map(recent.map((u) => [u.botId, u]));
+        const conflicts = resolved
+          .filter((item) => busyByBot.has(item.botId))
+          .map((item) => ({ member: item.memberName, currentTask: busyByBot.get(item.botId)!.task }));
+        if (conflicts.length) {
+          const lines = conflicts.map((c) => `- ${c.member}${c.currentTask ? `：${c.currentTask}` : '（运行中）'}`).join('\n');
+          return {
+            ok: false,
+            alreadyBusy: conflicts,
+            error: `以下成员此刻正在本群并行工作，暂未派发（防止重复派活）：\n${lines}\n若与他们正在做的是同一件事，请去掉对应成员或跳过派发；若确认是完全不同的任务需要排队执行，请带 force: true 再调用 ask_members。`,
+          };
+        }
+        const recentConflicts = resolved
+          .filter((item) => recentByBot.has(item.botId))
+          .map((item) => ({ member: item.memberName, recentReply: recentByBot.get(item.botId)!.reply }));
+        if (recentConflicts.length) {
+          const lines = recentConflicts.map((c) => `- ${c.member}：「${c.recentReply}」`).join('\n');
+          return {
+            ok: false,
+            recentlyCompleted: recentConflicts,
+            error: `以下成员在你本次思考期间刚刚在本群交付了新回复，暂未重复派发：\n${lines}\n请先核对是否已解决；若仍需派发新任务，请带 force: true 再调用 ask_members。`,
+          };
+        }
+      }
+      const r = await dispatchFanout(conv, ctx.bot, run, resolved.map(({ botId, task, resources }) => ({ botId, task, resources })), startRun);
       return { ok: true, dispatched: r.threads, note: '它们已经同时开始处理，全部完成后结果会自动发回群里，届时你再汇总。现在先简短告诉用户你的安排，不要等待。' };
     },
   });

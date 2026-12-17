@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, max } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
-import { completeFanoutTask } from '../lib/groups.js';
+import { clearRunGroupState, completeFanoutTask, drain } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
 import { fullReply, publishTeam } from '../lib/notify.js';
 import { deliverDelegation, startRun } from '../queue/index.js';
@@ -50,6 +50,12 @@ export async function interruptStalledRun(runId: string) {
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId: run.conversationId });
   if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, error, startRun);
   else if (bot) await deliverDelegation(run, bot.name, 'failed', error);
+  // 若是群聊任务中断：清理该次运行残留的交接链，并唤醒 inbox 里等待该 Bot 的排队消息
+  await clearRunGroupState(runId).catch(() => {});
+  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, run.conversationId));
+  if (conv?.kind === 'group') {
+    await drain(conv, startRun).catch((e) => console.error('[group-drain]', e));
+  }
   return true;
 }
 
