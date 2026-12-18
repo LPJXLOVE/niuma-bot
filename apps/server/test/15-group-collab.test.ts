@@ -38,29 +38,44 @@ describe('群聊协作：插话、并行分派、看板', () => {
     group = (await c.ok('POST', '/api/groups', { title: '协作测试', botIds: [a, b, e] })).id;
   });
 
-  it('Bot 发言期间可以插话：消息立即显示并排队，当前发言结束后优先处理', async () => {
+  it('Bot 发言期间：@ 空闲的 Bot 立即并行开始；@ 正在发言的 Bot 则排队，等它这轮结束后处理', async () => {
     await c.ok('POST', '/api/chat', { conversationId: group, text: '运行命令' });
     const d0 = await waitApproval(c, group);
     const before = d0.messages.length;
-    const r = await c.ok('POST', '/api/chat', { conversationId: group, text: '@研究员 你先说说' });
-    assert.equal(r.queued, true);
+    // 研究员空闲：不用等小助理，马上开始
+    const r1 = await c.ok('POST', '/api/chat', { conversationId: group, text: '@研究员 你先说说' });
+    assert.ok(!r1.queued, '目标 Bot 空闲时不排队');
+    for (let i = 0; i < 60; i++) {
+      const d = await c.ok('GET', `/api/conversations/${group}`);
+      if (d.messages.slice(before).some((m: any) => m.authorBotId === b)) break;
+      await sleep(500);
+    }
     const mid = await c.ok('GET', `/api/conversations/${group}`);
-    assert.ok(mid.messages.some((m: any) => textOf(m) === '@研究员 你先说说'), '插话立即可见');
+    assert.ok(mid.messages.slice(before).some((m: any) => m.authorBotId === b), '小助理还在等审批时研究员已经回答');
+    assert.equal(mid.pendingApprovals.length, 1, '小助理仍在等审批');
+    // 小助理正忙：消息立即显示，排在它后面
+    const r2 = await c.ok('POST', '/api/chat', { conversationId: group, text: '@小助理 再补充一句' });
+    assert.equal(r2.queued, true);
+    const shown = await c.ok('GET', `/api/conversations/${group}`);
+    assert.ok(shown.messages.some((m: any) => textOf(m) === '@小助理 再补充一句'), '插话立即可见');
     await c.ok('POST', `/api/approvals/${d0.pendingApprovals[0].id}`, { decision: 'approve' });
     const d = await settle(c, group);
-    assert.deepEqual(speakers(d, before - 1), [a, b]);
+    const extra = d.messages.findIndex((m: any) => textOf(m) === '@小助理 再补充一句');
+    assert.ok(d.messages.slice(extra + 1).some((m: any) => m.authorBotId === a), '小助理这轮结束后处理了排队的消息');
   });
 
-  it('打断：停掉当前发言，立刻处理新消息', async () => {
+  it('打断：停掉正在发言的 Bot 当前这轮，立刻处理新消息', async () => {
     await c.ok('POST', '/api/chat', { conversationId: group, text: '运行命令' });
     const d0 = await waitApproval(c, group);
     const before = d0.messages.length;
-    const r = await c.ok('POST', '/api/chat', { conversationId: group, text: '@设计师 改主意了', interrupt: true });
+    const r = await c.ok('POST', '/api/chat', { conversationId: group, text: '@小助理 改主意了', interrupt: true });
     assert.equal(r.interrupted, true);
     const d = await settle(c, group);
+    assert.equal(d.pendingApprovals.length, 0, '被打断那轮的审批不再挂着');
     const after = d.messages.slice(before);
     assert.ok(after.some((m: any) => m.authorBotId === a && /已停止/.test(textOf(m))), '小助理的发言被停止');
-    assert.ok(after.some((m: any) => m.authorBotId === e), '设计师接着回答');
+    const idx = d.messages.findIndex((m: any) => textOf(m) === '@小助理 改主意了');
+    assert.ok(d.messages.slice(idx + 1).some((m: any) => m.authorBotId === a && !/已停止/.test(textOf(m))), '小助理接着回答新消息');
   });
 
   it('并行分派：多个成员同时处理，结果自动汇总回群里，派活的人被唤醒做汇总', async () => {
