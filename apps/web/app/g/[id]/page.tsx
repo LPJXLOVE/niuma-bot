@@ -15,7 +15,7 @@ import { LiveView } from '@/components/live-view';
 import { MobileLiveView } from '@/components/mobile-live-view';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
-import { ApprovalCard } from '@/components/approval-card';
+import { ApprovalCard, type ApprovalDecision } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import {
   api,
@@ -271,7 +271,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
     }
   }
 
-  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always', opts: DecideOpts = {}) {
+  async function decide(a: Approval, decision: ApprovalDecision, opts: DecideOpts = {}) {
     // 没有权限处理（不是发起人、普通成员点了始终允许）时留着卡片，让有权限的人处理
     const ok = await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision, ...opts } }).then(() => true, (e) => (setError(e.message), false));
     if (ok) dismissApproval(a.id);

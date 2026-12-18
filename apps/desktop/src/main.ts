@@ -1367,12 +1367,13 @@ app.whenReady().then(() => {
     },
   });
 
-  // 允许已配置 Niuma Bot 域名的通知与剪贴板权限
+  // 允许已配置 Niuma Bot 域名的通知、剪贴板与全屏权限
+  // （全屏：云电脑画面的「放大」按钮用网页全屏；被拒时 requestFullscreen 既不成功也不报错，按钮点了没反应）
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     const allowedOrigin = getAllowedOrigin();
     const url = webContents.getURL();
     const trusted = Boolean(allowedOrigin && url.startsWith(allowedOrigin));
-    if (trusted && (permission === 'notifications' || permission === 'clipboard-sanitized-write' || permission === 'media')) {
+    if (trusted && (permission === 'notifications' || permission === 'clipboard-sanitized-write' || permission === 'media' || permission === 'fullscreen')) {
       return callback(true);
     }
     callback(false);

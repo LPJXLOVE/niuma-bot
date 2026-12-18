@@ -282,7 +282,10 @@ function Evidence({ evidence, who }: { evidence: ApprovalEvidence; who: string }
   );
 }
 
-export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; onDecide: (d: 'approve' | 'deny' | 'always', opts?: DecideOpts) => void }) {
+/** routine：允许这次，并且以后这个定时任务在这个网站上的同类操作都不再问 */
+export type ApprovalDecision = 'approve' | 'deny' | 'always' | 'routine';
+
+export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; onDecide: (d: ApprovalDecision, opts?: DecideOpts) => void }) {
   const { locale } = useI18n();
   const tc = useMessages(chatMessages);
   const [raw, setRaw] = useState(false);
@@ -295,6 +298,9 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
   const canNote = a.toolName !== 'request_human_takeover';
+  // 定时任务里的网页操作确认：可以「以后这个定时任务都允许」（按网站放行，写进定时任务的常驻授权）
+  const routineName = a.toolName === 'browser_run_confirm' && typeof (a.input as any)?.routine === 'string' ? String((a.input as any).routine) : '';
+  const siteHost = (() => { try { return new URL(String((a.input as any)?.url ?? '')).hostname; } catch { return ''; } })();
   return (
     <div className="max-w-[min(560px,90%)] rounded-[20px] rounded-bl-md border border-warn/30 bg-warn-soft p-3.5">
       <div className="font-medium">{tc('approval.wantsTo', { who, action: toolLabel(a.toolName, locale) })}</div>
@@ -308,6 +314,7 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
         {isChangeSet
           ? <button className="btn-primary disabled:opacity-50" disabled={!selected.size} title={selected.size ? undefined : tc('changeSet.noneSelected')} onClick={() => onDecide('approve', { selected: allIds.filter((id) => selected.has(id)) })}>{tc('changeSet.approveSelected', { n: selected.size })}</button>
           : <button className="btn-primary" onClick={() => onDecide('approve')}>{tc('approval.allow')}</button>}
+        {routineName && siteHost && <button className="btn" title={tc('approval.allowForRoutineHint', { routine: routineName, host: siteHost })} onClick={() => onDecide('routine')}>{tc('approval.allowForRoutine')}</button>}
         {!noAlways && <button className="btn" onClick={() => onDecide('always')}>{a.proposedRule ? tc('approval.alwaysAllowRule') : tc('approval.alwaysAllow')}</button>}
         <button className="btn-danger" onClick={() => onDecide('deny')}>{tc('approval.deny')}</button>
         {canNote && !noteOpen && <button className="text-xs text-muted hover:text-fg" onClick={() => setNoteOpen(true)}>{tc('approval.denyWithNote')}</button>}

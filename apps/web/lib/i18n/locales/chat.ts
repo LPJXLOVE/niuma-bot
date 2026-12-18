@@ -299,6 +299,8 @@ export const chatMessages = {
   'approval.allow': { 'zh-CN': '允许', en: 'Allow' },
   'approval.alwaysAllowRule': { 'zh-CN': '以后都允许', en: 'Always allow' },
   'approval.alwaysAllow': { 'zh-CN': '始终允许', en: 'Always allow' },
+  'approval.allowForRoutine': { 'zh-CN': '以后这个定时任务都允许', en: 'Always allow for this routine' },
+  'approval.allowForRoutineHint': { 'zh-CN': '允许这次，并且以后定时任务「{routine}」在 {host} 上的发布、提交类操作不再问你（只限这个定时任务和这个网站，可在定时任务设置里撤销）', en: 'Allow now, and stop asking when routine "{routine}" publishes or submits on {host} (this routine and site only; revoke in routine settings)' },
   'approval.deny': { 'zh-CN': '拒绝', en: 'Deny' },
   'approval.intent': { 'zh-CN': '{who} 动手前说', en: '{who} said before this step' },
   'approval.screenshot': { 'zh-CN': '当时的画面', en: 'Screen at the time' },

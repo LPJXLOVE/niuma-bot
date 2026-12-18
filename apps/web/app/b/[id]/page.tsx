@@ -19,7 +19,7 @@ import { PreviewConversationContext } from '@/components/markdown-preview';
 import { MessageList, ThreadSkeleton, UserBubble } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
 import { FailedSend, FollowupList } from '@/components/followups';
-import { ApprovalCard } from '@/components/approval-card';
+import { ApprovalCard, type ApprovalDecision } from '@/components/approval-card';
 import { JumpToLatest, liveSteps, Turn, useStickToBottom } from '@/components/turn';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
 import { api, botReady, engineLabel, groupTopicHref, mediaUrl, MEMORY_KIND_LABEL, memoryKindLabel, refreshSidebar, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type DecideOpts, type Conversation, type ConversationDetail, type DiscoveredSkill, type DiscoveredSkillList, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
@@ -353,7 +353,7 @@ function BotChatPage({ botId }: { botId: string }) {
     }
   }
 
-  async function decide(a: Approval, decision: 'approve' | 'deny' | 'always', opts: DecideOpts = {}) {
+  async function decide(a: Approval, decision: ApprovalDecision, opts: DecideOpts = {}) {
     try {
       await api(`/api/approvals/${a.id}`, { method: 'POST', body: { decision, ...opts } });
       dismissApproval(a.id);

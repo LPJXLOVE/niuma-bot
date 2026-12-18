@@ -11,7 +11,8 @@ import { applyDecision, CHANGE_SET_TOOL } from './change-sets.js';
 import { publishTeam } from './notify.js';
 
 type Approval = typeof schema.approvals.$inferSelect;
-export type Decision = 'approve' | 'deny' | 'always';
+/** routine：允许这一次，并且以后这个定时任务在这个网站上的同类操作都不再问（写进定时任务的常驻授权） */
+export type Decision = 'approve' | 'deny' | 'always' | 'routine';
 
 /**
  * 这次审批是谁要的：审批所在对话里说过话的成员，加上委派链往上各层对话、群聊子线程所属群聊里说过话的成员。
@@ -52,6 +53,7 @@ export async function assertMayDecide(a: Approval, decision: Decision, actor: Ac
   const role = await actorRole(actor, teamId);
   if (role === 'admin') return;
   if (decision === 'always') throw Object.assign(new Error('「始终允许」会永久放宽这个 Bot 的规则，只有团队管理员可以选；你可以只允许这一次'), { statusCode: 403 });
+  if (decision === 'routine') throw Object.assign(new Error('「以后这个定时任务都允许」会改定时任务的常驻授权，只有团队管理员可以选；你可以只允许这一次'), { statusCode: 403 });
   await assertRequester(a, actor);
 }
 
@@ -91,6 +93,15 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
     await applyDecision(changeSetId, decision === 'deny' ? 'deny' : 'approve', actor.id ?? null, opts.selected);
     const { publish } = await import('./events.js');
     await publish(a.conversationId, { type: 'change-set-updated', changeSetId }).catch(() => {});
+  }
+  if (decision === 'routine') {
+    // 只用于定时任务里的网页操作确认：按这一步所在的网站加进常驻授权
+    if (a.toolName !== 'browser_run_confirm') throw Object.assign(new Error('只有定时任务里的网页操作确认可以这样放行'), { statusCode: 400 });
+    const { addRoutineSiteGrant, routineOfRun } = await import('./routine-grants.js');
+    const routine = await routineOfRun(a.runId);
+    if (!routine) throw Object.assign(new Error('这一步不是定时任务发起的'), { statusCode: 400 });
+    const grant = await addRoutineSiteGrant(routine, String((a.input as any)?.url ?? ''));
+    await audit({ teamId, actor, action: 'routine.grants', target: { type: 'routine', id: routine.id }, summary: `在审批卡片上放行定时任务「${routine.name}」在 ${grant.where} 上的网站操作`, detail: { grant, approvalId: a.id } });
   }
   const status = decision === 'deny' ? 'denied' : 'approved';
   if (decision === 'always') {
@@ -134,7 +145,7 @@ export async function decideApproval(a: Approval, decision: Decision, actor: Act
     actor,
     action: 'approval.decide',
     target: { type: 'conversation', id: a.conversationId },
-    summary: `${decision === 'deny' ? '拒绝' : decision === 'always' ? '始终允许' : '允许'}「${toolTitle(a.toolName)}」`,
+    summary: `${decision === 'deny' ? '拒绝' : decision === 'always' ? '始终允许' : decision === 'routine' ? '允许并以后这个定时任务都允许' : '允许'}「${toolTitle(a.toolName)}」`,
     detail: { approvalId: a.id, tool: a.toolName, input: a.input, runId: a.runId, ...(note ? { note } : {}) },
     status: decision === 'deny' ? 'denied' : 'ok',
   });

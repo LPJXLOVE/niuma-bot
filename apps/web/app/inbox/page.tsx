@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type DecideOpts, type Suggestion, type UserForm } from '@/lib/api';
-import { ApprovalCard } from '@/components/approval-card';
+import { ApprovalCard, type ApprovalDecision } from '@/components/approval-card';
 import { SuggestionCard } from '@/components/inbox';
 import { Avatar } from '@/components/avatar';
 import { CheckIcon, RefreshIcon } from '@/components/icons';
@@ -481,7 +481,7 @@ export default function InboxPage() {
     };
   }, [load]);
 
-  async function decideApproval(id: string, decision: 'approve' | 'deny' | 'always', opts: DecideOpts = {}) {
+  async function decideApproval(id: string, decision: ApprovalDecision, opts: DecideOpts = {}) {
     try {
       await api(`/api/approvals/${id}`, { method: 'POST', body: { decision, ...opts } });
       await load();

@@ -465,8 +465,28 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           if (!confirmation || !failed) return { ...snapshot, run: finalRun };
           if (confirmedAction && run.completed === 0) return { ...snapshot, run: finalRun };
           const step = steps[run.completed];
+          const confirmInput = {
+            step: finalRun.completed + 1,
+            url: confirmation.url,
+            control: confirmation.names.join(' / ') || confirmation.type || '当前控件',
+            operation: step.action,
+          };
+          // 用户事先批准过这个网站上的操作（定时任务的常驻授权，或这次任务批准的范围）：不再问
+          const { routineOfRun, siteStepCoveredByGrant } = await import('../../lib/routine-grants.js');
+          const covered = await siteStepCoveredByGrant(ctx, confirmation.url, confirmInput).catch((e) => {
+            console.error('[browser_run] 授权检查失败', e);
+            return null;
+          });
+          if (covered) {
+            confirmedAction = confirmation;
+            done.push(...shifted.slice(0, run.completed));
+            completed += run.completed;
+            continue;
+          }
+          const routine = await routineOfRun(ctx.runId).catch(() => null);
           const { requestApprovalWithNote } = await import('../approval.js');
           const { status, note } = await requestApprovalWithNote(ctx, 'browser_run_confirm', {
+            ...(routine ? { routine: routine.name } : {}),
             step: finalRun.completed + 1,
             url: confirmation.url,
             ...(confirmation.frameUrl !== confirmation.url ? { frame: confirmation.frameUrl } : {}),

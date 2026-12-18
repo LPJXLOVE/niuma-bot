@@ -253,8 +253,8 @@ export function Inbox({ incoming, pendingCount = 0 }: { incoming: AppNotificatio
         )}
       </div>
 
-      {/* 右上角的即时提醒 */}
-      <div className="pointer-events-none fixed top-3 right-3 z-50 flex w-[340px] max-w-[calc(100vw-24px)] flex-col gap-2">
+      {/* 右上角的即时提醒：放在页头（h-14）下面，不挡页头右侧的按钮（例如云电脑画面的放大、关闭） */}
+      <div className="pointer-events-none fixed top-[4.25rem] right-3 z-50 flex w-[340px] max-w-[calc(100vw-24px)] flex-col gap-2">
         {toasts.map((n) => (
           <div key={n.id} className="pointer-events-auto flex gap-2.5 rounded-2xl border border-line bg-panel p-3 shadow-soft">
             <Avatar id={n.botId} emoji={n.botAvatar} size={36} />
