@@ -75,7 +75,7 @@ export function RecordSkill({ botId, onStart, onSaved }: { botId: string; onStar
       ) : (
         <button className="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover" onClick={start} disabled={busy} title={m('recordSkill.startTitle')}>
           <span className="size-2 rounded-full bg-err" />
-          {m('recordSkill.startLabel')}
+          <span className="@max-[640px]:hidden">{m('recordSkill.startLabel')}</span>
         </button>
       )}
       {!draft && err && <span className="max-w-40 truncate text-xs text-err" title={err}>{err}</span>}

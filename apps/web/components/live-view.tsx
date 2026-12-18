@@ -256,17 +256,20 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   };
 
   return (
-    <div ref={root} className="flex h-full min-h-0 flex-col bg-sidebar">
+    // @container：顶部按面板自己的宽度收起次要内容（面板宽度随窗口和侧栏变化，和窗口宽度不对应）
+    <div ref={root} className="@container flex h-full min-h-0 flex-col bg-sidebar">
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
-        <MonitorIcon />
-        <span className="shrink-0 font-semibold">{tc('live.title')}</span>
-        <span className={`flex shrink-0 items-center gap-1 text-xs ${status === 'connected' ? 'text-ok' : status === 'error' ? 'text-err' : 'text-muted'}`}>
+        {/* 左边：空间不够时压缩、隐藏；右边的按钮（尤其全屏、关闭）永远不会被挤出面板 */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+        <MonitorIcon className="size-[18px] shrink-0" />
+        <span className="shrink-0 font-semibold @max-[640px]:hidden">{tc('live.title')}</span>
+        <span title={{ connecting: tc('live.status.connecting'), connected: tc('live.status.connected'), disconnected: tc('live.status.disconnected'), error: tc('live.status.error') }[status]} className={`flex shrink-0 items-center gap-1 text-xs ${status === 'connected' ? 'text-ok' : status === 'error' ? 'text-err' : 'text-muted'}`}>
           <span className={`size-1.5 rounded-full ${status === 'connected' ? 'bg-ok' : status === 'error' ? 'bg-err' : 'animate-pulse bg-muted'}`} />
-          {{ connecting: tc('live.status.connecting'), connected: tc('live.status.connected'), disconnected: tc('live.status.disconnected'), error: tc('live.status.error') }[status]}
+          <span className="@max-[560px]:hidden">{{ connecting: tc('live.status.connecting'), connected: tc('live.status.connected'), disconnected: tc('live.status.disconnected'), error: tc('live.status.error') }[status]}</span>
         </span>
         {profiles.length > 1 && (
           <select
-            className="h-7 max-w-36 truncate rounded-full border border-line bg-panel px-2 text-xs text-fg outline-none hover:bg-hover"
+            className="h-7 max-w-36 min-w-0 truncate rounded-full border border-line bg-panel px-2 text-xs text-fg outline-none hover:bg-hover @max-[520px]:hidden"
             value={activeProfile}
             disabled={waking}
             onChange={(e) => void switchProfile(e.target.value)}
@@ -279,16 +282,19 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
             ))}
           </select>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-hover p-0.5 text-xs whitespace-nowrap">
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1 rounded-full bg-hover p-0.5 text-xs whitespace-nowrap">
           <button className={`rounded-full px-2.5 py-1 ${!control ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => onControlChange(false)}>{tc('live.watch')}</button>
           <button className={`rounded-full px-2.5 py-1 ${control ? 'bg-accent font-medium text-white' : 'text-muted'}`} onClick={() => onControlChange(true)}>{tc('live.takeover')}</button>
         </div>
         {botId && <RecordSkill botId={botId} onStart={() => onControlChange(true)} onSaved={onSkillSaved} />}
-        <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover" onClick={() => setFit(!fit)} title={tc('live.toggleScale')}>{fit ? tc('live.fit') : '100%'}</button>
+        <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover @max-[600px]:hidden" onClick={() => setFit(!fit)} title={tc('live.toggleScale')}>{fit ? tc('live.fit') : '100%'}</button>
         <button className={`icon-btn ${clipOpen ? 'bg-hover text-accent' : ''}`} onClick={() => setClipOpen((v) => !v)} title={tc('live.clipboardTitle')}><CopyIcon /></button>
         <button className="icon-btn" onClick={() => void wake()} title={tc('live.wakeTitle')} disabled={waking}><RefreshIcon className={waking ? 'size-[18px] animate-spin' : 'size-[18px]'} /></button>
         <button className="icon-btn" onClick={toggleFull} title={full ? tc('live.exitFullscreen') : tc('live.fullscreen')}>{full ? <ShrinkIcon /> : <ExpandIcon />}</button>
         {!full && <button className="icon-btn" onClick={onClose} aria-label={t('close')}><XIcon /></button>}
+        </div>
       </div>
       {clipOpen && (
         <div className="shrink-0 space-y-2 border-b border-line bg-panel px-3 py-2.5">
