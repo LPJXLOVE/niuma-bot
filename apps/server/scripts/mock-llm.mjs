@@ -131,7 +131,8 @@ function decide(messages, tools) {
   if (peek && has('bash')) return { tool: 'bash', args: { command: `cat /workspace/.bots/${peek[1]}/memory/MEMORY.md 2>&1; ls /workspace/.bots/${peek[1]} 2>&1; echo "id=$(id -u)"` } };
   // 「先说再跑命令」：先说一段话（审批依据里的意图）再调用 bash
   if (/先说再跑命令/.test(text) && has('bash')) return { say: '我先看一下系统信息，确认环境再动手。', tool: 'bash', args: { command: 'uname -sm' } };
-  if (/命令/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
+  // 「并行 …：运行命令」交给下面的并行分派规则（子任务里再执行命令）
+  if (/命令/.test(text) && !/并行 /.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "hello from sandbox" && uname -sm && pwd' } };
   if (/记住/.test(text) && has('remember')) return { tool: 'remember', args: { content: text.replace(/.*记住[:：]?/, '').trim() || '用户喜欢简洁的回答', type: 'user' } };
   if (/用密钥/.test(text) && has('bash')) return { tool: 'bash', args: { command: 'echo "token is $TEST_TOKEN"; echo "length ${#TEST_TOKEN}"', secrets: ['TEST_TOKEN'] } };
   if (/打开登录页/.test(text) && has('browser_navigate')) return { tool: 'browser_navigate', args: { url: 'data:text/html,<form><input name=u placeholder=账号><input type=password name=p placeholder=密码><button>登录</button></form>' } };

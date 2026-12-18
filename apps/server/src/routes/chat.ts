@@ -306,6 +306,8 @@ export async function chatRoutes(app: FastifyInstance) {
         const { cancelRun } = await import('../lib/run-control.js');
         const busyRuns = await db.select().from(schema.runs).where(inArray(schema.runs.id, busyIds));
         for (const r of busyRuns) await cancelRun(r);
+        // 打断 = 停下这个 Bot，连同它派出去、还没回来的并行子任务（别的 Bot 派的不动）
+        await groups.stopFanoutsOf(conv.id, [...new Set(busyRuns.map((r) => r.botId))]);
       }
       await groups.enqueueInbox(conv, { kind: 'user', text: b.text, messageId, ...(targetBotId ? { targetBotId } : {}), ...(queue?.length ? { queue } : {}) }, startRun);
       await publish(conv.id, { type: 'conversation-updated', conversationId: conv.id });
@@ -329,6 +331,7 @@ export async function chatRoutes(app: FastifyInstance) {
           const { cancelRun } = await import('../lib/run-control.js');
           const allBusy = await db.select().from(schema.runs).where(inArray(schema.runs.id, busyRuns.map((r) => r.id)));
           for (const r of allBusy) await cancelRun(r);
+          await groups.stopFanoutsOf(conv.id, [...new Set(allBusy.map((r) => r.botId))]);
         }
         // 目标 Bot 空闲：即使其他 Bot 正在工作，也立即并行启动目标 Bot
         botId = targetBotId;

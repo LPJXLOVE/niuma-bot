@@ -11,11 +11,12 @@
  */
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { listConnectors } from './connectors.js';
 import { newId } from './id.js';
 import { redis } from './redis.js';
+import { quietKey } from './run-control.js';
 import { deleteSetting, getSetting, setSetting } from './settings.js';
 import { peekSandboxDir } from '../sandbox/index.js';
 
@@ -1064,11 +1065,13 @@ export async function dispatchFanout(
 }
 
 /** 子任务结束：记录结果；全部完成时把结果发回群里并唤醒派活的人 */
-export async function completeFanoutTask(fanoutId: string, runId: string, ok: boolean, result: string, startRun: StartRun) {
+export async function completeFanoutTask(fanoutId: string, runId: string, ok: boolean, result: string, startRun: StartRun, opts: { cancelled?: boolean } = {}) {
+  // 被停掉的：连带停止（用户停了派活的人或整个群）和单个委派一样，不再交回；用户单独停的这一项不算结果
+  const stopped = ok ? undefined : (await redis.get(quietKey(runId))) ? ('cascade' as const) : opts.cancelled ? ('user' as const) : undefined;
   const done = await db.transaction(async (tx) => {
     const [f] = await tx.select().from(schema.fanouts).where(eq(schema.fanouts.id, fanoutId)).for('update');
     if (!f || f.completedAt) return null;
-    const tasks = f.tasks.map((t) => (t.runId === runId ? { ...t, status: ok ? ('done' as const) : ('failed' as const), result: result.slice(0, 6000) } : t));
+    const tasks = f.tasks.map((t) => (t.runId === runId ? { ...t, status: ok ? ('done' as const) : ('failed' as const), result: result.slice(0, 6000), ...(stopped ? { stopped } : {}) } : t));
     const all = tasks.every((t) => t.status !== 'running');
     await tx.update(schema.fanouts).set({ tasks, completedAt: all ? new Date() : null }).where(eq(schema.fanouts.id, f.id));
     return { f: { ...f, tasks }, all };
@@ -1081,16 +1084,52 @@ export async function completeFanoutTask(fanoutId: string, runId: string, ok: bo
     if (bt) Object.assign(bt, { status: ok ? 'done' : 'blocked', result: (ok ? result : `失败：${result}`).replace(/\s+/g, ' ').slice(0, 300), updatedAt: new Date().toISOString() });
     return b;
   });
-  if (!all) return;
+  // 连带停止 = 用户要整个停下；全部是用户手动停的 = 没有结果可汇总：都不叫醒派活的人
+  if (!all || f.tasks.some((x) => x.stopped === 'cascade') || f.tasks.every((x) => x.stopped)) return;
   const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, f.conversationId));
   if (!conv) return;
   const names = new Map((await groupMembers(conv)).map((m) => [m.id, m.name]));
   const askerName = names.get(f.askerBotId) ?? '成员';
   const body = f.tasks
-    .map((x) => `### ${names.get(x.botId) ?? '成员'}${x.status === 'failed' ? '（失败）' : ''}\n任务：${x.task}\n\n${x.result || '（没有文字结果）'}\n\n<!-- thread:${x.botId}:${x.threadId} -->`)
+    .map((x) => `### ${names.get(x.botId) ?? '成员'}${x.stopped ? '（已被用户停止）' : x.status === 'failed' ? '（失败）' : ''}\n任务：${x.task}\n\n${x.result || '（没有文字结果）'}\n\n<!-- thread:${x.botId}:${x.threadId} -->`)
     .join('\n\n');
   // 不直接写入：派活的人可能还在发言，等群聊空闲时再写入并唤醒它
   await enqueueInbox(conv, { kind: 'wake', botId: f.askerBotId, note: `【成员回复：${askerName} 的并行任务】\n\n${body}` }, startRun);
+}
+
+/** 停掉这些 Bot 在群里派出去、还没回来的并行子任务（连同子任务再往下派的）；不传 askerBotIds = 全部 */
+export async function stopFanoutsOf(convId: string, askerBotIds?: string[]): Promise<number> {
+  const open = await db.select().from(schema.fanouts).where(and(eq(schema.fanouts.conversationId, convId), isNull(schema.fanouts.completedAt)));
+  const runIds = open
+    .filter((f) => !askerBotIds || askerBotIds.includes(f.askerBotId))
+    .flatMap((f) => f.tasks.filter((t) => t.status === 'running' && t.runId).map((t) => t.runId));
+  if (!runIds.length) return 0;
+  const { cancelRun } = await import('./run-control.js');
+  const runs = await db.select().from(schema.runs).where(and(inArray(schema.runs.id, runIds), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])));
+  let n = 0;
+  for (const r of runs) n += 1 + await cancelRun(r, { quiet: true, cascade: true });
+  return n;
+}
+
+/** 群聊「全部停止」：丢掉 Bot 之间排队的交接 / 唤醒，停掉群里所有发言和派出去的任务。用户自己排队的消息保留 */
+export async function stopGroup(conv: Conv): Promise<{ stoppedRuns: number; stoppedDelegations: number }> {
+  // 先清排队，再停运行：被停的运行收尾时会处理排队，不能让它把交接接着跑起来
+  let locked = false;
+  for (let attempt = 0; attempt < 10 && !locked; attempt++) {
+    locked = !!(await redis.set(LOCK(conv.id), '1', 'PX', 15_000, 'NX'));
+    if (!locked) await new Promise((r) => setTimeout(r, 80));
+  }
+  try {
+    const items = await readInbox(conv.id);
+    if (items.some((it) => it.kind !== 'user')) await writeInbox(conv.id, items.filter((it) => it.kind === 'user'));
+  } finally {
+    if (locked) await redis.del(LOCK(conv.id));
+  }
+  const { cancelRun, cancelDelegations } = await import('./run-control.js');
+  const active = await db.select().from(schema.runs).where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])));
+  for (const r of active) await cancelRun(r);
+  const stoppedDelegations = await cancelDelegations(conv.id);
+  return { stoppedRuns: active.length, stoppedDelegations };
 }
 
 // ---------------- 视角转换 ----------------

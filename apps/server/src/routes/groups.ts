@@ -379,6 +379,14 @@ export async function groupBoardRoutes(app: FastifyInstance) {
     return { board: c.board ?? emptyBoard(), project: root.board?.project ?? null, liveFacts, fanouts, outputs };
   });
 
+  /** 全部停止：停掉群里所有发言和派出去的任务，Bot 之间排队的交接不再继续 */
+  app.post<{ Params: { id: string } }>('/api/groups/:id/stop', async (req) => {
+    const c = await conversationOf(req, req.params.id);
+    if (c.kind !== 'group') throw Object.assign(new Error('不是群聊'), { statusCode: 400 });
+    const { stopGroup } = await import('../lib/groups.js');
+    return { ok: true, ...(await stopGroup(c)) };
+  });
+
   /** 用户直接编辑看板 */
   app.patch<{ Params: { id: string } }>('/api/groups/:id/board', async (req) => {
     const c = await conversationOf(req, req.params.id);

@@ -653,7 +653,16 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           {!activeRuns.length && !!pending && <RunLine info={{ avatarSize: 22 }} />}
           {d?.activeDelegations && d.activeDelegations.length > 0 && (
             <div className="space-y-1.5 rounded-2xl border border-line bg-sidebar/60 px-3 py-2 text-xs">
-              <div className="text-[11px] font-medium text-muted">后台并行子任务（{d.activeDelegations.length}）</div>
+              <div className="flex items-center justify-between">
+                <div className="text-[11px] font-medium text-muted">后台并行子任务（{d.activeDelegations.length}）</div>
+                <button
+                  type="button"
+                  onClick={() => void api(`/api/groups/${id}/stop`, { method: 'POST' }).then(() => load())}
+                  className="cursor-pointer rounded-full px-2 py-0.5 text-[11px] text-muted transition hover:bg-hover hover:text-fg"
+                >
+                  全部停止
+                </button>
+              </div>
               <div className="flex flex-wrap gap-2">
                 {d.activeDelegations.map((sub) => {
                   const sp = speakers.get(sub.botId);
@@ -712,7 +721,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           return Boolean(targetId && busyBotIds.has(targetId));
         }}
         onSend={send}
-        onStop={() => { void Promise.all(activeRuns.map((r) => api(`/api/runs/${r.id}/cancel`, { method: 'POST' }))); }}
+        onStop={() => { void api(`/api/groups/${id}/stop`, { method: 'POST' }).then(() => load()); }}
         skills={[]}
         addFilesRef={addFilesRef}
         fillRef={fillRef}

@@ -22,6 +22,13 @@ async function drainGroupIfNeeded(conversationId: string): Promise<void> {
   await drain(conv, startRun).catch((e) => console.error('[group-drain]', e));
 }
 
+/** 没经过正常收尾就结束的并行子任务（排队时被停、僵尸记录）：也要记一笔，不然整组并行任务永远等不齐 */
+async function finishFanoutTask(run: Run, reason: string): Promise<void> {
+  if (!run.fanoutId) return;
+  const [{ completeFanoutTask }, { startRun }] = await Promise.all([import('./groups.js'), import('../queue/index.js')]);
+  await completeFanoutTask(run.fanoutId, run.id, false, reason, startRun, { cancelled: true }).catch((e) => console.error('[fanout]', e));
+}
+
 /** 兜底结束一条已无活跃进程认领的僵尸运行（并通知前端刷新状态） */
 async function finalizeOrphanRun(run: Run, opts: { quiet?: boolean }): Promise<boolean> {
   const { deliverDelegation } = await import('../queue/index.js');
@@ -50,6 +57,7 @@ async function finalizeOrphanRun(run: Run, opts: { quiet?: boolean }): Promise<b
     const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
     if (bot) await deliverDelegation(run, bot.name, 'cancelled', '任务已停止').catch(() => {});
   }
+  await finishFanoutTask(run, '已被停止');
   await drainGroupIfNeeded(run.conversationId);
   return true;
 }
@@ -72,6 +80,7 @@ export async function cancelRun(run: Run, opts: { cascade?: boolean; quiet?: boo
         const [bot] = await db.select({ name: schema.bots.name }).from(schema.bots).where(eq(schema.bots.id, run.botId));
         if (bot) await deliverDelegation(run, bot.name, 'cancelled', '任务在排队时已停止').catch(() => {});
       }
+      await finishFanoutTask(run, '任务在排队时已停止');
       await drainGroupIfNeeded(run.conversationId);
     }
   } else if (run.status === 'running' || run.status === 'waiting_approval') {

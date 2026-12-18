@@ -42,7 +42,7 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
   import('../lib/followups.js').then((m) => m.drainFollowups(conversationId)).catch((e) => console.error('[followup]', e));
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId });
   if (bot && status === 'cancelled') {
-    if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun).catch((e) => console.error('[fanout]', e));
+    if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, '已被停止', startRun, { cancelled: true }).catch((e) => console.error('[fanout]', e));
     else await deliverDelegation(run, bot.name, status, '任务已停止').catch((e) => console.error('[deliver]', e));
   }
   const tail = bot

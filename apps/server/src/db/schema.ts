@@ -723,7 +723,7 @@ export const fanouts = pgTable('fanouts', {
     .references(() => conversations.id, { onDelete: 'cascade' }),
   askerBotId: text('asker_bot_id').notNull(),
   tasks: jsonb('tasks')
-    .$type<{ botId: string; task: string; threadId: string; runId: string; boardTaskId: string; status: 'running' | 'done' | 'failed'; result?: string }[]>()
+    .$type<{ botId: string; task: string; threadId: string; runId: string; boardTaskId: string; status: 'running' | 'done' | 'failed'; result?: string; /** 被停掉了：cascade = 连带停止（用户停了派活的人或整个群），user = 用户单独停了这一项 */ stopped?: 'cascade' | 'user' }[]>()
     .notNull(),
   createdAt: createdAt(),
   completedAt: timestamp('completed_at', { withTimezone: true }),
