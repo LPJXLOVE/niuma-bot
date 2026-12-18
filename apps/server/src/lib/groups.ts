@@ -1097,6 +1097,22 @@ export async function completeFanoutTask(fanoutId: string, runId: string, ok: bo
   await enqueueInbox(conv, { kind: 'wake', botId: f.askerBotId, note: `【成员回复：${askerName} 的并行任务】\n\n${body}` }, startRun);
 }
 
+/** 并行子任务的某一项改由另一次运行完成（失败后自动重试） */
+export async function reassignFanoutTask(fanoutId: string, fromRunId: string, toRunId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [f] = await tx.select().from(schema.fanouts).where(eq(schema.fanouts.id, fanoutId)).for('update');
+    if (!f) return;
+    await tx.update(schema.fanouts).set({ tasks: f.tasks.map((t) => (t.runId === fromRunId ? { ...t, runId: toRunId } : t)) }).where(eq(schema.fanouts.id, fanoutId));
+  });
+}
+
+/** 群聊运行挂着的接力链交给另一次运行（失败后自动重试：做完照常往下接力） */
+export async function moveRunGroupState(fromRunId: string, toRunId: string): Promise<void> {
+  const chain = await getSetting<GroupChain>(CHAIN_KEY(fromRunId));
+  if (chain) await attachChain(toRunId, chain);
+  await clearRunGroupState(fromRunId);
+}
+
 /** 停掉这些 Bot 在群里派出去、还没回来的并行子任务（连同子任务再往下派的）；不传 askerBotIds = 全部 */
 export async function stopFanoutsOf(convId: string, askerBotIds?: string[]): Promise<number> {
   const open = await db.select().from(schema.fanouts).where(and(eq(schema.fanouts.conversationId, convId), isNull(schema.fanouts.completedAt)));

@@ -19,6 +19,8 @@ export const MOCK_LLM = `http://127.0.0.1:${T.mockPort}/v1`;
 export const serverEnv = (): Record<string, string> => ({
   ...(process.env as Record<string, string>),
   NODE_ENV: 'test',
+  // 自动重试：测试里不等 30 秒
+  AUTO_RETRY_DELAY_MS: '300',
   DATABASE_URL: `postgres://openbot:openbot@localhost:5433/${T.db}`,
   REDIS_URL: 'redis://localhost:6380/1',
   SECRET_KEY: 'test-secret-key-0123456789abcdef',

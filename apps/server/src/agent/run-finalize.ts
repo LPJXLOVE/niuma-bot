@@ -3,6 +3,7 @@ import { db, schema } from '../db/index.js';
 import { notifyChannelsRunEnded } from '../lib/channels.js';
 import { buildDelegationFailureSummary } from '../lib/delegation.js';
 import { publish } from '../lib/events.js';
+import { tryAutoRecover } from '../lib/auto-recover.js';
 import { afterGroupRun, completeFanoutTask } from '../lib/groups.js';
 import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
@@ -35,9 +36,18 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
   await db.update(schema.approvals).set({ status: 'expired', decidedAt: new Date() })
     .where(and(eq(schema.approvals.runId, runId), eq(schema.approvals.status, 'pending')));
   await publish(conversationId, { type: 'run-end', runId, status, error });
+  // 失败后自救：无人值守的运行遇到临时故障，自动从断点继续一次。接上了就不走失败的收尾：
+  // 不通知用户、不把失败结果交回、流水线不停、群聊不往下接力（新的那次运行做完再走正常收尾）
+  const recovery = status === 'failed' && bot
+    ? await tryAutoRecover(run, conv, error).catch((e) => {
+      console.error('[auto-recover]', e);
+      return { recovering: false, note: undefined };
+    })
+    : { recovering: false, note: undefined };
+  const recovering = recovery.recovering;
   import('../lib/delegation.js').then((m) => m.promoteDeliveries(conversationId)).catch((e) => console.error('[deliver]', e));
   // 流水线的一步：这一步做完了就走下一步
-  import('../lib/factories.js').then((m) => m.onConversationRunEnded(conversationId, status)).catch((e) => console.error('[factory]', e));
+  if (!recovering) import('../lib/factories.js').then((m) => m.onConversationRunEnded(conversationId, status)).catch((e) => console.error('[factory]', e));
   // 还没交给 Bot 的追加消息：这一轮结束了，接着处理
   import('../lib/followups.js').then((m) => m.drainFollowups(conversationId)).catch((e) => console.error('[followup]', e));
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId });
@@ -51,7 +61,7 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
   const assistantContents = tail.filter((m) => m.role === 'assistant').map((m) => m.content);
   const assistantFullReply = bot ? fullReply(assistantContents) : '';
 
-  if (bot && status !== 'cancelled') {
+  if (bot && status !== 'cancelled' && !recovering) {
     // 委派任务：把结果送回委派方（失败时自动附带中断前已落盘的文件与最后实质汇报，避免父 Bot 漏查产物）
     const failureSummary = async () => {
       const arts = await db
@@ -86,7 +96,9 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
       runId,
       kind: status === 'succeeded' ? 'done' : 'failed',
       title: status === 'succeeded' ? `${label}完成` : `${label}失败`,
-      body: status === 'succeeded' ? summarizeReply(assistantContents) : (error ?? ''),
+      body: status === 'succeeded'
+        ? summarizeReply(assistantContents)
+        : recovery.note ? `${recovery.note}。${error ?? ''}` : (error ?? ''),
     }).catch((e) => console.error('[notify]', e));
     await maybeNotifyQuota(bot.teamId, bot.id, conversationId).catch((e) => console.error('[quota-notify]', e));
   }
@@ -94,7 +106,7 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
   if (bot && !group && run.trigger === 'user' && status !== 'cancelled') {
     await scheduleReflection(bot.id, conversationId).catch((e) => console.error('[reflect]', e?.message ?? e));
   }
-  if (bot && group) {
+  if (bot && group && !recovering) {
     const continued = await afterGroupRun(conv!, run, bot, status, startRun).catch((e) => {
       console.error('[group]', e);
       return false;
@@ -112,7 +124,7 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
       }
     }
   }
-  if (bot) {
+  if (bot && !recovering) {
     await notifyChannelsRunEnded(conversationId, bot, status, assistantFullReply, error);
   }
 }

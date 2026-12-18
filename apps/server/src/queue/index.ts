@@ -178,6 +178,8 @@ export async function startRun(opts: {
   authorUserId?: string | null;
   /** 用户点了「重新生成」：这次运行一定是对上一次的返工 */
   regenerate?: boolean;
+  /** 过一会儿再开始（自动重试等故障恢复）：这段时间显示为排队中，可以直接停掉 */
+  delayMs?: number;
 }): Promise<{ conversationId: string; runId: string }> {
   const [owner] = await db.select({ teamId: schema.bots.teamId, engine: schema.bots.engine, providerId: schema.bots.providerId, modelId: schema.bots.modelId }).from(schema.bots).where(eq(schema.bots.id, opts.botId));
   if (!owner) throw Object.assign(new Error('Bot 不存在'), { statusCode: 404 });
@@ -246,7 +248,7 @@ export async function startRun(opts: {
   }
   try {
     await publish(conversationId, { type: 'run-queued', runId, botId: opts.botId, createdAt: createdAt.toISOString() });
-    await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000 });
+    await runQueue.add('run', { runId }, { jobId: runId, removeOnComplete: 1000, removeOnFail: 1000, ...(opts.delayMs ? { delay: opts.delayMs } : {}) });
   } catch (error) {
     if (opts.deliveryKey) throw error;
     await db.update(schema.runs).set({ status: 'failed', error: '任务未能加入队列', finishedAt: new Date() })

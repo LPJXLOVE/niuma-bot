@@ -231,6 +231,15 @@ http
       res.writeHead(503, { 'content-type': 'application/json' });
       return res.end('{"error":{"message":"upstream unavailable","type":"server_error"}}');
     }
+    // 模拟临时故障（测试自动重试）：模型名 mock-outage-* 一直返回 503「服务过载」，直到对话里出现系统发的「【自动重试】」消息；
+    // mock-outage-forever-* 一直不恢复
+    if (/^mock-outage-/.test(body.model ?? '') && body.stream) {
+      const retried = (body.messages ?? []).some((m) => m.role === 'user' && JSON.stringify(m.content ?? '').includes('【自动重试】'));
+      if (!retried || /^mock-outage-forever-/.test(body.model)) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        return res.end('{"error":{"message":"The server is overloaded, please try again later","type":"server_error"}}');
+      }
+    }
     const d = decide(body.messages ?? [], body.tools ?? []);
     if (d.delay) await new Promise((r) => setTimeout(r, d.delay));
     const base = { id: 'mock-' + Date.now(), object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: body.model };

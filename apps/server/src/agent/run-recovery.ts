@@ -1,9 +1,10 @@
 import { and, asc, eq, inArray, max } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
+import { tryAutoRecover, unsafeLiveTools } from '../lib/auto-recover.js';
 import { clearRunGroupState, completeFanoutTask, drain } from '../lib/groups.js';
 import { newId } from '../lib/id.js';
-import { fullReply, publishTeam } from '../lib/notify.js';
+import { fullReply, notify, publishTeam } from '../lib/notify.js';
 import { redis } from '../lib/redis.js';
 import { deliverDelegation, runQueue, startRun } from '../queue/index.js';
 
@@ -26,7 +27,8 @@ export async function interruptStalledRun(runId: string) {
       .from(schema.messages)
       .where(and(eq(schema.messages.runId, runId), eq(schema.messages.role, 'tool')))
       .limit(1);
-    if (!hadTool) {
+    // 对话记录里没有工具调用，不代表没动过手：执行到一半的那一步不写记录，要再看「执行中」登记
+    if (!hadTool && !(await unsafeLiveTools(runId)).length) {
       const firstWake = await redis.set(`run:autorecovered:${runId}`, '1', 'EX', 600, 'NX').catch(() => null);
       if (firstWake === 'OK') {
         const [requeued] = await db
@@ -88,11 +90,21 @@ export async function interruptStalledRun(runId: string) {
   if (alreadySent.length) await removeFollowups(run.conversationId, alreadySent.map((f) => f.id));
   await drainFollowups(run.conversationId).catch((e) => console.error('[followup]', e));
   if (bot) await publishTeam(bot.teamId, { type: 'bots-changed', botId: bot.id, conversationId: run.conversationId });
+  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, run.conversationId));
+  // 失败后自救：无人值守、中断时没有「可能已经执行」的改动类操作，就自动从断点继续，不走下面失败的收尾
+  const recovery = bot ? await tryAutoRecover(run, conv, error).catch((e) => { console.error('[auto-recover]', e); return { recovering: false, note: undefined }; }) : { recovering: false, note: undefined };
+  if (recovery.recovering) return true;
+  // 中断导致的失败也要告诉用户（规则同正常失败：并行子任务、Bot 之间问答、流水线的一步不单独通知）
+  if (bot && !run.fanoutId && run.trigger !== 'exchange' && run.trigger !== 'factory') {
+    await notify({ botId: bot.id, conversationId: run.conversationId, runId, kind: 'failed', title: '任务中断', body: recovery.note ? `${recovery.note}。${error}` : error })
+      .catch((e) => console.error('[notify]', e));
+  }
   if (run.fanoutId) await completeFanoutTask(run.fanoutId, runId, false, error, startRun);
   else if (bot) await deliverDelegation(run, bot.name, 'failed', error);
+  // 流水线的一步中断了：整条停下并通知（不然一直显示在跑）
+  await import('../lib/factories.js').then((m) => m.onConversationRunEnded(run.conversationId, 'failed')).catch((e) => console.error('[factory]', e));
   // 若是群聊任务中断：保留失败链条快照供重试继承，并唤醒 inbox 里等待该 Bot 的排队消息
   await clearRunGroupState(runId, { preserveChainForRetry: true }).catch(() => {});
-  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, run.conversationId));
   if (conv?.kind === 'group') {
     await drain(conv, startRun).catch((e) => console.error('[group-drain]', e));
   }
