@@ -25,6 +25,7 @@ import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/le
 import { api, botReady, engineLabel, groupTopicHref, mediaUrl, MEMORY_KIND_LABEL, memoryKindLabel, refreshSidebar, type Artifact, type Attachment, relTime, toolLabel, type Approval, type Bot, type DecideOpts, type Conversation, type ConversationDetail, type DiscoveredSkill, type DiscoveredSkillList, type GroupInfo, type MemoryKind, type Skill } from '@/lib/api';
 import { dedupeArtifacts, isProcessArtifact } from '@/lib/artifact-view';
 import { useConversationRun } from '@/lib/conversation-run';
+import { getLastBotConversationId, NEW_CONVERSATION_SENTINEL, readDraft, setLastBotConversationId } from '@/lib/drafts';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 
@@ -60,7 +61,6 @@ function BotChatPage({ botId }: { botId: string }) {
   const router = useRouter();
   const wantConv = searchParams.get('c');
   const draftRef = useRef<string | null>(null);
-  const lastConversationKey = `openbot:conversation:${botId}`;
   const [bot, setBot] = useState<Bot | null>(null);
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
@@ -146,14 +146,29 @@ function BotChatPage({ botId }: { botId: string }) {
     loadConvs()
       .then((list) => {
         if (wantNew) {
+          setLastBotConversationId(botId, NEW_CONVERSATION_SENTINEL);
           setConvId(null);
           router.replace(`/b/${botId}`, { scroll: false });
         } else {
-          const last = sessionStorage.getItem(lastConversationKey);
+          const last = getLastBotConversationId(botId);
           // 默认进普通对话（问答对话要从链接或历史里点进去），但有正在运行的聊天时优先展示
           const direct = list.filter((c) => c.kind !== 'exchange');
           const active = list.find((c) => c.id === last && c.active) ?? direct.find((c) => c.active) ?? list.find((c) => c.active);
-          setConvId(wantConv ?? active?.id ?? list.find((c) => c.id === last)?.id ?? direct[0]?.id ?? list[0]?.id ?? null);
+          const hasNewDraft = !!readDraft(`bot:${botId}:new`).trim();
+          const latestConvHasDraft = !!(direct[0] && readDraft(`conv:${direct[0].id}`).trim());
+          if (wantConv) {
+            setConvId(wantConv);
+          } else if (active) {
+            setConvId(active.id);
+          } else if (last === NEW_CONVERSATION_SENTINEL) {
+            setConvId(null);
+          } else if (last && list.some((c) => c.id === last)) {
+            setConvId(last);
+          } else if (hasNewDraft && !latestConvHasDraft) {
+            setConvId(null);
+          } else {
+            setConvId(direct[0]?.id ?? list[0]?.id ?? null);
+          }
         }
       })
       .catch((e) => setError(e.message))
@@ -235,7 +250,7 @@ function BotChatPage({ botId }: { botId: string }) {
 
   // 记住当前对话并同步地址栏。
   useEffect(() => {
-    if (convId) sessionStorage.setItem(lastConversationKey, convId);
+    if (convId) setLastBotConversationId(botId, convId);
     if (convId && searchParams.get('c') !== convId) router.replace(`/b/${botId}?c=${convId}`, { scroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId]);
@@ -494,7 +509,7 @@ function BotChatPage({ botId }: { botId: string }) {
   }
 
   function newChat() {
-    sessionStorage.removeItem(lastConversationKey);
+    setLastBotConversationId(botId, NEW_CONVERSATION_SENTINEL);
     router.replace(`/b/${botId}`, { scroll: false });
     setConvId(null);
     setDetail(null);

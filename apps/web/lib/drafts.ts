@@ -24,26 +24,39 @@ export function writeDraft(key: string | undefined, value: string) {
   }
 }
 
-function resolveFirstDraft(keys: string[]): string {
-  for (const key of keys) {
-    const raw = readDraft(key).trim();
-    if (raw) return raw.replace(/\s+/g, ' ');
-  }
-  return '';
+export const NEW_CONVERSATION_SENTINEL = '__new__';
+
+export interface DraftMatch {
+  text: string;
+  key: string | null;
 }
 
-/** 监听一组草稿 key，返回首个非空单行草稿预览（SSR 安全） */
-export function useDraftPreview(keys: (string | null | undefined)[], botIdForSession?: string): string {
+function resolveFirstDraft(keys: string[]): DraftMatch {
+  for (const key of keys) {
+    const raw = readDraft(key).trim();
+    if (raw) return { text: raw.replace(/\s+/g, ' '), key };
+  }
+  return { text: '', key: null };
+}
+
+/** 监听一组草稿 key，返回首个非空单行草稿预览及命中的 key（SSR 安全） */
+export function useDraftMatch(keys: (string | null | undefined)[], botIdForSession?: string): DraftMatch {
   const normalized = keys.filter((k): k is string => !!k);
   const dep = normalized.join('\0');
-  const [preview, setPreview] = useState('');
+  const [match, setMatch] = useState<DraftMatch>({ text: '', key: null });
 
   useEffect(() => {
     const baseList = dep ? dep.split('\0') : [];
     const sync = () => {
       const sessionConvId = botIdForSession ? getLastBotConversationId(botIdForSession) : null;
-      const list = sessionConvId ? [`conv:${sessionConvId}`, ...baseList] : baseList;
-      setPreview(resolveFirstDraft(list));
+      const sessionKey =
+        sessionConvId === NEW_CONVERSATION_SENTINEL && botIdForSession
+          ? `bot:${botIdForSession}:new`
+          : sessionConvId
+            ? `conv:${sessionConvId}`
+            : null;
+      const list = sessionKey ? [sessionKey, ...baseList] : baseList;
+      setMatch(resolveFirstDraft(list));
     };
     sync();
     const onStorage = (ev: StorageEvent) => {
@@ -57,15 +70,33 @@ export function useDraftPreview(keys: (string | null | undefined)[], botIdForSes
     };
   }, [dep, botIdForSession]);
 
-  return preview;
+  return match;
 }
 
-/** 获取该 Bot 在当前标签页记忆的会话 ID（若存在） */
+/** 监听一组草稿 key，返回首个非空单行草稿预览（SSR 安全） */
+export function useDraftPreview(keys: (string | null | undefined)[], botIdForSession?: string): string {
+  return useDraftMatch(keys, botIdForSession).text;
+}
+
+/** 获取该 Bot 在当前标签页记忆的会话 ID（或 NEW_CONVERSATION_SENTINEL） */
 export function getLastBotConversationId(botId: string): string | null {
   if (typeof window === 'undefined') return null;
   try {
     return window.sessionStorage.getItem(`openbot:conversation:${botId}`);
   } catch {
     return null;
+  }
+}
+
+/** 记忆该 Bot 在当前标签页查看的会话（或新对话占位符），并通知侧栏同步草稿目标 */
+export function setLastBotConversationId(botId: string, value: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = `openbot:conversation:${botId}`;
+    if (value) window.sessionStorage.setItem(key, value);
+    else window.sessionStorage.removeItem(key);
+    window.dispatchEvent(new Event(DRAFT_EVENT));
+  } catch {
+    // Ignore storage errors
   }
 }

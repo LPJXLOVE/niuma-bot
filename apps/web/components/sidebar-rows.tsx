@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import type { useRouter } from 'next/navigation';
 import { api, botHref, botReady, groupTopicHref, relTime, type BotOverview, type GroupInfo } from '@/lib/api';
-import { useDraftPreview } from '@/lib/drafts';
+import { useDraftMatch } from '@/lib/drafts';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { shellMessages } from '@/lib/i18n/locales/shell';
 import { Avatar } from './avatar';
@@ -144,14 +144,23 @@ export function BotRow({ b, active, prefs, openMenu }: { b: BotOverview; active:
   const press = useLongPress(openMenu);
   const muted = prefs.muted.includes(b.id);
   const pinned = prefs.pinned.includes(b.id);
-  const draft = useDraftPreview([
+  const draftMatch = useDraftMatch([
     b.lastConversationId ? `conv:${b.lastConversationId}` : null,
     `bot:${b.id}:new`,
   ], b.id);
+  const draft = draftMatch.text;
+  const targetHref =
+    b.busy && b.activeConversationId
+      ? botHref(b)
+      : draftMatch.key === `bot:${b.id}:new`
+        ? `/b/${b.id}?new=1`
+        : draftMatch.key?.startsWith('conv:')
+          ? `/b/${b.id}?c=${encodeURIComponent(draftMatch.key.slice(5))}`
+          : botHref(b);
   return (
     <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
       <Link
-        href={botHref(b)}
+        href={targetHref}
         aria-current={active ? 'page' : undefined}
         className={`sidebar-bot-row flex items-center gap-3 rounded-xl px-2.5 py-2 pr-14 transition select-none md:pr-2.5 ${active ? 'bg-active' : 'hover:bg-hover'}`}
         onPointerMove={(event) => {
@@ -236,13 +245,15 @@ export function GroupRow({
   // 默认折叠保持侧栏清爽；点击期次计数胶囊按需展开/收起
   const [expanded, setExpanded] = useState(false);
   const showTree = expanded && hasMultipleTopics;
-  const targetHref = groupTopicHref(g.id, topics.find((t) => t.busy)?.id ?? g.latestTopicId);
   const visibleTopics = topics.slice(0, 6);
-  const groupDraft = useDraftPreview([
+  const groupDraftMatch = useDraftMatch([
     g.latestTopicId ? `conv:${g.latestTopicId}` : null,
     `conv:${g.id}`,
     ...topics.map((topic) => `conv:${topic.id}`),
   ]);
+  const groupDraft = groupDraftMatch.text;
+  const draftTopicId = groupDraftMatch.key?.startsWith('conv:') ? groupDraftMatch.key.slice(5) : null;
+  const targetHref = groupTopicHref(g.id, topics.find((t) => t.busy)?.id ?? draftTopicId ?? g.latestTopicId);
 
   return (
     <div className="space-y-0.5">
