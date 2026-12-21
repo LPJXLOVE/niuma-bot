@@ -42,10 +42,13 @@ export async function locateRef(p, ref) {
   if (!frame) throw new Error('页面结构已经变化，请重新获取快照');
   const selector = `[data-ob-ref="${ref}"]`;
   const own = frame.locator(selector).first();
-  if (!m[1] || (await own.count().catch(() => 0)) > 0) return own;
-  // Playwright 的 CSS 定位会穿透开放的 Shadow DOM；带 iframe 前缀的编号在主页面里不会和别的元素重名
-  const inMain = p.mainFrame().locator(selector).first();
-  return (await inMain.count().catch(() => 0)) > 0 ? inMain : own;
+  if ((await own.count().catch(() => 0)) > 0) return own;
+  if (m[1]) {
+    // Playwright 的 CSS 定位会穿透开放的 Shadow DOM；带 iframe 前缀的编号在主页面里不会和别的元素重名
+    const inMain = p.mainFrame().locator(selector).first();
+    if ((await inMain.count().catch(() => 0)) > 0) return inMain;
+  }
+  throw new Error(`找不到编号 ${ref} 的元素（页面可能已刷新或重渲染，请先重新获取快照，或改用 { text } / { label }）`);
 }
 
 /** Accept file inputs (including hidden ones), wrappers, or buttons that open a file chooser. */

@@ -134,6 +134,9 @@ export function collect({ prefix, max, stable, base }) {
         if (parts.length) extra += ` [${parts.join(', ')}]`;
       }
     }
+    if ((tag === 'textarea' || (tag === 'input' && !['checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'hidden'].includes(lowerType))) && el.maxLength > 0 && el.maxLength < 10000) {
+      extra += ` [最多${el.maxLength}字]`;
+    }
     if (fileInput) {
       let containerHidden = false;
       let fileCtx = '';
