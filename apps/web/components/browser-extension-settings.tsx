@@ -73,6 +73,17 @@ export function BrowserExtensionSettings() {
   useEffect(() => {
     void load().catch(() => {});
     void probeExt();
+    const refresh = () => {
+      void load().catch(() => {});
+      void probeExt();
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [load, probeExt]);
 
   useEffect(() => {
@@ -152,14 +163,24 @@ export function BrowserExtensionSettings() {
         </div>
 
         <div className="shrink-0">
-          {extState === 'detected' ? (
-            <button type="button" className="btn-primary h-8 px-3 text-xs" disabled={connecting} onClick={oneClickConnect}>
-              {connecting ? t('ext.connecting') : t('ext.oneClickConnect')}
-            </button>
-          ) : extState === 'connected' ? (
+          {extState === 'connected' ? (
             <span className="inline-flex items-center gap-1.5 rounded-lg bg-ok/10 px-2.5 py-1.5 text-xs font-medium text-ok">
               <span className="size-1.5 rounded-full bg-ok" />
               {t('ext.thisChromeConnected')}
+            </span>
+          ) : online ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-ok/10 px-2.5 py-1.5 text-xs font-medium text-ok">
+              <span className="size-1.5 rounded-full bg-ok" />
+              {t('ext.connectedBadge')}
+            </span>
+          ) : extState === 'detected' ? (
+            <button type="button" className="btn-primary h-8 px-3 text-xs" disabled={connecting} onClick={oneClickConnect}>
+              {connecting ? t('ext.connecting') : t('ext.oneClickConnect')}
+            </button>
+          ) : exts.length > 0 ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-muted">
+              <span className="size-1.5 rounded-full bg-muted/40" />
+              {t('ext.offlineHint')}
             </span>
           ) : (
             <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary inline-flex h-8 items-center px-3 text-xs">
@@ -199,7 +220,7 @@ export function BrowserExtensionSettings() {
         </div>
       )}
 
-      <details className="text-xs text-muted" open={isDesktopApp}>
+      <details className="text-xs text-muted" open={isDesktopApp && !online}>
         <summary className="cursor-pointer select-none hover:text-fg">{t('ext.manualSummary')}</summary>
         <div className="mt-2.5 space-y-2.5 rounded-xl border border-line bg-bg/50 p-3">
           <p className="leading-relaxed">{t('ext.manualHint')}</p>
@@ -210,7 +231,14 @@ export function BrowserExtensionSettings() {
               <span className="text-[11px] text-muted">{t('ext.pairHint')}</span>
             </div>
           ) : (
-            <button type="button" className="btn h-7 px-2.5 text-xs" onClick={pair}>{t('ext.genCode')}</button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="btn h-7 px-2.5 text-xs" onClick={pair}>{t('ext.genCode')}</button>
+              {(online || exts.length > 0) && (
+                <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" className="text-xs text-muted underline-offset-2 hover:text-fg hover:underline">
+                  {t('ext.installAnother')}
+                </a>
+              )}
+            </div>
           )}
         </div>
       </details>
