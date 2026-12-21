@@ -51,7 +51,7 @@ export const serverEnv = (): Record<string, string> => ({
   SANDBOX_IMAGE: process.env.TEST_SANDBOX_IMAGE ?? 'niumabot-sandbox:latest',
   SANDBOX_PREFIX: T.sandboxPrefix,
   RUN_MIGRATIONS: '1',
-  WORKER_CONCURRENCY: '4',
+  WORKER_CONCURRENCY: '16',
   TELEGRAM_API_BASE: `http://127.0.0.1:${T.telegramPort}`,
   FEISHU_API_BASE: `http://127.0.0.1:${T.feishuPort}`,
 });

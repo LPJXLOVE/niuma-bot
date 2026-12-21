@@ -1,3 +1,4 @@
+import './unit-env.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEmbedUrl, computeEmbedding, embeddingsEnabled, orderEmbedProviders } from '../src/lib/memory-embed.js';

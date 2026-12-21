@@ -10,13 +10,20 @@ export async function waitForPaint(page) {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
 }
 
-/** 导航 domcontentloaded 后的智能就绪等待：已有可见内容则等 1 帧即返回，空白 SPA 壳用 MutationObserver 等首屏出现（上限 1500ms），不卡死在 5000ms networkidle */
+/** 导航 domcontentloaded 后的智能就绪等待：已有可见内容则等 1 帧即返回（含 iframe 时等 load 最多 500ms 以确保 srcdoc/子框架就绪），空白 SPA 壳用 MutationObserver 等首屏出现（上限 1500ms），不卡死在 5000ms networkidle */
 export async function waitAfterNavigate(page) {
   await page.evaluate(() => new Promise((resolve) => {
     const hasContent = () => (document.body?.innerText?.trim().length ?? 0) >= 20 || document.querySelectorAll('input,button,a[href],textarea,select,canvas').length > 0;
-    if (hasContent()) return requestAnimationFrame(() => resolve());
+    const waitIframes = () => {
+      if (!document.querySelector('iframe') || document.readyState === 'complete') return requestAnimationFrame(() => resolve());
+      let done = false;
+      const fin = () => { if (done) return; done = true; clearTimeout(t); requestAnimationFrame(() => resolve()); };
+      window.addEventListener('load', fin, { once: true });
+      const t = setTimeout(fin, 500);
+    };
+    if (hasContent()) return waitIframes();
     let done = false;
-    const finish = () => { if (done) return; done = true; obs.disconnect(); clearTimeout(t); requestAnimationFrame(() => resolve()); };
+    const finish = () => { if (done) return; done = true; obs.disconnect(); clearTimeout(t); waitIframes(); };
     const obs = new MutationObserver(() => { if (hasContent()) finish(); });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true, characterData: true });
     const t = setTimeout(finish, 1500);

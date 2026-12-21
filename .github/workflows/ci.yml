@@ -86,7 +86,7 @@ jobs:
 
   server-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     needs: [typecheck-and-migrations]
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +95,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Install Playwright Chromium for host browser unit tests
+        run: npx playwright install --with-deps chromium
       - name: Start Postgres & Redis
         run: |
           docker compose up -d

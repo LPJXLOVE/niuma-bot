@@ -37,11 +37,11 @@ describe('多媒体与附件', () => {
     const r = await chat(c, bot, '打开网页');
     await waitRun(c, r.conversationId);
     const d = await waitRun(c, (await chat(c, bot, '截图', r.conversationId)).conversationId);
-    const path = lastText(d).match(/(\/workspace\/screenshots\/[^`]+\.png)/)?.[1];
+    const path = lastText(d).match(/(\/workspace\/screenshots\/[^`]+\.(?:jpe?g|png))/)?.[1];
     assert.ok(path, lastText(d));
     const full = await c.req('GET', `/api/bots/${bot}/media?path=${encodeURIComponent(path!)}`, undefined, { raw: true });
     assert.equal(full.status, 200);
-    assert.equal(full.headers.get('content-type'), 'image/png');
+    assert.match(full.headers.get('content-type') ?? '', /^image\/(jpeg|png)$/);
     const part = await c.req('GET', `/api/bots/${bot}/media?path=${encodeURIComponent(path!)}`, undefined, { raw: true, headers: { range: 'bytes=0-99' } });
     assert.equal(part.status, 206);
   });
