@@ -137,7 +137,7 @@ describe('成果：网页报告与文件', () => {
     const md = files.filter((f: any) => f.path === '/workspace/notes/hello.md');
     assert.equal(md.length, 1);
     assert.equal(md[0].version, 2);
-    assert.ok(files.some((f: any) => /\/workspace\/screenshots\/.+\.png$/.test(f.path) && f.mediaType === 'image/png'));
+    assert.ok(files.some((f: any) => /\/workspace\/screenshots\/.+\.(jpe?g|png)$/.test(f.path) && /^image\/(jpeg|png)$/.test(f.mediaType)));
   });
 
   it('把 .html 文件发布成网页', async () => {

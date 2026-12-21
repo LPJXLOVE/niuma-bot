@@ -29,16 +29,29 @@ export function collect({ prefix, max, stable, base }) {
     };
     for (const [id, wr] of reg.byId) if (!wr.deref()) reg.byId.delete(id);
   }
-  // 递归进入开放的 Shadow DOM（Web Components、微前端）。闭合的 Shadow DOM 脚本进不去，只能靠截图和坐标
-  const deep = (query, root = document, acc = [], depth = 0) => {
-    for (const el of root.querySelectorAll(query)) acc.push(el);
-    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) deep(query, host.shadowRoot, acc, depth + 1);
+  // 一次收集开放的 Shadow DOM 根节点（Web Components、微前端），避免多次全量扫描 querySelectorAll('*')
+  const roots = [document];
+  const collectRoots = (root, depth) => {
+    if (depth >= 6) return;
+    for (const host of root.querySelectorAll('*')) {
+      if (host.shadowRoot) {
+        roots.push(host.shadowRoot);
+        collectRoots(host.shadowRoot, depth + 1);
+      }
+    }
+  };
+  collectRoots(document, 0);
+  const deep = (query) => {
+    const acc = [];
+    for (const r of roots) for (const el of r.querySelectorAll(query)) acc.push(el);
     return acc;
   };
   // 每个 frame 只清理、编号自己那一段：主页面是纯数字，iframe 是“序号.”开头。
   // 微前端的 iframe 里读到的其实是主页面的元素，主页面已经编过号的，iframe 不再重复列出
   const mine = (v) => (prefix ? v.startsWith(prefix) : /^\d+$/.test(v));
   if (!stable) for (const el of deep('[data-ob-ref]')) if (mine(el.getAttribute('data-ob-ref') ?? '')) el.removeAttribute('data-ob-ref');
+  // 读写分离：先完成所有布局读取（getBoundingClientRect / getComputedStyle / innerText），最后统一写 data-ob-ref，消除 300+ 次强制同步回流
+  const pendingRefs = [];
   for (const el of deep(sel)) {
     if (!stable && el.hasAttribute?.('data-ob-ref')) continue;
     const r = el.getBoundingClientRect();
@@ -54,7 +67,7 @@ export function collect({ prefix, max, stable, base }) {
       ref = prefix + id;
     } else {
       ref = prefix + String(n);
-      el.setAttribute('data-ob-ref', ref);
+      pendingRefs.push([el, ref]);
     }
     const tag = el.tagName.toLowerCase();
     const type = el.getAttribute('type');
@@ -151,7 +164,9 @@ export function collect({ prefix, max, stable, base }) {
     if (n >= max) break;
   }
   const canvases = [...document.querySelectorAll('canvas')].filter((c) => c.clientWidth >= 300 && c.clientHeight >= 200).length;
-  return { elements: out, canvases, text: document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '', ...(stable ? { epoch: reg.epoch, fresh } : {}) };
+  const text = document.body?.innerText?.replace(/\n{3,}/g, '\n\n').slice(0, 12000) ?? '';
+  for (let i = 0; i < pendingRefs.length; i++) pendingRefs[i][0].setAttribute('data-ob-ref', pendingRefs[i][1]);
+  return { elements: out, canvases, text, ...(stable ? { epoch: reg.epoch, fresh } : {}) };
 }
 
 // ---------------- 下面的函数都在页面里执行（Playwright 的 evaluate、扩展的 chrome.scripting.executeScript）：必须自包含，不能引用外面的变量 ----------------
@@ -173,17 +188,22 @@ export function deepText(x) {
   return parts.join('\n');
 }
 
-/** 页面状态指纹：表单状态（勾选、输入值、展开）。和网址、可见文字一起，用来判断一次操作「有没有让页面发生任何变化」 */
-export function pageState() {
+/** 一次 IPC + 一次 Shadow DOM 遍历同时读取页面可见文字和表单状态指纹（替代 deepText + pageState 两次调用） */
+export function readState() {
+  const parts = [document.body?.innerText ?? ''];
   const form = [];
-  const walk = (root, depth) => {
-    for (const el of root.querySelectorAll('input,textarea,select,[aria-checked],[aria-selected],[aria-expanded],[aria-pressed]')) {
-      form.push(`${el.tagName}|${el.type ?? ''}|${el.value ?? ''}|${el.checked ?? ''}|${el.getAttribute('aria-checked') ?? ''}|${el.getAttribute('aria-selected') ?? ''}|${el.getAttribute('aria-expanded') ?? ''}|${el.getAttribute('aria-pressed') ?? ''}`);
+  const walk = (root, depth, isShadow) => {
+    if (isShadow) {
+      for (const child of root.children) if (child.tagName !== 'STYLE' && child.tagName !== 'SCRIPT') parts.push(child.innerText ?? '');
     }
-    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) walk(host.shadowRoot, depth + 1);
+    for (const el of root.querySelectorAll('input,textarea,select,[contenteditable]:not([contenteditable=false]),[aria-checked],[aria-selected],[aria-expanded],[aria-pressed]')) {
+      const val = el.isContentEditable ? (el.textContent ?? '').slice(0, 200) : (el.value ?? '');
+      form.push(`${el.tagName}|${el.type ?? ''}|${val}|${el.checked ?? ''}|${el.getAttribute('aria-checked') ?? ''}|${el.getAttribute('aria-selected') ?? ''}|${el.getAttribute('aria-expanded') ?? ''}|${el.getAttribute('aria-pressed') ?? ''}`);
+    }
+    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) walk(host.shadowRoot, depth + 1, true);
   };
-  walk(document, 0);
-  return form.join('\n');
+  walk(document, 0, false);
+  return { text: parts.join('\n'), form: form.join('\n') };
 }
 
 /** 勾选框、单选框、开关（包括包着它的 label、用 ARIA 写的）当前的选中状态；不是这类元素返回 null */
@@ -281,17 +301,6 @@ export function selectedOptions(x) {
   return [...(el?.selectedOptions ?? [])].flatMap((o) => [o.label, o.value]);
 }
 
-/**
- * 用文字找到的元素，实际点下去的是哪个控件：最近的按钮、链接这类祖先（包括它自己）的名字；不在这类控件里返回 null。
- * 完全一致的文字也可能只是按钮里的一段字（<button>发布<span>作品</span></button> 里的「作品」），点它等于点「发布作品」。
- */
-export function controlName(x) {
-  const el = typeof x === 'string' ? window.__obResolve?.(x) : x;
-  const c = el?.closest?.('button,a[href],summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch]');
-  if (!c) return null;
-  return (c.getAttribute('aria-label') || c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
-}
-
 /** 读取即将激活的控件和表单。表单值只在页面内比较，对外只返回不透明的版本号。 */
 export function actionContext(x) {
   const selector = 'button,a[href],input,select,textarea,label,summary,[role=textbox],[contenteditable]:not([contenteditable=false]),[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[onclick]';
@@ -363,9 +372,20 @@ export function findTarget({ target, loose, mark }) {
   const want = norm(what);
   const reg = window.__obRegistry;
   if (!mark && !reg) return { __error: '页面编号还没建立，请先 browser_snapshot' };
-  const deep = (query, root = document, acc = [], depth = 0) => {
-    for (const el of root.querySelectorAll(query)) acc.push(el);
-    if (depth < 6) for (const host of root.querySelectorAll('*')) if (host.shadowRoot) deep(query, host.shadowRoot, acc, depth + 1);
+  const roots = [document];
+  const collectRoots = (root, depth) => {
+    if (depth >= 6) return;
+    for (const host of root.querySelectorAll('*')) {
+      if (host.shadowRoot) {
+        roots.push(host.shadowRoot);
+        collectRoots(host.shadowRoot, depth + 1);
+      }
+    }
+  };
+  collectRoots(document, 0);
+  const deep = (query) => {
+    const acc = [];
+    for (const r of roots) for (const el of r.querySelectorAll(query)) acc.push(el);
     return acc;
   };
   const visible = (el) => {
@@ -388,26 +408,40 @@ export function findTarget({ target, loose, mark }) {
     if (el instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(el.type)) return norm(el.value);
     return norm(el.innerText) || norm(el.getAttribute('title'));
   };
-  const tiers = [];
+  // 惰性分层匹配：第一层命中就不再扫描 body *；body * 先用无回流的 textContent 粗筛，再校验 innerText
+  const tierFns = [];
   if (kind === 'text') {
-    const controls = deep('a[href],button,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio]');
-    tiers.push(controls.filter((el) => nameOf(el) === want));
-    // 文字完全一致的最小元素（和 Playwright 的 getByText exact 一样：子元素里还有完全一致的，取子元素）
-    const all = deep('body *').filter((el) => !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName));
-    tiers.push(all.filter((el) => norm(el.innerText) === want && ![...el.children].some((c) => norm(c.innerText) === want)));
+    tierFns.push(() => {
+      const controls = deep('a[href],button,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio]');
+      return controls.filter((el) => nameOf(el) === want);
+    });
+    tierFns.push(() => {
+      const wantLower = want.toLowerCase();
+      const candidates = [];
+      for (const el of deep('body *')) {
+        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'NOSCRIPT') continue;
+        const tc = el.textContent;
+        if (!tc || !norm(tc).toLowerCase().includes(wantLower)) continue;
+        if (norm(el.innerText) === want && ![...el.children].some((c) => norm(c.innerText) === want)) candidates.push(el);
+      }
+      return candidates;
+    });
   } else {
-    const fields = deep('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=searchbox],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=spinbutton],[role=slider]');
+    let fieldsCache = null;
+    const getFields = () => fieldsCache ?? (fieldsCache = deep('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=searchbox],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=spinbutton],[role=slider]'));
     const texts = (el) => (kind === 'label' ? labelsOf(el) : [norm(el.getAttribute('placeholder'))].filter(Boolean));
-    tiers.push(fields.filter((el) => texts(el).some((t) => t === want)));
-    if (loose) tiers.push(fields.filter((el) => texts(el).some((t) => t.includes(want))));
+    tierFns.push(() => getFields().filter((el) => texts(el).some((t) => t === want)));
+    if (loose) tierFns.push(() => getFields().filter((el) => texts(el).some((t) => t.includes(want))));
     // 一组单选框、勾选框的标题（fieldset 的 legend、radiogroup 的 aria-label）：输入控件里没有这个标签时才用，给「选择」按组找选项
     if (kind === 'label') {
-      const legend = (el) => el.tagName === 'FIELDSET' ? norm(el.querySelector(':scope > legend')?.innerText) : '';
-      tiers.push(deep('fieldset,[role=radiogroup],[role=group]').filter((el) => [norm(el.getAttribute('aria-label')), byIds(el), legend(el)].includes(want)));
+      tierFns.push(() => {
+        const legend = (el) => el.tagName === 'FIELDSET' ? norm(el.querySelector(':scope > legend')?.innerText) : '';
+        return deep('fieldset,[role=radiogroup],[role=group]').filter((el) => [norm(el.getAttribute('aria-label')), byIds(el), legend(el)].includes(want));
+      });
     }
   }
-  for (const tier of tiers) {
-    const found = tier.filter(visible);
+  for (const getTier of tierFns) {
+    const found = getTier().filter(visible);
     if (!found.length) continue;
     let el = found[0];
     if (found.length > 1) {

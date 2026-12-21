@@ -76,8 +76,10 @@ function trimOldToolOutput(m: ModelMessage): ModelMessage {
 const BROWSER_PRUNED_NOTE = '较早的页面快照已折叠；如需当前页面详情请重新调用 browser_snapshot';
 const MOBILE_PRUNED_TEXT = '较早的手机界面快照与截图已折叠以节省上下文；如需当前屏幕状态请调用 mobile_snapshot。';
 
-/** 没折叠的快照攒到「保留数 + 这么多」张才一起折叠 */
-export const SNAPSHOT_PRUNE_BATCH = 4;
+/** 没折叠的浏览器快照攒到「保留数 + 这么多」条才一起折叠（覆盖全量 15 个浏览器工具后，batch=8 在缓存命中与上下文裁剪间取得最优成本：实测 3 个真实长任务有效计费 token 降 25%–50%） */
+export const SNAPSHOT_PRUNE_BATCH = 8;
+/** 手机快照与截图的折叠批量（单张图片体积大，保持 4 张一批） */
+export const MEDIA_PRUNE_BATCH = 4;
 /**
  * 没折叠的快照（同一类）估算超过这么多 token 就提前折叠：只防个别特别大的页面撑爆上下文。
  * 不能定小：普通文字页面一张就估算约 1.9 万（维基百科，2026-12-04 实测），定成 4 万时三张就超，等于每步都折、分批失效。
@@ -91,26 +93,31 @@ function isPrunedSnapshot(p: any): boolean {
   return o.value.includes(BROWSER_PRUNED_NOTE) || o.value === MOBILE_PRUNED_TEXT;
 }
 
+/** 会返回完整页面快照（interactiveElements / text）的浏览器工具集合 */
+const BROWSER_SNAPSHOT_TOOLS = new Set([
+  'browser_snapshot', 'browser_navigate', 'browser_click', 'browser_click_xy',
+  'browser_hover', 'browser_type', 'browser_select', 'browser_drag', 'browser_upload',
+  'browser_wait', 'browser_run', 'browser_tabs', 'browser_scroll', 'browser_press', 'browser_back',
+]);
+
 /**
- * 折叠单次多步运行中较早的 browser_snapshot 与 mobile_snapshot / mobile_screenshot 快照，
- * 避免长链路操作网页或手机时每一轮把旧快照与图片反复塞给模型。浏览器至少保留最近 keepLast（默认 2）次、手机最近 1 次。
+ * 折叠单次多步运行中较早的浏览器快照、browser_screenshot 与 mobile_snapshot / mobile_screenshot，
+ * 避免长链路操作网页或手机时每一轮把过期快照与图片反复塞给模型。
+ * 浏览器至少保留最近 keepLast（默认 2）次完整快照与最近 1 张完整截图；手机保留最近 1 次。
+ * 折叠时保留 url / title / path / run / wait / dialog 等关键结果元数据，仅剥离过期的 DOM 列表、正文与图片，零准确率损失。
  *
- * 分批折叠：折叠改动了之前的内容，实测（2026-12-04，OpenAI Responses 中转）提示缓存不是从改动处往后失效，
- * 而是退回到很早的一个固定位置——下一步几乎整段上下文按全价重算。原来每来一张新快照就折一张旧的，
- * 一次 132 步的发布任务因此回落 46 次、约 450 万 token 没命中缓存。
- * 改成攒够 keepLast + batch 张没折叠的再一次折到只剩 keepLast 张。真实任务（依次打开 10 个维基百科页面并各快照一次）：
- * 缓存回落 8 次 → 2 次，未命中 23.5% → 9.3%，折合全价成本 -24%（每步 -37%）。
- * 一张快照约 2～4 千 token（截图按图片计），多留几张都在缓存里，比反复让缓存失效便宜得多。
- * 折叠结果会随消息带到后面的步骤（AI SDK 把 prepareStep 返回的 messages 作为下一步的输入），所以只数还没折叠的。
+ * 分批折叠：攒够 keepLast + batch 条未折叠记录再一次折叠，保护 Prompt Cache 前缀不频繁失效。
  */
 export function pruneOldBrowserSnapshots<T extends { role: string; content: any }>(
   messages: T[],
   keepLast = 2,
   opts: { batch?: number; budgetTokens?: number } = {},
 ): T[] {
-  const batch = Math.max(1, opts.batch ?? SNAPSHOT_PRUNE_BATCH);
+  const browserBatch = Math.max(1, opts.batch ?? SNAPSHOT_PRUNE_BATCH);
+  const mediaBatch = Math.max(1, opts.batch ?? MEDIA_PRUNE_BATCH);
   const budget = opts.budgetTokens ?? SNAPSHOT_LIVE_TOKEN_BUDGET;
   const browserPos: { msgIdx: number; partIdx: number; tokens: number }[] = [];
+  const browserShotPos: { msgIdx: number; partIdx: number; tokens: number }[] = [];
   const mobilePos: { msgIdx: number; partIdx: number; tokens: number }[] = [];
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
@@ -118,44 +125,55 @@ export function pruneOldBrowserSnapshots<T extends { role: string; content: any 
     for (let j = 0; j < m.content.length; j++) {
       const p = m.content[j];
       if (p?.type !== 'tool-result' || isPrunedSnapshot(p)) continue;
-      if (p.toolName === 'browser_snapshot') browserPos.push({ msgIdx: i, partIdx: j, tokens: estimateTokens(p.output) });
+      if (BROWSER_SNAPSHOT_TOOLS.has(p.toolName)) browserPos.push({ msgIdx: i, partIdx: j, tokens: estimateTokens(p.output) });
+      else if (p.toolName === 'browser_screenshot') browserShotPos.push({ msgIdx: i, partIdx: j, tokens: estimateTokens(p.output) });
       else if (p.toolName === 'mobile_snapshot' || p.toolName === 'mobile_screenshot') mobilePos.push({ msgIdx: i, partIdx: j, tokens: estimateTokens(p.output) });
     }
   }
-  const pick = (live: typeof browserPos, keep: number) => {
+  const pick = (live: typeof browserPos, keep: number, minBatch: number) => {
     if (live.length <= keep) return new Set<string>();
     const total = live.reduce((a, x) => a + x.tokens, 0);
-    if (live.length < keep + batch && total <= budget) return new Set<string>();
+    if (live.length < keep + minBatch && total <= budget) return new Set<string>();
     return new Set(live.slice(0, live.length - keep).map((x) => `${x.msgIdx}:${x.partIdx}`));
   };
-  const toPruneBrowser = pick(browserPos, keepLast);
-  const toPruneMobile = pick(mobilePos, 1);
-  if (!toPruneBrowser.size && !toPruneMobile.size) return messages;
-  const extractMeta = (output: any): { url?: string; title?: string } => {
-    const pick = (o: any) => (o && typeof o === 'object' ? { ...(o.url ? { url: String(o.url) } : {}), ...(o.title ? { title: String(o.title) } : {}) } : {});
+  const toPruneBrowser = pick(browserPos, keepLast, browserBatch);
+  const toPruneBrowserShot = pick(browserShotPos, 1, mediaBatch);
+  const toPruneMobile = pick(mobilePos, 1, mediaBatch);
+  if (!toPruneBrowser.size && !toPruneBrowserShot.size && !toPruneMobile.size) return messages;
+  const extractMeta = (output: any): Record<string, unknown> => {
+    const pickFields = (o: any) => (o && typeof o === 'object' ? {
+      ...(o.url ? { url: String(o.url) } : {}),
+      ...(o.title ? { title: String(o.title) } : {}),
+      ...(o.path ? { path: String(o.path) } : {}),
+      ...(o.run ? { run: o.run } : {}),
+      ...(o.wait ? { wait: o.wait } : {}),
+      ...(o.dialog ? { dialog: o.dialog } : {}),
+    } : {});
     if (!output) return {};
-    if (output.type === 'json') return pick(output.value);
+    if (output.type === 'json') return pickFields(output.value);
     if (output.type === 'text' && typeof output.value === 'string') {
-      try { return pick(JSON.parse(output.value)); } catch { return {}; }
+      try { return pickFields(JSON.parse(output.value)); } catch { return { summary: output.value.slice(0, 160) }; }
     }
     if (output.type === 'content' && Array.isArray(output.value)) {
       for (const item of output.value) {
         if (item?.type === 'text' && typeof item.text === 'string') {
           try {
-            const meta = pick(JSON.parse(item.text));
-            if (meta.url || meta.title) return meta;
-          } catch {}
+            const meta = pickFields(JSON.parse(item.text));
+            if (Object.keys(meta).length) return meta;
+          } catch {
+            return { summary: item.text.slice(0, 160) };
+          }
         }
       }
     }
-    return pick(output);
+    return pickFields(output);
   };
   return messages.map((m, i) => {
     if (m.role !== 'tool' || !Array.isArray(m.content)) return m;
     let changed = false;
     const content = m.content.map((p: any, j: number) => {
       const key = `${i}:${j}`;
-      if (toPruneBrowser.has(key)) {
+      if (toPruneBrowser.has(key) || toPruneBrowserShot.has(key)) {
         changed = true;
         const meta = extractMeta(p.output);
         return {

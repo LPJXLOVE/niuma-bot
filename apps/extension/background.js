@@ -5,7 +5,7 @@
 //   用户在弹窗里逐个网站点「允许」，浏览器才会真正放行；没授权的网站，脚本注入会被浏览器直接拒绝。
 // - Bot 只在自己的标签页里操作（归入「Niuma Bot」标签组），不碰你正在看的其他标签页。
 // - 操作记录只保存「做了什么、哪个网站」，不保存输入的文字、页面内容。
-import { actionContext, choiceTargets, collect, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './dom.js';
+import { actionContext, choiceTargets, collect, deepText, fieldValue, findTarget, readState, selectedOptions, toggleState } from './dom.js';
 import { acceptsBrowserDialog, newLines, runSteps, sameActionTarget, selectChoice } from './run.js';
 
 const HEARTBEAT_MS = 20_000;
@@ -310,12 +310,9 @@ const pPress = (key) => {
   if (key === 'Enter' && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
   return { ok: true };
 };
-const pHasText = (text) => document.body?.innerText?.includes(text) ?? false;
-/** 等待用：整页（或某个编号元素里）的可见文字 */
-const pWaitText = (ref) => {
-  const root = ref ? window.__obResolve?.(ref) : document.body;
-  return root ? root.innerText ?? '' : null;
-};
+const pPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
+const waitForPaint = (tabId) => inPage(tabId, pPaint).catch(() => sleep(30));
+const WAIT_POLL_STEPS = [25, 50, 100, 200, 500];
 const pExtract = (ref) => {
   const root = ref ? window.__obResolve?.(ref) : document;
   if (!root) return { __error: `找不到编号 ${ref} 的元素。页面刷新、跳转后旧编号会失效，请先 browser_snapshot 重新获取。` };
@@ -643,13 +640,13 @@ function waitLoaded(tabId, ms) {
     chrome.tabs.onUpdated.addListener(on);
   });
 }
-// 操作之后：等页面稳定，返回现在该看的标签页（点开 target=_blank 的链接后，是新开的那个）
+// 操作之后：等页面绘制稳定，返回现在该看的标签页（点开 target=_blank 的链接后，是新开的那个）
 async function settle(owner) {
-  await sleep(700);
+  await sleep(40);
   const tabId = await currentTab(owner);
   const t = await chrome.tabs.get(tabId);
   if (t.status === 'loading') await waitLoaded(tabId, 15_000);
-  await sleep(200);
+  await waitForPaint(tabId);
   return tabId;
 }
 
@@ -657,8 +654,8 @@ async function screenshot(tabId) {
   // chrome.tabs.captureVisibleTab 只认 <all_urls> 或 activeTab，按网站授权不够用，所以走调试接口；
   // 好处是不用把标签页切到前台，也就不会打断用户。
   if (!(await hasDebugger())) throw new Error('截图需要用户先在 Niuma Bot 扩展里打开「完整操作」。请告诉用户；在那之前可以用 browser_snapshot 读页面文字。');
-  const r = await cdp(tabId, 'Page.captureScreenshot', { format: 'png' });
-  return { url: (await chrome.tabs.get(tabId)).url, base64: r.data };
+  const r = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 80 });
+  return { url: (await chrome.tabs.get(tabId)).url, base64: r.data, mediaType: 'image/jpeg' };
 }
 
 // ---------------- 单步操作（单独调用和 browser_run 共用）----------------
@@ -668,9 +665,8 @@ async function doNavigate(tabId, url) {
   await ensureGranted(origin);
   const loaded = waitLoaded(tabId, 45_000);
   await chrome.tabs.update(tabId, { url });
-  await sleep(300);
   await loaded;
-  await sleep(500);
+  await waitForPaint(tabId);
 }
 async function doClick(tabId, ref, { double = false, button, verifyClick } = {}) {
   const { frameId, localRef } = parseRef(ref);
@@ -869,8 +865,8 @@ async function runBatch(owner, b, seq) {
     read: async () => {
       const id = await cur();
       const tab = await chrome.tabs.get(id);
-      const [text, form] = originOf(tab.url ?? '') ? await Promise.all([inPage(id, deepText, [null]), inPage(id, pageState)]) : ['', ''];
-      return { url: tab.url ?? '', text: text ?? '', form: form ?? '', pages: (await ownerState(owner, false)).tabs.length };
+      const st = originOf(tab.url ?? '') ? await inPage(id, readState).catch(() => ({ text: '', form: '' })) : { text: '', form: '' };
+      return { url: tab.url ?? '', text: st?.text ?? '', form: st?.form ?? '', pages: (await ownerState(owner, false)).tabs.length };
     },
     resolve: async (target, { loose = false } = {}) => {
       const id = await cur();
@@ -942,7 +938,7 @@ async function runBatch(owner, b, seq) {
     : undefined);
   // 全部通过：默认只给元素列表（下一批要用编号）和新出现的文字；没通过：给完整快照，模型要看清现场
   const view = b.view ?? (r.ok ? 'elements' : 'full');
-  const end = await driver.read().catch(() => null);
+  const end = r.end ?? (await driver.read().catch(() => null));
   const run = { ok: r.ok, completed: r.completed, total: b.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.confirmation ? { confirmation: r.confirmation } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
   if (view === 'none') { const t = await chrome.tabs.get(tabId); return { run, url: t.url ?? '', title: t.title ?? '' }; }
   const snap = await snapshot(tabId);
@@ -986,7 +982,7 @@ async function runAction(b) {
       if (await hasDebugger()) await mouseClick(tabId, Number(b.x), Number(b.y), { double: !!b.double, button: b.button === 'right' ? 'right' : 'left' });
       else await inPage(tabId, pClickXY, [Number(b.x), Number(b.y), !!b.double]);
       return snapshot(await settle(owner));
-    case 'hover': await doHover(tabId, b.ref); await sleep(500); return snapshot(tabId);
+    case 'hover': await doHover(tabId, b.ref); await waitForPaint(tabId); return snapshot(tabId);
     case 'drag': {
       if (!(await hasDebugger())) throw new Error('拖拽需要用户先在 Niuma Bot 扩展里打开「完整操作」。请告诉用户，或者换一种不用拖拽的做法。');
       const f = parseRef(b.from), t = parseRef(b.to);
@@ -994,10 +990,10 @@ async function runAction(b) {
       const to = await inPage(tabId, pCenter, [t.localRef], t.frameId);
       if (from?.crossOrigin || to?.crossOrigin) throw new Error('暂不支持在跨域 iframe 里拖拽。');
       await mouseDrag(tabId, from, to);
-      await sleep(500);
+      await waitForPaint(tabId);
       return snapshot(tabId);
     }
-    case 'type': await doType(tabId, b.ref, String(b.text ?? ''), !!b.submit); return snapshot(await settle(owner));
+    case 'type': await doType(tabId, b.ref, String(b.text ?? ''), !!b.submit); return snapshot(b.submit ? await settle(owner) : (await waitForPaint(tabId), tabId));
     case 'select': {
       // 和 browser_run 的 select 同一套判断：原生下拉框按下拉框选；单选框、勾选框、开关确保选中
       const { frameId, localRef } = parseRef(b.ref);
@@ -1007,16 +1003,16 @@ async function runAction(b) {
         toggle: (x) => inPage(x.tabId, toggleState, [x.localRef], x.frameId),
         click: (x) => doClick(x.tabId, x.ref),
         select: async (x, values) => { await doSelect(x.tabId, x.ref, values); return inPage(x.tabId, selectedOptions, [x.localRef], x.frameId); },
-        settle: () => sleep(300),
+        settle: () => waitForPaint(tabId),
         sleep,
       }, h, [].concat(b.values ?? b.value ?? []).map(String));
       if (toggled) return snapshot(await settle(owner));
-      await sleep(400);
+      await waitForPaint(tabId);
       return snapshot(tabId);
     }
     case 'download': return doDownload(tabId, { ref: b.ref, url: b.url });
     case 'network': return doNetwork(tabId, b);
-    case 'scroll': await inPage(tabId, pScroll, [b.direction === 'up' ? -700 : 700]); await sleep(400); return snapshot(tabId);
+    case 'scroll': await inPage(tabId, pScroll, [b.direction === 'up' ? -700 : 700]); await waitForPaint(tabId); return snapshot(tabId);
     case 'press': await doPress(tabId, String(b.key ?? '')); return snapshot(await settle(owner));
     case 'back': await chrome.tabs.goBack(tabId); return snapshot(await settle(owner));
     case 'wait': {
@@ -1027,19 +1023,19 @@ async function runAction(b) {
       }
       const until = [].concat(b.until ?? [], b.text ?? []).map(String).filter(Boolean);
       const failOn = [].concat(b.failOn ?? []).map(String).filter(Boolean);
-      if (b.until || b.failOn || b.gone) {
+      if (until.length || failOn.length || b.gone) {
         // 和云电脑一致（sandbox/browser-dom.mjs 的 waitUntil）：失败优先；开始前就在页面上的文字不算，立刻返回 already
-        const limit = Math.min(Number(b.timeoutSec) * 1000 || 60_000, 10 * 60_000);
+        const limit = Math.min(Number(b.timeoutSec) * 1000 || Number(b.ms) || 60_000, 10 * 60_000);
         const started = Date.now();
         const refParts = b.ref !== undefined ? parseRef(b.ref) : null;
-        const read = () => inPage(tabId, pWaitText, [refParts ? refParts.localRef : null], refParts ? refParts.frameId : 0).catch(() => null);
+        const read = () => inPage(tabId, deepText, [refParts ? refParts.localRef : null], refParts ? refParts.frameId : 0).catch(() => null);
         const startUrl = (await chrome.tabs.get(tabId)).url?.split(/[?#]/)[0];
         const before = (await read()) ?? '';
         const done = (result, extra = {}) => ({ result, ...extra, waitedSec: Math.round((Date.now() - started) / 100) / 10 });
         const staleBad = failOn.find((s) => before.includes(s));
         const staleOk = until.find((s) => before.includes(s));
         let wait = staleBad ? done('already', { matched: staleBad, which: 'failOn' }) : staleOk ? done('already', { matched: staleOk, which: 'until' }) : null;
-        while (!wait) {
+        for (let attempt = 0; !wait; attempt++) {
           const text = await read();
           if (text !== null) {
             const bad = failOn.find((s) => text.includes(s));
@@ -1051,16 +1047,11 @@ async function runAction(b) {
           if (dialogNotes.has(tabId)) { wait = done('dialog', { matched: dialogNotes.get(tabId) }); break; }
           if ((await chrome.tabs.get(tabId).catch(() => null))?.url?.split(/[?#]/)[0] !== startUrl) { wait = done('navigated'); break; }
           if (Date.now() - started >= limit) { wait = done('timeout'); break; }
-          await sleep(500);
+          await sleep(WAIT_POLL_STEPS[Math.min(attempt, WAIT_POLL_STEPS.length - 1)]);
         }
         return { wait, ...(await snapshot(tabId)) };
       }
-      const ms = Math.min(Number(b.ms) || 15_000, 60_000);
-      if (b.text) {
-        const end = Date.now() + ms;
-        while (Date.now() < end && !(await inPage(tabId, pHasText, [String(b.text)]))) await sleep(500);
-        if (!(await inPage(tabId, pHasText, [String(b.text)]))) throw new Error(`等了 ${Math.round(ms / 1000)} 秒，页面上还是没有出现「${b.text}」。可以 browser_snapshot 看看页面现在是什么状态。`);
-      } else await sleep(Math.min(ms, 30_000));
+      await sleep(Math.min(Number(b.ms) || 15_000, 30_000));
       return snapshot(tabId);
     }
     case 'extract': {

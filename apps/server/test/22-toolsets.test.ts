@@ -148,10 +148,10 @@ describe('按任务加载工具', () => {
       return { msgs, foldSteps };
     };
 
-    it('浏览器：没折叠的攒到 6 张才一次折到 2 张；折过的不再改动', () => {
-      const { msgs, foldSteps } = run(14);
-      assert.deepEqual(foldSteps, [6, 10, 14], '只在这几步改动了之前的内容');
-      assert.deepEqual(msgs.slice(1).map(isFolded), [...Array(12).fill(true), false, false]);
+    it('浏览器：没折叠的攒到 10 张才一次折到 2 张；折过的不再改动', () => {
+      const { msgs, foldSteps } = run(18);
+      assert.deepEqual(foldSteps, [10, 18], '只在这几步改动了之前的内容');
+      assert.deepEqual(msgs.slice(1).map(isFolded), [...Array(16).fill(true), false, false]);
     });
 
     it('手机：保留 1 张，攒到 5 张才折', () => {
@@ -160,7 +160,7 @@ describe('按任务加载工具', () => {
       assert.deepEqual(msgs.slice(1).map(isFolded), [...Array(8).fill(true), false]);
     });
 
-    it('普通文字页面（一张约 3.8 万字符，估算约 1.9 万 token）也要攒够一批才折', () => {
+    it('普通文字页面（一张约 3.8 万字符，估算约 1.9 万 token）超过预算上限时提前折叠', () => {
       let msgs: any[] = [{ role: 'user', content: '开始' }];
       const foldSteps: number[] = [];
       for (let i = 1; i <= 10; i++) {
@@ -168,7 +168,7 @@ describe('按任务加载工具', () => {
         if (next.slice(0, msgs.length).some((m, k) => m !== msgs[k])) foldSteps.push(i);
         msgs = next;
       }
-      assert.deepEqual(foldSteps, [6, 10]);
+      assert.deepEqual(foldSteps, [9]);
     });
 
     it('没到批量但没折叠的快照太大（特别大的页面）：提前折叠', () => {
@@ -181,6 +181,59 @@ describe('按任务加载工具', () => {
     it('不需要折叠时原样返回同一个数组（不触发多余的消息替换）', () => {
       const msgs = [{ role: 'user', content: '开始' }, snap(1), snap(2), snap(3)];
       assert.equal(pruneOldBrowserSnapshots(msgs), msgs);
+    });
+
+    it('所有返回快照的浏览器动作（navigate/click/run/wait）共享分批折叠，且保留 run/wait 结果元数据', () => {
+      const make = (n: number, toolName: string, extra: Record<string, unknown> = {}) => ({
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: `m${n}`, toolName, output: { type: 'json', value: { url: `https://p${n}.com`, title: `P${n}`, interactiveElements: '[1] button "A"\n'.repeat(100), text: 'T'.repeat(6000), ...extra } } }],
+      });
+      const seq = [
+        make(1, 'browser_navigate'),
+        make(2, 'browser_click'),
+        make(3, 'browser_run', { run: { ok: true, completed: 3, total: 3 } }),
+        make(4, 'browser_wait', { wait: { result: 'met', matched: '上传成功', waitedSec: 2.1 } }),
+        make(5, 'browser_click'),
+        make(6, 'browser_snapshot'),
+      ];
+      const out = pruneOldBrowserSnapshots([{ role: 'user', content: 'go' }, ...seq], 2, { batch: 4 });
+      assert.deepEqual(out.slice(1).map(isFolded), [true, true, true, true, false, false]);
+      const runFolded = JSON.parse(out[3].content[0].output.value);
+      assert.deepEqual(runFolded.run, { ok: true, completed: 3, total: 3 });
+      assert.equal(runFolded.interactiveElements, undefined);
+      const waitFolded = JSON.parse(out[4].content[0].output.value);
+      assert.equal(waitFolded.wait.result, 'met');
+      assert.equal(waitFolded.text, undefined);
+    });
+
+    it('browser_screenshot 独立分批折叠，保留最新 1 张完整截图，旧图保留 path/url 摘要', () => {
+      const shot = (n: number) => ({
+        role: 'tool',
+        content: [{
+          type: 'tool-result',
+          toolCallId: `s${n}`,
+          toolName: 'browser_screenshot',
+          output: {
+            type: 'content',
+            value: [
+              { type: 'text', text: `截图已保存：/workspace/screenshots/shot-${n}.jpg（https://s${n}.com）` },
+              { type: 'file', mediaType: 'image/jpeg', data: { type: 'data', data: 'A'.repeat(20_000) } },
+            ],
+          },
+        }],
+      });
+      let msgs: any[] = [{ role: 'user', content: '截图' }];
+      const foldSteps: number[] = [];
+      for (let i = 1; i <= 9; i++) {
+        const next = pruneOldBrowserSnapshots([...msgs, shot(i)]);
+        if (next.slice(0, msgs.length).some((m, k) => m !== msgs[k])) foldSteps.push(i);
+        msgs = next;
+      }
+      assert.deepEqual(foldSteps, [5, 9]);
+      assert.deepEqual(msgs.slice(1).map(isFolded), [...Array(8).fill(true), false]);
+      const folded = JSON.parse(msgs[1].content[0].output.value);
+      assert.match(folded.summary, /shot-1\.jpg/);
+      assert.equal(msgs[9].content[0].output.type, 'content');
     });
   });
 });

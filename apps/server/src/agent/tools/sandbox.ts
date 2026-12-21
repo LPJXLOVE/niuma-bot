@@ -14,13 +14,13 @@ import { browserCall } from './browser-backend.js';
  */
 export const visualOutput = (ctx: Pick<RunContext, 'imagesInToolResults'>) => ({ output }: { output: any }) => {
   if (!output?.base64) return { type: 'json', value: output };
-  const { base64, ...rest } = output;
+  const { base64, mediaType, ...rest } = output;
   if (!ctx.imagesInToolResults) return { type: 'json', value: { ...rest, note: '当前模型看不到图片，已省略截图；请根据文字和 interactiveElements 操作' } };
   return {
     type: 'content',
     value: [
       { type: 'text', text: JSON.stringify({ ...rest, note: '截图上的黄色编号对应 interactiveElements 里的元素' }) },
-      { type: 'file', mediaType: 'image/png', data: { type: 'data', data: base64 } },
+      { type: 'file', mediaType: mediaType ?? 'image/jpeg', data: { type: 'data', data: base64 } },
     ],
   };
 };
@@ -579,7 +579,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
               type: 'content',
               value: [
                 { type: 'text', text: `截图已保存：${output.path}（${output.url}）` },
-                { type: 'file', mediaType: 'image/png', data: { type: 'data', data: output.base64 } },
+                { type: 'file', mediaType: output.mediaType ?? 'image/jpeg', data: { type: 'data', data: output.base64 } },
               ],
             }
           : { type: 'text', value: `截图已保存：${output?.path}（${output?.url}）。当前模型看不到图片内容，可以把这个路径给用户看。` },

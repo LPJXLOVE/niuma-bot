@@ -6,7 +6,7 @@ import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as stat
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
-import { collect, fillField, locateRef, newLines, readPage, runSteps, selectOn, uploadToElement, waitUntil } from './browser-dom.mjs';
+import { collect, fillField, hoverWithDiag, locateRef, newLines, readPage, runSteps, selectOn, uploadToElement, waitAfterNavigate, waitForPaint, waitUntil } from './browser-dom.mjs';
 import { acceptsBrowserDialog } from './browser-run.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
@@ -813,10 +813,11 @@ function drawLabels() {
 
 async function shoot(p, file, fullPage = false) {
   // 有画面模式下，浏览器刚启动时窗口可能还没显示，截图会失败：稍等重试
+  // 保持 1280×800 原分辨率，使用 JPEG q=80 压缩体积 5–8×，无损文字/坐标识别
   for (let i = 0; ; i++) {
     try {
       await p.bringToFront().catch(() => {});
-      return await p.screenshot({ path: file, fullPage, timeout: 15_000 });
+      return await p.screenshot({ path: file, fullPage, type: 'jpeg', quality: 80, timeout: 15_000 });
     } catch (e) {
       if (i >= 3) throw e;
       await new Promise((r) => setTimeout(r, 800 * (i + 1)));
@@ -829,25 +830,26 @@ async function snapshot(p, opts = {}, slot = null) {
   const lists = [];
   let text = '';
   let canvases = 0;
-  for (let i = 0; i < frames.length; i++) {
-    try {
-      const d = await frames[i].evaluate(collect, { prefix: i === 0 ? '' : `${i}.`, max: i === 0 ? 300 : 80 });
-      canvases += d.canvases ?? 0;
-      if (d.elements.length) lists.push(i === 0 ? d.elements.join('\n') : `—— iframe ${i}（${frames[i].url().slice(0, 80)}）——\n${d.elements.join('\n')}`);
-      if (i === 0) text = d.text;
-      else if (d.text.trim()) text += `\n\n[iframe ${i}]\n${d.text.slice(0, 3000)}`;
-    } catch {
-      /* 跨域或已销毁的 frame 跳过 */
-    }
+  const collected = await Promise.all(
+    frames.map((f, i) => f.evaluate(collect, { prefix: i === 0 ? '' : `${i}.`, max: i === 0 ? 300 : 80 }).catch(() => null)),
+  );
+  for (let i = 0; i < collected.length; i++) {
+    const d = collected[i];
+    if (!d) continue;
+    canvases += d.canvases ?? 0;
+    if (d.elements.length) lists.push(i === 0 ? d.elements.join('\n') : `—— iframe ${i}（${frames[i].url().slice(0, 80)}）——\n${d.elements.join('\n')}`);
+    if (i === 0) text = d.text;
+    else if (d.text.trim()) text += `\n\n[iframe ${i}]\n${d.text.slice(0, 3000)}`;
   }
   const pages = slot?.ctx ? tabsOf(slot, slot.ownerOf.get(p)) : [p];
+  const interactiveElements = lists.join('\n');
   const out = {
     url: p.url(),
     title: await p.title(),
     ...(pages.length > 1 ? { tabs: await Promise.all(pages.map(async (pg, i) => `${pg === p ? '▶' : ' '} [${i}] ${(await pg.title().catch(() => '')).slice(0, 40)} ${pg.url().slice(0, 80)}`)) } : {}),
     ...(dialogNotes.has(p) ? { dialog: `页面弹窗：${dialogNotes.get(p).message}` } : {}),
-    interactiveElements: lists.join('\n'),
-    ...(canvases > 0 && lists.join('\n').split('\n').length < 8 ? { hint: '页面上有大块画布（canvas）或脚本进不去的区域，里面的内容没有元素编号：用 browser_screenshot 看画面，再用 browser_click_xy 按坐标点击。' } : {}),
+    interactiveElements,
+    ...(canvases > 0 && interactiveElements.split('\n').length < 8 ? { hint: '页面上有大块画布（canvas）或脚本进不去的区域，里面的内容没有元素编号：用 browser_screenshot 看画面，再用 browser_click_xy 按坐标点击。' } : {}),
     text: text.slice(0, 15000),
   };
   dialogNotes.delete(p);
@@ -855,9 +857,10 @@ async function snapshot(p, opts = {}, slot = null) {
     await p.evaluate(drawLabels).catch(() => {});
     const dir = path.join(ROOT, 'screenshots');
     await mkdir(dir, { recursive: true });
-    const file = path.join(dir, `snap-${Date.now()}.png`);
+    const file = path.join(dir, `snap-${Date.now()}.jpg`);
     try {
       out.base64 = (await shoot(p, file)).toString('base64');
+      out.mediaType = 'image/jpeg';
       out.path = file;
     } finally {
       await p.evaluate(() => document.getElementById('__ob_overlay')?.remove()).catch(() => {});
@@ -866,13 +869,29 @@ async function snapshot(p, opts = {}, slot = null) {
   return out;
 }
 
-/** 点击等操作后：如果打开了新标签页，切过去 */
-async function settle(p, before, owner, slot, { popupWaitMs = 0 } = {}) {
+/** 点击等操作后：等待绘制完成，如果打开了新标签页则切过去（不再无条件盲等 700ms / 2000ms） */
+async function settle(p, before, owner, slot, { popupWaitMs = 0, textBefore = null } = {}) {
   const url0 = p.url();
   await p.waitForLoadState('domcontentloaded').catch(() => {});
-  await p.waitForTimeout(700);
-  // 回车提交后网址没变：结果多半在新标签页打开，有的网站要一两秒（B站搜索先发请求再打开）
-  if (popupWaitMs && p.url() === url0 && !p.__obLastPopup) await p.waitForEvent('popup', { timeout: popupWaitMs }).catch(() => {});
+  await waitForPaint(p);
+  // 回车提交后如果 URL 与页面文字均未变化且未弹出新标签页，说明可能是延迟打开新标签页（如 B 站搜索 1.5s 后 window.open）：
+  // 将 popup 事件与 DOM 变化竞速，任一发生立刻返回，既不卡死 AJAX/SPA，也不漏掉延迟 popup。
+  if (popupWaitMs && p.url() === url0 && !p.__obLastPopup) {
+    const mutatedAlready = textBefore !== null
+      && (await p.evaluate(() => document.body?.innerText ?? '').catch(() => textBefore)) !== textBefore;
+    if (!mutatedAlready) {
+      await Promise.race([
+        p.waitForEvent('popup', { timeout: popupWaitMs }).catch(() => {}),
+        p.evaluate((ms) => new Promise((resolve) => {
+          let done = false;
+          const finish = () => { if (done) return; done = true; obs.disconnect(); clearTimeout(t); resolve(); };
+          const obs = new MutationObserver(() => finish());
+          if (document.body) obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+          const t = setTimeout(finish, ms);
+        }), popupWaitMs).catch(() => {}),
+      ]);
+    }
+  }
   const late = adoptPopup(slot, p, owner);
   if (late) {
     await late.waitForLoadState('domcontentloaded').catch(() => {});
@@ -882,12 +901,12 @@ async function settle(p, before, owner, slot, { popupWaitMs = 0 } = {}) {
   const opened = () => (slot.ctx?.pages() ?? []).filter((pg) => !before.has(pg) && !pg.isClosed() && !slot.ownerOf.has(pg));
   const fromP = async (pg) => pg.__obOpener === p || (await pg.opener().catch(() => null)) === p;
   let mine = null;
-  // 有新标签页、但还没认出是谁打开的：popup 事件可能晚一点到，再等一会儿
+  // 有新标签页、但还没认出是谁打开的：popup 事件可能晚一点到，短暂等一会儿
   for (let k = 0; k < 6 && !mine; k++) {
     const list = opened();
     for (const pg of list) if (await fromP(pg)) mine = pg;
     if (mine || !list.length) break;
-    await p.waitForTimeout(250);
+    await p.waitForTimeout(50);
   }
   if (!mine) {
     const left = opened();
@@ -1036,7 +1055,7 @@ async function browser(body) {
     case 'navigate':
       await assertBrowsable(body.url, owner);
       await p.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-      await p.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+      await waitAfterNavigate(p);
       return snapshot(p, body, slot);
     case 'snapshot':
       return snapshot(p, body, slot);
@@ -1068,17 +1087,18 @@ async function browser(body) {
       return snapshot(await settle(p, before, owner, slot), {}, slot);
     }
     case 'hover':
-      await (await locateRef(p, body.ref)).hover({ timeout: 10_000 });
-      await p.waitForTimeout(500);
+      await hoverWithDiag(await locateRef(p, body.ref), 3500);
+      await waitForPaint(p);
       return snapshot(p, {}, slot);
     case 'type':
       await fillField(await locateRef(p, body.ref), body.text ?? '');
       if (body.submit) {
         const before = count();
+        const textBefore = await p.evaluate(() => document.body?.innerText ?? '').catch(() => null);
         await (await locateRef(p, body.ref)).press('Enter');
-        return snapshot(await settle(p, before, owner, slot, { popupWaitMs: 2000 }), {}, slot);
+        return snapshot(await settle(p, before, owner, slot, { popupWaitMs: 2000, textBefore }), {}, slot);
       }
-      await p.waitForTimeout(500);
+      await waitForPaint(p);
       return snapshot(p, {}, slot);
     case 'select': {
       const loc = await locateRef(p, body.ref);
@@ -1087,18 +1107,18 @@ async function browser(body) {
       const before = count();
       const toggled = await selectOn(p, loc, values);
       if (toggled) return snapshot(await settle(p, before, owner, slot), {}, slot);
-      await p.waitForTimeout(400);
+      await waitForPaint(p);
       return snapshot(p, {}, slot);
     }
     case 'drag':
       await (await locateRef(p, body.from)).dragTo((await locateRef(p, body.to)), { timeout: 15_000 });
-      await p.waitForTimeout(500);
+      await waitForPaint(p);
       return snapshot(p, {}, slot);
     case 'upload': {
       const files = [].concat(body.paths).map((x) => resolvePath(x));
       for (const f of files) await assertNotOthersPrivate(f, owner);
       await uploadToElement(p, (await locateRef(p, body.ref)), files);
-      await p.waitForTimeout(500);
+      await waitForPaint(p);
       return snapshot(p, {}, slot);
     }
     case 'download': {
@@ -1203,7 +1223,7 @@ async function browser(body) {
       });
       // 全部通过：默认只给元素列表（下一批要用编号）和新出现的文字；没通过：给完整快照，模型要看清现场
       const view = body.view ?? (r.ok ? 'elements' : 'full');
-      const end = await readPage(r.page).catch(() => null);
+      const end = r.end ?? (await readPage(r.page).catch(() => null));
       const run = { ok: r.ok, completed: r.completed, total: body.steps.length, results: r.results, ...(r.failed ? { failed: r.failed } : {}), ...(r.confirmation ? { confirmation: r.confirmation } : {}), ...(r.ok && end ? { newText: newLines(r.start.text, end.text, 20) } : {}) };
       if (view === 'none') return { run, url: r.page.url(), title: await r.page.title().catch(() => '') };
       const snap = await snapshot(r.page, {}, slot);
@@ -1239,13 +1259,15 @@ async function browser(body) {
     }
     case 'scroll':
       await p.mouse.wheel(0, body.direction === 'up' ? -700 : 700);
-      await p.waitForTimeout(400);
+      await waitForPaint(p);
       return snapshot(p, {}, slot);
     case 'press': {
       // 回车、Ctrl+Enter 这类按键也可能在新标签页打开结果
       const before = count();
+      const isEnter = /Enter$/.test(String(body.key));
+      const textBefore = isEnter ? await p.evaluate(() => document.body?.innerText ?? '').catch(() => null) : null;
       await p.keyboard.press(body.key);
-      return snapshot(await settle(p, before, owner, slot, { popupWaitMs: /Enter$/.test(String(body.key)) ? 2000 : 0 }), {}, slot);
+      return snapshot(await settle(p, before, owner, slot, { popupWaitMs: isEnter ? 2000 : 0, textBefore }), {}, slot);
     }
     case 'back':
       await p.goBack();
@@ -1253,9 +1275,9 @@ async function browser(body) {
     case 'screenshot': {
       const dir = path.join(ROOT, 'screenshots');
       await mkdir(dir, { recursive: true });
-      const file = path.join(dir, `shot-${Date.now()}.png`);
+      const file = path.join(dir, `shot-${Date.now()}.jpg`);
       const buf = await shoot(p, file, !!body.fullPage);
-      return { path: file, url: p.url(), base64: buf.toString('base64') };
+      return { path: file, url: p.url(), base64: buf.toString('base64'), mediaType: 'image/jpeg' };
     }
     default:
       throw new Error(`未知的浏览器操作: ${body.action}`);

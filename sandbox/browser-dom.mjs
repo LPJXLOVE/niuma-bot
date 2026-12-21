@@ -1,9 +1,27 @@
 /** 云电脑浏览器（Playwright）这一侧：按编号找元素、上传、等待、browser_run 的 driver。在页面里执行的函数在 browser-page.mjs。 */
-import { actionContext, choiceTargets, controlName, deepText, fieldValue, findTarget, pageState, selectedOptions, toggleState } from './browser-page.mjs';
+import { actionContext, choiceTargets, deepText, fieldValue, findTarget, readState, selectedOptions, toggleState } from './browser-page.mjs';
 import { runSteps as runEngine, sameActionTarget, selectChoice } from './browser-run.mjs';
 
-export { collect, deepText, pageState } from './browser-page.mjs';
+export { collect, deepText, readState } from './browser-page.mjs';
 export { newLines, RUN_MAX_STEPS } from './browser-run.mjs';
+
+/** 等待浏览器完成一帧布局与绘制（约 16–32ms），替代 400–700ms 盲等 */
+export async function waitForPaint(page) {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
+}
+
+/** 导航 domcontentloaded 后的智能就绪等待：已有可见内容则等 1 帧即返回，空白 SPA 壳用 MutationObserver 等首屏出现（上限 1500ms），不卡死在 5000ms networkidle */
+export async function waitAfterNavigate(page) {
+  await page.evaluate(() => new Promise((resolve) => {
+    const hasContent = () => (document.body?.innerText?.trim().length ?? 0) >= 20 || document.querySelectorAll('input,button,a[href],textarea,select,canvas').length > 0;
+    if (hasContent()) return requestAnimationFrame(() => resolve());
+    let done = false;
+    const finish = () => { if (done) return; done = true; obs.disconnect(); clearTimeout(t); requestAnimationFrame(() => resolve()); };
+    const obs = new MutationObserver(() => { if (hasContent()) finish(); });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const t = setTimeout(finish, 1500);
+  })).catch(() => {});
+}
 
 /**
  * ref → 元素（支持 iframe 里的 “2.5” 形式）。
@@ -53,7 +71,7 @@ export async function uploadToElement(page, target, files) {
   }
 }
 
-const WAIT_POLL_MS = 500;
+const WAIT_POLL_STEPS = [20, 40, 80, 150, 250, 500];
 export const WAIT_MAX_MS = 10 * 60_000;
 
 /**
@@ -90,7 +108,7 @@ export async function waitUntil(page, { until = [], failOn = [], gone, ref, time
   if (staleBad) return done('already', { matched: staleBad, which: 'failOn' });
   const staleOk = hit(before, okTexts);
   if (staleOk) return done('already', { matched: staleOk, which: 'until' });
-  for (;;) {
+  for (let attempt = 0; ; attempt++) {
     const text = await read().catch(() => null);
     if (text !== null) {
       const bad = hit(text, badTexts);
@@ -104,7 +122,7 @@ export async function waitUntil(page, { until = [], failOn = [], gone, ref, time
     if (where(page.url()) !== startUrl) return done('navigated');
     if (hooks.cancelled?.()) return done('cancelled');
     if (Date.now() - started >= limit) return done('timeout');
-    await new Promise((r) => setTimeout(r, WAIT_POLL_MS));
+    await new Promise((r) => setTimeout(r, WAIT_POLL_STEPS[Math.min(attempt, WAIT_POLL_STEPS.length - 1)]));
   }
 }
 
@@ -115,11 +133,80 @@ export async function waitUntil(page, { until = [], failOn = [], gone, ref, time
  * - contenteditable 富文本（如抖音/小红书正文区，Draft.js / Slate.js / Lexical）：
  *   loc.fill() 直接改 DOM 容易被编辑器内部 state 覆盖清空；改为真实点击聚焦 + 全选清空 + keyboard.insertText 写入。
  */
+/** 诊断点击/悬停超时原因：穿透 Shadow DOM 检查真实顶层元素；若仅为 wujie_iframe 或自身 Shadow 宿主误拦截，返回 { retryForce: true } */
+async function diagnoseBlocked(target) {
+  return target.evaluate((el) => {
+    if (!el?.isConnected) return { error: '元素已从页面移除，请重新获取快照' };
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return { error: '元素当前不可见（宽高为 0），请先展开对应区域或重新获取快照' };
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const hosts = new Set();
+    for (let root = el.getRootNode?.(); root && root !== document; root = root.host?.getRootNode?.()) {
+      if (root.host) hosts.add(root.host);
+    }
+    let top = document.elementFromPoint(cx, cy);
+    while (top?.shadowRoot) {
+      const inner = top.shadowRoot.elementFromPoint(cx, cy);
+      if (!inner || inner === top) break;
+      top = inner;
+    }
+    if (!top || top === el || el.contains(top) || top.contains(el) || hosts.has(top)) {
+      return { retryForce: true };
+    }
+    const name = String(top.name || top.id || top.className || '');
+    if (top.tagName === 'IFRAME' && /wujie/i.test(name)) {
+      return { retryDomClick: true };
+    }
+    const label = (top.getAttribute?.('aria-label') || top.innerText || top.className || top.tagName || '').toString().replace(/\s+/g, ' ').trim().slice(0, 40);
+    return { error: `元素被「${label || top.tagName}」遮挡，无法操作：请先关闭弹窗/引导层或滚动页面` };
+  }).catch(() => null);
+}
+
+/** 快速点击并在超时时诊断遮挡：wujie 微前端误拦截自动穿透点击，真实遮挡 3.5s 内明确报错 */
+async function clickWithDiag(target, timeout = 3500) {
+  try {
+    await target.click({ timeout });
+  } catch (e) {
+    if (!/Timeout/i.test(String(e?.message ?? e))) throw e;
+    const diag = await diagnoseBlocked(target);
+    if (diag?.retryDomClick) {
+      await target.evaluate((el) => { el.focus?.(); el.click(); });
+      return;
+    }
+    if (diag?.retryForce) {
+      await target.click({ force: true, timeout: 2000 });
+      return;
+    }
+    if (diag?.error) throw new Error(diag.error);
+    throw e;
+  }
+}
+
+/** 快速悬停并在超时时诊断遮挡（3.5s 替代 10s 干等） */
+export async function hoverWithDiag(target, timeout = 3500) {
+  try {
+    await target.hover({ timeout });
+  } catch (e) {
+    if (!/Timeout/i.test(String(e?.message ?? e))) throw e;
+    const diag = await diagnoseBlocked(target);
+    if (diag?.retryForce) {
+      await target.hover({ force: true, timeout: 2000 });
+      return;
+    }
+    if (diag?.error) throw new Error(diag.error);
+    throw e;
+  }
+}
+
 export async function fillField(loc, text) {
-  const isEditable = await loc.evaluate((el) => !!el.isContentEditable, undefined, { timeout: 5000 }).catch(() => false);
+  const isEditable = await loc.evaluate((el) => !!el.isContentEditable, undefined, { timeout: 3000 }).catch(() => false);
   if (isEditable) {
-    const page = loc.page();
-    await loc.click({ timeout: 10_000 });
+    const page = typeof loc.page === 'function' ? loc.page() : (await loc.ownerFrame?.())?.page?.();
+    if (!page) throw new Error('找不到输入框所在的页面，请重新获取快照');
+    await clickWithDiag(loc, 3500);
+    // 微前端 Shadow DOM（如视频号）点击后焦点可能未真正进入 contenteditable，显式 focus 兜底
+    await loc.evaluate((el) => { el.focus?.(); }).catch(() => {});
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.keyboard.press(`${mod}+a`);
     await page.keyboard.press('Backspace');
@@ -154,32 +241,47 @@ export async function fillField(loc, text) {
         }
         if (cursor < line.length) await page.keyboard.insertText(line.slice(cursor));
       }
+      // 兜底：若 Shadow DOM / wujie 吞掉了 keyboard.insertText（框内仍为空），在元素内用 execCommand 触发原生 beforeinput/input 写入
+      await loc.evaluate((el, val) => {
+        if ((el.innerText || el.textContent || '').trim()) return;
+        el.focus?.();
+        const sel = window.getSelection?.();
+        if (sel) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        if (!document.execCommand?.('insertText', false, val)) {
+          el.textContent = val;
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, data: val, inputType: 'insertText' }));
+        }
+      }, String(text)).catch(() => {});
     }
     return;
   }
-  await loc.fill(text, { timeout: 10_000 });
+  await loc.fill(text, { timeout: 6_000 });
   await loc.evaluate((el) => {
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) el.dispatchEvent(new Event('change', { bubbles: true }));
-  }, undefined, { timeout: 5000 }).catch(() => {});
+  }, undefined, { timeout: 3000 }).catch(() => {});
 }
 
 // ---------------- browser_run：引擎在 browser-run.mjs（和扩展共用），这里是 Playwright 的 driver ----------------
 
 export async function readPage(page) {
   const frames = page.frames();
-  const [texts, forms] = await Promise.all([
-    Promise.all(frames.map((f) => f.evaluate(deepText, null).catch(() => ''))),
-    Promise.all(frames.map((f) => f.evaluate(pageState).catch(() => ''))),
-  ]);
-  return { url: page.url(), text: texts.join('\n'), form: forms.join('\n'), pages: page.context().pages().length };
+  const states = await Promise.all(frames.map((f) => f.evaluate(readState).catch(() => ({ text: '', form: '' }))));
+  return {
+    url: page.url(),
+    text: states.map((s) => s.text).join('\n'),
+    form: states.map((s) => s.form).join('\n'),
+    pages: page.context().pages().length,
+  };
 }
 
 /**
  * 按描述找元素：ref（快照编号）/ text（按钮、链接上的文字，完全一致）/ label / placeholder。找到 0 个或多个都报错，不猜。
- * 审批看的是模型写的这段文字（policy.ts 的 decideBrowserRun：text ?? label ?? placeholder），所以：
- * - 只按其中一种找，优先级和审批一致：不能 text 找不到就悄悄换成 label，点到审批没看过的元素；
- * - 默认只认完全一致；loose（只给不提交的输入、上传用：落到哪个框都不会触发提交或点击）才允许按包含找；
- * - 用 text 找到的如果只是某个按钮里的一段字，按钮全名和 text 不一致就报错，不点。
+ * 云电脑和 Chrome 扩展统一使用 browser-page.mjs 的 findTarget，单次页面内查找替代 9 次串行 Playwright 往返，同时天然支持 Shadow DOM 与 iframe。
  */
 export async function resolveTarget(page, target, { loose = false } = {}) {
   if (!target || typeof target !== 'object') throw new Error('缺少要操作的元素（ref、text、label 或 placeholder）');
@@ -187,47 +289,25 @@ export async function resolveTarget(page, target, { loose = false } = {}) {
   const kind = target.text ? 'text' : target.label ? 'label' : target.placeholder ? 'placeholder' : null;
   if (!kind) throw new Error('缺少要操作的元素（ref、text、label 或 placeholder）');
   const what = String(target[kind]);
-  // 标签、占位文字：和 Chrome 扩展用同一个匹配函数（browser-page.mjs 的 findTarget），规则完全一致。
-  // 不用 Playwright 的 getByLabel 完全一致：它算的标签名带着里面嵌着的下拉框当前选项（「分区 甲」），写「分区」反而找不到。
-  // 输入框的标签常带着星号、字数，只填字时找不到完全一致的再按包含找；点击、选择、回车提交不放宽（「作品」可能找到「发布作品」，而审批只看到了「作品」）
-  if (kind !== 'text') {
-    const mark = Math.random().toString(36).slice(2, 10);
-    const hits = [];
-    let missing = `页面上找不到「${what}」`;
-    for (const f of page.frames()) {
-      const r = await f.evaluate(findTarget, { target, loose, mark }).catch(() => null);
-      if (!r) continue;
-      if (r.marked) hits.push(f);
-      else if (r.missing) missing = r.__error;
-      else throw new Error(r.__error);
-    }
-    // 微前端（wujie）的 iframe 读到的是主页面里的元素：主页面找到了就用主页面的
-    const main = page.mainFrame();
-    const at = hits.includes(main) ? main : hits.length === 1 ? hits[0] : null;
-    if (hits.length && !at) throw new Error(`页面上不止一处有「${what}」（在不同的框架里），分不清是哪一个：改用快照里的 ref`);
-    if (!at) throw new Error(missing);
-    const own = at.locator(`[data-ob-find="${mark}"]`).first();
-    return at === main || (await own.count().catch(() => 0)) > 0 ? own : main.locator(`[data-ob-find="${mark}"]`).first();
+  const mark = Math.random().toString(36).slice(2, 10);
+  const frames = page.frames();
+  const results = await Promise.all(frames.map((f) => f.evaluate(findTarget, { target, loose, mark }).catch(() => null)));
+  const hits = [];
+  let missing = `页面上找不到「${what}」`;
+  for (let i = 0; i < frames.length; i++) {
+    const r = results[i];
+    if (!r) continue;
+    if (r.marked) hits.push(frames[i]);
+    else if (r.missing) missing = r.__error;
+    else throw new Error(r.__error);
   }
-  const tries = [];
-  for (const role of ['button', 'link', 'tab', 'menuitem', 'option', 'checkbox', 'radio', 'switch']) tries.push(page.getByRole(role, { name: what, exact: true }));
-  tries.push(page.getByText(what, { exact: true }));
-  const norm = what.replace(/\s+/g, ' ').trim();
-  for (const loc of tries) {
-    const visible = loc.filter({ visible: true });
-    const n = await visible.count().catch(() => 0);
-    let found = null;
-    if (n === 1) found = visible.first();
-    else if (n > 1) {
-      if (Number.isInteger(target.nth) && target.nth >= 0 && target.nth < n) found = visible.nth(target.nth);
-      else throw new Error(`页面上有 ${n} 个「${what}」，分不清是哪一个：改用快照里的 ref，或加 nth（从 0 数）`);
-    }
-    if (!found) continue;
-    const name = await found.evaluate(controlName).catch(() => null);
-    if (name && name !== norm) throw new Error(`「${what}」是「${name.slice(0, 60)}」的一部分，点它就是点「${name.slice(0, 60)}」：改用快照里的 ref，或写完整的文字`);
-    return found;
-  }
-  throw new Error(`页面上找不到「${what}」`);
+  // 微前端（wujie）的 iframe 读到的是主页面里的元素：主页面找到了就用主页面的
+  const main = page.mainFrame();
+  const at = hits.includes(main) ? main : hits.length === 1 ? hits[0] : null;
+  if (hits.length && !at) throw new Error(`页面上不止一处有「${what}」（在不同的框架里），分不清是哪一个：改用快照里的 ref`);
+  if (!at) throw new Error(missing);
+  const own = at.locator(`[data-ob-find="${mark}"]`).first();
+  return at === main || (await own.count().catch(() => 0)) > 0 ? own : main.locator(`[data-ob-find="${mark}"]`).first();
 }
 
 /** select 的目标分类（browser-page.mjs 的 choiceTargets）；一组选项时，把每个值对应的选项变成同一框架里的定位器 */
@@ -248,12 +328,12 @@ export async function selectOn(page, loc, values) {
   const driver = {
     choices: (h, v) => choicesOn(h, v),
     toggle: (h) => h.evaluate(toggleState),
-    click: (h) => h.click({ timeout: 10_000 }),
+    click: (h) => clickWithDiag(h, 3500),
     select: async (h, v) => {
       await h.selectOption(v.map((label) => ({ label })), { timeout: 10_000 }).catch(() => h.selectOption(v, { timeout: 10_000 }));
       return h.evaluate(selectedOptions);
     },
-    settle: () => page.waitForTimeout(300),
+    settle: () => waitForPaint(page),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
   return selectChoice(driver, loc, values);
@@ -279,7 +359,7 @@ export async function runSteps(page, steps, hooks = {}) {
     inspect: async (h) => {
       const pg = cur;
       const url = pg.url();
-      const element = h ? await h.elementHandle({ timeout: 5000 }) : null;
+      const element = h ? await h.elementHandle({ timeout: 2500 }) : null;
       let focusFrame = pg.mainFrame();
       if (!element) {
         for (;;) {
@@ -301,8 +381,8 @@ export async function runSteps(page, steps, hooks = {}) {
     },
     toggle: (h) => h.evaluate(toggleState),
     value: (h) => h.evaluate(fieldValue, undefined, { timeout: 2000 }),
-    click: (h) => (inspected.get(h)?.element ?? h).click({ timeout: 10_000 }),
-    hover: (h) => h.hover({ timeout: 10_000 }),
+    click: (h) => clickWithDiag(inspected.get(h)?.element ?? h, 3500),
+    hover: (h) => hoverWithDiag(h, 3500),
     type: async (h, text, submit) => {
       const check = inspected.get(h);
       const element = check?.element ?? h;
@@ -329,7 +409,7 @@ export async function runSteps(page, steps, hooks = {}) {
     navigate: async (url) => {
       await hooks.checkUrl?.(url);
       await cur.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-      await cur.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+      await waitAfterNavigate(cur);
     },
     scroll: (direction) => cur.mouse.wheel(0, direction === 'up' ? -700 : 700),
     mark: () => hooks.mark?.(cur),

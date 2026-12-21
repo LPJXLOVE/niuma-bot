@@ -16,7 +16,8 @@
  */
 
 export const RUN_MAX_STEPS = 20;
-const CHECK_POLL_MS = 250;
+const CHECK_POLL_STEPS = [20, 40, 80, 150, 250];
+const TOGGLE_POLL_STEPS = [15, 30, 60, 125];
 // 与服务端智能审批的风险词保持一致；这里判断实际控件，而非模型写的描述。
 const RISKY_CONTROL = /(支付|付款|购买|下单|结算|提交订单|删除|移除|注销|转账|发送|发布|提交|确认|授权|同意|订阅|退订|pay|buy|purchase|checkout|order|delete|remove|send|publish|submit|confirm|authorize|transfer|subscribe)/i;
 const ENTER = /(^|\+)\s*(Enter|Return)\s*$/i;
@@ -78,7 +79,7 @@ async function checkExpect(driver, before, expect, { timeoutMs, target, value })
     return c > low.get(s);
   };
   let changedSeen = false;
-  for (;;) {
+  for (let attempt = 0; ; attempt++) {
     const dialog = await driver.dialog?.();
     if (dialog) return { ok: false, reason: `弹出了对话框：${dialog}`, now: last };
     const now = await driver.read().catch(() => null);
@@ -104,7 +105,7 @@ async function checkExpect(driver, before, expect, { timeoutMs, target, value })
       if (!problems.length) return { ok: true, now };
       if (Date.now() - started >= timeoutMs) return { ok: false, reason: problems.join('；'), now };
     } else if (Date.now() - started >= timeoutMs) return { ok: false, reason: '读不到页面（可能还在跳转）', now: last };
-    await driver.sleep(CHECK_POLL_MS);
+    await driver.sleep(CHECK_POLL_STEPS[Math.min(attempt, CHECK_POLL_STEPS.length - 1)]);
   }
 }
 
@@ -116,8 +117,8 @@ async function ensureChecked(driver, h) {
   await driver.click(h);
   await driver.settle({});
   let now = null;
-  for (let k = 0; k < 8 && !now?.checked; k++) {
-    if (k) await driver.sleep(125);
+  for (let k = 0; k < 10 && !now?.checked; k++) {
+    if (k) await driver.sleep(TOGGLE_POLL_STEPS[Math.min(k - 1, TOGGLE_POLL_STEPS.length - 1)]);
     now = await driver.toggle(h).catch(() => null);
   }
   if (!now) throw new Error('点击后找不到这个选项了');
@@ -168,15 +169,17 @@ export async function runSteps(steps, driver, { confirmedAction, approvalSteps =
   if (steps.length > RUN_MAX_STEPS) throw new Error(`一次最多 ${RUN_MAX_STEPS} 步`);
   const results = [];
   const start = await driver.read();
+  let lastRead = start;
   const stop = (i, s, reason, extra = {}) => {
     results.push({ step: i + 1, action: s.action, ok: false, ...(extra.waitedSec !== undefined ? { waitedSec: extra.waitedSec } : {}) });
-    return { ok: false, completed: i, failed: { step: i + 1, action: s.action, reason, ...(extra.newText ? { newText: extra.newText } : {}) }, results, start };
+    return { ok: false, completed: i, failed: { step: i + 1, action: s.action, reason, ...(extra.newText ? { newText: extra.newText } : {}) }, results, start, end: lastRead };
   };
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i] ?? {};
     const t0 = Date.now();
-    if (await driver.cancelled?.()) return { ok: false, completed: i, failed: { step: i + 1, action: s.action, reason: '被新的操作打断' }, results, start };
-    const before = await driver.read().catch(() => start);
+    if (await driver.cancelled?.()) return { ok: false, completed: i, failed: { step: i + 1, action: s.action, reason: '被新的操作打断' }, results, start, end: lastRead };
+    // 复用上一步 checkExpect 已读到的最新页面状态（第 0 步复用 start），消除每步一次冗余的全页 DOM/IPC 读取
+    const before = lastRead;
     const timeoutMs = Math.min(Math.max(Number(s.timeoutSec) || (s.action === 'wait' || s.action === 'upload' ? 60 : 8), 1), 600) * 1000;
     let target, value, toggled; // toggled：勾选框、单选框点完后的状态（已经核对过）
     try {
@@ -214,8 +217,8 @@ export async function runSteps(steps, driver, { confirmedAction, approvalSteps =
           if (was) {
             const ok = (st) => st && (was.kind === 'radio' ? st.checked : st.checked !== was.checked);
             let now = null;
-            for (let k = 0; k < 8 && !ok(now); k++) {
-              if (k) await driver.sleep(125);
+            for (let k = 0; k < 10 && !ok(now); k++) {
+              if (k) await driver.sleep(TOGGLE_POLL_STEPS[Math.min(k - 1, TOGGLE_POLL_STEPS.length - 1)]);
               now = await driver.toggle(target).catch(() => null);
             }
             if (!now) throw new Error('点击后找不到这个选项了');
@@ -250,7 +253,7 @@ export async function runSteps(steps, driver, { confirmedAction, approvalSteps =
           await driver.scroll(s.direction === 'up' ? 'up' : 'down');
           break;
         case 'wait':
-          if (!s.expect) throw new Error('wait 步骤要写 expect（等什么）');
+          if (!s.expect) await driver.sleep(Math.min(Math.max(Number(s.timeoutSec) || 1, 0.2), 10) * 1000);
           break;
         default:
           throw new Error(`不支持的动作「${s.action}」：可用 click、type、press、select、upload、navigate、scroll、hover、wait`);
@@ -266,9 +269,10 @@ export async function runSteps(steps, driver, { confirmedAction, approvalSteps =
     if (expect.changed === undefined && s.action === 'click' && toggled === undefined) expect.changed = true;
     // 写了期望：按 timeoutSec 等；只核对输入值（字数上限、格式化这类等多久都不会变）或只要求有变化：短一些
     const check = await checkExpect(driver, before, expect, { timeoutMs: s.expect ? timeoutMs : Math.min(timeoutMs, value !== undefined ? 2000 : 3000), target, value });
+    if (check.now) lastRead = check.now;
     const waitedSec = Math.round((Date.now() - t0) / 100) / 10;
     if (!check.ok) return stop(i, s, check.reason, { waitedSec, newText: newLines(before.text, check.now?.text ?? '', 15) });
-    results.push({ step: i + 1, action: s.action, ok: true, ...(waitedSec >= 1 ? { waitedSec } : {}) });
+    results.push({ step: i + 1, action: s.action, ok: true, ...(waitedSec >= 0.5 ? { waitedSec } : {}) });
   }
-  return { ok: true, completed: steps.length, results, start };
+  return { ok: true, completed: steps.length, results, start, end: lastRead };
 }

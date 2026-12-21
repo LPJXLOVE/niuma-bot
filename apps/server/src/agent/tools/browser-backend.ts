@@ -11,7 +11,7 @@ import { sandboxCall, sandboxStatus } from '../../sandbox/index.js';
  */
 export type BrowserBackend = 'cloud' | 'local';
 
-const cache = new Map<string, { at: number; backend: BrowserBackend }>();
+const cache = new Map<string, { at: number; backend: BrowserBackend; cloudReady: boolean }>();
 const TTL_MS = 15_000;
 const preferExtKey = (teamId: string) => `nodes:ext-prefer:${teamId}`;
 
@@ -25,9 +25,9 @@ export async function setPreferExtension(teamId: string, prefer: boolean): Promi
   cache.delete(teamId);
 }
 
-export async function browserBackend(teamId: string): Promise<BrowserBackend> {
+async function resolveBackendState(teamId: string): Promise<{ backend: BrowserBackend; cloudReady: boolean }> {
   const hit = cache.get(teamId);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.backend;
+  if (hit && Date.now() - hit.at < TTL_MS) return hit;
   const [cloud, hasExt, preferExt] = await Promise.all([
     sandboxStatus().catch(() => ({ ready: false })),
     hasBrowserNode(teamId),
@@ -35,8 +35,13 @@ export async function browserBackend(teamId: string): Promise<BrowserBackend> {
   ]);
   let backend: BrowserBackend = 'cloud';
   if (hasExt && (preferExt || !cloud.ready)) backend = 'local';
-  cache.set(teamId, { at: Date.now(), backend });
-  return backend;
+  const entry = { at: Date.now(), backend, cloudReady: cloud.ready };
+  cache.set(teamId, entry);
+  return entry;
+}
+
+export async function browserBackend(teamId: string): Promise<BrowserBackend> {
+  return (await resolveBackendState(teamId)).backend;
 }
 
 /** 云电脑不可用、也没有扩展在线时，给模型一个能照着做的说明 */
@@ -81,12 +86,13 @@ async function withBrowserMutex<T>(teamId: string, profile: string, timeoutMs: n
 export async function browserCall<T = any>(teamId: string, body: Record<string, unknown>, timeoutMs = 90_000): Promise<T> {
   const profile = typeof body.profile === 'string' && body.profile.trim() ? body.profile.trim() : 'default';
   return withBrowserMutex(teamId, profile, timeoutMs, async () => {
-    if ((await browserBackend(teamId)) === 'local') {
+    const { backend, cloudReady } = await resolveBackendState(teamId);
+    if (backend === 'local') {
       const res = await callNode(teamId, undefined, 'browser', body, timeoutMs);
       if (!res.ok) throw new Error(res.error ?? '浏览器扩展执行失败');
       return res.result as T;
     }
-    if (!(await sandboxStatus().catch(() => ({ ready: false }))).ready) throw new Error(NO_BROWSER);
+    if (!cloudReady) throw new Error(NO_BROWSER);
     const proxy = body.proxy !== undefined ? body.proxy : await getBrowserProfileProxy(teamId, body.profile as string | undefined).catch(() => null);
     return sandboxCall<T>(teamId, '/browser', { ...body, proxy }, timeoutMs);
   });

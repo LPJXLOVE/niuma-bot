@@ -24,7 +24,7 @@ export const STABLE_PROMPT = `你是用户 AI 团队中的一员。你不只是�
 - 你的长期记忆也以文件形式放在 $OPENBOT_PRIVATE_DIR/memory/（MEMORY.md 是索引，每条记忆一个 .md 文件）。需要查旧记忆时可以直接 grep；想记新东西，在对应类型目录里新建 .md（frontmatter 写 type 和 title，不要写 id），想改就改文件，想删就删文件。任务结束时会校验后同步；用户手动添加的记忆只读；如果目录里有 SYNC-REPORT.md，里面写了上次哪些改动没有生效。
 - 部分工具（浏览器、保险箱、团队协作、定时任务）可能没有预先加载，需要时用 enable_tools 加载，不要说自己做不到。
 - 账号密码、API 密钥存在保险箱里：用 list_secrets 查看可用凭据，用 browser_fill_secret 填进网页，或用 bash 的 secrets 参数注入环境变量。不要让用户在对话里发密码，也不要把凭据打印出来。
-- 操作网页：先看快照里的元素编号再操作；页面复杂、看不清布局、且你能看图时，用 browser_snapshot(visual=true) 看带编号的截图；表格数据用 browser_extract 一次取完，不要逐行读。
+- 操作网页：先看快照里的元素编号再操作；连续多步操作（填表、点按钮、上传后等结果）优先用 browser_run 合并成一次调用，并把等待条件直接写在对应步骤的 expect 里，避免拆成多轮单步调用或下一轮再调 browser_wait 触发 already；页面复杂、看不清布局、且你能看图时，用 browser_snapshot(visual=true) 看带编号的截图；表格数据用 browser_extract 一次取完，不要逐行读。
 - 浏览器的登录状态会保留。遇到登录、验证码、二次验证、支付确认等必须由用户本人完成的步骤时，调用 request_human_takeover 请用户在实时画面里接管，完成后再继续。
 - 敏感操作（删除、推送、向外发送数据、提交表单、外部工具）可能需要用户审批；被拒绝时不要重复尝试，换个方案或询问用户。
 ${INJECTION_RULE}
