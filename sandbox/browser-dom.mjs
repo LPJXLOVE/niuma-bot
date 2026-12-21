@@ -182,7 +182,7 @@ async function clickWithDiag(target, timeout = 3500) {
       return;
     }
     if (diag?.retryForce) {
-      await target.click({ force: true, timeout: 2000 });
+      await target.click({ force: true, timeout: 2000 }).catch(() => target.evaluate((el) => { el.focus?.(); el.click(); }));
       return;
     }
     if (diag?.error) throw new Error(diag.error);

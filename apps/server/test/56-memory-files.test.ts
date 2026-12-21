@@ -146,7 +146,7 @@ describe('交接文件和私有目录（端到端）', () => {
     await waitRun(c, (await chat(c, a, '调用工具 bash {"command":"echo handoff-secret-42 > $OPENBOT_PRIVATE_DIR/draft.md"}')).conversationId);
     const dir = `/workspace/.bots/${a.replace(/[^A-Za-z0-9_-]/g, '_')}`;
     const task = taskText(await delegate([`${dir}/draft.md`]));
-    const copied = task.match(/(\/workspace\/handoff\/\S+?draft\.md)/)?.[1];
+    const copied = task.match(/(\/workspace\/(?:handoff|\.bots\/[^/\s]+\/inbox)\/\S+?draft\.md)/)?.[1];
     assert.ok(copied, task);
     assert.match(task, /的副本/);
     assert.ok(!task.includes('/.bots/') || /副本/.test(task));

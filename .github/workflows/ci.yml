@@ -111,6 +111,13 @@ jobs:
       - name: Build sandbox image
         run: npm run sandbox:build
       - name: Run server test suite
+        env:
+          NODE_ENV: test
+          SECRET_KEY: test-secret-key-0123456789abcdef
+          DATABASE_URL: postgres://openbot:openbot@localhost:5433/openbot_test
+          REDIS_URL: redis://localhost:6380/1
+          OPENBOT_TEST_BROWSER_DIR: /tmp/openbot-test-browsers
+          OPENBOT_TEST_KEYCHAIN: test-keychain-pass
         run: npm test -w @openbot/server
       - name: Upload server test logs on failure
         if: failure()

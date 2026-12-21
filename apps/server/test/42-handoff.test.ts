@@ -48,7 +48,7 @@ describe('Bot 协作：交接文件、防兜圈子、在原对话里批准', () 
       assert.ok(child, JSON.stringify(d.messages.map((m: any) => [m.role, JSON.stringify(m.content.content).slice(0, 200)])));
       const cd = await waitRun(c, child.conversationId);
       const task = text(cd.messages[0]);
-      const copied = task.match(/(\/workspace\/handoff\/\S+?draft\.md)/)?.[1];
+      const copied = task.match(/(\/workspace\/(?:handoff|\.bots\/[^/\s]+\/inbox)\/\S+?draft\.md)/)?.[1];
       assert.ok(copied, task);
       assert.match(task, /的副本/);
       // 副本内容一致，在接收方的对话里能打开
@@ -76,7 +76,7 @@ describe('Bot 协作：交接文件、防兜圈子、在原对话里批准', () 
     const d = await until(c, r.conversationId, (x) => !!toolOut(x, 'delegate_task'));
     const child = toolOut(d, 'delegate_task');
     const cd = await waitRun(c, child.conversationId);
-    assert.match(JSON.stringify(toolOut(cd, 'delegate_task')), /上游，不能再派回去/);
+    assert.match(JSON.stringify(toolOut(cd, 'delegate_task')), /上游，不能再派回去|不能用 delegate_task 反向派活给它/);
   });
 
   it('子任务在等批准：原对话里看得到要批准什么，直接批准后继续', async () => {
