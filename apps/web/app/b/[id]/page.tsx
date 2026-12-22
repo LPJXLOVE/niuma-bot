@@ -131,13 +131,14 @@ function BotChatPage({ botId }: { botId: string }) {
 
   // 打开 Bot：优先显示正在运行的聊天，其次恢复上次查看的对话
   useEffect(() => {
+    let cancelled = false;
     setReady(false);
     setDetail(null);
     setConvId(null);
     setError(null);
-    api<Bot>(`/api/bots/${botId}`).then(setBot).catch((e) => setError(e.message));
-    api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => setSkills([]));
-    api<DiscoveredSkillList>(`/api/bots/${botId}/skills/discovered`).then((r) => setDiscoveredSkills(r.items ?? [])).catch(() => setDiscoveredSkills([]));
+    api<Bot>(`/api/bots/${botId}`).then((b) => { if (!cancelled) setBot(b); }).catch((e) => { if (!cancelled) setError(e.message); });
+    api<Skill[]>(`/api/bots/${botId}/skills`).then((s) => { if (!cancelled) setSkills(s); }).catch(() => { if (!cancelled) setSkills([]); });
+    api<DiscoveredSkillList>(`/api/bots/${botId}/skills/discovered`).then((r) => { if (!cancelled) setDiscoveredSkills(r.items ?? []); }).catch(() => { if (!cancelled) setDiscoveredSkills([]); });
     // ?new=1：直接开新对话（侧栏右键菜单、⌘⇧O）；?screen=1：打开云电脑画面
     const wantNew = searchParams.get('new') === '1';
     const draft = searchParams.get('draft');
@@ -145,10 +146,11 @@ function BotChatPage({ botId }: { botId: string }) {
     if (searchParams.get('screen') === '1') setScreen({ open: true, control: false });
     loadConvs()
       .then((list) => {
+        if (cancelled) return;
         if (wantNew) {
           setLastBotConversationId(botId, NEW_CONVERSATION_SENTINEL);
           setConvId(null);
-          router.replace(`/b/${botId}`, { scroll: false });
+          if (window.location.pathname === `/b/${botId}`) router.replace(`/b/${botId}`, { scroll: false });
         } else {
           const last = getLastBotConversationId(botId);
           // 默认进普通对话（问答对话要从链接或历史里点进去），但有正在运行的聊天时优先展示
@@ -171,8 +173,9 @@ function BotChatPage({ botId }: { botId: string }) {
           }
         }
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setReady(true));
+      .catch((e) => { if (!cancelled) setError(e.message); })
+      .finally(() => { if (!cancelled) setReady(true); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botId, loadConvs]);
 
@@ -251,7 +254,9 @@ function BotChatPage({ botId }: { botId: string }) {
   // 记住当前对话并同步地址栏。
   useEffect(() => {
     if (convId) setLastBotConversationId(botId, convId);
-    if (convId && searchParams.get('c') !== convId) router.replace(`/b/${botId}?c=${convId}`, { scroll: false });
+    if (convId && searchParams.get('c') !== convId && window.location.pathname === `/b/${botId}`) {
+      router.replace(`/b/${botId}?c=${convId}`, { scroll: false });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId]);
 

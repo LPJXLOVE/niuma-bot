@@ -141,11 +141,19 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
 
   useEffect(() => {
     load();
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleLoad = () => {
+      if (reloadTimer) return;
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        load();
+      }, 250);
+    };
     // 实时：通知和 Bot 状态变化；轮询只作为兜底
     const es = openEvents(globalEventsUrl());
     // Pub/sub 不回放断线期间的事件，重连时读取一次数据库状态，并通知打开中的聊天页同步历史列表。
     es.onopen = () => {
-      load();
+      scheduleLoad();
       window.dispatchEvent(new CustomEvent('openbot:team-event', { detail: { type: 'reconnect' } }));
     };
     es.onmessage = (m) => {
@@ -156,19 +164,20 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
       if (e.type === 'bots-changed' || e.type === 'groups-changed') {
         window.dispatchEvent(new CustomEvent('openbot:team-event', { detail: e }));
       }
-      load();
+      scheduleLoad();
     };
     const t = setInterval(load, 60_000);
-    const visible = () => { if (document.visibilityState === 'visible') load(); };
-    window.addEventListener('focus', load);
+    const visible = () => { if (document.visibilityState === 'visible') scheduleLoad(); };
+    window.addEventListener('focus', scheduleLoad);
     document.addEventListener('visibilitychange', visible);
-    window.addEventListener('openbot:refresh', load);
+    window.addEventListener('openbot:refresh', scheduleLoad);
     return () => {
       ++refreshId.current;
+      if (reloadTimer) clearTimeout(reloadTimer);
       es.close(); clearInterval(t);
-      window.removeEventListener('focus', load);
+      window.removeEventListener('focus', scheduleLoad);
       document.removeEventListener('visibilitychange', visible);
-      window.removeEventListener('openbot:refresh', load);
+      window.removeEventListener('openbot:refresh', scheduleLoad);
     };
   }, [load]);
 

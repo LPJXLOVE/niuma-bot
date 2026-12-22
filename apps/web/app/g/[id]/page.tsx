@@ -133,6 +133,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   useEffect(() => {
     load().catch((e) => setError(e.message));
     if (!document.hidden) api('/api/notifications/read', { method: 'POST', body: { conversationId: id } }).then(refreshSidebar).catch(() => {});
+    return () => { ++detailRequest.current; };
   }, [id, load]);
 
   useEffect(() => {
@@ -161,7 +162,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
 
   // 规范化子话题 URL：如果直接访问 /g/<topicId>，自动归正到 /g/<rootId>?t=<topicId>，保证侧栏高亮和通知已读一致
   useEffect(() => {
-    if (d?.isTopic && d.rootGroupId && routeGroupId !== d.rootGroupId) {
+    if (d?.isTopic && d.rootGroupId && routeGroupId !== d.rootGroupId && window.location.pathname === `/g/${routeGroupId}`) {
       router.replace(groupTopicHref(d.rootGroupId, d.id));
     }
   }, [d?.id, d?.isTopic, d?.rootGroupId, routeGroupId, router]);
@@ -170,12 +171,37 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   useEffect(() => {
     if (!openNewTopic) return;
     setNewTopicOpen(true);
-    router.replace(groupTopicHref(routeGroupId, id === routeGroupId ? null : id));
+    if (window.location.pathname === `/g/${routeGroupId}`) {
+      router.replace(groupTopicHref(routeGroupId, id === routeGroupId ? null : id));
+    }
   }, [openNewTopic, routeGroupId, id, router]);
 
+  const boardRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const detailRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (boardRefreshTimer.current) clearTimeout(boardRefreshTimer.current);
+    if (detailRefreshTimer.current) clearTimeout(detailRefreshTimer.current);
+  }, []);
+
+  const scheduleBoardRefresh = useCallback(() => {
+    if (boardRefreshTimer.current) return;
+    boardRefreshTimer.current = setTimeout(() => {
+      boardRefreshTimer.current = null;
+      setBoardKey((key) => key + 1);
+    }, 400);
+  }, []);
+
+  const scheduleDetailRefresh = useCallback(() => {
+    if (detailRefreshTimer.current) return;
+    detailRefreshTimer.current = setTimeout(() => {
+      detailRefreshTimer.current = null;
+      load().catch((e) => setError(e.message));
+    }, 200);
+  }, [load]);
+
   const { runs: streamedRuns, liveByRun, synced, approvals, dismissApproval } = useConversationRun(id, (event) => {
-    if (['run-snapshot', 'run-start', 'run-end', 'tool-result'].includes(event.type)) setBoardKey((key) => key + 1);
-    if (['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) load().catch((e) => setError(e.message));
+    if (['run-snapshot', 'run-start', 'run-end', 'tool-result'].includes(event.type)) scheduleBoardRefresh();
+    if (['run-snapshot', 'conversation-updated', 'run-queued', 'run-end'].includes(event.type)) scheduleDetailRefresh();
     if (event.type === 'approval-request' && event.toolName === 'request_human_takeover') {
       setCanvasId(null);
       setSettings(false);

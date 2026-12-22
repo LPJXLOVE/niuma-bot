@@ -293,7 +293,7 @@ export function ApprovalCard({ a, who, onDecide }: { a: Approval; who: string; o
   const isChangeSet = a.toolName === 'propose_changes';
   const allIds: string[] = isChangeSet && Array.isArray((a.input as any)?.items) ? (a.input as any).items.map((i: any) => String(i.id)) : [];
   const [selected, setSelected] = useState<Set<string>>(() => new Set(allIds));
-  const noAlways = a.toolName === 'request_task_permissions' || a.toolName === 'browser_run_confirm' || isChangeSet;
+  const noAlways = a.toolName === 'request_task_permissions' || a.toolName === 'browser_run_confirm' || a.toolName === 'request_human_takeover' || isChangeSet;
   // 拒绝并告诉 Bot 改成什么（接管只有接管 / 取消，不需要）
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');

@@ -5,12 +5,15 @@ import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type Dec
 import { ApprovalCard, type ApprovalDecision } from '@/components/approval-card';
 import { SuggestionCard } from '@/components/inbox';
 import { Avatar } from '@/components/avatar';
-import { CheckIcon, RefreshIcon } from '@/components/icons';
+import { CheckIcon, MonitorIcon, RefreshIcon, SmartphoneIcon } from '@/components/icons';
+import { LiveView } from '@/components/live-view';
+import { MobileLiveView } from '@/components/mobile-live-view';
 import { AudioPlayer, BotFile, ImageCard, VideoCard } from '@/components/media';
 import { describeCron } from '@/components/routines';
 import { UserFormCard } from '@/components/user-form';
 import { isProcessArtifact } from '@/lib/artifact-view';
 import { useI18n, useMessages } from '@/lib/i18n';
+import { chatMessages } from '@/lib/i18n/locales/chat';
 import { groupMessages } from '@/lib/i18n/locales/group';
 
 interface InboxApproval extends Approval {
@@ -447,7 +450,14 @@ function DeliveryGroupCard({ g }: { g: DeliveryGroup }) {
 export default function InboxPage() {
   const { locale, t: tc } = useI18n();
   const t = useMessages(groupMessages);
+  const tChat = useMessages(chatMessages);
   const [data, setData] = useState<InboxData | null>(null);
+  const [screen, setScreen] = useState<{ open: boolean; control: boolean; botId?: string; approvalId?: string }>({ open: false, control: false });
+  const [mobileScreen, setMobileScreen] = useState<{ open: boolean; control: boolean; botId?: string; approvalId?: string; deviceId?: string }>({ open: false, control: false });
+  const finishTakeover = useCallback(() => {
+    setScreen({ open: false, control: false });
+    setMobileScreen({ open: false, control: false });
+  }, []);
   const [routines, setRoutines] = useState<TeamRoutine[]>([]);
   const [routineBusyId, setRoutineBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -601,8 +611,15 @@ export default function InboxPage() {
   })();
 
   const pendingTotal = data?.counts.total ?? 0;
+  const activeScreenApproval = screen.approvalId
+    ? data?.approvals.find((a) => a.id === screen.approvalId && a.toolName === 'request_human_takeover')
+    : data?.approvals.find((a) => a.toolName === 'request_human_takeover' && (a.input as any)?.target !== 'mobile');
+  const activeMobileApproval = mobileScreen.approvalId
+    ? data?.approvals.find((a) => a.id === mobileScreen.approvalId && a.toolName === 'request_human_takeover')
+    : data?.approvals.find((a) => a.toolName === 'request_human_takeover' && (a.input as any)?.target === 'mobile');
 
   return (
+    <div className="flex h-full min-h-0">
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-3xl space-y-6">
         <header className="flex items-center justify-between gap-3">
@@ -766,7 +783,59 @@ export default function InboxPage() {
                           {t('inbox.enterConversation')}
                         </Link>
                       </div>
-                      <ApprovalCard a={a} who={a.botName} onDecide={(d, o) => void decideApproval(a.id, d, o)} />
+                      {a.toolName === 'request_human_takeover' ? (
+                        <div className="max-w-[min(560px,90%)] space-y-3 rounded-2xl border border-accent/40 bg-accent-soft p-4">
+                          <div className="font-medium">{tChat('page.takeoverTitle', { name: a.botName })}</div>
+                          {Boolean((a.input as any)?.reason) && <p className="text-sm">{String((a.input as any)?.reason ?? '')}</p>}
+                          <div className="flex flex-wrap gap-2">
+                            {(a.input as any)?.target === 'mobile' ? (
+                              <button
+                                type="button"
+                                className="btn"
+                                onClick={() => {
+                                  setScreen({ open: false, control: false });
+                                  setMobileScreen({ open: true, control: true, botId: a.botId, approvalId: a.id, deviceId: (a.input as any)?.deviceId });
+                                }}
+                              >
+                                <SmartphoneIcon className="size-4" /> 打开手机画面
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn"
+                                onClick={() => {
+                                  setMobileScreen({ open: false, control: false });
+                                  setScreen({ open: true, control: true, botId: a.botId, approvalId: a.id });
+                                }}
+                              >
+                                <MonitorIcon className="size-4" /> {tChat('page.openLiveView')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              onClick={() => {
+                                void decideApproval(a.id, 'approve');
+                                if (screen.approvalId === a.id || mobileScreen.approvalId === a.id) finishTakeover();
+                              }}
+                            >
+                              {tChat('page.handBackToBot')}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-danger"
+                              onClick={() => {
+                                void decideApproval(a.id, 'deny');
+                                if (screen.approvalId === a.id || mobileScreen.approvalId === a.id) finishTakeover();
+                              }}
+                            >
+                              {tc('cancel')}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <ApprovalCard a={a} who={a.botName} onDecide={(d, o) => void decideApproval(a.id, d, o)} />
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1030,6 +1099,58 @@ export default function InboxPage() {
           </>
         )}
       </div>
+    </div>
+    {screen.open && (
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(50vw,720px)] lg:shrink-0 lg:border-l lg:border-line">
+        <LiveView
+          onClose={() => setScreen({ open: false, control: false })}
+          control={screen.control}
+          onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
+          botId={screen.botId}
+          banner={activeScreenApproval && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-accent-soft px-4 py-2.5 text-sm">
+              <span className="min-w-0 flex-1">🖐️ {String((activeScreenApproval.input as any)?.reason ?? '')}</span>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  void decideApproval(activeScreenApproval.id, 'approve');
+                  finishTakeover();
+                }}
+              >
+                {tChat('page.handBackToBot')}
+              </button>
+            </div>
+          )}
+        />
+      </div>
+    )}
+    {mobileScreen.open && (
+      <div className="mobile-panel fixed inset-0 z-40 lg:static lg:z-auto lg:w-[min(36vw,420px)] lg:shrink-0 lg:border-l lg:border-line">
+        <MobileLiveView
+          initialDeviceId={mobileScreen.deviceId}
+          onClose={() => setMobileScreen({ open: false, control: false })}
+          control={mobileScreen.control}
+          onControlChange={(control) => setMobileScreen((x) => ({ ...x, control }))}
+          botId={mobileScreen.botId}
+          banner={activeMobileApproval && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-accent-soft px-4 py-2.5 text-sm">
+              <span className="min-w-0 flex-1">📱 {String((activeMobileApproval.input as any)?.reason ?? '')}</span>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  void decideApproval(activeMobileApproval.id, 'approve');
+                  finishTakeover();
+                }}
+              >
+                {tChat('page.handBackToBot')}
+              </button>
+            </div>
+          )}
+        />
+      </div>
+    )}
     </div>
   );
 }

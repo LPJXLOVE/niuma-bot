@@ -260,7 +260,7 @@ export function GroupRow({
       <div className="group relative" onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); }} {...press}>
         <Link
           href={targetHref}
-          className={`flex items-center gap-3 rounded-xl px-2.5 py-2 pr-14 transition select-none md:pr-2.5 ${active && !showTree ? 'bg-active' : active ? 'bg-active/60' : 'hover:bg-hover'}`}
+          className={`flex items-center gap-3 rounded-xl px-2.5 py-2 transition select-none ${hasMultipleTopics ? 'pr-24 md:pr-14' : 'pr-14 md:pr-2.5'} ${active && !showTree ? 'bg-active' : active ? 'bg-active/60' : 'hover:bg-hover'}`}
         >
           <span className="relative size-11 shrink-0">
             {g.members.slice(0, 3).map((m, i) => (
@@ -272,25 +272,9 @@ export function GroupRow({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               <span className="truncate font-medium">{g.title}</span>
-              {hasMultipleTopics && (
-                <button
-                  type="button"
-                  aria-label={expanded ? t('sidebar.collapseTopics') : t('sidebar.expandTopics')}
-                  aria-expanded={expanded}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setExpanded((v) => !v);
-                  }}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full bg-hover px-1.5 py-0.2 text-[10px] font-normal text-muted hover:text-fg"
-                >
-                  <span className="tabular-nums">{g.topicCount ?? topics.length}</span>
-                  <ChevronDownIcon className={`size-2.5 transition ${expanded ? 'rotate-180' : ''}`} />
-                </button>
-              )}
               {pinned && <PinIcon className="size-3 shrink-0 self-center text-muted" />}
               {muted && <BellOffIcon className="size-3 shrink-0 self-center text-muted" />}
-              <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{relTime(g.updatedAt, locale)}</span>
+              {!hasMultipleTopics && <span className="ml-auto shrink-0 text-[11px] text-muted md:group-hover:invisible">{relTime(g.updatedAt, locale)}</span>}
             </span>
             <span className={`flex items-center gap-1.5 text-[13px] ${g.busy ? 'font-medium text-accent' : 'text-muted'}`}>
               {g.busy && (
@@ -314,6 +298,21 @@ export function GroupRow({
             </span>
           </span>
         </Link>
+        {hasMultipleTopics && (
+          <button
+            type="button"
+            aria-label={expanded ? t('sidebar.collapseTopics') : t('sidebar.expandTopics')}
+            aria-expanded={expanded}
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded((v) => !v);
+            }}
+            className="absolute top-1/2 right-13 inline-flex -translate-y-1/2 cursor-pointer items-center gap-0.5 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-normal text-muted transition hover:text-fg md:right-2 md:group-hover:right-9 md:group-focus-within:right-9"
+          >
+            <span className="tabular-nums">{g.topicCount ?? topics.length}</span>
+            <ChevronDownIcon className={`size-2.5 transition ${expanded ? 'rotate-180' : ''}`} />
+          </button>
+        )}
         <MoreButton onOpen={openMenu} />
       </div>
 
