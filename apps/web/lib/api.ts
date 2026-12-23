@@ -133,6 +133,7 @@ export interface SecretRequest {
   title: string;
   reason: string;
   domain?: string;
+  bindDomainOnly?: boolean;
   status: 'pending' | 'approved' | 'denied' | 'expired';
   savedAs?: string;
   isOpRef?: boolean;
@@ -288,7 +289,7 @@ export const TOOL_LABELS: Record<string, string> = {
   save_skill: '保存技能', list_factories: '查看流水线', save_factory: '保存流水线', run_factory: '运行流水线', delete_factory: '删除流水线', install_skill: '安装技能', list_routines: '查看定时任务', create_routine: '创建定时任务', update_routine: '修改定时任务', delete_routine: '删除定时任务', run_routine: '测试定时任务',
   mobile_list_devices: '查看手机设备', mobile_snapshot: '读取手机界面', mobile_screenshot: '手机截图',
   mobile_task: '交给手机助手',
-  mobile_tap: '点击手机', mobile_swipe: '滑动手机', mobile_type: '在手机输入', mobile_fill_secret: '在手机填入凭据',
+  mobile_run: '手机连续操作', mobile_tap: '点击手机', mobile_swipe: '滑动手机', mobile_type: '在手机输入', mobile_fill_secret: '在手机填入凭据',
   mobile_press_key: '按手机按键', mobile_open_app: '打开手机应用', mobile_list_apps: '列出手机应用',
   mobile_push_file: '传文件到手机', mobile_pull_file: '从手机取文件',
   update_memory: '更新记忆', recall_history: '查历史对话', save_team_memory: '保存团队记忆', delete_team_memory: '删除团队记忆', update_bot: '修改成员设定',

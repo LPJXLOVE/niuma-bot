@@ -8,6 +8,31 @@ import { CopyIcon, ExpandIcon, MonitorIcon, RefreshIcon, ShrinkIcon, XIcon } fro
 
 type Status = 'connecting' | 'connected' | 'disconnected' | 'error';
 
+interface BrowserSpace {
+  owner: string;
+  botName: string;
+  profile: string;
+  url: string;
+  title: string;
+  spaceWindow: boolean;
+  isSubtask: boolean;
+  tabs: number;
+  lastUsedAt: number;
+  active: boolean;
+  focused: boolean;
+}
+
+function spaceHost(url: string, readyLabel: string): string {
+  const raw = String(url ?? '').trim();
+  if (!raw || raw === 'about:blank' || raw.startsWith('file://')) return readyLabel;
+  try {
+    const host = new URL(raw).hostname.replace(/^www\./i, '');
+    return host || readyLabel;
+  } catch {
+    return raw.replace(/^https?:\/\//, '').slice(0, 28) || readyLabel;
+  }
+}
+
 const XK_CONTROL_L = 0xffe3;
 const XK_A = 0x0061;
 const XK_C = 0x0063;
@@ -32,7 +57,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   botId?: string;
   onSkillSaved?: () => void;
 }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const tc = useMessages(chatMessages);
   const screen = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -41,6 +66,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const [waking, setWaking] = useState(false);
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [activeProfile, setActiveProfile] = useState<string>('default');
+  const [spaces, setSpaces] = useState<BrowserSpace[]>([]);
   // 适应屏幕：整屏缩放显示；100%：原始大小，可拖动滚动（手机上操作更精确）
   const [fit, setFit] = useState(true);
   const rfbRef = useRef<any>(null);
@@ -88,6 +114,21 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   useEffect(() => {
     api<BrowserProfile[]>('/api/sandbox/browser-profiles').then(setProfiles).catch(() => {});
   }, []);
+
+  const refreshSpaces = useCallback(async (profileId?: string) => {
+    const target = profileId ?? activeProfile;
+    try {
+      const res = await api<{ spaces?: BrowserSpace[] }>(`/api/sandbox/spaces?profile=${encodeURIComponent(target)}`);
+      if (Array.isArray(res?.spaces)) setSpaces(res.spaces);
+    } catch {}
+  }, [activeProfile]);
+
+  useEffect(() => {
+    if (status !== 'connected') return;
+    void refreshSpaces();
+    const timer = window.setInterval(() => void refreshSpaces(), 3000);
+    return () => window.clearInterval(timer);
+  }, [status, refreshSpaces]);
 
   useEffect(() => {
     let cancelled = false;
@@ -233,6 +274,17 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const switchProfile = async (nextId: string) => {
     setActiveProfile(nextId);
     await wake(nextId);
+    void refreshSpaces(nextId);
+  };
+
+  const focusSpace = async (space: BrowserSpace) => {
+    setWaking(true);
+    await api('/api/sandbox/wake', {
+      method: 'POST',
+      body: { owner: space.owner, profile: space.profile },
+    }).catch(() => {});
+    setWaking(false);
+    void refreshSpaces(space.profile);
   };
 
   const handlePull = async () => {
@@ -273,11 +325,11 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
             value={activeProfile}
             disabled={waking}
             onChange={(e) => void switchProfile(e.target.value)}
-            title={locale === 'en' ? 'Switch cloud browser profile' : '切换云电脑浏览器身份'}
+            title={tc('live.switchProfileTitle')}
           >
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.isDefault ? (locale === 'en' ? 'Default Shared' : p.name) : p.name}
+                {p.isDefault ? tc('live.defaultProfile') : p.name}
               </option>
             ))}
           </select>
@@ -296,6 +348,54 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
         {!full && <button className="icon-btn" onClick={onClose} aria-label={t('close')}><XIcon /></button>}
         </div>
       </div>
+      {spaces.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-sidebar/80 px-3 py-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-muted">
+            <span>{tc('live.spacesLabel')}</span>
+            <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-hover px-1.5 py-0.2 text-[10px] tabular-nums text-muted">
+              {spaces.length}
+            </span>
+          </div>
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-full bg-hover/80 p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {spaces.map((s) => {
+              const host = spaceHost(s.url, tc('live.spaceBlank'));
+              const displayTitle = s.url.startsWith('file://') || s.url === 'about:blank' ? tc('live.spaceBlank') : (s.title || host);
+              return (
+                <button
+                  key={s.owner}
+                  type="button"
+                  disabled={waking}
+                  onClick={() => void focusSpace(s)}
+                  title={`${s.botName}${s.isSubtask ? ` · ${tc('live.spaceSubtask')}` : ''}\n${displayTitle}${s.url && !s.url.startsWith('file://') ? `\n${s.url}` : ''}`}
+                  className={`group flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs transition ${
+                    s.focused
+                      ? 'bg-panel font-medium text-fg shadow-soft ring-1 ring-line/80'
+                      : 'text-muted hover:bg-panel/60 hover:text-fg'
+                  }`}
+                >
+                  <span className="relative flex size-1.5 shrink-0">
+                    {s.active && <span className="absolute inline-flex size-full animate-ping rounded-full bg-ok/60" />}
+                    <span className={`relative inline-flex size-1.5 rounded-full ${s.active ? 'bg-ok' : 'bg-muted/45'}`} />
+                  </span>
+                  <span className="max-w-24 truncate">{s.botName}</span>
+                  {s.isSubtask && (
+                    <span className="shrink-0 rounded bg-hover px-1 py-0.2 text-[10px] font-normal text-muted">
+                      {tc('live.spaceSubtask')}
+                    </span>
+                  )}
+                  <span className="text-muted/40">·</span>
+                  <span className="max-w-32 truncate text-[11px] font-normal text-muted">{host}</span>
+                  {s.tabs > 1 && (
+                    <span className="shrink-0 rounded-full bg-hover px-1.5 text-[10px] font-normal tabular-nums text-muted">
+                      {s.tabs}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {clipOpen && (
         <div className="shrink-0 space-y-2 border-b border-line bg-panel px-3 py-2.5">
           <textarea

@@ -281,13 +281,19 @@ export default function VaultPage() {
                   onChange={(e) => setDraft({ ...draft, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })}
                 />
               </label>
-              {draft.kind === 'login' && (
-                <label>
-                  <span className="label">{t('vault.domainLabel')}</span>
-                  <input className="input" placeholder="xiaohongshu.com" value={draft.domain} onChange={(e) => setDraft({ ...draft, domain: e.target.value })} />
-                </label>
-              )}
+              <label>
+                <span className="label">{t('vault.domainLabel')}</span>
+                <input
+                  className="input"
+                  placeholder={draft.kind === 'login' ? 'xiaohongshu.com' : 'api.example.com'}
+                  value={draft.domain}
+                  onChange={(e) => setDraft({ ...draft, domain: e.target.value })}
+                />
+              </label>
             </div>
+            {draft.kind !== 'login' && (
+              <p className="-mt-2 text-xs text-muted">{t('vault.domainTokenHint')}</p>
+            )}
 
             <label className="block">
               <span className="label">{t('vault.descLabel')}</span>

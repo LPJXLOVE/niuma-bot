@@ -16,6 +16,7 @@ import { pollAllMailboxes } from './lib/mailbox.js';
 import { pollGithubRoutines } from './lib/github-watch.js';
 import { fireRoutine } from './lib/routines.js';
 import { reflectConversation } from './lib/reflect.js';
+import { reflectExecutionForConversation } from './lib/procedural-reflect.js';
 import { maybeConsolidateForConversation } from './lib/memory-consolidate.js';
 import { startAllChannelListeners } from './lib/channels.js';
 
@@ -95,7 +96,15 @@ if (runJobs) {
     .catch((e) => console.error('[browser-keepalive] startup sync failed:', e));
 
   // 每日简报
-  const reflectWorker = new Worker<{ conversationId: string; botId?: string }>('reflections', async (job) => { await reflectConversation(job.data.conversationId, job.data.botId); await maybeConsolidateForConversation(job.data.conversationId); }, { connection: createRedis(), concurrency: 4 });
+  const reflectWorker = new Worker<{ conversationId: string; botId?: string }>(
+    'reflections',
+    async (job) => {
+      await reflectConversation(job.data.conversationId, job.data.botId);
+      await reflectExecutionForConversation(job.data.conversationId, job.data.botId).catch((e) => console.error('[proc-reflect]', e?.message ?? e));
+      await maybeConsolidateForConversation(job.data.conversationId);
+    },
+    { connection: createRedis(), concurrency: 4 },
+  );
   const digestWorker = new Worker<{ teamId: string }>('digests', async (job) => { await sendDigest(job.data.teamId); }, { connection: createRedis(), concurrency: 2 });
 
   workers.push(runWorker, routineWorker, deliveryWorker, mailWorker, reflectWorker, digestWorker);

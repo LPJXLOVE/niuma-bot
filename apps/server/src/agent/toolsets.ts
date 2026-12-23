@@ -23,7 +23,7 @@ export const TOOL_GROUPS = {
   mobile: {
     label: '手机设备：操作已连接的 Android / iOS 真机、模拟器或云真机（查看界面树与截图、点击、滑动、中文输入、安全填凭据、按键、打开 App、云电脑与手机互传文件、请用户接管）',
     tools: [
-      'mobile_task', 'mobile_list_devices', 'mobile_snapshot', 'mobile_screenshot', 'mobile_tap', 'mobile_swipe',
+      'mobile_task', 'mobile_list_devices', 'mobile_snapshot', 'mobile_screenshot', 'mobile_run', 'mobile_tap', 'mobile_swipe',
       'mobile_type', 'mobile_fill_secret', 'mobile_press_key', 'mobile_open_app', 'mobile_list_apps',
       'mobile_push_file', 'mobile_pull_file', 'request_human_takeover',
     ],

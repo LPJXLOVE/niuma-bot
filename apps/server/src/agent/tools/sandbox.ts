@@ -125,7 +125,9 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         proxySecrets: z
           .boolean()
           .optional()
-          .describe('仅云电脑可用：设为 true 时环境变量只拿到不透明占位符，通过 $OPENBOT_HTTPS_GATEWAY/<域名><路径> + x-openbot-proxy-auth 头由出站代理注入真实凭据，实现零明文暴露'),
+          .describe(
+            '仅云电脑可用：设为 true 时环境变量只拿到不透明占位符，并自动注入 $OPENBOT_HTTPS_GATEWAY 和 $OPENBOT_PROXY_AUTH。下载/请求示例：curl -fsSL --noproxy \'*\' -H "x-openbot-proxy-auth: $OPENBOT_PROXY_AUTH" -H "Authorization: Bearer $凭据名" "$OPENBOT_HTTPS_GATEWAY/域名/路径" -o 文件名（出站代理按绑定域名校验后替换真实凭据，实现零明文暴露）',
+          ),
       }),
       execute: async ({ command, cwd, timeoutSec = 120, secrets, proxySecrets }) => {
         const { botWorkspace, NO_CLOUD_FOR_COMMANDS } = await import('../../lib/workspace.js');
@@ -136,6 +138,8 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         const { randomBytes } = await import('node:crypto');
         let env: Record<string, string> = {};
         const secretDomainList: (string | null)[] = [];
+        const unboundSecretNames: string[] = [];
+        const usedSecrets: { name: string; id: string }[] = [];
         const secretRules: { placeholder: string; value: string; hosts: string[] }[] = [];
         const useProxySecrets = Boolean(proxySecrets && ws.kind !== 'local');
         for (const name of secrets ?? []) {
@@ -143,9 +147,10 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           if (!s) return { error: `保险箱里没有名为 ${name} 的凭据，请先调用 list_secrets` };
           const domains = secretDomains(s.row.domain ?? null);
           secretDomainList.push(s.row.domain ?? null);
+          if (!domains?.length) unboundSecretNames.push(name);
           if (useProxySecrets) {
             if (!domains?.length) {
-              return { error: `凭据「${name}」未绑定域名，无法启用 proxySecrets 零暴露代理模式，请先在保险箱绑定域名或改用 http_request` };
+              return { error: `凭据「${name}」未绑定域名，无法启用 proxySecrets 零暴露代理模式；可调用 request_secret（传入同名凭据 ${name} 与目标 domain）请用户一键确认绑定域名，或在保险箱为该凭据绑定允许的域名` };
             }
             const rawEnv = secretEnv(name, s.value);
             for (const [k, v] of Object.entries(rawEnv)) {
@@ -156,13 +161,19 @@ export function sandboxTools(ctx: RunContext): ToolSet {
           } else {
             env = { ...env, ...secretEnv(name, s.value) };
           }
-          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: s.row.id }, summary: useProxySecrets ? `通过沙箱代理占位符使用凭据 ${name}` : `以环境变量使用凭据 ${name}`, detail: { runId: ctx.runId } });
+          usedSecrets.push({ name, id: s.row.id });
         }
         // tag：用户点“停止”时按运行结束这些命令；egress：这次命令能连的域名（沙箱代理按它放行）
         // 带了绑定域名的凭据：这条命令只能连凭据允许的域名（见 restrictForSecrets）
         const bound = secretDomainList.map(secretDomains);
         const secretBound = bound.some((b) => b !== null);
-        const egress = restrictForSecrets(await egressAllowList(ctx.bot, ctx.conversationId), bound, ctx.bot.approvalRules);
+        let egress = restrictForSecrets(await egressAllowList(ctx.bot, ctx.conversationId), bound, ctx.bot.approvalRules);
+        // 安全一致性：网络全开放（*）时若携带未绑定域名的明文凭据，收紧该命令出口为禁止联网（本地离线命令仍可运行，外发请求会被出站代理拦截）
+        const unboundEgressClamped = unboundSecretNames.length > 0 && egress.some((h) => h.trim() === '*');
+        if (unboundEgressClamped) egress = [];
+        for (const u of usedSecrets) {
+          await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'secret.use', target: { type: 'secret', id: u.id }, summary: useProxySecrets ? `通过沙箱代理占位符使用凭据 ${u.name}` : `以环境变量使用凭据 ${u.name}`, detail: { runId: ctx.runId } });
+        }
         let r: any;
         if (ws.kind === 'local') {
           // 没有云电脑：在本机工作目录里执行，套系统沙箱（lib/local-exec.ts）。这次运行第一次执行前给工作目录做快照，删改的文件能恢复
@@ -177,9 +188,11 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         }
         if (Array.isArray(r?.egressBlocked) && r.egressBlocked.length) {
           const { egressBlocked, ...rest } = r;
-          const note = secretBound
-            ? `这条命令带着凭据，只能访问凭据绑定的网站（${egress.join('、') || '没有共同的网站'}），连接被拦下了：${egressBlocked.join('、')}。需要访问别的网站时，把不需要凭据的部分拆成另一条命令（不带 secrets），不要换别的办法绕过。`
-            : `这些网站没有授权，连接被拦下了：${egressBlocked.join('、')}。确实需要的话，调用 request_network_access 说明用途请用户确认，不要换别的办法绕过。`;
+          const note = unboundEgressClamped
+            ? `凭据「${unboundSecretNames.join('、')}」未绑定域名，全开放网络模式下已拦截发往 ${egressBlocked.join('、')} 的请求；可调用 request_secret（传入同名凭据与 domain: "${egressBlocked[0]}"）请用户一键确认绑定域名，或在保险箱为该凭据绑定允许的域名。`
+            : secretBound
+              ? `这条命令带着凭据，只能访问凭据绑定的网站（${egress.join('、') || '没有共同的网站'}），连接被拦下了：${egressBlocked.join('、')}。需要访问别的网站时，把不需要凭据的部分拆成另一条命令（不带 secrets），不要换别的办法绕过。`
+              : `这些网站没有授权，连接被拦下了：${egressBlocked.join('、')}。确实需要的话，调用 request_network_access 说明用途请用户确认，不要换别的办法绕过。`;
           return { ...rest, networkBlocked: egressBlocked, note };
         }
         return r;

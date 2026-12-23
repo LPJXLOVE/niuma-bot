@@ -224,6 +224,7 @@ export const commonMessages = {
   'tool.mobile_snapshot': { 'zh-CN': '读取手机界面', en: 'Read mobile screen' },
   'tool.mobile_screenshot': { 'zh-CN': '手机截图', en: 'Mobile screenshot' },
   'tool.mobile_task': { 'zh-CN': '交给手机助手', en: 'Mobile assistant' },
+  'tool.mobile_run': { 'zh-CN': '手机连续操作', en: 'Run mobile steps' },
   'tool.mobile_tap': { 'zh-CN': '点击手机', en: 'Tap mobile' },
   'tool.mobile_swipe': { 'zh-CN': '滑动手机', en: 'Swipe mobile' },
   'tool.mobile_type': { 'zh-CN': '在手机输入', en: 'Type on mobile' },

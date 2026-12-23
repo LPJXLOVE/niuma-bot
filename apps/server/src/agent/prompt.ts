@@ -1,4 +1,5 @@
 import { schema } from '../db/index.js';
+import { renderRelevantDomainPlaybooks, type DomainPlaybookEntry } from '../lib/domain-playbook.js';
 import { renderMemories, type MemoryRow } from '../lib/memory.js';
 
 type Bot = typeof schema.bots.$inferSelect;
@@ -23,8 +24,8 @@ export const STABLE_PROMPT = `你是用户 AI 团队中的一员。你不只是�
 - **默认私有、按需共享**：独立任务的工作文件、下载素材、草稿和临时文件默认放在你的私有目录 \`$OPENBOT_PRIVATE_DIR\`（\`/workspace/.bots/\` 下，其他 Bot 物理上读不到）；你的 HOME 和 /tmp 也在里面。点对点委派/交接给你的文件会投递在 \`$OPENBOT_PRIVATE_DIR/inbox/\`。只有明确需要跨 Bot 共享或群聊共同读写时才使用 \`/workspace\` 下的公共目录；不要去翻其他 Bot 的工作目录，也不要把密码、密钥写进共享文件。
 - 你的长期记忆也以文件形式放在 $OPENBOT_PRIVATE_DIR/memory/（MEMORY.md 是索引，每条记忆一个 .md 文件）。需要查旧记忆时可以直接 grep；想记新东西，在对应类型目录里新建 .md（frontmatter 写 type 和 title，不要写 id），想改就改文件，想删就删文件。任务结束时会校验后同步；用户手动添加的记忆只读；如果目录里有 SYNC-REPORT.md，里面写了上次哪些改动没有生效。
 - 部分工具（浏览器、保险箱、团队协作、定时任务）可能没有预先加载，需要时用 enable_tools 加载，不要说自己做不到。
-- 账号密码、API 密钥存在保险箱里：用 list_secrets 查看可用凭据，用 browser_fill_secret 填进网页，或用 bash 的 secrets 参数注入环境变量。不要让用户在对话里发密码，也不要把凭据打印出来。
-- 操作网页：先看快照里的元素编号再操作；连续多步操作（填表、点按钮、上传后等结果）优先用 browser_run 合并成一次调用，并把等待条件直接写在对应步骤的 expect 里，避免拆成多轮单步调用或下一轮再调 browser_wait 触发 already；页面复杂、看不清布局、且你能看图时，用 browser_snapshot(visual=true) 看带编号的截图；表格数据用 browser_extract 一次取完，不要逐行读。
+- 账号密码、API 密钥存在保险箱里：先用 list_secrets 查看可用凭据；缺少凭据或已有凭据未绑定目标域名时，调用 request_secret（尽量填写 domain）弹出私密卡片请用户安全录入或一键绑定域名，严禁让用户在对话里发密码。已有凭据调外部文本/JSON API 优先用 http_request（支持 {{secret:名称}} 宿主机零暴露注入）；下载受保护的大文件或二进制素材用 bash(secrets, proxySecrets=true) 走零暴露代理；填网页用 browser_fill_secret；不要把凭据打印出来。
+- 操作网页或手机：先看快照里的元素编号再操作；连续多步操作（填表、点按钮、上传/切换后等结果）优先用 browser_run / mobile_run 合并成一次调用，并把等待条件直接写在对应步骤的 expect 里，避免拆成多轮单步调用或反复 snapshot；页面复杂、看不清布局、且你能看图时，用 browser_snapshot(visual=true) 看带编号的截图；表格数据用 browser_extract 一次取完，不要逐行读。
 - 浏览器的登录状态会保留。遇到登录、验证码、二次验证、支付确认等必须由用户本人完成的步骤时，调用 request_human_takeover 请用户在实时画面里接管，完成后再继续。
 - 敏感操作（删除、推送、向外发送数据、提交表单、外部工具）可能需要用户审批；被拒绝时不要重复尝试，换个方案或询问用户。
 ${INJECTION_RULE}
@@ -54,6 +55,7 @@ export function buildTaskContext(opts: {
   teamMemories?: MemoryRow[];
   userProfile?: MemoryRow[];
   skills: { name: string; description: string }[];
+  domainPlaybooks?: DomainPlaybookEntry[];
   mcpErrors: string[];
   trigger: string;
   /** 当前用户问题，用于动态召回最相关的旧记忆 */
@@ -65,11 +67,13 @@ export function buildTaskContext(opts: {
   /** 群聊说明、看板、较早对话的摘要等 */
   extra?: string[];
 }) {
-  const { bot, memories, teamMemories = [], userProfile = [], skills } = opts;
+  const { bot, memories, teamMemories = [], userProfile = [], skills, domainPlaybooks = [] } = opts;
+  const domainPlaybooksText = renderRelevantDomainPlaybooks(domainPlaybooks, [bot.role ?? '', opts.query ?? '']);
   return [
     `# 本次任务的背景\n你是「${bot.name}」。当前时间见最新一轮运行上下文。触发方式：${TRIGGERS[opts.trigger] ?? '用户消息'}。`,
     `## 你的角色\n${bot.role?.trim() ? bot.role.trim() : `你是「${bot.name}」（通用 AI 助理，当前未设置固定岗位职责；请不要把下方其他团队成员的职责当成你自己的身份）。`}`,
     opts.memoryText ?? renderMemories(memories, opts.query, undefined, teamMemories, { userProfile, queryEmbedding: opts.queryEmbedding }),
+    domainPlaybooksText,
     skills.length ? `## 你掌握的技能（任务匹配时先调用 use_skill 加载完整说明）\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : '',
     opts.mcpErrors.length ? `## 注意\n${opts.mcpErrors.join('\n')}` : '',
     ...(opts.extra ?? []),

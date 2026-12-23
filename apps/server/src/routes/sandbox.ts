@@ -47,10 +47,10 @@ export async function sandboxRoutes(app: FastifyInstance) {
     return { wsPath: WS_PATH, password: t.password, width: 1280, height: 800 };
   });
 
-  /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的）；支持按 botId 或指定 profile 切换身份窗口 */
-  app.post<{ Body: { botId?: string; profile?: string } }>('/api/sandbox/wake', async (req) => {
+  /** 唤醒云电脑里的浏览器（被关掉、或还没启动时画面是空的）；支持按 botId、owner（指定 Space 窗口）或 profile 切换 */
+  app.post<{ Body: { botId?: string; owner?: string; profile?: string } }>('/api/sandbox/wake', async (req) => {
     const { teamId } = tenant(req);
-    let owner: string | undefined;
+    let owner: string | undefined = req.body?.owner ? String(req.body.owner).slice(0, 160) : undefined;
     let profile: string | undefined;
     if (req.body?.profile) {
       profile = await resolveBrowserProfileId(teamId, req.body.profile);
@@ -60,11 +60,49 @@ export async function sandboxRoutes(app: FastifyInstance) {
         .select({ id: schema.bots.id, agentConfig: schema.bots.agentConfig })
         .from(schema.bots)
         .where(and(eq(schema.bots.id, req.body.botId), eq(schema.bots.teamId, teamId)));
-      owner = b?.id;
+      if (!owner) owner = b?.id;
       if (!profile) profile = await resolveBrowserProfileId(teamId, b?.agentConfig?.browserProfileId);
     }
     const proxy = await getBrowserProfileProxy(teamId, profile).catch(() => null);
     return sandboxCall(teamId, '/browser', { action: 'wake', owner, profile, proxy }, 60_000);
+  });
+
+  /** 列出当前云电脑浏览器中所有活跃的独立 Space 窗口（供实时画面顶栏可视化与一键切换） */
+  app.get<{ Querystring: { profile?: string } }>('/api/sandbox/spaces', async (req) => {
+    const { teamId } = tenant(req);
+    const profile = req.query?.profile ? await resolveBrowserProfileId(teamId, req.query.profile) : 'default';
+    const raw = await sandboxCall<{
+      profile: string;
+      spaces: {
+        owner: string;
+        profile: string;
+        url: string;
+        title: string;
+        spaceWindow: boolean;
+        isSubtask: boolean;
+        tabs: number;
+        lastUsedAt: number;
+        active: boolean;
+        focused: boolean;
+      }[];
+    }>(teamId, '/browser', { action: 'list_spaces', profile }, 10_000).catch(() => ({ profile, spaces: [] }));
+
+    const bots = await db
+      .select({ id: schema.bots.id, name: schema.bots.name })
+      .from(schema.bots)
+      .where(eq(schema.bots.teamId, teamId));
+    const botNames = new Map(bots.map((b) => [b.id, b.name]));
+
+    return {
+      profile: raw.profile,
+      spaces: (raw.spaces ?? []).map((s) => {
+        const baseId = s.owner.split(':sub:')[0];
+        return {
+          ...s,
+          botName: botNames.get(baseId) ?? baseId,
+        };
+      }),
+    };
   });
 
   const proxySchema = z

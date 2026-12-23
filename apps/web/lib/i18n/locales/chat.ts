@@ -391,6 +391,14 @@ export const chatMessages = {
   'secret.testRead': { 'zh-CN': '测试读取', en: 'Test read' },
   'secret.deny': { 'zh-CN': '拒绝', en: 'Deny' },
   'secret.saveAndContinue': { 'zh-CN': '安全保存并继续', en: 'Save securely & continue' },
+  'secret.domainBadge': { 'zh-CN': '域名：{domain}', en: 'Domain: {domain}' },
+  'secret.bindDomainHint': {
+    'zh-CN': '保险箱中已有同名凭据，确认后仅为其绑定上述允许域名（无需重新输入密钥）。',
+    en: 'This credential already exists in the vault. Confirm to bind the allowed domain without re-entering the secret.',
+  },
+  'secret.bindDomainBtn': { 'zh-CN': '确认绑定并继续', en: 'Bind domain & continue' },
+  'secret.boundDomainPrefix': { 'zh-CN': '已为凭据 ', en: 'Bound allowed domain for ' },
+  'secret.boundDomainSuffix': { 'zh-CN': ' 绑定允许域名：', en: ': ' },
 
   // ---- DelegationCard (components/delegation-card.tsx) ----
   'delegation.queued': { 'zh-CN': '排队中', en: 'Queued' },
@@ -524,6 +532,11 @@ export const chatMessages = {
     'zh-CN': ' 当前为原始大小，可以拖动滚动查看。',
     en: ' Showing at 100% scale—scroll to pan.',
   },
+  'live.switchProfileTitle': { 'zh-CN': '切换云电脑浏览器身份', en: 'Switch cloud browser profile' },
+  'live.defaultProfile': { 'zh-CN': '默认共享', en: 'Default Shared' },
+  'live.spacesLabel': { 'zh-CN': '工作空间', en: 'Spaces' },
+  'live.spaceSubtask': { 'zh-CN': '子任务', en: 'Subtask' },
+  'live.spaceBlank': { 'zh-CN': '已就绪', en: 'Ready' },
 
   // ---- CanvasPanel (components/canvas-panel.tsx) ----
   'canvas.fixPrompt': {

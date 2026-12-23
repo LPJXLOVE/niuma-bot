@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
 import { collect, fillField, hoverWithDiag, locateRef, newLines, readPage, runSteps, selectOn, uploadToElement, waitAfterNavigate, waitForPaint, waitUntil } from './browser-dom.mjs';
 import { acceptsBrowserDialog } from './browser-run.mjs';
+import { createIsolatedWindowPage, shouldStealFocus, shouldUseIsolatedWindow } from './browser-spaces.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -316,6 +317,7 @@ const profileDir = (id) => (id === DEFAULT_PROFILE ? path.join(ROOT, '.browser-p
  */
 const slots = new Map();
 let frontProfile = null;
+let frontOwner = '';
 function getSlot(profileId) {
   const id = sanitizeProfile(profileId);
   let slot = slots.get(id);
@@ -355,9 +357,16 @@ async function pageFor(owner, profileId = DEFAULT_PROFILE) {
   if (!owner) return base;
   const cur = slot.owned.get(owner);
   if (cur && !cur.isClosed()) return adoptPopup(slot, cur, owner) ?? cur;
-  // 有空白、没人用的标签页就直接用，免得多开
-  const free = slot.ctx.pages().find((pg) => !pg.isClosed() && !slot.ownerOf.has(pg) && isStart(pg));
-  const pg = free ?? (await slot.ctx.newPage());
+  // ego-lite 同款 Isolated Space：子任务或多 owner 并发时在同一个 BrowserContext 里开独立 Chromium 窗口
+  // （100% 共享登录态 Cookie/Storage，各自独占 Active Tab，互不抢焦点、互不触发 visibilityState=hidden）
+  let pg;
+  if (shouldUseIsolatedWindow(slot, owner)) {
+    pg = await createIsolatedWindowPage(slot.ctx, base, { width: 1280, height: 800, background: true });
+  } else {
+    // 单任务时有空白、没人用的标签页就直接复用，免得多开
+    const free = slot.ctx.pages().find((x) => !x.isClosed() && !slot.ownerOf.has(x) && isStart(x));
+    pg = free ?? (await slot.ctx.newPage());
+  }
   wirePage(pg);
   claim(slot, pg, owner);
   if (pg.url() === 'about:blank') await pg.goto(START_URL).catch(() => {});
@@ -660,10 +669,10 @@ function tidy(events) {
  * 切到另一个资料时，通过 CDP 将目标窗口先最小化再恢复最大化，迫使窗口管理器重新映射至最顶层
  * （不最小化其他后台资料窗口，避免影响后台并发 Bot 的渲染与截图）。
  */
-async function focusWindow(slot, p) {
+async function focusWindow(slot, p, owner = '') {
   if (!HEADED || !slot?.ctx || !p || p.isClosed()) return;
   const multi = [...slots.values()].filter((s) => s.ctx).length > 1;
-  if (multi && frontProfile !== slot.id) {
+  if ((multi && frontProfile !== slot.id) || p.__obSpaceWindow) {
     let cdp = null;
     try {
       cdp = await slot.ctx.newCDPSession(p);
@@ -679,6 +688,11 @@ async function focusWindow(slot, p) {
   await p.bringToFront().catch(() => {});
   p.__obLastUsedAt = Date.now();
   frontProfile = slot.id;
+  if (owner) frontOwner = owner;
+  else {
+    const inferred = slot.ownerOf.get(p);
+    if (inferred) frontOwner = inferred;
+  }
 }
 
 async function record(body) {
@@ -811,12 +825,13 @@ function drawLabels() {
   document.documentElement.appendChild(box);
 }
 
-async function shoot(p, file, fullPage = false) {
+async function shoot(p, file, fullPage = false, { background = false } = {}) {
   // 有画面模式下，浏览器刚启动时窗口可能还没显示，截图会失败：稍等重试
   // 保持 1280×800 原分辨率，使用 JPEG q=80 压缩体积 5–8×，无损文字/坐标识别
+  // 后台并发 Space 窗口（background=true）直接走 Target 级 CDP 截屏，禁止 bringToFront() 抢前台焦点
   for (let i = 0; ; i++) {
     try {
-      await p.bringToFront().catch(() => {});
+      if (!background) await p.bringToFront().catch(() => {});
       return await p.screenshot({ path: file, fullPage, type: 'jpeg', quality: 80, timeout: 15_000 });
     } catch (e) {
       if (i >= 3) throw e;
@@ -859,7 +874,7 @@ async function snapshot(p, opts = {}, slot = null) {
     await mkdir(dir, { recursive: true });
     const file = path.join(dir, `snap-${Date.now()}.jpg`);
     try {
-      out.base64 = (await shoot(p, file)).toString('base64');
+      out.base64 = (await shoot(p, file, false, { background: Boolean(opts.background) })).toString('base64');
       out.mediaType = 'image/jpeg';
       out.path = file;
     } finally {
@@ -1034,6 +1049,35 @@ async function browser(body) {
     if (humanDialogs.size === 0 && HEADED) await clipboard({ action: 'set', text: '' }).catch(() => {});
     return { done: true };
   }
+  if (body.action === 'list_spaces') {
+    const spaces = [];
+    const now = Date.now();
+    if (slot.ctx) {
+      for (const [ownerKey, pg] of slot.owned.entries()) {
+        if (!pg || pg.isClosed()) continue;
+        const url = pg.url() || '';
+        let title = '';
+        try {
+          title = await Promise.race([pg.title(), new Promise((r) => setTimeout(() => r(''), 600))]);
+        } catch {}
+        const lastUsedAt = pg.__obLastUsedAt ?? 0;
+        spaces.push({
+          owner: ownerKey,
+          profile: slot.id,
+          url,
+          title: String(title || '').slice(0, 120),
+          spaceWindow: Boolean(pg.__obSpaceWindow),
+          isSubtask: ownerKey.includes(':sub:'),
+          tabs: tabsOf(slot, ownerKey).length,
+          lastUsedAt,
+          active: now - lastUsedAt < 15_000,
+          focused: frontProfile === slot.id && frontOwner === ownerKey,
+        });
+      }
+      spaces.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    }
+    return { profile: slot.id, spaces };
+  }
   if (body.action === 'close_owner') {
     if (!owner) return { closed: 0 };
     const pages = slot.ctx ? tabsOf(slot, owner) : [];
@@ -1042,14 +1086,24 @@ async function browser(body) {
     actionSeq.delete(owner);
     return { closed: pages.length };
   }
-  const seq = (actionSeq.get(owner) ?? 0) + 1;
-  actionSeq.set(owner, seq);
+  // 只有会改变页面状态的写动作才递增 actionSeq，只读截屏/快照/查网络/wake 不应打断同 owner 正在进行的 browser_run / wait
+  const readonlyAction = body.action === 'snapshot' || body.action === 'screenshot' || body.action === 'network' || body.action === 'extract' || body.action === 'wake';
+  const seq = readonlyAction ? (actionSeq.get(owner) ?? 0) : (actionSeq.get(owner) ?? 0) + 1;
+  if (!readonlyAction) actionSeq.set(owner, seq);
   const mine = slot.owned.get(owner);
   let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
   p.__obLastUsedAt = Date.now();
   wirePage(p); // 开机时的第一个标签页不经过 ctx 的 page 事件：补上，弹出新标签页时才认得出是它打开的
-  // 实时画面里显示正在操作的 Bot / 身份的页面
-  if (HEADED && (owner || body.action === 'wake')) await focusWindow(slot, p);
+  // 仅在单任务常规观看或人工接管（wake）时置顶窗口；多 owner 并发、子任务或人工接管期间禁止抢焦点
+  const allowFocus = shouldStealFocus({
+    action: body.action,
+    headed: HEADED,
+    slot,
+    owner,
+    humanTakingOver: humanDialogs.size > 0,
+  });
+  if (allowFocus) await focusWindow(slot, p, owner);
+  const bgOpts = { background: !allowFocus };
   const count = () => new Set(slot.ctx?.pages() ?? []);
   switch (body.action) {
     case 'navigate':
@@ -1058,7 +1112,7 @@ async function browser(body) {
       await waitAfterNavigate(p);
       return snapshot(p, body, slot);
     case 'snapshot':
-      return snapshot(p, body, slot);
+      return snapshot(p, { ...body, ...bgOpts }, slot);
     case 'wake':
       // 只是把画面切到这个身份 / Bot 的页面，它还没有自己的页面时不新开（上面已置顶）
       if (body.manualDialogs === true && HEADED) {
@@ -1244,7 +1298,7 @@ async function browser(body) {
         if (body.op === 'close') await target.close();
         else {
           claim(slot, target, owner);
-          await target.bringToFront().catch(() => {});
+          if (allowFocus) await target.bringToFront().catch(() => {});
         }
       }
       return snapshot(await pageFor(owner, slot.id), {}, slot);
@@ -1276,7 +1330,7 @@ async function browser(body) {
       const dir = path.join(ROOT, 'screenshots');
       await mkdir(dir, { recursive: true });
       const file = path.join(dir, `shot-${Date.now()}.jpg`);
-      const buf = await shoot(p, file, !!body.fullPage);
+      const buf = await shoot(p, file, !!body.fullPage, bgOpts);
       return { path: file, url: p.url(), base64: buf.toString('base64'), mediaType: 'image/jpeg' };
     }
     default:

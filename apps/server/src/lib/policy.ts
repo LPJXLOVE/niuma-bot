@@ -595,6 +595,7 @@ export function decide(
     return { action: 'allow', reason: '只读工具', basis: 'safe' };
   }
   if (tool === 'browser_run') return decideBrowserRun(bot, input, labels, mcpAccess, opts);
+  if (tool === 'mobile_run') return decideMobileRun(bot, input, labels, mcpAccess, opts);
   const arg = primaryArg(tool, input, labels);
   if (tool === 'bash' || tool === 'Bash') {
     const wait = longWaitIn(arg);
@@ -664,6 +665,56 @@ function decideBrowserRun(bot: Parameters<typeof decide>[0], input: any, labels:
       opts.deferBrowserApproval(i);
       d = { action: 'allow', reason: '找到实际控件后确认', basis: 'smart' };
     }
+    if (!worst || rank[d.action] > rank[worst.action]) { worst = d; worstStep = i + 1; }
+  });
+  const w = worst as unknown as Decision;
+  if (w.action === 'allow') return { action: 'allow', reason: `${steps.length} 步都不需要确认`, basis: w.basis };
+  return { ...w, reason: `第 ${worstStep} 步：${w.reason}` };
+}
+
+/**
+ * mobile_run：一串手机动作。每一步按单独调用对应 mobile_* 工具时的规则判断，取最严格的那个，
+ * 确保批量执行不能绕过付款、发布、删除等高风险按钮的审批。
+ */
+function decideMobileRun(bot: Parameters<typeof decide>[0], input: any, labels: Map<string, string> | undefined, mcpAccess: McpToolAccess | undefined, opts: SandboxOpts | undefined): Decision {
+  const steps: any[] = Array.isArray(input?.steps) ? input.steps : [];
+  if (!steps.length) return { action: 'allow', reason: '没有要执行的步骤', basis: 'safe' };
+  const rank = { allow: 0, ask: 1, deny: 2 } as Record<string, number>;
+  let worst: Decision | null = null;
+  let worstStep = 0;
+  steps.forEach((s, i) => {
+    const named = String(s?.target?.text ?? s?.target?.resourceId ?? s?.label ?? '').trim();
+    let tool: string, sub: any;
+    switch (s?.action) {
+      case 'tap':
+        tool = 'mobile_tap';
+        sub = s?.ref !== undefined ? { ref: s.ref, label: named || undefined } : { x: s?.x, y: s?.y, label: named || undefined };
+        break;
+      case 'type':
+        tool = 'mobile_type';
+        sub = { ref: s?.ref, text: s?.text, label: named || undefined, submit: !!s?.submit };
+        break;
+      case 'swipe':
+        tool = 'mobile_swipe';
+        sub = { direction: s?.direction };
+        break;
+      case 'press_key':
+        tool = 'mobile_press_key';
+        sub = { key: s?.key };
+        break;
+      case 'open_app':
+        tool = 'mobile_open_app';
+        sub = { app: s?.app };
+        break;
+      case 'wait':
+        tool = 'mobile_snapshot';
+        sub = {};
+        break;
+      default:
+        tool = '';
+        sub = null;
+    }
+    const d: Decision = tool ? decide(bot, tool, sub ?? {}, labels, mcpAccess, opts) : { action: 'ask', reason: `第 ${i + 1} 步的动作「${s?.action}」认不出来`, basis: 'smart' };
     if (!worst || rank[d.action] > rank[worst.action]) { worst = d; worstStep = i + 1; }
   });
   const w = worst as unknown as Decision;

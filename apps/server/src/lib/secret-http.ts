@@ -120,7 +120,7 @@ export async function executeSecretHttp(opts: SecretHttpInput) {
       if (!resolved.domains?.length && opts.allowHosts.some((h) => h.trim() === '*')) {
         return {
           ok: false,
-          error: `凭据「${name}」未绑定域名，且当前网络权限为全开放（*），为防止凭据外泄已拦截；请先在保险箱为该凭据绑定允许的域名`,
+          error: `凭据「${name}」未绑定域名，且当前网络权限为全开放（*），为防止凭据外泄已拦截；可调用 request_secret（传入同名凭据 ${name} 与 domain: "${targetHost}"）请用户一键确认绑定域名，或在保险箱为该凭据绑定允许的域名`,
           networkBlocked: [targetHost],
         };
       }

@@ -516,6 +516,7 @@ export async function executeRun(runId: string) {
       },
     });
 
+    const domainPlaybooks = await (await import('../lib/domain-playbook.js')).loadTeamDomainPlaybooks(bot.teamId).catch(() => []);
     const taskSystemContent = buildTaskContext({
       bot,
       memories,
@@ -524,6 +525,7 @@ export async function executeRun(runId: string) {
       queryEmbedding,
       memoryText: memoryState.text,
       skills,
+      domainPlaybooks,
       mcpErrors: mcp.errors,
       trigger: run.trigger,
       // 交互运行的动态召回已在 user 消息里；不再让 query 改动系统背景里的记忆索引。

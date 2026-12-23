@@ -6,12 +6,16 @@ import { eq } from 'drizzle-orm';
 
 const { buildStructuralCheckpoint, ensureStructuralCheckpoint } = await import('../src/agent/context.js');
 const { executeSecretHttp } = await import('../src/lib/secret-http.js');
+const { mergeSecretDomains, submitSecretRequest, SECRET_REQUEST_TOOL } = await import('../src/lib/secret-requests.js');
+const { sealSecret } = await import('../src/lib/vault.js');
 const { db, pool, schema } = await import('../src/db/index.js');
+const { redis } = await import('../src/lib/redis.js');
 const { newId } = await import('../src/lib/id.js');
 // @ts-expect-error sandbox/egress-proxy.mjs is plain ESM
 const { createEgressProxy } = await import('../../../sandbox/egress-proxy.mjs');
 
 after(async () => {
+  redis.disconnect();
   await pool.end();
 });
 
@@ -185,6 +189,7 @@ describe('Managed Agents 加固：零暴露凭据代理 + 结构化检查点', (
       blockPrivate: false,
     });
     assert.match(String(unboundBlocked.error), /未绑定域名/);
+    assert.match(String(unboundBlocked.error), /request_secret/);
     assert.equal(auditLog.length, 0);
 
     // 3. 单次 DNS 解析绑定 IP（防 DNS Rebinding）+ Header/Query/Body 全注入 + 强制 identity + 明文与 URL 编码回显均脱敏
@@ -286,6 +291,74 @@ describe('Managed Agents 加固：零暴露凭据代理 + 结构化检查点', (
       assert.match(String(afterBig.contextSummary), /\/workspace\/big_/);
     } finally {
       await db.delete(schema.conversations).where(eq(schema.conversations.id, convId));
+      await db.delete(schema.bots).where(eq(schema.bots.id, botId));
+      await db.delete(schema.teams).where(eq(schema.teams.id, teamId));
+    }
+  });
+
+  it('secret-requests：mergeSecretDomains 去重合并，且 bindDomainOnly 模式无需重输密钥即可为已有凭据绑定域名', async () => {
+    assert.equal(mergeSecretDomains(null, 'miko-bridge.cdxreset.com'), 'miko-bridge.cdxreset.com');
+    assert.equal(
+      mergeSecretDomains('api.a.com, b.com', 'B.COM，c.com'),
+      'api.a.com, b.com, c.com',
+    );
+    assert.equal(mergeSecretDomains('', ''), null);
+
+    const teamId = newId('team');
+    const botId = newId('bot');
+    const convId = newId('conv');
+    const runId = newId('run');
+    const secId = newId('sec');
+    const appId = newId('sreq');
+    await db.insert(schema.teams).values({ id: teamId, name: 'Secret Bind Test Team' });
+    await db.insert(schema.bots).values({ id: botId, teamId, name: 'TestBot', isPrimary: true });
+    await db.insert(schema.conversations).values({ id: convId, botId, title: 'Bind Test' });
+    await db.insert(schema.runs).values({ id: runId, conversationId: convId, botId, trigger: 'chat', status: 'waiting_approval' });
+    await db.insert(schema.secrets).values({
+      id: secId,
+      teamId,
+      name: 'MIKO_TEST_TOKEN',
+      kind: 'token',
+      description: 'test token',
+      domain: null,
+      valueEnc: sealSecret({ value: 'tok-secret-123456' }),
+    });
+    const [approval] = await db
+      .insert(schema.approvals)
+      .values({
+        id: appId,
+        runId,
+        conversationId: convId,
+        botId,
+        toolName: SECRET_REQUEST_TOOL,
+        reason: '绑定下载域名',
+        input: {
+          toolCallId: 'call_bind_1',
+          bindDomainOnly: true,
+          request: {
+            name: 'MIKO_TEST_TOKEN',
+            kind: 'token',
+            title: '绑定 MIKO_TEST_TOKEN 域名',
+            reason: '允许向 miko-bridge.cdxreset.com 发送令牌',
+            domain: 'miko-bridge.cdxreset.com',
+          },
+        },
+      })
+      .returning();
+
+    try {
+      const res = await submitSecretRequest(approval, teamId, {}, { type: 'user', id: 'u1', name: 'tester' });
+      assert.ok('request' in res, 'bindDomainOnly 应允许空密钥负载提交');
+      assert.equal(res.request.status, 'approved');
+      assert.equal(res.request.bindDomainOnly, true);
+
+      const [updated] = await db.select().from(schema.secrets).where(eq(schema.secrets.id, secId));
+      assert.equal(updated.domain, 'miko-bridge.cdxreset.com');
+    } finally {
+      await db.delete(schema.approvals).where(eq(schema.approvals.id, appId));
+      await db.delete(schema.runs).where(eq(schema.runs.id, runId));
+      await db.delete(schema.conversations).where(eq(schema.conversations.id, convId));
+      await db.delete(schema.secrets).where(eq(schema.secrets.id, secId));
       await db.delete(schema.bots).where(eq(schema.bots.id, botId));
       await db.delete(schema.teams).where(eq(schema.teams.id, teamId));
     }

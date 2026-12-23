@@ -17,6 +17,7 @@ import {
 import { getMobileLockOwner, withMobileLock } from '../../mobile/lock.js';
 import type { MobileKey } from '../../mobile/types.js';
 import { annotateAndCompressScreenshot, compressMobileScreenshot } from '../../mobile/visual.js';
+import { executeMobileRun, type MobileRunStep } from '../../mobile/run.js';
 import { selectionNote } from '../../mobile/state.js';
 import { screenKey } from '../progress.js';
 import type { RunContext } from '../approval.js';
@@ -166,6 +167,144 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
               ],
             }
           : { type: 'text', value: `已获取手机「${output?.deviceName}」截图（当前模型不支持直接看图，请使用 mobile_snapshot 读取文字界面树）。` },
+    } as any),
+
+    mobile_run: tool({
+      description:
+        '在手机上一次连续执行多步操作（tap / type / swipe / press_key / open_app / wait），减少「点一下再 snapshot 一次」的往返。' +
+        '每步支持按 target.text / target.resourceId 自动定位当前屏幕元素，或在第 1 步传上次快照的 ref；也可在步骤上写 expect: { text / gone, timeoutSec } 等待界面变化。默认在结束或失败时返回最新界面树与 [ref] 编号（无需额外再调 mobile_snapshot）。',
+      inputSchema: z.object({
+        deviceId: z.string().optional(),
+        steps: z
+          .array(
+            z.object({
+              action: z.enum(['tap', 'type', 'swipe', 'press_key', 'open_app', 'wait']),
+              ref: z.number().int().positive().optional().describe('上次快照的元素编号（适合第 1 步）'),
+              target: z
+                .object({
+                  text: z.string().optional().describe('元素文字或无障碍描述'),
+                  resourceId: z.string().optional().describe('Android resource-id 片段'),
+                  exact: z.boolean().optional(),
+                  index: z.number().int().min(0).optional(),
+                })
+                .optional()
+                .describe('按当前屏幕文字/ID 动态定位元素（推荐用于后续步骤）'),
+              x: z.number().optional(),
+              y: z.number().optional(),
+              label: z.string().optional().describe('操作目标说明（坐标点击时用于风险审计）'),
+              longPress: z.boolean().optional(),
+              text: z.string().optional().describe('type 要输入的文字'),
+              clear: z.boolean().optional(),
+              submit: z.boolean().optional(),
+              direction: z.enum(['up', 'down', 'left', 'right']).optional(),
+              x1: z.number().optional(),
+              y1: z.number().optional(),
+              x2: z.number().optional(),
+              y2: z.number().optional(),
+              durationMs: z.number().int().min(100).max(2000).optional(),
+              key: z.enum(['home', 'back', 'enter', 'recents', 'delete', 'power', 'wake', 'lock', 'volume_up', 'volume_down', 'escape']).optional(),
+              app: z.string().optional().describe('open_app 的应用名或包名'),
+              waitMs: z.number().int().min(50).max(15000).optional(),
+              expect: z
+                .object({
+                  text: z.union([z.string(), z.array(z.string())]).optional().describe('等待屏幕上出现指定文字（数组为任一命中）'),
+                  gone: z.string().optional().describe('等待指定文字消失'),
+                  timeoutSec: z.number().min(1).max(30).optional().describe('等待超时秒数，默认 8'),
+                })
+                .optional(),
+            }),
+          )
+          .min(1)
+          .max(15),
+        finalSnapshot: z.boolean().optional().describe('结束时是否返回最新界面树（默认 true）'),
+        withScreenshot: z.boolean().optional().describe('结束快照是否附带标注截图（默认 false，省 token；需看画面时传 true）'),
+      }),
+      execute: async ({
+        deviceId,
+        steps,
+        finalSnapshot = true,
+        withScreenshot = false,
+      }: {
+        deviceId?: string;
+        steps: MobileRunStep[];
+        finalSnapshot?: boolean;
+        withScreenshot?: boolean;
+      }) => {
+        const dev = await resolve(deviceId);
+        return withMobileLock(dev.id, ctx.bot.name, async () => {
+          const driver = createMobileDriver(dev);
+          const includeScreenshot = Boolean(withScreenshot && ctx.imagesInToolResults);
+          const outcome = await executeMobileRun({
+            driver,
+            steps: steps as MobileRunStep[],
+            screenSize: {
+              width: dev.meta?.width || (dev.os === 'ios' ? 402 : 1080),
+              height: dev.meta?.height || (dev.os === 'ios' ? 874 : 2400),
+            },
+            getCachedElement: (ref) => getCachedMobileElement(dev.id, ref),
+            onSnapshot: (snap) => rememberMobileSnapshot(dev.id, snap),
+            finalSnapshot,
+            includeScreenshot,
+          });
+
+          const snap = outcome.snapshot;
+          let screenshotBase64: string | undefined;
+          let mediaType: 'image/jpeg' | 'image/png' = 'image/png';
+          if (includeScreenshot && snap?.screenshotBase64) {
+            try {
+              const rawBuf = Buffer.from(snap.screenshotBase64, 'base64');
+              const annotated = await annotateAndCompressScreenshot(rawBuf, snap.width, snap.height, snap.elements);
+              screenshotBase64 = annotated.base64;
+              mediaType = annotated.mediaType;
+            } catch {
+              screenshotBase64 = snap.screenshotBase64;
+              mediaType = 'image/png';
+            }
+          }
+
+          const mobileLabels: Record<string, string> = {};
+          if (snap) for (const el of snap.elements) mobileLabels[String(el.ref)] = el.label;
+
+          return {
+            ok: outcome.ok,
+            completed: outcome.completed,
+            total: outcome.total,
+            results: outcome.results,
+            ...(outcome.failed ? { failed: outcome.failed } : {}),
+            deviceId: dev.id,
+            deviceName: dev.name,
+            os: dev.os,
+            currentPackage: snap?.currentPackage,
+            textTree: snap?.textTree,
+            stateReported: snap?.stateReported,
+            mobileLabels,
+            screenshotBase64,
+            mediaType,
+          };
+        });
+      },
+      toModelOutput: ({ output }: { output: any }) => {
+        const status = output?.ok
+          ? `手机连续操作完成（${output.completed}/${output.total} 步）`
+          : `手机连续操作在第 ${output?.failed?.step ?? '?'} 步中断（已完成 ${output?.completed ?? 0}/${output?.total ?? 0} 步）：${output?.failed?.reason ?? ''}`;
+        const stepLines = Array.isArray(output?.results)
+          ? output.results
+              .map((r: any) => `- #${r.step} ${r.action}${r.label ? `「${r.label}」` : ''}${r.detail ? ` (${r.detail})` : ''}: ${r.ok ? 'ok' : r.error ?? 'failed'}`)
+              .join('\n')
+          : '';
+        const screen = output?.textTree ? `\n\n当前屏幕「${output.deviceName ?? ''}」：\n${output.textTree}` : '';
+        const text = `${status}${stepLines ? `\n${stepLines}` : ''}${screen}`;
+        if (ctx.imagesInToolResults && output?.screenshotBase64) {
+          return {
+            type: 'content',
+            value: [
+              { type: 'text', text: `${text}\n（附图已叠加 [ref] 编号框）` },
+              { type: 'file', mediaType: output.mediaType ?? 'image/jpeg', data: { type: 'data', data: output.screenshotBase64 } },
+            ],
+          };
+        }
+        return { type: 'text', value: text };
+      },
     } as any),
 
     mobile_tap: tool({
