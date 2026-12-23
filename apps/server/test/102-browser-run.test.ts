@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import { asSchema } from 'ai';
 import { chromium, type Browser, type Page } from 'playwright';
 // @ts-ignore Shared implementation used by the sandbox daemon.
 import { collect, locateRef, runSteps, selectOn } from '../../../sandbox/browser-dom.mjs';
@@ -8,6 +9,7 @@ import { acceptsBrowserDialog, runSteps as runEngine } from '../../../sandbox/br
 
 process.env.SECRET_KEY ??= 'unit-test-key';
 const { decide } = await import('../src/lib/policy.js');
+const { browserRunInputSchema } = await import('../src/agent/tools/sandbox.js');
 
 /**
  * browser_run：一串「动作 + 期望」由工具执行并核对，遇到第一个不符合期望的步骤停下。
@@ -501,5 +503,76 @@ describe('browser_run 的审批：批量执行不能绕过审批', () => {
 
   it('不认识的动作：要问', () => {
     assert.equal(decide(smart, 'browser_run', { steps: [{ action: 'fly' }] }, labels).action, 'ask');
+  });
+});
+
+describe('browser_run 入参 Schema：宽容归一化与 JSON Schema 导出', () => {
+  const schema = asSchema(browserRunInputSchema);
+
+  it('导出的 JSON Schema 带有关键字段说明，且 step/expect 允许附带字段通过客户端 AJV', async () => {
+    const js = (await schema.jsonSchema) as any;
+    assert.match(js.properties.view.description, /elements.*full.*none/);
+    assert.match(js.properties.steps.items.properties.timeoutSec.description, /step 顶层/);
+    assert.match(js.properties.steps.items.properties.expect.description, /timeoutSec/);
+    assert.notEqual(js.properties.steps.items.additionalProperties, false);
+    assert.notEqual(js.properties.steps.items.properties.expect.additionalProperties, false);
+  });
+
+  it('view 传 "visual" 等非枚举值时自动回退为 "elements"，合法值保持不变', async () => {
+    const v1 = await schema.validate!({ steps: [{ action: 'scroll', direction: 'up' }], view: 'visual' });
+    assert.equal(v1.success, true);
+    assert.equal((v1 as any).value.view, 'elements');
+
+    const v2 = await schema.validate!({ steps: [{ action: 'scroll', direction: 'up' }], view: 'FULL' });
+    assert.equal(v2.success, true);
+    assert.equal((v2 as any).value.view, 'full');
+
+    const v3 = await schema.validate!({ steps: [{ action: 'scroll', direction: 'up' }] });
+    assert.equal(v3.success, true);
+    assert.equal((v3 as any).value.view, undefined);
+  });
+
+  it('把错位的 expect.timeoutSec 提升到 step.timeoutSec，并把 step.failOn/changed/until 归位到 expect', async () => {
+    const r1 = await schema.validate!({
+      steps: [{
+        action: 'click',
+        target: { ref: '18' },
+        expect: { text: ['已发表', '发表成功'], failOn: ['发表失败'], timeoutSec: 90 },
+      }],
+    });
+    assert.equal(r1.success, true);
+    assert.deepEqual((r1 as any).value.steps[0], {
+      action: 'click',
+      target: { ref: '18' },
+      expect: { text: ['已发表', '发表成功'], failOn: ['发表失败'] },
+      timeoutSec: 90,
+    });
+
+    const r2 = await schema.validate!({
+      steps: [{
+        action: 'click',
+        target: { placeholder: '添加描述' },
+        failOn: ['发表失败'],
+        changed: false,
+        until: ['完成'],
+      }],
+      view: 'none',
+    });
+    assert.equal(r2.success, true);
+    assert.deepEqual((r2 as any).value, {
+      steps: [{
+        action: 'click',
+        target: { placeholder: '添加描述' },
+        expect: { text: ['完成'], failOn: ['发表失败'], changed: false },
+      }],
+      view: 'none',
+    });
+  });
+
+  it('steps 为空或非法 action 仍然拒绝', async () => {
+    const empty = await schema.validate!({ steps: [] });
+    assert.equal(empty.success, false);
+    const badAction = await schema.validate!({ steps: [{ action: 'fly' }] });
+    assert.equal(badAction.success, false);
   });
 });

@@ -35,6 +35,88 @@ async function snapshotOnce(bot: RunContext['bot'], runId: string) {
   await takeSnapshot(bot, runId).then((r) => { if (!r.ok) console.warn('[snapshot]', bot.id, r.reason); }).catch((e) => console.error('[snapshot] 出错', e?.message ?? e));
 }
 
+const BROWSER_RUN_VIEWS = new Set(['elements', 'full', 'none'] as const);
+type BrowserRunView = 'elements' | 'full' | 'none';
+
+const browserRunExpectSchema = z.looseObject({
+  text: z.union([z.string(), z.array(z.string())]).optional().describe('页面新出现其中任意一段文字即满足'),
+  gone: z.union([z.string(), z.array(z.string())]).optional().describe('这些文字全部消失即满足'),
+  failOn: z.array(z.string()).optional().describe('页面新出现其中任意一段文字立即判失败'),
+  url: z.string().optional().describe('当前网址包含此子串即满足'),
+  changed: z.boolean().optional().describe('页面是否必须有变化；明知点击不会变化时写 false'),
+}).describe('本步期望条件（只放 text / gone / failOn / url / changed；timeoutSec 请写在 step 顶层）');
+
+const browserRunStepSchema = z.looseObject({
+  action: z.enum(['click', 'type', 'press', 'select', 'upload', 'navigate', 'scroll', 'hover', 'wait']),
+  target: z.object({
+    ref: z.string().optional(),
+    text: z.string().optional(),
+    label: z.string().optional(),
+    placeholder: z.string().optional(),
+    nth: z.number().int().min(0).optional(),
+  }).optional().describe('目标元素：ref / text / label / placeholder 四选一，重名时加 nth（从 0 数）'),
+  text: z.string().optional(),
+  submit: z.boolean().optional(),
+  key: z.string().optional(),
+  value: z.union([z.string(), z.array(z.string())]).optional(),
+  paths: z.array(z.string()).optional(),
+  url: z.string().optional(),
+  direction: z.enum(['up', 'down']).optional(),
+  expect: browserRunExpectSchema.optional(),
+  timeoutSec: z.number().int().min(1).max(600).optional().describe('本步最长等待秒数（默认 8，wait/upload 默认 60，最大 600）；写在 step 顶层，不要写进 expect'),
+}).transform((raw) => {
+  // 宽容归一化：部分 CLI（如 DeferExecuteTool）下模型常把 timeoutSec 写进 expect，或把 failOn/changed/until 写到 step 顶层。
+  // 在 Schema 解析边界统一归位，确保后续 policy.ts / guard.ts 与浏览器后端拿到的都是规范结构。
+  const {
+    action, target, text, submit, key, value, paths, url, direction,
+    expect: rawExpect, timeoutSec: rawTimeoutSec,
+    failOn: topFailOn, changed: topChanged, until: topUntil,
+  } = raw as Record<string, any>;
+
+  const expObj = rawExpect && typeof rawExpect === 'object' ? rawExpect as Record<string, any> : undefined;
+  const expect: { text?: string | string[]; gone?: string | string[]; failOn?: string[]; url?: string; changed?: boolean } = {};
+  if (expObj?.text !== undefined) expect.text = expObj.text;
+  else if (typeof expObj?.until === 'string' || Array.isArray(expObj?.until)) expect.text = expObj.until;
+  else if (typeof topUntil === 'string' || Array.isArray(topUntil)) expect.text = topUntil;
+  if (expObj?.gone !== undefined) expect.gone = expObj.gone;
+  if (expObj?.failOn !== undefined) expect.failOn = expObj.failOn;
+  else if (Array.isArray(topFailOn) && topFailOn.every((x) => typeof x === 'string')) expect.failOn = topFailOn;
+  if (expObj?.url !== undefined) expect.url = expObj.url;
+  if (expObj?.changed !== undefined) expect.changed = expObj.changed;
+  else if (typeof topChanged === 'boolean') expect.changed = topChanged;
+
+  const expTimeout = typeof expObj?.timeoutSec === 'number' && Number.isFinite(expObj.timeoutSec)
+    ? Math.min(600, Math.max(1, Math.round(expObj.timeoutSec)))
+    : undefined;
+  const timeoutSec = rawTimeoutSec ?? expTimeout;
+
+  return {
+    action: action as 'click' | 'type' | 'press' | 'select' | 'upload' | 'navigate' | 'scroll' | 'hover' | 'wait',
+    ...(target !== undefined ? { target } : {}),
+    ...(text !== undefined ? { text } : {}),
+    ...(submit !== undefined ? { submit } : {}),
+    ...(key !== undefined ? { key } : {}),
+    ...(value !== undefined ? { value } : {}),
+    ...(paths !== undefined ? { paths } : {}),
+    ...(url !== undefined ? { url } : {}),
+    ...(direction !== undefined ? { direction } : {}),
+    ...(Object.keys(expect).length > 0 ? { expect } : {}),
+    ...(timeoutSec !== undefined ? { timeoutSec } : {}),
+  };
+});
+
+/** browser_run 入参 Schema（导出供单测验证 JSON Schema 与错位参数归一化） */
+export const browserRunInputSchema = z.object({
+  steps: z.array(browserRunStepSchema).min(1).max(20).describe('按顺序执行的动作数组（1–20 步），必须包在 steps 里'),
+  view: z.string().optional()
+    .describe('全部成功后返回的视图：仅支持 "elements"（默认）| "full" | "none"（不支持 "visual"，看截图请用 browser_snapshot(visual=true)）')
+    .transform((v): BrowserRunView | undefined => {
+      if (v === undefined) return undefined;
+      const norm = v.trim().toLowerCase();
+      return BROWSER_RUN_VIEWS.has(norm as BrowserRunView) ? (norm as BrowserRunView) : 'elements';
+    }),
+});
+
 /** 宿主侧零暴露 HTTP 请求工具（不依赖 Docker 云电脑，云端模型与本机 CLI MCP 桥共用） */
 export function httpRequestTools(ctx: RunContext): ToolSet {
   return {
@@ -416,39 +498,13 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     }),
     browser_run: tool({
       description:
-        '一次交一串浏览器动作，每步写上期望的结果：工具依次执行并核对，全部符合只返回很短的结果；遇到第一个不符合期望的步骤就停下，返回原因和完整快照。'
-        + '能预见后面几步时优先用它，比一步一步调用省很多轮。'
-        + '每步：action = click / type / press / select / upload / navigate / scroll / hover / wait；'
-        + 'target = { ref }（快照编号）或 { text }（按钮、链接上完整的文字，页面上必须只有一个，后面步骤里新出现的元素也能这样指定）或 { label } / { placeholder }（输入框），重名时加 nth（从 0 数）；只写其中一种。点击、选择、回车提交时文字要和页面上完全一致（只填字时标签可以只写一部分），文字只是某个按钮的一部分时会报错，改用 ref 或写全。'
-        + 'type 带 text（可加 submit），press 带 key，select 带 value，upload 带 paths，navigate 带 url。'
-        + 'select 用于原生下拉框和单选框、勾选框、开关（确保 value 对应的项被选中，已选中的不会被点掉）：target 写要选的那一项，或写这组选项的标题；网页自己做的下拉框要先 click 打开，再 click 选项。'
-        + 'expect（期望，满足才算这步做成）：text 新出现其中任意一段；gone 这些文字全部消失；failOn 新出现其中任意一段就判失败（建议带上「失败」「错误」这类）；url 网址包含；changed 页面是否必须有变化。'
-        + 'type 会自动核对输入框里的值，select 会自动核对选中的选项，点勾选框、单选框、开关会自动核对点完后的选中状态（不用写期望）；其他 click 默认要求页面有变化（点空了会立刻发现），明知不会变化时写 changed: false。'
-        + 'timeoutSec：这一步最多等多久（默认 8 秒，wait 和 upload 默认 60，最多 600），上传、转码这类慢操作把期望写在 upload 步骤上并加大 timeoutSec。'
-        + 'view：全部成功后返回什么，elements（默认，只给元素列表和新出现的文字）/ full / none。'
-        + '执行前会用实际页面核对发布、删除、表单提交等操作。需要确认时会暂停；批准后页面、控件或表单发生变化会停止。',
-      inputSchema: z.object({
-        steps: z.array(z.object({
-          action: z.enum(['click', 'type', 'press', 'select', 'upload', 'navigate', 'scroll', 'hover', 'wait']),
-          target: z.object({ ref: z.string().optional(), text: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(), nth: z.number().int().min(0).optional() }).optional(),
-          text: z.string().optional(),
-          submit: z.boolean().optional(),
-          key: z.string().optional(),
-          value: z.union([z.string(), z.array(z.string())]).optional(),
-          paths: z.array(z.string()).optional(),
-          url: z.string().optional(),
-          direction: z.enum(['up', 'down']).optional(),
-          expect: z.object({
-            text: z.union([z.string(), z.array(z.string())]).optional(),
-            gone: z.union([z.string(), z.array(z.string())]).optional(),
-            failOn: z.array(z.string()).optional(),
-            url: z.string().optional(),
-            changed: z.boolean().optional(),
-          }).optional(),
-          timeoutSec: z.number().int().min(1).max(600).optional(),
-        })).min(1).max(20),
-        view: z.enum(['elements', 'full', 'none']).optional(),
-      }),
+        '一次交一串浏览器动作，每步写上期望结果：依次执行并核对，全部符合只返回简短结果；遇到第一个不符合的步骤即停下并返回原因和完整快照。能预见后面几步时优先用它，比单步调用省很多轮。'
+        + 'target 四选一：{ ref } / { text }（完整按钮文字且唯一） / { label } / { placeholder }，重名加 nth（从 0 数）。'
+        + 'type 带 text（可加 submit），press 带 key，select 带 value（原生下拉/勾选/单选/开关；自定义下拉先 click 打开再 click 选项），upload 带 paths，navigate 带 url。'
+        + 'type / select / 勾选框会自动核对结果；其他 click 默认要求页面有变化，明知不变写 expect.changed: false。上传、转码等慢操作把期望写在 upload 上并加大 step 顶层的 timeoutSec。'
+        + '例：{"steps":[{"action":"click","target":{"ref":"18"},"expect":{"text":["已发表"],"failOn":["失败"]},"timeoutSec":90}],"view":"elements"}。'
+        + '发布、删除、提交等操作需要确认时会暂停；批准后若页面或控件变化会停止。',
+      inputSchema: browserRunInputSchema,
       execute: async (input, opts) => {
         type Context = { url: string; frameUrl: string; names: string[]; formAction: string; href: string; method: string; type: string; sensitive: boolean };
         type StepResult = { step: number };
