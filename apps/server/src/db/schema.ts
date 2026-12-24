@@ -370,13 +370,14 @@ export const feedback = pgTable(
 
 /**
  * 主动建议：复盘时发现同类请求反复出现，建议做成定时任务或技能；
- * patrol：巡视发现的问题（payload：{ action, routineId, routineName, runId, conversationId }），用户点「去做」才开任务
+ * patrol：巡视发现的问题（payload：{ action, routineId, routineName, runId, conversationId }），用户点「去做」才开任务；
+ * proactive：主动跟进产生的待决策建议（payload：{ followUpId, targetBotId, actionPrompt, urgency, ... }）
  */
 export const suggestions = pgTable('suggestions', {
   id: id(),
   teamId: teamId(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
-  kind: text('kind', { enum: ['routine', 'skill', 'patrol'] }).notNull(),
+  kind: text('kind', { enum: ['routine', 'skill', 'patrol', 'proactive'] }).notNull(),
   title: text('title').notNull(),
   reason: text('reason').notNull().default(''),
   /** routine：{ name, cron, timezone, prompt }；skill：{ name, description, content } */
@@ -387,6 +388,36 @@ export const suggestions = pgTable('suggestions', {
   createdAt: createdAt(),
   decidedAt: timestamp('decided_at', { withTimezone: true }),
 });
+
+/**
+ * 主动跟进项（Proactivity）：零空转 Token 的事件/时钟驱动跟进表。
+ * - Phase 1：任务失败/断链/掉登录时由 run-finalize 确定性写入，后续同任务成功时自动消解；
+ * - Phase 2：对话结束顺手提取 deadline / waiting_reply，到期或事件到达时唤醒主 Bot。
+ */
+export const followUps = pgTable(
+  'follow_ups',
+  {
+    id: id(),
+    teamId: teamId(),
+    sourceBotId: text('source_bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+    sourceConversationId: text('source_conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    sourceRunId: text('source_run_id').references(() => runs.id, { onDelete: 'set null' }),
+    kind: text('kind', { enum: ['unfinished_work', 'deadline', 'waiting_reply', 'conflict'] }).notNull(),
+    title: text('title').notNull(),
+    context: text('context').notNull().default(''),
+    triggerAt: timestamp('trigger_at', { withTimezone: true }),
+    watchKey: text('watch_key'),
+    signature: text('signature').notNull(),
+    status: text('status', { enum: ['active', 'triggered', 'resolved', 'dismissed', 'expired'] }).notNull().default('active'),
+    resolvedReason: text('resolved_reason'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('follow_ups_team_status_idx').on(t.teamId, t.status),
+    index('follow_ups_team_sig_idx').on(t.teamId, t.signature),
+  ],
+);
 
 export const skills = pgTable(
   'skills',

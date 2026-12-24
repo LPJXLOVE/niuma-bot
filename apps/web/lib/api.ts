@@ -479,4 +479,4 @@ export interface GroupLiveFacts {
 }
 export interface BoardState { board: GroupBoard; project?: GroupProject | null; liveFacts?: GroupLiveFacts | null; fanouts: Fanout[]; outputs: Omit<Artifact, 'shared' | 'shareUrl'>[] }
 
-export interface Suggestion { id: string; botId: string; botName: string; botAvatar: string; kind: 'routine' | 'skill' | 'patrol'; title: string; reason: string; payload: Record<string, string>; createdAt: string }
+export interface Suggestion { id: string; botId: string; botName: string; botAvatar: string; kind: 'routine' | 'skill' | 'patrol' | 'proactive'; title: string; reason: string; payload: Record<string, string>; createdAt: string }

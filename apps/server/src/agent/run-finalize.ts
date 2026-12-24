@@ -8,6 +8,7 @@ import { afterGroupRun, completeFanoutTask } from '../lib/groups.js';
 import { syncMemoryAtRunEnd } from '../lib/memory-files.js';
 import { fullReply, notify, publishTeam, summarizeReply } from '../lib/notify.js';
 import { notifyPatrolFindings } from '../lib/patrol.js';
+import { captureRunOutcome } from '../lib/proactivity.js';
 import { scheduleReflection } from '../lib/reflect.js';
 import { maybeNotifyQuota } from '../lib/usage.js';
 import { deliverDelegation, startRun } from '../queue/index.js';
@@ -101,6 +102,9 @@ export async function finalizeRun(p: FinalizeRunParams): Promise<void> {
         : recovery.note ? `${recovery.note}。${error ?? ''}` : (error ?? ''),
     }).catch((e) => console.error('[notify]', e));
     await maybeNotifyQuota(bot.teamId, bot.id, conversationId).catch((e) => console.error('[quota-notify]', e));
+  }
+  if (bot && !recovering) {
+    await captureRunOutcome({ run, bot, conv, status, error, patrol, recovering }).catch((e) => console.error('[proactivity]', e?.message ?? e));
   }
   // 对话告一段落后复盘（用户还在继续聊，下一次运行结束时会重新计时；普通群聊不做无反馈后台复盘，省成本且防串群污染，仅在收到差评/反馈时定向复盘对应 Bot）
   if (bot && !group && run.trigger === 'user' && status !== 'cancelled') {

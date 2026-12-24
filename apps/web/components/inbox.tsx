@@ -31,7 +31,15 @@ export function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: str
       <div className="flex items-center gap-1.5">
         <Avatar id={s.botId} emoji={s.botAvatar} size={20} />
         <span className="font-medium">{s.botName}</span>
-        <span className="text-xs text-accent">{s.kind === 'patrol' ? t('inbox.patrolFound', { name: s.payload.routineName ?? '' }) : s.kind === 'routine' ? t('inbox.suggestRoutine') : t('inbox.suggestSkill')}</span>
+        <span className="text-xs text-accent">
+          {s.kind === 'patrol'
+            ? t('inbox.patrolFound', { name: s.payload.routineName ?? '' })
+            : s.kind === 'proactive'
+              ? t('inbox.proactiveBadge', { bot: s.payload.targetBotName ?? s.botName })
+              : s.kind === 'routine'
+                ? t('inbox.suggestRoutine')
+                : t('inbox.suggestSkill')}
+        </span>
       </div>
       <div className="mt-1 font-medium">{s.title}</div>
       {s.reason && <div className="text-xs text-muted">{s.reason}</div>}
@@ -43,6 +51,12 @@ export function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: str
               <div className="text-muted">{t('inbox.patrolAction')}</div>
               <div className="whitespace-pre-wrap">{s.payload.action}</div>
               <div className="text-muted">{t('inbox.patrolHint')}</div>
+            </>
+          ) : s.kind === 'proactive' ? (
+            <>
+              <div className="text-muted">{t('inbox.proactiveAction')}</div>
+              <div className="whitespace-pre-wrap">{s.payload.actionPrompt}</div>
+              <div className="text-muted">{t('inbox.proactiveHint')}</div>
             </>
           ) : s.kind === 'routine' ? (
             <>
@@ -64,10 +78,16 @@ export function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: str
               router.push(`/b/${s.botId}?c=${r.conversationId}`);
               return;
             }
+            if (s.kind === 'proactive') {
+              const r = await api<{ botId: string; conversationId: string }>(`/api/suggestions/${s.id}/accept`, { method: 'POST', body: {} });
+              onDone(t('inbox.proactiveStarted', { title: s.title }));
+              router.push(`/b/${r.botId}?c=${r.conversationId}`);
+              return;
+            }
             await api(`/api/suggestions/${s.id}/accept`, { method: 'POST', body: s.kind === 'routine' ? { payload: { cron } } : {} });
             onDone(s.kind === 'routine' ? t('inbox.routineCreated', { name: s.payload.name ?? '' }) : t('inbox.skillSaved', { name: s.payload.name ?? '' }));
           } catch (e: any) { setErr(e.message); }
-        }}>{s.kind === 'patrol' ? t('inbox.patrolGo') : t('inbox.accept')}</button>
+        }}>{s.kind === 'patrol' ? t('inbox.patrolGo') : s.kind === 'proactive' ? t('inbox.proactiveGo') : t('inbox.accept')}</button>
         <button className="btn h-7 py-0 text-xs" onClick={async () => { await api(`/api/suggestions/${s.id}/dismiss`, { method: 'POST' }); onDone(''); }}>{t('inbox.dismiss')}</button>
       </div>
     </div>

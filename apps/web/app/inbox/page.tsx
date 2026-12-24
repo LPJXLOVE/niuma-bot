@@ -133,8 +133,18 @@ interface InboxTodayStats {
   costUsd: number | null;
 }
 
+interface InboxDigest {
+  enabled: boolean;
+  lastSentAt: string | null;
+  botId: string | null;
+  conversationId: string | null;
+  content: string | null;
+}
+
 interface InboxData {
-  /** 巡视发现：等你决定「去做」还是「不用了」 */
+  /** 最近一份每日简报 */
+  latestDigest?: InboxDigest | null;
+  /** 巡视发现与主动跟进：等你决定「去做」还是「不用了」 */
   findings?: Suggestion[];
   approvals: InboxApproval[];
   forms?: InboxForm[];
@@ -503,6 +513,21 @@ export default function InboxPage() {
 
   const [editingMemId, setEditingMemId] = useState<string | null>(null);
   const [editingMemContent, setEditingMemContent] = useState('');
+  const [digestOpen, setDigestOpen] = useState(false);
+  const [digestBusy, setDigestBusy] = useState(false);
+
+  async function generateDigestNow() {
+    setDigestBusy(true);
+    try {
+      await api('/api/settings/digest/send', { method: 'POST' });
+      await load();
+      setDigestOpen(true);
+    } catch (e: any) {
+      setError(e?.message ?? t('inbox.actionFailed'));
+    } finally {
+      setDigestBusy(false);
+    }
+  }
 
   async function decideMemory(id: string, action: 'approve' | 'delete', editedContent?: string) {
     try {
@@ -673,6 +698,63 @@ export default function InboxPage() {
               </div>
             </Link>
           </div>
+        )}
+
+        {data?.latestDigest && (
+          <section aria-label={t('inbox.digestTitle')} className="rounded-2xl border border-line bg-panel px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="font-medium text-fg">{t('inbox.digestTitle')}</span>
+                {data.latestDigest.lastSentAt && (
+                  <span className="text-muted">· {relTime(data.latestDigest.lastSentAt, locale)}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {data.latestDigest.content && (
+                  <button
+                    type="button"
+                    className="text-muted hover:text-fg hover:underline"
+                    onClick={() => setDigestOpen((v) => !v)}
+                  >
+                    {digestOpen ? t('inbox.digestCollapse') : t('inbox.digestExpand')}
+                  </button>
+                )}
+                {data.latestDigest.botId && data.latestDigest.conversationId && (
+                  <Link
+                    href={`/b/${data.latestDigest.botId}?c=${data.latestDigest.conversationId}`}
+                    className="text-accent hover:underline"
+                  >
+                    {t('inbox.digestOpenChat')}
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  className="btn h-6 px-2 py-0 text-[11px]"
+                  disabled={digestBusy}
+                  onClick={generateDigestNow}
+                >
+                  {digestBusy ? t('inbox.digestGenerating') : t('inbox.digestGenerate')}
+                </button>
+                <Link
+                  href="/team?tab=%E6%AF%8F%E6%97%A5%E7%AE%80%E6%8A%A5"
+                  className="text-muted hover:text-fg hover:underline"
+                >
+                  {t('inbox.digestSettings')}
+                </Link>
+              </div>
+            </div>
+            {!data.latestDigest.content ? (
+              <p className="mt-1.5 text-muted">{t('inbox.digestEmpty')}</p>
+            ) : digestOpen ? (
+              <div className="mt-2.5 max-h-80 overflow-y-auto whitespace-pre-wrap rounded-xl border border-line bg-bg/60 p-3 text-xs leading-relaxed text-fg">
+                {data.latestDigest.content}
+              </div>
+            ) : (
+              <p className="mt-1 line-clamp-2 text-muted">
+                {data.latestDigest.content.replace(/^##[^\n]*\n+/, '').replace(/[#*`]/g, '').slice(0, 180)}
+              </p>
+            )}
+          </section>
         )}
 
         {(data?.healthAlerts?.length ?? 0) > 0 && (

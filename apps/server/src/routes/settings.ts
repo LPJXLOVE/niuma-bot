@@ -7,6 +7,9 @@ import { mailQueue } from '../queue/index.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { getImageLimit, imagesByModel, imagesLast24h, setImageLimit } from '../lib/image-gen.js';
 import { DIGEST_KEY, digestConfig, getDigestConfig, sendDigest, syncDigest } from '../lib/digest.js';
+import { getProactivityConfig, getTodayProactivityUsage, proactivityConfig, setProactivityConfig } from '../lib/proactivity.js';
+import { and, desc, eq } from 'drizzle-orm';
+import { db, schema } from '../db/index.js';
 import { dataDir } from '../lib/paths.js';
 import { writeRelayPublicUrl } from '../lib/relay-public-url.js';
 
@@ -57,6 +60,74 @@ export async function settingsRoutes(app: FastifyInstance) {
     const r = await sendDigest(tenant(req).teamId);
     if (!r) return reply.code(400).send({ error: '团队里还没有 Bot' });
     return r;
+  });
+
+  // ---------- 主动跟进（Proactivity） ----------
+  app.get('/api/settings/proactivity', async (req) => {
+    const { teamId } = tenant(req);
+    const [cfg, usage, teamBots] = await Promise.all([
+      getProactivityConfig(teamId),
+      getTodayProactivityUsage(teamId),
+      db
+        .select({ id: schema.bots.id, name: schema.bots.name, avatar: schema.bots.avatar, isPrimary: schema.bots.isPrimary })
+        .from(schema.bots)
+        .where(eq(schema.bots.teamId, teamId)),
+    ]);
+    return { ...cfg, usage, bots: teamBots };
+  });
+
+  app.put('/api/settings/proactivity', async (req) => {
+    const { teamId } = requireTeamAdmin(req);
+    const b = proactivityConfig.parse(req.body);
+    try {
+      Intl.DateTimeFormat('en', { timeZone: b.quietHours.timezone });
+    } catch {
+      throw Object.assign(new Error('时区无效'), { statusCode: 400 });
+    }
+    const saved = await setProactivityConfig(teamId, b);
+    await auditReq(req, {
+      action: 'settings.proactivity',
+      summary: saved.enabled ? `开启主动跟进（每日上限 ${saved.maxDailyWakeups} 次）` : '关闭主动跟进',
+    });
+    return { ok: true, config: saved };
+  });
+
+  app.get('/api/proactivity/follow-ups', async (req) => {
+    const { teamId } = tenant(req);
+    const rows = await db
+      .select({ f: schema.followUps, botName: schema.bots.name, botAvatar: schema.bots.avatar })
+      .from(schema.followUps)
+      .innerJoin(schema.bots, eq(schema.bots.id, schema.followUps.sourceBotId))
+      .where(eq(schema.followUps.teamId, teamId))
+      .orderBy(desc(schema.followUps.updatedAt))
+      .limit(30);
+    return rows.map((r) => ({ ...r.f, botName: r.botName, botAvatar: r.botAvatar }));
+  });
+
+  app.post<{ Params: { id: string } }>('/api/proactivity/follow-ups/:id/dismiss', async (req) => {
+    const { teamId } = tenant(req);
+    const [f] = await db
+      .select()
+      .from(schema.followUps)
+      .where(and(eq(schema.followUps.id, req.params.id), eq(schema.followUps.teamId, teamId)));
+    if (!f) throw Object.assign(new Error('跟进项不存在'), { statusCode: 404 });
+    const now = new Date();
+    await db
+      .update(schema.followUps)
+      .set({ status: 'dismissed', resolvedReason: '用户手动取消', updatedAt: now })
+      .where(eq(schema.followUps.id, f.id));
+    await db
+      .update(schema.suggestions)
+      .set({ status: 'dismissed', decidedAt: now })
+      .where(
+        and(
+          eq(schema.suggestions.teamId, teamId),
+          eq(schema.suggestions.kind, 'proactive'),
+          eq(schema.suggestions.signature, f.signature),
+          eq(schema.suggestions.status, 'pending'),
+        ),
+      );
+    return { ok: true };
   });
 
   app.get('/api/settings/mailbox', async (req) => {

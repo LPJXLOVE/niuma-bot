@@ -12,6 +12,7 @@ import { WecomSettings } from '@/components/wecom-settings';
 import { SlackSettings } from '@/components/slack-settings';
 import { ImessageSettings } from '@/components/imessage-settings';
 import { DigestSettings } from '@/components/digest-settings';
+import { ProactivitySettings } from '@/components/proactivity-settings';
 import { PageHeader } from '@/components/shell';
 import { api, memoryKindLabel, teamRoleLabel, type AuthState, type MemoryKind, type TeamRole } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
@@ -178,9 +179,12 @@ export default function TeamPage() {
             )
           )}
           {tab === TEAM_TABS[4].id && (
-            <div className="card space-y-3 p-4 sm:p-5">
-              <p className="text-xs text-muted">{t('team.digestDesc')}</p>
-              <DigestSettings isAdmin={isAdmin} embedded />
+            <div className="space-y-4">
+              <div className="card space-y-3 p-4 sm:p-5">
+                <p className="text-xs text-muted">{t('team.digestDesc')}</p>
+                <DigestSettings isAdmin={isAdmin} embedded />
+              </div>
+              <ProactivitySettings isAdmin={isAdmin} />
             </div>
           )}
 

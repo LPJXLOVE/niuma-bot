@@ -1,5 +1,6 @@
 import { Worker } from 'bullmq';
 import { sendDigest } from './lib/digest.js';
+import { processFollowUpTrigger } from './lib/proactivity.js';
 import { eq } from 'drizzle-orm';
 import { killAllAgents } from './agent/external.js';
 import { executeRun, recoverStalledRun } from './agent/run.js';
@@ -106,9 +107,10 @@ if (runJobs) {
     { connection: createRedis(), concurrency: 4 },
   );
   const digestWorker = new Worker<{ teamId: string }>('digests', async (job) => { await sendDigest(job.data.teamId); }, { connection: createRedis(), concurrency: 2 });
+  const proactivityWorker = new Worker<{ followUpId: string }>('proactivity', async (job) => { await processFollowUpTrigger(job.data.followUpId); }, { connection: createRedis(), concurrency: 2 });
 
-  workers.push(runWorker, routineWorker, deliveryWorker, mailWorker, reflectWorker, digestWorker);
-  for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWorker]) {
+  workers.push(runWorker, routineWorker, deliveryWorker, mailWorker, reflectWorker, digestWorker, proactivityWorker);
+  for (const w of [runWorker, routineWorker, deliveryWorker, mailWorker, digestWorker, proactivityWorker]) {
     w.on('failed', (job, err) => console.error(`[${w.name}] job ${job?.id} failed:`, err));
   }
 

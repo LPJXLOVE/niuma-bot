@@ -104,6 +104,13 @@ export async function learningRoutes(app: FastifyInstance) {
       await auditReq(req, { action: 'suggestion.accept', target: { type: 'suggestion', id: s.id }, summary: `处理巡视发现「${s.title}」`, detail: res });
       return { ok: true, ...res };
     }
+    // 主动跟进：「去处理」复用源对话或新开对话启动目标 Bot 续跑
+    if (s.kind === 'proactive') {
+      const { acceptProactiveSuggestion } = await import('../lib/proactivity.js');
+      const res = await acceptProactiveSuggestion(s, actorOf(req));
+      await auditReq(req, { action: 'suggestion.accept', target: { type: 'suggestion', id: s.id }, summary: `处理主动跟进「${s.title}」`, detail: res });
+      return { ok: true, ...res };
+    }
     const patch = z.record(z.string(), z.string()).optional().parse((req.body as any)?.payload);
     const res = await acceptSuggestion({ ...s, payload: { ...s.payload, ...(patch ?? {}) } });
     await auditReq(req, { action: 'suggestion.accept', target: { type: 'suggestion', id: s.id }, summary: `采纳建议「${s.title}」` });
@@ -113,7 +120,14 @@ export async function learningRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/suggestions/:id/dismiss', async (req) => {
     const { teamId } = tenant(req);
     const s = await suggestionOf(teamId, req.params.id);
-    await db.update(schema.suggestions).set({ status: 'dismissed', decidedAt: new Date() }).where(eq(schema.suggestions.id, s.id));
+    const now = new Date();
+    await db.update(schema.suggestions).set({ status: 'dismissed', decidedAt: now }).where(eq(schema.suggestions.id, s.id));
+    if (s.kind === 'proactive' && s.payload.followUpId) {
+      await db
+        .update(schema.followUps)
+        .set({ status: 'dismissed', resolvedReason: '用户已忽略', updatedAt: now })
+        .where(eq(schema.followUps.id, s.payload.followUpId));
+    }
     return { ok: true };
   });
 }

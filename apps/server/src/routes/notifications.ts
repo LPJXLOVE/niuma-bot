@@ -1,4 +1,5 @@
 import { getPrefs, updatePrefs } from '../lib/sidebar-prefs.js';
+import { getDigestConfig } from '../lib/digest.js';
 import { listConnectors } from '../lib/connectors.js';
 import { listFactories, listRuns as listFactoryRuns } from '../lib/factories.js';
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
@@ -18,13 +19,13 @@ export async function notificationRoutes(app: FastifyInstance) {
   app.get('/api/inbox', async (req) => {
     const { teamId } = tenant(req);
     const weekAgo = new Date(Date.now() - 7 * 86_400_000);
-    // 巡视发现：等你决定「去做」还是「不用了」（定时任务、技能这类学习建议只在通知里，不算待处理）
+    // 巡视发现 + 主动跟进：等你决定「去做」还是「不用了」（定时任务、技能这类学习建议只在通知里，不算待处理）
     const findings = (
       await db
         .select({ s: schema.suggestions, botName: schema.bots.name, botAvatar: schema.bots.avatar })
         .from(schema.suggestions)
         .innerJoin(schema.bots, eq(schema.bots.id, schema.suggestions.botId))
-        .where(and(eq(schema.suggestions.teamId, teamId), eq(schema.suggestions.kind, 'patrol'), eq(schema.suggestions.status, 'pending')))
+        .where(and(eq(schema.suggestions.teamId, teamId), inArray(schema.suggestions.kind, ['patrol', 'proactive']), eq(schema.suggestions.status, 'pending')))
         .orderBy(desc(schema.suggestions.createdAt))
         .limit(50)
     ).map((r) => ({ ...r.s, botName: r.botName, botAvatar: r.botAvatar }));
@@ -272,7 +273,36 @@ export async function notificationRoutes(app: FastifyInstance) {
         rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.a.conversationId) : null,
       }));
 
+    // 最近一份每日简报（供 /inbox 顶部直接展示，消费与配置分离）
+    let latestDigest: { enabled: boolean; lastSentAt: string | null; botId: string | null; conversationId: string | null; content: string | null } | null = null;
+    try {
+      const dcfg = await getDigestConfig(teamId);
+      let content: string | null = null;
+      let botId: string | null = null;
+      if (dcfg.conversationId) {
+        const [msg] = await db
+          .select({ content: schema.messages.content, botId: schema.messages.authorBotId })
+          .from(schema.messages)
+          .where(and(eq(schema.messages.conversationId, dcfg.conversationId), eq(schema.messages.role, 'assistant')))
+          .orderBy(desc(schema.messages.seq))
+          .limit(1);
+        if (msg) {
+          botId = msg.botId ?? null;
+          const raw = (msg.content as any)?.content;
+          if (typeof raw === 'string') content = raw;
+        }
+      }
+      latestDigest = {
+        enabled: dcfg.enabled,
+        lastSentAt: dcfg.lastSentAt ?? null,
+        botId,
+        conversationId: dcfg.conversationId ?? null,
+        content,
+      };
+    } catch { /* ignore */ }
+
     return {
+      latestDigest,
       approvals: actionApprovals,
       forms: pendingForms,
       reviews: pendingReviews.map((x) => ({

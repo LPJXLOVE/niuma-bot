@@ -281,6 +281,13 @@
       "when": 1797178995246,
       "tag": "0039_hot_path_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798070400000,
+      "tag": "0040_proactivity_follow_ups",
+      "breakpoints": true
     }
   ]
 }
