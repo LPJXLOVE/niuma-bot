@@ -18,6 +18,7 @@ import {
   selectSubtaskTools,
   SUBTASK_TOOL_NAME,
   subtaskClock,
+  subtaskTimeoutWrapUpStep,
   subtaskTools,
   subtaskWrapUpStep,
 } from '../src/agent/subtask.js';
@@ -205,7 +206,7 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
           return { text: '共发现 2 处告警，已汇总。', toolsUsed: ['list_files', 'read_file'] };
         },
       },
-      { goal: '排查日志告警', profile: 'research', maxSteps: 99 },
+      { goal: '排查日志告警', profile: 'research', maxSteps: 999 },
     );
 
     assert.equal(seenMaxSteps, MAX_SUBTASK_STEPS);
@@ -348,14 +349,25 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
     assert.equal(sub?.approvalLabel, '子任务（workspace）：跑一下验证脚本');
   });
 
-  it('resolveSubtaskMaxSteps 按 profile 分配默认步数并限制在合法上限内', () => {
+  it('resolveSubtaskMaxSteps 按 profile 分配默认步数，禁止父模型传入低于默认值的自残上限', () => {
     assert.equal(resolveSubtaskMaxSteps('research'), DEFAULT_SUBTASK_STEPS_BY_PROFILE.research);
     assert.equal(resolveSubtaskMaxSteps('workspace'), DEFAULT_SUBTASK_STEPS_BY_PROFILE.workspace);
     assert.equal(resolveSubtaskMaxSteps('browser'), DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser);
     assert.ok(DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser > DEFAULT_SUBTASK_STEPS_BY_PROFILE.research);
     assert.equal(resolveSubtaskMaxSteps('browser', 999), MAX_SUBTASK_STEPS);
-    assert.equal(resolveSubtaskMaxSteps('research', 0), 1);
-    assert.equal(resolveSubtaskMaxSteps('workspace', 40), 40);
+    // 父模型盲猜偏小的值（如 0 / 12 / 14）时，自动兜底到档位默认值
+    assert.equal(resolveSubtaskMaxSteps('research', 0), DEFAULT_SUBTASK_STEPS_BY_PROFILE.research);
+    assert.equal(resolveSubtaskMaxSteps('browser', 14), DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser);
+    assert.equal(resolveSubtaskMaxSteps('workspace', 100), Math.min(100, MAX_SUBTASK_STEPS));
+  });
+
+  it('subtaskTimeoutWrapUpStep 接近超时阈值时禁掉工具并触发软收尾', () => {
+    const msgs = [{ role: 'user' as const, content: '开始任务' }];
+    assert.equal(subtaskTimeoutWrapUpStep(60_000, msgs, 45_000), null);
+    const wrap = subtaskTimeoutWrapUpStep(30_000, msgs, 45_000);
+    assert.ok(wrap);
+    assert.equal(wrap.toolChoice, 'none');
+    assert.match(String(wrap.messages[1].content), /接近执行时间上限/);
   });
 
   it('subtaskWrapUpStep 在最后一步禁掉工具并注入收尾总结提示', () => {

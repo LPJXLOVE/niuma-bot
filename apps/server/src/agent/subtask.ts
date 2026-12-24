@@ -29,20 +29,33 @@ import { inspectScreen } from './visual-check.js';
 const cancelKey = (runId: string) => `cancel:${runId}`;
 
 export const SUBTASK_TOOL_NAME = 'run_subtask';
-export const DEFAULT_SUBTASK_STEPS = 15;
+export const DEFAULT_SUBTASK_STEPS = 40;
 export const DEFAULT_SUBTASK_STEPS_BY_PROFILE: Record<SubtaskProfile, number> = {
-  research: 15,
-  workspace: 25,
-  browser: 30,
+  research: 40,
+  workspace: 60,
+  browser: 80,
 };
 const envMaxSubtaskSteps = Number(process.env.SUBTASK_MAX_STEPS);
-export const MAX_SUBTASK_STEPS = Number.isInteger(envMaxSubtaskSteps) && envMaxSubtaskSteps >= 10 ? envMaxSubtaskSteps : 60;
-export const SUBTASK_TIMEOUT_MS = 5 * 60_000;
+export const MAX_SUBTASK_STEPS = Number.isInteger(envMaxSubtaskSteps) && envMaxSubtaskSteps >= 10 ? envMaxSubtaskSteps : 120;
+export const SUBTASK_TIMEOUT_MS = 15 * 60_000;
+export const SUBTASK_TIMEOUT_MS_BY_PROFILE: Record<SubtaskProfile, number> = {
+  research: 10 * 60_000,
+  workspace: 15 * 60_000,
+  browser: 15 * 60_000,
+};
+export const SUBTASK_WRAPUP_BUFFER_MS = 45_000;
 export const MAX_SUBTASK_RESULT_CHARS = 3000;
 
+/**
+ * 计算子任务步数上限：
+ * - 进展守卫（createProgressGuard）负责防死循环，步数上限只作安全阀；
+ * - 父模型经常低估复杂子任务所需步数，因此不允许传入低于档位默认值的 maxSteps，防止提前掐断。
+ */
 export function resolveSubtaskMaxSteps(profile: SubtaskProfile, requested?: number): number {
   const fallback = DEFAULT_SUBTASK_STEPS_BY_PROFILE[profile] ?? DEFAULT_SUBTASK_STEPS;
-  return Math.min(Math.max(requested ?? fallback, 1), MAX_SUBTASK_STEPS);
+  const floor = Math.min(fallback, MAX_SUBTASK_STEPS);
+  if (requested === undefined) return floor;
+  return Math.min(Math.max(requested, floor), MAX_SUBTASK_STEPS);
 }
 
 /** 到达步数上限的最后一步时禁掉工具并要求收尾总结，避免前序工作因硬切全部丢失 */
@@ -55,6 +68,21 @@ export function subtaskWrapUpStep(stepNumber: number, maxSteps: number, messages
       {
         role: 'user' as const,
         content: `【系统提示】已经到达子任务步数上限（${maxSteps} 步），这是最后一步，不能再调用任何工具。请直接基于已经拿到的结果输出精简收尾汇报：1）已完成部分与关键结论/数据；2）已写入的 /workspace 文件路径（如有）；3）尚未完成的部分与卡点。不要再说准备去查或下一步要调工具。`,
+      },
+    ] satisfies ModelMessage[],
+  };
+}
+
+/** 接近超时阈值时提前触发软收尾，保留已完成成果与文件路径，避免硬 abort 颗粒无收 */
+export function subtaskTimeoutWrapUpStep(remainingMs: number, messages: ModelMessage[], bufferMs: number = SUBTASK_WRAPUP_BUFFER_MS) {
+  if (remainingMs > bufferMs) return null;
+  return {
+    toolChoice: 'none' as const,
+    messages: [
+      ...messages,
+      {
+        role: 'user' as const,
+        content: '【系统提示】子任务已接近执行时间上限，这是最后一步，不能再调用任何工具。请立即基于已有结果输出精简收尾汇报：1）已完成部分与关键结论/数据；2）已写入的 /workspace 文件路径（如有）；3）尚未完成的部分与卡点。不要再说下一步要调工具。',
       },
     ] satisfies ModelMessage[],
   };
@@ -193,7 +221,7 @@ function buildSubtaskInputSchema(profiles: [SubtaskProfile, ...SubtaskProfile[]]
       .max(MAX_SUBTASK_STEPS)
       .optional()
       .describe(
-        `最多执行步数（默认按档位：research ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.research} / workspace ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.workspace} / browser ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser}，上限 ${MAX_SUBTASK_STEPS}）`,
+        `通常不必填写（默认已足够：research ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.research} / workspace ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.workspace} / browser ${DEFAULT_SUBTASK_STEPS_BY_PROFILE.browser}，上限 ${MAX_SUBTASK_STEPS}）；仅在超长任务需要高于默认值时填写，低于默认值的入参会自动按默认值执行`,
       ),
   });
 }
@@ -302,6 +330,9 @@ export function subtaskClock(limitMs: number, now: () => number = Date.now) {
       }
     },
     activeMs: () => spent + (since !== null ? now() - since : 0),
+    remainingMs() {
+      return Math.max(0, limitMs - this.activeMs());
+    },
     expired() {
       return this.activeMs() >= limitMs;
     },
@@ -318,7 +349,8 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
   const abort = new AbortController();
   const signal = ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, abort.signal]) : abort.signal;
   // 执行时限只算子任务自己干活的时间：等用户审批的时间扣掉（审批最长可等 30 分钟，远超子任务时限）
-  const clock = subtaskClock(SUBTASK_TIMEOUT_MS);
+  const timeoutMs = SUBTASK_TIMEOUT_MS_BY_PROFILE[profile] ?? SUBTASK_TIMEOUT_MS;
+  const clock = subtaskClock(timeoutMs);
   const subCtx: RunContext = {
     ...ctx,
     browserOwner,
@@ -393,6 +425,7 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
         progressAuditHooks({ teamId: ctx.bot.teamId, bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, sub: `subtask:${profile}` }),
       );
       let hitStepLimit = false;
+      let hitTimeoutWrapUp = false;
       const result = streamText({
         onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
         model: opts.model,
@@ -405,6 +438,11 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
           if (wrapUp) {
             hitStepLimit = true;
             return wrapUp;
+          }
+          const timeWrapUp = subtaskTimeoutWrapUpStep(clock.remainingMs(), pruned);
+          if (timeWrapUp) {
+            hitTimeoutWrapUp = true;
+            return timeWrapUp;
           }
           const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruned, {
             inspect: subCtx.imagesInToolResults
@@ -435,6 +473,12 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
         error = text.trim()
           ? `子任务已达到 ${maxSteps} 步上限，已返回阶段性结论，尚未完全完成`
           : `子任务已达到 ${maxSteps} 步上限，尚未完成`;
+      } else if (hitTimeoutWrapUp) {
+        incomplete = true;
+        status = 'failed';
+        error = text.trim()
+          ? '子任务接近执行时间上限，已返回阶段性结论，尚未完全完成'
+          : '子任务执行超时';
       }
     }
   } catch (e: any) {
