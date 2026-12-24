@@ -6,7 +6,7 @@ import { deleteSetting, getSetting, setSetting } from '../lib/settings.js';
 import { mailQueue } from '../queue/index.js';
 import { requireTeamAdmin, tenant } from '../lib/tenant.js';
 import { getImageLimit, imagesByModel, imagesLast24h, setImageLimit } from '../lib/image-gen.js';
-import { DIGEST_KEY, digestConfig, getDigestConfig, sendDigest, syncDigest } from '../lib/digest.js';
+import { askPrimaryAboutDigest, DIGEST_KEY, digestConfig, getDigestConfig, sendDigest, syncDigest } from '../lib/digest.js';
 import { getProactivityConfig, getTodayProactivityUsage, proactivityConfig, setProactivityConfig } from '../lib/proactivity.js';
 import { and, desc, eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
@@ -55,11 +55,19 @@ export async function settingsRoutes(app: FastifyInstance) {
     await auditReq(req, { action: 'settings.digest', summary: b.enabled ? `开启每日简报（${b.weekdaysOnly ? '工作日' : '每天'} ${b.time}）` : '关闭每日简报' });
     return { ok: true };
   });
-  /** 立即发一份（预览效果） */
+  /** 立即发一份（支持 window: '24h' 滚动刷新，默认增量） */
   app.post('/api/settings/digest/send', async (req, reply) => {
-    const r = await sendDigest(tenant(req).teamId);
+    const body = z.object({ window: z.enum(['since_last', '24h']).optional() }).optional().parse(req.body);
+    const r = await sendDigest(tenant(req).teamId, body?.window ? { window: body.window } : undefined);
     if (!r) return reply.code(400).send({ error: '团队里还没有 Bot' });
     return r;
+  });
+
+  /** 按需就某份简报向主助理发起追问 */
+  app.post('/api/settings/digest/ask', async (req) => {
+    const { teamId, userId } = tenant(req);
+    const body = z.object({ content: z.string().optional() }).optional().parse(req.body);
+    return askPrimaryAboutDigest(teamId, userId ?? null, body?.content);
   });
 
   // ---------- 主动跟进（Proactivity） ----------

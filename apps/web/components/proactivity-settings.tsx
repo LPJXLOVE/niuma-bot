@@ -88,12 +88,9 @@ export function ProactivitySettings({ isAdmin }: { isAdmin: boolean }) {
   if (!cfg) return null;
 
   return (
-    <div className="card space-y-4 p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <div className="font-medium">{t('proactivity.title')}</div>
-          <p className="mt-0.5 text-xs text-muted">{t('proactivity.desc')}</p>
-        </div>
+    <div className="card space-y-3.5 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="font-medium">{t('proactivity.title')}</div>
         <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs text-accent">
           {t('proactivity.todayUsed', { used: cfg.usage.wakeups, max: cfg.maxDailyWakeups })}
         </span>
@@ -108,6 +105,16 @@ export function ProactivitySettings({ isAdmin }: { isAdmin: boolean }) {
             onChange={(e) => save({ ...cfg, enabled: e.target.checked })}
           />
           {t('proactivity.enable')}
+        </label>
+
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            disabled={!isAdmin}
+            checked={cfg.topics.unfinishedWork}
+            onChange={(e) => save({ ...cfg, topics: { ...cfg.topics, unfinishedWork: e.target.checked } })}
+          />
+          {t('proactivity.topicUnfinished')}
         </label>
 
         <label className="flex items-center gap-2">
@@ -144,48 +151,6 @@ export function ProactivitySettings({ isAdmin }: { isAdmin: boolean }) {
         </label>
       </div>
 
-      <div className="space-y-2 border-t border-line pt-3">
-        <div className="text-xs font-medium text-muted">{t('proactivity.topics')}</div>
-        <div className="grid gap-2 text-sm sm:grid-cols-2">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              disabled={!isAdmin}
-              checked={cfg.topics.unfinishedWork}
-              onChange={(e) => save({ ...cfg, topics: { ...cfg.topics, unfinishedWork: e.target.checked } })}
-            />
-            {t('proactivity.topicUnfinished')}
-          </label>
-          <label className="flex items-center gap-2 text-muted">
-            <input
-              type="checkbox"
-              disabled={!isAdmin}
-              checked={cfg.topics.deadlines}
-              onChange={(e) => save({ ...cfg, topics: { ...cfg.topics, deadlines: e.target.checked } })}
-            />
-            {t('proactivity.topicDeadlines')}
-          </label>
-          <label className="flex items-center gap-2 text-muted">
-            <input
-              type="checkbox"
-              disabled={!isAdmin}
-              checked={cfg.topics.waitingReplies}
-              onChange={(e) => save({ ...cfg, topics: { ...cfg.topics, waitingReplies: e.target.checked } })}
-            />
-            {t('proactivity.topicReplies')}
-          </label>
-          <label className="flex items-center gap-2 text-muted">
-            <input
-              type="checkbox"
-              disabled={!isAdmin}
-              checked={cfg.topics.conflicts}
-              onChange={(e) => save({ ...cfg, topics: { ...cfg.topics, conflicts: e.target.checked } })}
-            />
-            {t('proactivity.topicConflicts')}
-          </label>
-        </div>
-      </div>
-
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3 text-sm">
         <label className="flex items-center gap-2">
           <input
@@ -214,11 +179,9 @@ export function ProactivitySettings({ isAdmin }: { isAdmin: boolean }) {
         {msg && <span className="text-xs">{msg}</span>}
       </div>
 
-      <div className="space-y-2 border-t border-line pt-3">
-        <div className="text-xs font-medium text-muted">{t('proactivity.followUpsTitle')}</div>
-        {items.length === 0 ? (
-          <p className="text-xs text-muted">{t('proactivity.followUpsEmpty')}</p>
-        ) : (
+      {items.length > 0 && (
+        <div className="space-y-2 border-t border-line pt-3">
+          <div className="text-xs font-medium text-muted">{t('proactivity.followUpsTitle')}</div>
           <div className="space-y-1.5">
             {items.slice(0, 10).map((f) => (
               <div key={f.id} className="flex items-start justify-between gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs">
@@ -239,8 +202,8 @@ export function ProactivitySettings({ isAdmin }: { isAdmin: boolean }) {
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

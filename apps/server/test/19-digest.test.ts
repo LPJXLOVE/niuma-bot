@@ -17,7 +17,8 @@ describe('每日简报', () => {
     await waitRun(c, conv, 'approval');
   });
 
-  it('立即发送：汇总完成、失败、待确认，写进主 Bot 的简报对话', async () => {
+  it('立即发送：汇总完成、失败、待确认，保存在简报记录而不污染主 Bot 对话列表', async () => {
+    const convsBefore = await c.ok('GET', `/api/bots/${primary}/conversations`);
     const r = await c.ok('POST', '/api/settings/digest/send');
     assert.equal(r.botId, primary);
     assert.equal(r.stats.done, 1);
@@ -27,15 +28,19 @@ describe('每日简报', () => {
     assert.match(r.content, /等你确认[\s\S]*小助理\*\* 想 bash/);
     assert.match(r.content, /失败的任务[\s\S]*坏掉的 Bot/);
     assert.match(r.content, /\| 小助理 \| 1 \|/);
-    const d = await c.ok('GET', `/api/conversations/${r.conversationId}`);
-    assert.equal(d.title ?? d.conversation?.title, '📋 每日简报');
+    const convsAfter = await c.ok('GET', `/api/bots/${primary}/conversations`);
+    assert.equal(convsAfter.length, convsBefore.length, '不应在主 Bot 侧边栏新建简报对话');
+    const inbox = await c.ok('GET', '/api/inbox');
+    assert.equal(inbox.latestDigest?.stats?.done, 1);
+    assert.match(inbox.latestDigest?.content ?? '', /📋 每日简报/);
     const notes = await c.ok('GET', '/api/notifications');
     assert.ok(notes.some((n: any) => n.title === '每日简报'));
-    // 第二次发到同一个对话，只统计上次之后的事
+    // 第二次发送，只统计上次之后的事，并追加历史记录
     const r2 = await c.ok('POST', '/api/settings/digest/send');
-    assert.equal(r2.conversationId, r.conversationId);
     assert.equal(r2.stats.done, 0);
     assert.equal(r2.stats.pending, 1, '还没处理的确认继续提醒');
+    const inbox2 = await c.ok('GET', '/api/inbox');
+    assert.equal(inbox2.latestDigest?.history?.length, 2);
     const run = (await c.ok('GET', `/api/conversations/${conv}`)).activeRun;
     await c.ok('POST', `/api/runs/${run.id}/cancel`);
     await waitRun(c, conv);
@@ -47,7 +52,7 @@ describe('每日简报', () => {
     const g = await c.ok('GET', '/api/settings/digest');
     assert.equal(g.enabled, true);
     assert.equal(g.time, '08:30');
-    assert.ok(g.conversationId);
+    assert.ok(g.lastSentAt);
     assert.equal((await c.req('PUT', '/api/settings/digest', { enabled: true, time: '25:00' })).status, 400);
     assert.equal((await c.req('PUT', '/api/settings/digest', { enabled: true, time: '08:00', timezone: 'Mars/Base' })).status, 400);
     await c.ok('PUT', '/api/settings/digest', { enabled: false });

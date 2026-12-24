@@ -53,11 +53,7 @@ export function SuggestionCard({ s, onDone }: { s: Suggestion; onDone: (msg: str
               <div className="text-muted">{t('inbox.patrolHint')}</div>
             </>
           ) : s.kind === 'proactive' ? (
-            <>
-              <div className="text-muted">{t('inbox.proactiveAction')}</div>
-              <div className="whitespace-pre-wrap">{s.payload.actionPrompt}</div>
-              <div className="text-muted">{t('inbox.proactiveHint')}</div>
-            </>
+            <div className="whitespace-pre-wrap">{s.payload.actionPrompt}</div>
           ) : s.kind === 'routine' ? (
             <>
               <label className="flex items-center gap-1.5">{t('inbox.cronLabel')}<input className="input h-7 w-32 py-0 font-mono text-xs" value={cron} onChange={(e) => setCron(e.target.value)} /></label>

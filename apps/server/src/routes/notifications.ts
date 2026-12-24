@@ -273,31 +273,39 @@ export async function notificationRoutes(app: FastifyInstance) {
         rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.a.conversationId) : null,
       }));
 
-    // 最近一份每日简报（供 /inbox 顶部直接展示，消费与配置分离）
-    let latestDigest: { enabled: boolean; lastSentAt: string | null; botId: string | null; conversationId: string | null; content: string | null } | null = null;
+    // 最近一份每日简报及历史（供 /inbox 简报视图直接展示，不再污染主 Bot 对话列表）
+    let latestDigest: {
+      enabled: boolean;
+      lastSentAt: string | null;
+      content: string | null;
+      stats: { done: number; failed: number; pending: number } | null;
+      history: { sentAt: string; content: string; stats: { done: number; failed: number; pending: number } }[];
+    } | null = null;
     try {
       const dcfg = await getDigestConfig(teamId);
-      let content: string | null = null;
-      let botId: string | null = null;
-      if (dcfg.conversationId) {
+      let content: string | null = dcfg.lastContent ?? null;
+      // 兼容旧数据：如果之前只存在主 Bot 对话里，回退读一次
+      if (!content && dcfg.conversationId) {
         const [msg] = await db
-          .select({ content: schema.messages.content, botId: schema.messages.authorBotId })
+          .select({ content: schema.messages.content })
           .from(schema.messages)
           .where(and(eq(schema.messages.conversationId, dcfg.conversationId), eq(schema.messages.role, 'assistant')))
           .orderBy(desc(schema.messages.seq))
           .limit(1);
-        if (msg) {
-          botId = msg.botId ?? null;
-          const raw = (msg.content as any)?.content;
-          if (typeof raw === 'string') content = raw;
-        }
+        const raw = (msg?.content as any)?.content;
+        if (typeof raw === 'string') content = raw;
       }
+      const history = dcfg.history?.length
+        ? dcfg.history
+        : content && dcfg.lastSentAt
+          ? [{ sentAt: dcfg.lastSentAt, content, stats: dcfg.lastStats ?? { done: 0, failed: 0, pending: 0 } }]
+          : [];
       latestDigest = {
         enabled: dcfg.enabled,
         lastSentAt: dcfg.lastSentAt ?? null,
-        botId,
-        conversationId: dcfg.conversationId ?? null,
         content,
+        stats: dcfg.lastStats ?? null,
+        history,
       };
     } catch { /* ignore */ }
 

@@ -181,7 +181,7 @@ export default function TeamPage() {
           {tab === TEAM_TABS[4].id && (
             <div className="space-y-4">
               <div className="card space-y-3 p-4 sm:p-5">
-                <p className="text-xs text-muted">{t('team.digestDesc')}</p>
+                <div className="font-medium">{t('team.tab.digestCard')}</div>
                 <DigestSettings isAdmin={isAdmin} embedded />
               </div>
               <ProactivitySettings isAdmin={isAdmin} />

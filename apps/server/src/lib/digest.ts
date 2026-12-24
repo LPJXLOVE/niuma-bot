@@ -22,7 +22,19 @@ export const digestConfig = z.object({
   /** 只在工作日发 */
   weekdaysOnly: z.boolean().default(false),
 });
-export type DigestConfig = z.infer<typeof digestConfig> & { conversationId?: string; lastSentAt?: string };
+export interface DigestSnapshot {
+  sentAt: string;
+  content: string;
+  stats: { done: number; failed: number; pending: number };
+}
+
+export type DigestConfig = z.infer<typeof digestConfig> & {
+  conversationId?: string;
+  lastSentAt?: string;
+  lastContent?: string;
+  lastStats?: { done: number; failed: number; pending: number };
+  history?: DigestSnapshot[];
+};
 
 export const digestQueue = new Queue<{ teamId: string }>('digests', { connection: createRedis() });
 
@@ -124,32 +136,59 @@ export async function buildDigest(teamId: string, since: Date) {
   return { markdown: lines.join('\n'), stats: { done: ok, failed: failed.length, pending: pending.length } };
 }
 
-/** 发送简报：写进主 Bot 的「每日简报」对话，并通知 */
-export async function sendDigest(teamId: string) {
+/** 生成并保存简报：存入团队简报记录（保留最近 7 份）并推送通知，不再往主 Bot 聊天列表塞入冗余对话 */
+export async function sendDigest(teamId: string, opts?: { window?: 'since_last' | '24h' }) {
   const cfg = await getDigestConfig(teamId);
   const bots = await db.select().from(schema.bots).where(eq(schema.bots.teamId, teamId)).orderBy(desc(schema.bots.isPrimary), schema.bots.createdAt);
   const primary = bots[0];
   if (!primary) return null;
-  const since = cfg.lastSentAt ? new Date(Math.max(+new Date(cfg.lastSentAt), Date.now() - 7 * 86400_000)) : new Date(Date.now() - 86400_000);
+  const rolling24h = opts?.window === '24h';
+  const since = rolling24h || !cfg.lastSentAt
+    ? new Date(Date.now() - 86400_000)
+    : new Date(Math.max(+new Date(cfg.lastSentAt), Date.now() - 7 * 86400_000));
   const { markdown, stats } = await buildDigest(teamId, since);
 
-  let convId = cfg.conversationId;
-  if (convId) {
-    const [c] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.id, convId), eq(schema.conversations.botId, primary.id)));
-    if (!c) convId = undefined;
-  }
-  if (!convId) {
-    convId = newId('conv');
-    await db.insert(schema.conversations).values({ id: convId, botId: primary.id, title: '📋 每日简报' });
-  }
-  const { nextSeq } = await import('../queue/index.js');
+  const sentAt = new Date().toISOString();
   const date = new Intl.DateTimeFormat('zh-CN', { timeZone: cfg.timezone, month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
   const content = `## 📋 每日简报 · ${date}\n\n${markdown}`;
-  await db.insert(schema.messages).values({ id: newId('msg'), conversationId: convId, authorBotId: primary.id, role: 'assistant', content: { role: 'assistant', content } as any, seq: await nextSeq(convId) });
-  await db.update(schema.conversations).set({ updatedAt: new Date() }).where(eq(schema.conversations.id, convId));
-  await setSetting(DIGEST_KEY(teamId), { ...cfg, conversationId: convId, lastSentAt: new Date().toISOString() });
-  await publish(convId, { type: 'conversation-updated', conversationId: convId });
+  const prevHistory = cfg.history ?? [];
+  // 手动刷新（24h 滚动快照）：如果距离上一份不足 12 小时，原地更新最新一条，避免下拉历史里堆满重复项
+  const replaceLatest = rolling24h && prevHistory.length > 0 && Date.now() - +new Date(prevHistory[0].sentAt) < 12 * 3600_000;
+  const history: DigestSnapshot[] = [{ sentAt, content, stats }, ...(replaceLatest ? prevHistory.slice(1) : prevHistory)].slice(0, 7);
+
+  await setSetting(DIGEST_KEY(teamId), {
+    ...cfg,
+    lastSentAt: sentAt,
+    lastContent: content,
+    lastStats: stats,
+    history,
+  });
   await publishTeam(teamId, { type: 'bots-changed' });
-  await notify({ botId: primary.id, conversationId: convId, kind: 'done', title: '每日简报', body: `完成 ${stats.done} 个任务，失败 ${stats.failed} 个，${stats.pending} 件事等你确认` });
-  return { conversationId: convId, botId: primary.id, content, stats };
+  await notify({ botId: primary.id, kind: 'done', title: '每日简报', body: `完成 ${stats.done} 个任务，失败 ${stats.failed} 个，${stats.pending} 件事等你确认` });
+  return { botId: primary.id, content, stats, sentAt };
+}
+
+/** 按需就某份简报向主助理发起追问：只在用户主动点击时才创建对话 */
+export async function askPrimaryAboutDigest(teamId: string, actorUserId: string | null, content?: string) {
+  const cfg = await getDigestConfig(teamId);
+  const text = (content?.trim() || cfg.lastContent || '').trim();
+  if (!text) throw Object.assign(new Error('暂无可追问的简报'), { statusCode: 400 });
+  const bots = await db.select().from(schema.bots).where(eq(schema.bots.teamId, teamId)).orderBy(desc(schema.bots.isPrimary), schema.bots.createdAt);
+  const primary = bots[0];
+  if (!primary) throw Object.assign(new Error('团队里还没有 Bot'), { statusCode: 400 });
+
+  const convId = newId('conv');
+  const title = '📋 简报追问';
+  await db.insert(schema.conversations).values({ id: convId, botId: primary.id, title });
+  const { nextSeq } = await import('../queue/index.js');
+  await db.insert(schema.messages).values({
+    id: newId('msg'),
+    conversationId: convId,
+    authorBotId: primary.id,
+    authorUserId: actorUserId,
+    role: 'assistant',
+    content: { role: 'assistant', content: text } as any,
+    seq: await nextSeq(convId),
+  });
+  return { botId: primary.id, conversationId: convId };
 }

@@ -14,7 +14,7 @@ export function DigestSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
   const [d, setD] = useState<Digest | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [last, setLast] = useState<{ botId: string; conversationId: string } | null>(null);
+  const [last, setLast] = useState<{ botId: string; conversationId?: string } | null>(null);
   const load = useCallback(() => api<Digest>('/api/settings/digest').then(setD).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
 
@@ -35,7 +35,7 @@ export function DigestSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
     setBusy(true);
     setMsg(null);
     try {
-      const r = await api<{ botId: string; conversationId: string }>('/api/settings/digest/send', { method: 'POST' });
+      const r = await api<{ botId: string; conversationId?: string }>('/api/settings/digest/send', { method: 'POST', body: { window: '24h' } });
       setLast(r);
       setMsg(t('digest.sent'));
       load();
@@ -72,7 +72,7 @@ export function DigestSettings({ isAdmin, embedded }: { isAdmin: boolean; embedd
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <button className="btn" onClick={sendNow} disabled={busy}>{t('digest.sendNow')}</button>
         {(last || (d.conversationId && d.lastSentAt)) && <span className="text-xs text-muted">{t('digest.lastSent', { time: d.lastSentAt ? new Date(d.lastSentAt).toLocaleString(locale) : '' })}</span>}
-        {last && <Link className="text-accent" href={`/b/${last.botId}?c=${last.conversationId}`}>{t('digest.viewLink')}</Link>}
+        {last && <Link className="text-accent" href="/inbox?tab=digest">{t('digest.viewLink')}</Link>}
         {msg && <span className="text-xs">{msg}</span>}
       </div>
     </div>

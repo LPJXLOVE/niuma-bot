@@ -1,9 +1,11 @@
 'use client';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type DecideOpts, type Suggestion, type UserForm } from '@/lib/api';
 import { ApprovalCard, type ApprovalDecision } from '@/components/approval-card';
 import { SuggestionCard } from '@/components/inbox';
+import { Markdown } from '@/components/markdown';
 import { Avatar } from '@/components/avatar';
 import { CheckIcon, MonitorIcon, RefreshIcon, SmartphoneIcon } from '@/components/icons';
 import { LiveView } from '@/components/live-view';
@@ -133,12 +135,18 @@ interface InboxTodayStats {
   costUsd: number | null;
 }
 
+interface InboxDigestItem {
+  sentAt: string;
+  content: string;
+  stats: { done: number; failed: number; pending: number };
+}
+
 interface InboxDigest {
   enabled: boolean;
   lastSentAt: string | null;
-  botId: string | null;
-  conversationId: string | null;
   content: string | null;
+  stats?: { done: number; failed: number; pending: number } | null;
+  history?: InboxDigestItem[];
 }
 
 interface InboxData {
@@ -511,21 +519,44 @@ export default function InboxPage() {
     }
   }
 
+  const router = useRouter();
   const [editingMemId, setEditingMemId] = useState<string | null>(null);
   const [editingMemContent, setEditingMemContent] = useState('');
-  const [digestOpen, setDigestOpen] = useState(false);
+  const [inboxTab, setInboxTab] = useState<'pending' | 'digest' | 'activity'>('pending');
+  const [digestIdx, setDigestIdx] = useState(0);
   const [digestBusy, setDigestBusy] = useState(false);
+  const [digestAskBusy, setDigestAskBusy] = useState(false);
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('tab');
+    if (q === 'pending' || q === 'digest' || q === 'activity') setInboxTab(q);
+  }, []);
 
   async function generateDigestNow() {
     setDigestBusy(true);
     try {
-      await api('/api/settings/digest/send', { method: 'POST' });
+      await api('/api/settings/digest/send', { method: 'POST', body: { window: '24h' } });
       await load();
-      setDigestOpen(true);
+      setDigestIdx(0);
     } catch (e: any) {
       setError(e?.message ?? t('inbox.actionFailed'));
     } finally {
       setDigestBusy(false);
+    }
+  }
+
+  async function askPrimaryDigest(content?: string) {
+    setDigestAskBusy(true);
+    try {
+      const r = await api<{ botId: string; conversationId: string }>('/api/settings/digest/ask', {
+        method: 'POST',
+        body: content ? { content } : {},
+      });
+      router.push(`/b/${r.botId}?c=${r.conversationId}`);
+    } catch (e: any) {
+      setError(e?.message ?? t('inbox.actionFailed'));
+    } finally {
+      setDigestAskBusy(false);
     }
   }
 
@@ -643,177 +674,241 @@ export default function InboxPage() {
     ? data?.approvals.find((a) => a.id === mobileScreen.approvalId && a.toolName === 'request_human_takeover')
     : data?.approvals.find((a) => a.toolName === 'request_human_takeover' && (a.input as any)?.target === 'mobile');
 
+  const digestHistory = data?.latestDigest?.history ?? [];
+  const activeDigest = digestHistory[digestIdx] ?? (data?.latestDigest?.content
+    ? {
+        sentAt: data.latestDigest.lastSentAt ?? '',
+        content: data.latestDigest.content,
+        stats: data.latestDigest.stats ?? { done: 0, failed: 0, pending: 0 },
+      }
+    : null);
+  const activityCount = deliveryGroups.length + routines.length;
+
   return (
     <div className="flex h-full min-h-0">
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
-      <div className="mx-auto max-w-3xl space-y-6">
-        <header className="flex items-center justify-between gap-3">
-          <div>
-            <h1 className="flex items-center gap-2 text-xl font-semibold">
-              <span>{t('inbox.title')}</span>
-              <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] font-normal text-muted">{t('inbox.commandCenter')}</span>
-              {pendingTotal > 0 && (
-                <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn tabular-nums">
-                  {pendingTotal}
-                </span>
-              )}
-            </h1>
-            <p className="mt-0.5 text-xs text-muted">{t('inbox.subtitle')}</p>
+      <div className="mx-auto max-w-4xl space-y-5">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-xl font-semibold">{t('inbox.title')}</h1>
+            <nav className="inline-flex rounded-xl border border-line bg-panel p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setInboxTab('pending')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1 font-medium transition ${inboxTab === 'pending' ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-fg'}`}
+              >
+                <span>{t('inbox.tabPending')}</span>
+                {pendingTotal > 0 && (
+                  <span className={`rounded-full px-1.5 py-0 text-[10px] tabular-nums ${inboxTab === 'pending' ? 'bg-white/20 text-white' : 'bg-warn-soft text-warn'}`}>
+                    {pendingTotal}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInboxTab('digest')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1 font-medium transition ${inboxTab === 'digest' ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-fg'}`}
+              >
+                <span>{t('inbox.tabDigest')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInboxTab('activity')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1 font-medium transition ${inboxTab === 'activity' ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-fg'}`}
+              >
+                <span>{t('inbox.tabActivity')}</span>
+                {activityCount > 0 && (
+                  <span className={`rounded-full px-1.5 py-0 text-[10px] tabular-nums ${inboxTab === 'activity' ? 'bg-white/20 text-white' : 'bg-hover text-muted'}`}>
+                    {activityCount}
+                  </span>
+                )}
+              </button>
+            </nav>
           </div>
-          <button type="button" className="icon-btn" title={tc('refresh')} aria-label={tc('refresh')} onClick={() => void load()}>
-            <RefreshIcon className="size-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/team?tab=%E6%AF%8F%E6%97%A5%E7%AE%80%E6%8A%A5"
+              className="btn h-8 px-2.5 py-0 text-xs text-muted hover:text-fg"
+            >
+              {t('inbox.digestSettings')}
+            </Link>
+            <button type="button" className="icon-btn" title={tc('refresh')} aria-label={tc('refresh')} onClick={() => void load()}>
+              <RefreshIcon className="size-4" />
+            </button>
+          </div>
         </header>
 
         {data?.todayStats && (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="rounded-xl border border-line bg-panel px-3 py-2">
-              <div className="text-[11px] text-muted">{t('inbox.statTodayRuns')}</div>
-              <div className="mt-0.5 text-base font-semibold tabular-nums">
-                {data.todayStats.runs}
-                {data.todayStats.failed > 0 && <span className="ml-1.5 text-xs font-normal text-err">{t('inbox.statFailed', { count: data.todayStats.failed })}</span>}
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-xl border border-line bg-panel px-4 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <span className="flex items-center gap-1.5">
+                <span className="text-muted">{t('inbox.statTodayRuns')}</span>
+                <span className="font-semibold tabular-nums text-fg">{data.todayStats.runs}</span>
+                {data.todayStats.failed > 0 && (
+                  <span className="text-err">{t('inbox.statFailed', { count: data.todayStats.failed })}</span>
+                )}
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="text-muted">{t('inbox.statActive')}</span>
+                <span className="font-semibold tabular-nums text-accent">{data.activeRuns?.length ?? 0}</span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="text-muted">{t('inbox.statTodayTokens')}</span>
+                <span className="font-semibold tabular-nums text-fg">
+                  {data.todayStats.totalTokens >= 1_000_000
+                    ? `${(data.todayStats.totalTokens / 1_000_000).toFixed(1)}M`
+                    : data.todayStats.totalTokens >= 1_000
+                      ? `${Math.round(data.todayStats.totalTokens / 1_000)}k`
+                      : data.todayStats.totalTokens}
+                </span>
+              </span>
             </div>
-            <div className="rounded-xl border border-line bg-panel px-3 py-2">
-              <div className="text-[11px] text-muted">{t('inbox.statActive')}</div>
-              <div className="mt-0.5 text-base font-semibold tabular-nums text-accent">{data.activeRuns?.length ?? 0}</div>
-            </div>
-            <div className="rounded-xl border border-line bg-panel px-3 py-2">
-              <div className="text-[11px] text-muted">{t('inbox.statTodayTokens')}</div>
-              <div className="mt-0.5 text-base font-semibold tabular-nums">
-                {data.todayStats.totalTokens >= 1_000_000
-                  ? `${(data.todayStats.totalTokens / 1_000_000).toFixed(1)}M`
-                  : data.todayStats.totalTokens >= 1_000
-                    ? `${Math.round(data.todayStats.totalTokens / 1_000)}k`
-                    : data.todayStats.totalTokens}
-              </div>
-            </div>
-            <Link href="/usage" className="rounded-xl border border-line bg-panel px-3 py-2 transition hover:border-accent/40 hover:bg-hover/40">
-              <div className="flex items-center justify-between text-[11px] text-muted">
-                <span>{t('inbox.statTodayCost')}</span>
-                <span>{t('inbox.statDetails')}</span>
-              </div>
-              <div className="mt-0.5 text-base font-semibold tabular-nums">
+            <Link href="/usage" className="flex items-center gap-1.5 text-muted transition hover:text-accent">
+              <span>{t('inbox.statTodayCost')}</span>
+              <span className="font-semibold tabular-nums text-fg">
                 {data.todayStats.costUsd !== null ? `$${data.todayStats.costUsd.toFixed(2)}` : '—'}
-              </div>
+              </span>
+              <span>→</span>
             </Link>
           </div>
-        )}
-
-        {data?.latestDigest && (
-          <section aria-label={t('inbox.digestTitle')} className="rounded-2xl border border-line bg-panel px-4 py-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="font-medium text-fg">{t('inbox.digestTitle')}</span>
-                {data.latestDigest.lastSentAt && (
-                  <span className="text-muted">· {relTime(data.latestDigest.lastSentAt, locale)}</span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {data.latestDigest.content && (
-                  <button
-                    type="button"
-                    className="text-muted hover:text-fg hover:underline"
-                    onClick={() => setDigestOpen((v) => !v)}
-                  >
-                    {digestOpen ? t('inbox.digestCollapse') : t('inbox.digestExpand')}
-                  </button>
-                )}
-                {data.latestDigest.botId && data.latestDigest.conversationId && (
-                  <Link
-                    href={`/b/${data.latestDigest.botId}?c=${data.latestDigest.conversationId}`}
-                    className="text-accent hover:underline"
-                  >
-                    {t('inbox.digestOpenChat')}
-                  </Link>
-                )}
-                <button
-                  type="button"
-                  className="btn h-6 px-2 py-0 text-[11px]"
-                  disabled={digestBusy}
-                  onClick={generateDigestNow}
-                >
-                  {digestBusy ? t('inbox.digestGenerating') : t('inbox.digestGenerate')}
-                </button>
-                <Link
-                  href="/team?tab=%E6%AF%8F%E6%97%A5%E7%AE%80%E6%8A%A5"
-                  className="text-muted hover:text-fg hover:underline"
-                >
-                  {t('inbox.digestSettings')}
-                </Link>
-              </div>
-            </div>
-            {!data.latestDigest.content ? (
-              <p className="mt-1.5 text-muted">{t('inbox.digestEmpty')}</p>
-            ) : digestOpen ? (
-              <div className="mt-2.5 max-h-80 overflow-y-auto whitespace-pre-wrap rounded-xl border border-line bg-bg/60 p-3 text-xs leading-relaxed text-fg">
-                {data.latestDigest.content}
-              </div>
-            ) : (
-              <p className="mt-1 line-clamp-2 text-muted">
-                {data.latestDigest.content.replace(/^##[^\n]*\n+/, '').replace(/[#*`]/g, '').slice(0, 180)}
-              </p>
-            )}
-          </section>
-        )}
-
-        {(data?.healthAlerts?.length ?? 0) > 0 && (
-          <section aria-label={t('inbox.healthAlerts')} className="space-y-1.5">
-            {data!.healthAlerts!.map((alert, idx) => (
-              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-err/25 bg-err/5 px-3.5 py-2 text-xs">
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium text-err">{alert.title}</span>
-                  {alert.detail && <span className="ml-2 text-muted">{alert.detail}</span>}
-                </div>
-                <Link href={alert.href} className="shrink-0 font-medium text-accent hover:underline">
-                  {t('inbox.fixNow')}
-                </Link>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {(data?.activeRuns?.length ?? 0) > 0 && (
-          <section aria-label={t('inbox.runningSection')} className="space-y-2">
-            <h2 className="flex items-center gap-1.5 text-xs font-medium text-accent">
-              <span className="size-1.5 animate-pulse rounded-full bg-accent" />
-              {t('inbox.runningCount', { count: data!.activeRuns!.length })}
-            </h2>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {data!.activeRuns!.map((r) => (
-                <Link
-                  key={r.id}
-                  href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)}
-                  className="flex items-center gap-2.5 rounded-xl border border-accent/25 bg-accent-soft/30 px-3 py-2 text-xs transition hover:border-accent/50"
-                >
-                  <Avatar id={r.botId} emoji={r.botAvatar} size={24} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-fg">
-                      {r.conversationKind === 'group' ? t('inbox.groupPrefix', { title: r.conversationTitle }) : r.botName}
-                    </div>
-                    <div className="truncate text-[11px] text-muted">
-                      {r.status === 'waiting_approval' ? t('inbox.waitingApproval') : r.status === 'queued' ? t('inbox.queued') : t('inbox.botRunning', { name: r.botName })} · {relTime(r.createdAt, locale)}
-                    </div>
-                  </div>
-                  <span className="shrink-0 text-accent">{t('inbox.view')}</span>
-                </Link>
-              ))}
-            </div>
-          </section>
         )}
 
         {error && <div className="rounded-xl bg-err/10 px-3 py-2 text-xs text-err">{error}</div>}
 
         {loading && !data ? (
           <div className="py-12 text-center text-sm text-muted">{tc('loading')}</div>
-        ) : (
+        ) : inboxTab === 'digest' ? (
+          <section aria-label={t('inbox.digestTitle')} className="overflow-hidden rounded-2xl border border-line bg-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {digestHistory.length > 1 ? (
+                  <select
+                    className="input h-7 w-auto py-0 text-xs"
+                    value={digestIdx}
+                    onChange={(e) => setDigestIdx(Number(e.target.value))}
+                  >
+                    {digestHistory.map((item, idx) => (
+                      <option key={item.sentAt + idx} value={idx}>
+                        {new Date(item.sentAt).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </option>
+                    ))}
+                  </select>
+                ) : activeDigest?.sentAt ? (
+                  <span className="text-muted">{relTime(activeDigest.sentAt, locale)}</span>
+                ) : (
+                  <span className="text-muted">{t('inbox.digestEmpty')}</span>
+                )}
+                {activeDigest?.stats && (
+                  <span className="flex items-center gap-1.5">
+                    <span className="rounded-full bg-ok/10 px-2 py-0.5 text-[11px] tabular-nums text-ok">
+                      {t('inbox.digestStatDone', { count: activeDigest.stats.done })}
+                    </span>
+                    {activeDigest.stats.failed > 0 && (
+                      <span className="rounded-full bg-err/10 px-2 py-0.5 text-[11px] tabular-nums text-err">
+                        {t('inbox.digestStatFailed', { count: activeDigest.stats.failed })}
+                      </span>
+                    )}
+                    {activeDigest.stats.pending > 0 && (
+                      <span className="rounded-full bg-warn/15 px-2 py-0.5 text-[11px] tabular-nums text-warn">
+                        {t('inbox.digestStatPending', { count: activeDigest.stats.pending })}
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {activeDigest?.content && (
+                  <button
+                    type="button"
+                    disabled={digestAskBusy}
+                    onClick={() => void askPrimaryDigest(activeDigest.content)}
+                    className="btn h-7 px-2.5 py-0 text-xs text-accent"
+                  >
+                    {t('inbox.digestOpenChat')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary h-7 px-3 py-0 text-xs"
+                  disabled={digestBusy}
+                  onClick={generateDigestNow}
+                >
+                  {digestBusy ? t('inbox.digestGenerating') : activeDigest ? t('inbox.digestRefresh') : t('inbox.digestGenerate')}
+                </button>
+              </div>
+            </div>
+            {activeDigest?.content ? (
+              <div className="px-5 py-4 text-sm leading-relaxed">
+                <Markdown text={activeDigest.content} />
+              </div>
+            ) : (
+              <div className="px-5 py-12 text-center text-sm text-muted">
+                {t('inbox.digestEmpty')}
+              </div>
+            )}
+          </section>
+        ) : inboxTab === 'pending' ? (
           <>
+            {(data?.healthAlerts?.length ?? 0) > 0 && (
+              <section aria-label={t('inbox.healthAlerts')} className="space-y-1.5">
+                {data!.healthAlerts!.map((alert, idx) => (
+                  <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-err/25 bg-err/5 px-3.5 py-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-medium text-err">{alert.title}</span>
+                      {alert.detail && <span className="ml-2 text-muted">{alert.detail}</span>}
+                    </div>
+                    <Link href={alert.href} className="shrink-0 font-medium text-accent hover:underline">
+                      {t('inbox.fixNow')}
+                    </Link>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {(data?.activeRuns?.length ?? 0) > 0 && (
+              <section aria-label={t('inbox.runningSection')} className="space-y-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-medium text-accent">
+                  <span className="size-1.5 animate-pulse rounded-full bg-accent" />
+                  {t('inbox.runningCount', { count: data!.activeRuns!.length })}
+                </h2>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {data!.activeRuns!.map((r) => (
+                    <Link
+                      key={r.id}
+                      href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)}
+                      className="flex items-center gap-2.5 rounded-xl border border-accent/25 bg-accent-soft/30 px-3 py-2 text-xs transition hover:border-accent/50"
+                    >
+                      <Avatar id={r.botId} emoji={r.botAvatar} size={24} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-fg">
+                          {r.conversationKind === 'group' ? t('inbox.groupPrefix', { title: r.conversationTitle }) : r.botName}
+                        </div>
+                        <div className="truncate text-[11px] text-muted">
+                          {r.status === 'waiting_approval' ? t('inbox.waitingApproval') : r.status === 'queued' ? t('inbox.queued') : t('inbox.botRunning', { name: r.botName })} · {relTime(r.createdAt, locale)}
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-accent">{t('inbox.view')}</span>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {pendingTotal === 0 && (
-              <div className="flex items-center gap-2.5 rounded-2xl border border-line bg-panel/60 px-4 py-3 text-sm text-muted">
-                <span className="flex size-6 items-center justify-center rounded-full bg-ok/15 text-ok">
-                  <CheckIcon className="size-3.5" />
-                </span>
-                <span>{t('inbox.emptyPending')}</span>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-panel/60 px-4 py-3.5 text-sm text-muted">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-6 items-center justify-center rounded-full bg-ok/15 text-ok">
+                    <CheckIcon className="size-3.5" />
+                  </span>
+                  <span>{t('inbox.emptyPending')}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInboxTab('digest')}
+                  className="text-xs font-medium text-accent hover:underline"
+                >
+                  {t('inbox.viewDigestBtn')}
+                </button>
               </div>
             )}
 
@@ -1095,6 +1190,14 @@ export default function InboxPage() {
                   ))}
                 </div>
               </section>
+            )}
+          </>
+        ) : (
+          <>
+            {deliveryGroups.length === 0 && routines.length === 0 && (
+              <div className="rounded-2xl border border-line bg-panel/60 px-4 py-10 text-center text-sm text-muted">
+                {t('inbox.activityEmpty')}
+              </div>
             )}
 
             {deliveryGroups.length > 0 && (

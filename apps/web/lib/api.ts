@@ -426,7 +426,8 @@ export interface AppNotification {
   rootGroupId?: string | null;
 }
 export const globalEventsUrl = () => withToken(`${API_URL}/api/events`);
-export const notificationLink = (n: Pick<AppNotification, 'botId' | 'conversationId' | 'conversationKind' | 'rootGroupId'>) => {
+export const notificationLink = (n: Pick<AppNotification, 'botId' | 'conversationId' | 'conversationKind' | 'rootGroupId'> & { title?: string }) => {
+  if (!n.conversationId && n.title === '每日简报') return '/inbox?tab=digest';
   if (n.conversationKind === 'group' && n.conversationId) {
     return groupTopicHref(n.rootGroupId || n.conversationId, n.conversationId);
   }
