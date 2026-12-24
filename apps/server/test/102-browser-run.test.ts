@@ -569,6 +569,22 @@ describe('browser_run 入参 Schema：宽容归一化与 JSON Schema 导出', ()
     });
   });
 
+  it('target.ref 传数字（如 16）时自动归一化为字符串 "16"', async () => {
+    const res = await schema.validate!({
+      steps: [{
+        action: 'upload',
+        target: { ref: 16 },
+        paths: ['/workspace/.bots/bot_lxh49gda8jw3z7uc/douyin/EP-45/video.mp4'],
+        timeoutSec: 300,
+        expect: { text: ['填写作品标题', '上传成功'], failOn: ['上传失败', '视频审核未通过'] },
+      }],
+      view: 'none',
+    });
+    assert.equal(res.success, true);
+    assert.equal((res as any).value.steps[0].target.ref, '16');
+    assert.equal((res as any).value.view, 'none');
+  });
+
   it('steps 为空或非法 action 仍然拒绝', async () => {
     const empty = await schema.validate!({ steps: [] });
     assert.equal(empty.success, false);

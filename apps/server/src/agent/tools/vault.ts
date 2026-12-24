@@ -6,6 +6,7 @@ import { audit } from '../../lib/audit.js';
 import { domainMatches, getSecret } from '../../lib/vault.js';
 import type { RunContext } from '../approval.js';
 import { browserCall } from './browser-backend.js';
+import { browserRefSchema } from './sandbox.js';
 
 /** 保险箱：只暴露名称，填写时由服务端取值，模型看不到明文 */
 export function vaultTools(ctx: RunContext): ToolSet {
@@ -24,7 +25,7 @@ export function vaultTools(ctx: RunContext): ToolSet {
       inputSchema: z.object({
         name: z.string(),
         field: z.enum(['username', 'password', 'value']),
-        ref: z.string(),
+        ref: browserRefSchema,
         submit: z.boolean().optional(),
       }),
       execute: async ({ name, field, ref, submit }) => {

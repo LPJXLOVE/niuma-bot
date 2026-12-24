@@ -22,6 +22,11 @@ import { selectionNote } from '../../mobile/state.js';
 import { screenKey } from '../progress.js';
 import type { RunContext } from '../approval.js';
 
+/** 手机元素编号：兼容正整数与纯数字字符串（如 "16"），统一规范为正整数 */
+const mobileRefSchema = z
+  .union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)])
+  .transform((v) => Number(v));
+
 /**
  * 原生手机工具集：仅在当前团队配置了手机设备时注入。
  * - 设备级互斥锁（withMobileLock）：多 Bot 并发操作同一台手机自动排队
@@ -179,7 +184,7 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
           .array(
             z.object({
               action: z.enum(['tap', 'type', 'swipe', 'press_key', 'open_app', 'wait']),
-              ref: z.number().int().positive().optional().describe('上次快照的元素编号（适合第 1 步）'),
+              ref: mobileRefSchema.optional().describe('上次快照的元素编号（适合第 1 步）'),
               target: z
                 .object({
                   text: z.string().optional().describe('元素文字或无障碍描述'),
@@ -311,7 +316,7 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
       description: '点击手机屏幕：优先传 mobile_snapshot 返回的元素编号 ref；元素没有编号时再传坐标 x, y 和说明 label。',
       inputSchema: z.object({
         deviceId: z.string().optional(),
-        ref: z.number().int().positive().optional().describe('mobile_snapshot 返回的元素编号'),
+        ref: mobileRefSchema.optional().describe('mobile_snapshot 返回的元素编号'),
         x: z.number().optional().describe('屏幕 X 坐标（未传 ref 时必填）'),
         y: z.number().optional().describe('屏幕 Y 坐标（未传 ref 时必填）'),
         label: z.string().optional().describe('点击目标的名称说明（用于风险审计）'),
@@ -379,7 +384,7 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
       description: '在手机当前聚焦的输入框里输入文字（支持中文）。可先传 ref 自动点击聚焦再输入。',
       inputSchema: z.object({
         deviceId: z.string().optional(),
-        ref: z.number().int().positive().optional().describe('可选：先点击这个输入框元素再输入'),
+        ref: mobileRefSchema.optional().describe('可选：先点击这个输入框元素再输入'),
         text: z.string().describe('要输入的文字'),
         clear: z.boolean().optional().describe('输入前是否清空原有内容'),
         submit: z.boolean().optional().describe('输入完成后是否按回车/搜索键'),
@@ -407,7 +412,7 @@ export async function mobileTools(ctx: RunContext): Promise<ToolSet> {
         deviceId: z.string().optional(),
         name: z.string().min(1).describe('保险箱里的凭据名称'),
         field: z.enum(['username', 'password', 'value']),
-        ref: z.number().int().positive().optional().describe('可选：先点击该输入框编号再填入'),
+        ref: mobileRefSchema.optional().describe('可选：先点击该输入框编号再填入'),
         clear: z.boolean().optional(),
         submit: z.boolean().optional(),
       }),

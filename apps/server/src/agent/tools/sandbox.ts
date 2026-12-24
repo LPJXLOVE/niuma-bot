@@ -35,6 +35,11 @@ async function snapshotOnce(bot: RunContext['bot'], runId: string) {
   await takeSnapshot(bot, runId).then((r) => { if (!r.ok) console.warn('[snapshot]', bot.id, r.reason); }).catch((e) => console.error('[snapshot] 出错', e?.message ?? e));
 }
 
+/** 浏览器元素编号：快照中表现为数字（如 16），同时兼容字符串与非负整数，统一规范为字符串 */
+export const browserRefSchema = z
+  .union([z.string(), z.number().int().nonnegative()])
+  .transform((v) => String(v));
+
 const BROWSER_RUN_VIEWS = new Set(['elements', 'full', 'none'] as const);
 type BrowserRunView = 'elements' | 'full' | 'none';
 
@@ -49,7 +54,7 @@ const browserRunExpectSchema = z.looseObject({
 const browserRunStepSchema = z.looseObject({
   action: z.enum(['click', 'type', 'press', 'select', 'upload', 'navigate', 'scroll', 'hover', 'wait']),
   target: z.object({
-    ref: z.string().optional(),
+    ref: browserRefSchema.optional(),
     text: z.string().optional(),
     label: z.string().optional(),
     placeholder: z.string().optional(),
@@ -430,7 +435,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     } as any),
     browser_click: tool({
       description: '点击页面元素（编号来自最近一次快照）。如果点击打开了新标签页，会自动切换过去。double=true 双击，button=right 右键。',
-      inputSchema: z.object({ ref: z.string(), double: z.boolean().optional(), button: z.enum(['left', 'right', 'middle']).optional() }),
+      inputSchema: z.object({ ref: browserRefSchema, double: z.boolean().optional(), button: z.enum(['left', 'right', 'middle']).optional() }),
       execute: (input) => browser({ action: 'click', ...input }),
     }),
     browser_click_xy: tool({
@@ -446,32 +451,32 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     }),
     browser_hover: tool({
       description: '把鼠标移到元素上（展开悬停菜单、显示提示）',
-      inputSchema: z.object({ ref: z.string() }),
+      inputSchema: z.object({ ref: browserRefSchema }),
       execute: ({ ref }) => browser({ action: 'hover', ref }),
     }),
     browser_type: tool({
       description: '在输入框中填入文字（会覆盖原内容），submit=true 时随后按回车',
-      inputSchema: z.object({ ref: z.string(), text: z.string(), submit: z.boolean().optional() }),
+      inputSchema: z.object({ ref: browserRefSchema, text: z.string(), submit: z.boolean().optional() }),
       execute: (input) => browser({ action: 'type', ...input }),
     }),
     browser_select: tool({
       description: '在原生下拉框（select）里选择选项，传选项的显示文字，多选传多个；ref 是单选框、勾选框、开关时确保它被选中（已选中不会被点掉）。网页自己做的下拉框请先 browser_click 打开再点选项',
-      inputSchema: z.object({ ref: z.string(), values: z.array(z.string()).min(1) }),
+      inputSchema: z.object({ ref: browserRefSchema, values: z.array(z.string()).min(1) }),
       execute: (input) => browser({ action: 'select', ...input }),
     }),
     browser_drag: tool({
       description: '把一个元素拖到另一个元素上（排序、看板、拖拽上传区）',
-      inputSchema: z.object({ from: z.string(), to: z.string() }),
+      inputSchema: z.object({ from: browserRefSchema, to: browserRefSchema }),
       execute: (input) => browser({ action: 'drag', ...input }),
     }),
     browser_upload: tool({
       description: '上传云电脑上的文件。优先使用快照中 [文件上传] 的编号（支持隐藏上传框）；也可传会打开文件选择器的上传按钮编号。根据名称和接受类型选择对应控件，封面图片不要选视频上传框。',
-      inputSchema: z.object({ ref: z.string(), paths: z.array(z.string()).min(1).describe('云电脑里的文件路径，例如 /workspace/report.pdf') }),
+      inputSchema: z.object({ ref: browserRefSchema, paths: z.array(z.string()).min(1).describe('云电脑里的文件路径，例如 /workspace/report.pdf') }),
       execute: (input) => browser({ action: 'upload', ...input }),
     }),
     browser_download: tool({
       description: '下载文件到云电脑的 /workspace/downloads：传要点击的下载按钮/链接编号，或直接传下载地址',
-      inputSchema: z.object({ ref: z.string().optional(), url: z.string().optional() }),
+      inputSchema: z.object({ ref: browserRefSchema.optional(), url: z.string().optional() }),
       execute: (input) => (input.ref || input.url ? browser({ action: 'download', ...input }) : Promise.resolve({ error: '请提供 ref 或 url' })),
     }),
     browser_wait: tool({
@@ -487,7 +492,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
         until: z.array(z.string()).max(10).optional(),
         failOn: z.array(z.string()).max(10).optional(),
         gone: z.string().optional(),
-        ref: z.string().optional(),
+        ref: browserRefSchema.optional(),
         xhr: z.string().optional().describe('等待 URL 包含该字符串的 XHR/Fetch 请求完成'),
         xhrStatus: z.number().int().optional().describe('配合 xhr 使用，限定期望的 HTTP 状态码（如 200）'),
         timeoutSec: z.number().int().min(1).max(600).optional(),
@@ -589,7 +594,7 @@ export function sandboxTools(ctx: RunContext): ToolSet {
     }),
     browser_extract: tool({
       description: '提取数据：不传 ref 时把页面里所有表格转成 Markdown；传 ref 时返回该元素的完整文字（以及其中的表格）。适合抓取列表、价格表、报表。',
-      inputSchema: z.object({ ref: z.string().optional() }),
+      inputSchema: z.object({ ref: browserRefSchema.optional() }),
       execute: (input) => browser({ action: 'extract', ...input }),
     }),
     browser_network: tool({
