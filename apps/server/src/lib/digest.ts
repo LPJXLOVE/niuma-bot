@@ -136,6 +136,17 @@ export async function buildDigest(teamId: string, since: Date) {
   return { markdown: lines.join('\n'), stats: { done: ok, failed: failed.length, pending: pending.length } };
 }
 
+/** 实时计算过去 24 小时简报（纯 SQL，0 Token、不写库、不发通知、不触碰主 Bot 对话） */
+export async function getLiveDigest(teamId: string): Promise<DigestSnapshot> {
+  const cfg = await getDigestConfig(teamId);
+  const since = new Date(Date.now() - 86400_000);
+  const { markdown, stats } = await buildDigest(teamId, since);
+  const sentAt = new Date().toISOString();
+  const date = new Intl.DateTimeFormat('zh-CN', { timeZone: cfg.timezone, month: 'long', day: 'numeric', weekday: 'short' }).format(new Date());
+  const content = `## 📋 每日简报 · ${date}\n\n${markdown}`;
+  return { sentAt, content, stats };
+}
+
 /** 生成并保存简报：存入团队简报记录（保留最近 7 份）并推送通知，不再往主 Bot 聊天列表塞入冗余对话 */
 export async function sendDigest(teamId: string, opts?: { window?: 'since_last' | '24h' }) {
   const cfg = await getDigestConfig(teamId);

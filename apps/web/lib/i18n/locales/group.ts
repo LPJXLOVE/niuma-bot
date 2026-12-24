@@ -378,6 +378,7 @@ export const groupMessages = {
   'inbox.activityEmpty': { 'zh-CN': '暂无近期交付或定时任务', en: 'No recent deliveries or routines' },
   'inbox.viewDigestBtn': { 'zh-CN': '查看每日简报 →', en: 'View Daily Digest →' },
   'inbox.digestTitle': { 'zh-CN': '📋 每日简报', en: '📋 Daily Digest' },
+  'inbox.digestLiveOption': { 'zh-CN': '实时 · 过去 24 小时', en: 'Live · Last 24h' },
   'inbox.digestEmpty': { 'zh-CN': '暂无', en: 'None yet' },
   'inbox.digestGenerate': { 'zh-CN': '生成简报', en: 'Generate' },
   'inbox.digestRefresh': { 'zh-CN': '刷新', en: 'Refresh' },

@@ -1,5 +1,5 @@
 import { getPrefs, updatePrefs } from '../lib/sidebar-prefs.js';
-import { getDigestConfig } from '../lib/digest.js';
+import { getDigestConfig, getLiveDigest } from '../lib/digest.js';
 import { listConnectors } from '../lib/connectors.js';
 import { listFactories, listRuns as listFactoryRuns } from '../lib/factories.js';
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
@@ -273,38 +273,24 @@ export async function notificationRoutes(app: FastifyInstance) {
         rootGroupId: x.conversationKind === 'group' ? (x.conversationParentId ?? x.a.conversationId) : null,
       }));
 
-    // 最近一份每日简报及历史（供 /inbox 简报视图直接展示，不再污染主 Bot 对话列表）
+    // 每日简报：实时过去 24h 快照（Pull，0 通知）+ 定时归档历史（Push）
     let latestDigest: {
       enabled: boolean;
       lastSentAt: string | null;
       content: string | null;
       stats: { done: number; failed: number; pending: number } | null;
+      live: { sentAt: string; content: string; stats: { done: number; failed: number; pending: number } } | null;
       history: { sentAt: string; content: string; stats: { done: number; failed: number; pending: number } }[];
     } | null = null;
     try {
-      const dcfg = await getDigestConfig(teamId);
-      let content: string | null = dcfg.lastContent ?? null;
-      // 兼容旧数据：如果之前只存在主 Bot 对话里，回退读一次
-      if (!content && dcfg.conversationId) {
-        const [msg] = await db
-          .select({ content: schema.messages.content })
-          .from(schema.messages)
-          .where(and(eq(schema.messages.conversationId, dcfg.conversationId), eq(schema.messages.role, 'assistant')))
-          .orderBy(desc(schema.messages.seq))
-          .limit(1);
-        const raw = (msg?.content as any)?.content;
-        if (typeof raw === 'string') content = raw;
-      }
-      const history = dcfg.history?.length
-        ? dcfg.history
-        : content && dcfg.lastSentAt
-          ? [{ sentAt: dcfg.lastSentAt, content, stats: dcfg.lastStats ?? { done: 0, failed: 0, pending: 0 } }]
-          : [];
+      const [dcfg, live] = await Promise.all([getDigestConfig(teamId), getLiveDigest(teamId)]);
+      const history = dcfg.history ?? [];
       latestDigest = {
         enabled: dcfg.enabled,
         lastSentAt: dcfg.lastSentAt ?? null,
-        content,
-        stats: dcfg.lastStats ?? null,
+        content: dcfg.lastContent ?? live.content,
+        stats: dcfg.lastStats ?? live.stats,
+        live,
         history,
       };
     } catch { /* ignore */ }

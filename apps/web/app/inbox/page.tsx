@@ -146,6 +146,7 @@ interface InboxDigest {
   lastSentAt: string | null;
   content: string | null;
   stats?: { done: number; failed: number; pending: number } | null;
+  live?: InboxDigestItem | null;
   history?: InboxDigestItem[];
 }
 
@@ -535,7 +536,7 @@ export default function InboxPage() {
   async function generateDigestNow() {
     setDigestBusy(true);
     try {
-      await api('/api/settings/digest/send', { method: 'POST', body: { window: '24h' } });
+      // 前台刷新只拉取实时过去 24h 报表，不触发定时推送、不发通知、不写主 Bot 对话
       await load();
       setDigestIdx(0);
     } catch (e: any) {
@@ -674,14 +675,11 @@ export default function InboxPage() {
     ? data?.approvals.find((a) => a.id === mobileScreen.approvalId && a.toolName === 'request_human_takeover')
     : data?.approvals.find((a) => a.toolName === 'request_human_takeover' && (a.input as any)?.target === 'mobile');
 
-  const digestHistory = data?.latestDigest?.history ?? [];
-  const activeDigest = digestHistory[digestIdx] ?? (data?.latestDigest?.content
-    ? {
-        sentAt: data.latestDigest.lastSentAt ?? '',
-        content: data.latestDigest.content,
-        stats: data.latestDigest.stats ?? { done: 0, failed: 0, pending: 0 },
-      }
-    : null);
+  const digestOptions: Array<InboxDigestItem & { isLive?: boolean }> = [
+    ...(data?.latestDigest?.live ? [{ ...data.latestDigest.live, isLive: true }] : []),
+    ...(data?.latestDigest?.history ?? []),
+  ];
+  const activeDigest = digestOptions[digestIdx] ?? digestOptions[0] ?? null;
   const activityCount = deliveryGroups.length + routines.length;
 
   return (
@@ -781,18 +779,22 @@ export default function InboxPage() {
           <section aria-label={t('inbox.digestTitle')} className="overflow-hidden rounded-2xl border border-line bg-panel">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                {digestHistory.length > 1 ? (
+                {digestOptions.length > 1 ? (
                   <select
                     className="input h-7 w-auto py-0 text-xs"
                     value={digestIdx}
                     onChange={(e) => setDigestIdx(Number(e.target.value))}
                   >
-                    {digestHistory.map((item, idx) => (
+                    {digestOptions.map((item, idx) => (
                       <option key={item.sentAt + idx} value={idx}>
-                        {new Date(item.sentAt).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        {item.isLive
+                          ? t('inbox.digestLiveOption')
+                          : new Date(item.sentAt).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                       </option>
                     ))}
                   </select>
+                ) : activeDigest?.isLive ? (
+                  <span className="text-muted">{t('inbox.digestLiveOption')}</span>
                 ) : activeDigest?.sentAt ? (
                   <span className="text-muted">{relTime(activeDigest.sentAt, locale)}</span>
                 ) : (
