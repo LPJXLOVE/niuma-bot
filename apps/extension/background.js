@@ -347,7 +347,11 @@ function notifyNetworkWaiters(tabId, entry) {
   for (const fn of [...set]) fn(entry);
 }
 
-const hasDebugger = () => chrome.permissions.contains({ permissions: ['debugger'] });
+const hasDebugger = async () => {
+  if (!(await chrome.permissions.contains({ permissions: ['debugger'] }).catch(() => false))) return false;
+  const { fullControl = true } = await store.get({ fullControl: true });
+  return !!fullControl;
+};
 
 /**
  * chrome.debugger.sendCommand 本身没有超时：页面卡死或弹出未被拦截的原生阻塞框（如 print / beforeunload）

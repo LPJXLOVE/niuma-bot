@@ -22,7 +22,9 @@ const ext = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-'));
 fs.cpSync(EXT_SRC, ext, { recursive: true });
 if (!strict) {
   const m = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
-  m.host_permissions = wildcard ? ['http://*/*', 'https://*/*'] : ['http://127.0.0.1/*', 'http://localhost/*']; if (!nodebug) m.permissions.push('debugger');
+  m.host_permissions = wildcard ? ['http://*/*', 'https://*/*'] : ['http://127.0.0.1/*', 'http://localhost/*'];
+  if (nodebug) m.permissions = m.permissions.filter((p) => p !== 'debugger');
+  else if (!m.permissions.includes('debugger')) m.permissions.push('debugger');
   fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(m));
 }
 

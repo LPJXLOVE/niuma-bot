@@ -38,7 +38,11 @@ async function render() {
   const sites = origins.filter((o) => o !== `${mine}/*` && !/^\*:\/\/|^https?:\/\/\*\/\*$/.test(o));
   const all = await allSitesGranted();
   $('auto').checked = all;
-  $('shot').checked = await chrome.permissions.contains({ permissions: ['debugger'] });
+  const [hasDebugPerm, { fullControl = true }] = await Promise.all([
+    chrome.permissions.contains({ permissions: ['debugger'] }).catch(() => false),
+    store.get({ fullControl: true }),
+  ]);
+  $('shot').checked = hasDebugPerm && !!fullControl;
   $('sitesBox').hidden = !paired || all || !sites.length;
   $('sitesTitle').textContent = `已允许的网站 (${sites.length})`;
   $('sites').replaceChildren(...sites.map((o) => el('div', { className: 'row' },
@@ -220,15 +224,10 @@ async function suggestServer() {
     else showDetectedServer('');
   } catch { /* 预填只是方便，失败不影响 */ }
 }
-// 在 macOS Chrome 上，从 popup 直接调用 chrome.permissions.request 会导致弹窗失焦销毁、授权被中止；
-// 开启权限时改用独立常驻标签页（grant.html）完成原生确认，关闭权限则直接在弹窗移除。
+// Chrome MV3 不允许将 debugger 声明为 optional_permissions，已在 manifest.permissions 中声明；
+// 这里通过 storage.fullControl 控制是否启用完整操作（CDP 截图/拖拽/真实点击），即时生效且不触发弹窗关闭。
 $('shot').onchange = async () => {
-  if ($('shot').checked) {
-    $('shot').checked = false;
-    await chrome.tabs.create({ url: chrome.runtime.getURL('grant.html?mode=debugger') });
-    return;
-  }
-  await chrome.permissions.remove({ permissions: ['debugger'] });
+  await store.set({ fullControl: $('shot').checked });
   render();
 };
 // 「自动允许所有网站」：申请 http / https 的通配权限，Chrome 会弹出自己的确认框。
