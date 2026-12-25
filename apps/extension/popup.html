@@ -190,7 +190,9 @@
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding-top: 8px; border-top: 1px solid var(--line);
   }
-  .note { margin: 8px 0 0; font-size: 11px; color: var(--muted); text-align: center; }
+  .note { margin: 10px 0 0; font-size: 11px; color: var(--muted); text-align: center; }
+  .note a { color: var(--accent); text-decoration: none; font-weight: 500; }
+  .note a:hover { text-decoration: underline; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -224,7 +226,10 @@
         <button id="connectCode" class="full">用配对码连接</button>
       </div>
     </details>
-    <p class="note">仅在「Niuma Bot」标签组内操作</p>
+    <p class="note">
+      仅在「Niuma Bot」标签组内操作 ·
+      <a href="https://lpjxlove.github.io/niuma-bot/" target="_blank" rel="noopener noreferrer">下载客户端 ↗</a>
+    </p>
   </section>
 
   <section id="connBox" class="server-card" hidden>
