@@ -64,6 +64,21 @@ export interface PickedElement {
   screenRect?: { x: number; y: number; width: number; height: number } | null;
 }
 
+export function pickedElementLabel(item: PickedElement, locale?: string): string {
+  const text = (item.text || item.ariaLabel || item.placeholder || '').trim();
+  if (text) return text;
+  const en = locale?.startsWith('en');
+  if (!item.found) return en ? `Point (${item.x}, ${item.y})` : `位置 (${item.x}, ${item.y})`;
+  const tag = (item.tag || '').toLowerCase();
+  const role = (item.role || '').toLowerCase();
+  if (tag === 'button' || role === 'button') return en ? 'Button' : '按钮';
+  if (tag === 'input' || tag === 'textarea' || role === 'textbox') return en ? 'Input' : '输入框';
+  if (tag === 'a' || role === 'link') return en ? 'Link' : '链接';
+  if (tag === 'img' || tag === 'svg') return en ? 'Image' : '图片';
+  if (tag === 'select' || role === 'combobox') return en ? 'Dropdown' : '下拉框';
+  return en ? 'Selected element' : '选中元素';
+}
+
 export function formatPickedElementPrompt(item: PickedElement): string {
   const parts: string[] = [];
   if (item.found) {
@@ -93,7 +108,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   /** 传了才显示准星图标：点击云电脑画面中的任意元素，高亮预览后作为 Chip 引用到聊天输入框 */
   onPickElement?: (el: PickedElement) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tc = useMessages(chatMessages);
   const screen = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -567,15 +582,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
                     width: `${Math.min(100, (picked.screenRect.width / size.width) * 100)}%`,
                     height: `${Math.min(100, (picked.screenRect.height / size.height) * 100)}%`,
                   }}
-                >
-                  <span
-                    className={`absolute left-0 whitespace-nowrap rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] leading-none text-white shadow-sm ${
-                      picked.screenRect.y < 26 ? 'top-1' : '-top-5'
-                    }`}
-                  >
-                    {picked.tag || 'el'}
-                  </span>
-                </div>
+                />
               )}
               {picked && (
                 <div
@@ -583,14 +590,9 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
                   title={[picked.selector, picked.pageTitle, picked.url].filter(Boolean).join('\n') || undefined}
                   className="absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-line/80 bg-panel/95 py-1 pr-1.5 pl-3 text-xs shadow-lg backdrop-blur-md"
                 >
-                  <span className="shrink-0 font-mono text-[11px] font-medium text-accent">
-                    {picked.found ? `<${picked.tag || 'el'}>` : `${picked.x},${picked.y}`}
+                  <span className="max-w-[220px] truncate text-fg">
+                    {pickedElementLabel(picked, locale)}
                   </span>
-                  {(picked.text || picked.ariaLabel || picked.placeholder) && (
-                    <span className="max-w-[200px] truncate text-fg">
-                      {picked.text || picked.ariaLabel || picked.placeholder}
-                    </span>
-                  )}
                   <button
                     type="button"
                     onClick={() => {

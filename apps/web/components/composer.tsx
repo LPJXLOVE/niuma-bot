@@ -7,7 +7,7 @@ import { useI18n, useMessages } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { Avatar } from './avatar';
 import { FolderIcon, PlayIcon, PlusIcon, SendIcon, StopIcon, XIcon } from './icons';
-import { formatPickedElementPrompt, type PickedElement } from './live-view';
+import { formatPickedElementPrompt, pickedElementLabel, type PickedElement } from './live-view';
 import { FileChip } from './media';
 
 export interface Mentionable { id: string; name: string; avatar: string; description?: string }
@@ -43,7 +43,7 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
   onRemovePickedElement?: (id: string) => void;
   onClearPickedElements?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tc = useMessages(chatMessages);
   const resolvedMentionLabel = mentionLabel ?? tc('composer.defaultMentionLabel');
   const resolvedQueueLabel = queueLabel ?? tc('composer.defaultQueueLabel');
@@ -236,8 +236,7 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
           {pickedElements.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 px-2.5 pt-1.5 pb-0.5">
               {pickedElements.map((el) => {
-                const label = el.text || el.ariaLabel || el.placeholder || '';
-                const display = label || (el.found ? `<${el.tag || 'el'}>` : `${el.x},${el.y}`);
+                const display = pickedElementLabel(el, locale);
                 const tip = [el.found ? `<${el.tag || 'el'}>${el.ref ? ` #${el.ref}` : ''}` : null, el.selector, el.pageTitle].filter(Boolean).join('\n');
                 return (
                   <span
@@ -249,7 +248,7 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
                       <circle cx="12" cy="12" r="7" />
                       <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
                     </svg>
-                    <span className={`max-w-[160px] truncate ${label ? '' : 'font-mono text-[11px]'}`}>{display}</span>
+                    <span className="max-w-[160px] truncate">{display}</span>
                     {onRemovePickedElement && (
                       <button
                         type="button"
