@@ -13,6 +13,10 @@ const desktopApi = {
   notify: (payload: DesktopNotifyPayload) => ipcRenderer.send('desktop:notify', payload),
   setBadgeCount: (count: number) => ipcRenderer.send('desktop:set-badge', count),
   openServerSettings: () => ipcRenderer.send('desktop:open-settings'),
+  openExternal: (url: string) => ipcRenderer.invoke('desktop:open-external', url) as Promise<boolean>,
+  canResetLocalPassword: () => ipcRenderer.invoke('desktop:can-reset-local-password') as Promise<boolean>,
+  resetLocalPassword: (payload: { email?: string; password: string }) =>
+    ipcRenderer.invoke('desktop:reset-local-password', payload) as Promise<{ ok: boolean; email?: string; error?: string }>,
   onQuickChat: (callback: () => void) => {
     const handler = () => callback();
     ipcRenderer.on('openbot:quick-chat', handler);

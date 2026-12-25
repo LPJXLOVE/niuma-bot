@@ -6,6 +6,7 @@ import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
 import { audit, auditReq } from '../lib/audit.js';
 import {
+  adminTokenMatches,
   clearLoginFailures,
   createSession,
   deleteSession,
@@ -114,6 +115,29 @@ export async function authRoutes(app: FastifyInstance) {
     if (!u || !(await verifyPassword(b.current, u.passwordHash))) return reply.code(400).send({ error: '当前密码不正确' });
     await db.update(schema.users).set({ passwordHash: await hashPassword(b.next) }).where(eq(schema.users.id, u.id));
     return { ok: true };
+  });
+
+  /** 纯本地桌面端忘记密码重置：仅允许本机回环直连 + ADMIN_TOKEN 鉴权，保留所有数据 */
+  app.post('/api/auth/local-reset-password', async (req, reply) => {
+    const addr = req.socket?.remoteAddress ?? '';
+    const isLoopback = !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host']
+      && (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1');
+    if (!isLoopback || !adminTokenMatches(req.headers.authorization, config.adminToken)) {
+      return reply.code(403).send({ error: '仅允许本机桌面端重置密码' });
+    }
+    const b = z.object({ email: email.optional(), next: password }).parse(req.body);
+    const [u] = b.email
+      ? await db.select().from(schema.users).where(eq(schema.users.email, b.email)).limit(1)
+      : await db.select().from(schema.users).where(eq(schema.users.role, 'owner')).limit(1);
+    if (!u) return reply.code(404).send({ error: '未找到本机账号' });
+    await db.update(schema.users).set({ passwordHash: await hashPassword(b.next) }).where(eq(schema.users.id, u.id));
+    await db.delete(schema.sessions).where(eq(schema.sessions.userId, u.id));
+    await clearLoginFailures(req.ip);
+    const teams = await myTeams(u.id);
+    if (teams[0]) {
+      await audit({ teamId: teams[0].id, actor: { type: 'system', name: '本机桌面端' }, action: 'auth.local_reset_password', summary: `本机重置了 ${u.email} 的登录密码` });
+    }
+    return { ok: true, email: u.email };
   });
 
   // ---------------- 团队 ----------------

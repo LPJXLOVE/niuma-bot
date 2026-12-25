@@ -22,6 +22,9 @@ export interface OpenBotDesktopBridge {
   notify: (payload: { title: string; body?: string; link?: string; tag?: string }) => void;
   setBadgeCount: (count: number) => void;
   openServerSettings: () => void;
+  openExternal?: (url: string) => Promise<boolean>;
+  canResetLocalPassword?: () => Promise<boolean>;
+  resetLocalPassword?: (payload: { email?: string; password: string }) => Promise<{ ok: boolean; email?: string; error?: string }>;
   onQuickChat: (callback: () => void) => () => void;
   onNavigate: (callback: (path: string) => void) => () => void;
   /** 旧版桌面端没有 */

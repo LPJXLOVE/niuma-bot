@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CopyButton } from '@/components/tool-card';
 import { API_URL, api, type AuthState } from '@/lib/api';
+import { getDesktopBridge } from '@/lib/desktop';
 import { useI18n, useMessages } from '@/lib/i18n';
 import { pagesMessages } from '@/lib/i18n/locales/pages';
 
@@ -144,6 +145,14 @@ export function BrowserExtensionSettings() {
     void probeExt();
   }
 
+  const openStore = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const openExt = getDesktopBridge()?.openExternal;
+    if (openExt) {
+      e.preventDefault();
+      void openExt(CHROME_STORE_URL);
+    }
+  };
+
   if (isAdmin === false) {
     return <div className="card p-4 text-xs text-muted">{t('ext.adminOnly')}</div>;
   }
@@ -183,7 +192,7 @@ export function BrowserExtensionSettings() {
               {t('ext.offlineHint')}
             </span>
           ) : (
-            <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary inline-flex h-8 items-center px-3 text-xs">
+            <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" onClick={openStore} className="btn-primary inline-flex h-8 items-center px-3 text-xs">
               {t('ext.installBtn')}
             </a>
           )}
@@ -234,7 +243,7 @@ export function BrowserExtensionSettings() {
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" className="btn h-7 px-2.5 text-xs" onClick={pair}>{t('ext.genCode')}</button>
               {(online || exts.length > 0) && (
-                <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" className="text-xs text-muted underline-offset-2 hover:text-fg hover:underline">
+                <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" onClick={openStore} className="text-xs text-muted underline-offset-2 hover:text-fg hover:underline">
                   {t('ext.installAnother')}
                 </a>
               )}

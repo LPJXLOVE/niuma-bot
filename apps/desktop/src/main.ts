@@ -10,9 +10,12 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
   type MenuItemConstructorOptions,
 } from 'electron';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { SandboxImageBuilder } from './sandbox-image.js';
 import { describeConnectError, notNiumaBotMessage } from './connect-errors.js';
@@ -34,6 +37,7 @@ import {
   appPorts,
   checkLocalDeps,
   checkPortConflicts,
+  ensureLocalAdminToken,
   findBundle,
   resetEmbeddedData,
   setUserDataDir,
@@ -105,6 +109,30 @@ function getAllowedOrigin(): string | null {
 function isFileSender(event: Electron.IpcMainInvokeEvent): boolean {
   const url = event.senderFrame?.url ?? event.sender.getURL();
   return url.startsWith('file://');
+}
+
+/** 在系统外部浏览器打开 http(s) 链接并置顶；macOS 上 Chrome 应用商店链接优先唤起 Google Chrome */
+async function openExternalUrl(raw: string): Promise<boolean> {
+  const url = String(raw ?? '').trim();
+  if (!/^https?:\/\//i.test(url)) return false;
+  try {
+    const u = new URL(url);
+    if (
+      process.platform === 'darwin'
+      && (u.hostname === 'chromewebstore.google.com' || u.hostname === 'chrome.google.com')
+      && existsSync('/Applications/Google Chrome.app')
+    ) {
+      const ok = await new Promise<boolean>((resolve) => {
+        execFile('open', ['-a', 'Google Chrome', url], (err) => resolve(!err));
+      });
+      if (ok) return true;
+    }
+    await shell.openExternal(url, { activate: true });
+    return true;
+  } catch (e) {
+    console.error('[desktop] openExternal failed:', url, e);
+    return false;
+  }
 }
 
 function showWindow(focus = true) {
@@ -686,7 +714,7 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
     }
   });
 
-  // 外部链接用系统默认浏览器打开
+  // 外部链接用系统默认浏览器打开并置顶（Chrome 应用商店优先用 Google Chrome）
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const allowedOrigin = getAllowedOrigin();
     try {
@@ -698,7 +726,7 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
       return { action: 'deny' };
     }
     if (url.startsWith('http://') || url.startsWith('https://')) {
-      void shell.openExternal(url);
+      void openExternalUrl(url);
     }
     return { action: 'deny' };
   });
@@ -848,6 +876,62 @@ function registerIpc() {
 
   ipcMain.on('desktop:open-settings', () => {
     openConnectPage(null);
+  });
+
+  ipcMain.handle('desktop:open-external', (_event, url: string) => openExternalUrl(url));
+
+  ipcMain.handle('desktop:can-reset-local-password', () => {
+    const apiBase = localApiFor(config.serverUrl);
+    return Boolean(apiBase && (process.env.ADMIN_TOKEN || ensureLocalAdminToken()));
+  });
+
+  ipcMain.handle('desktop:reset-local-password', async (_event, payload: { email?: string; password?: string }) => {
+    const apiBase = localApiFor(config.serverUrl);
+    if (!apiBase) return { ok: false, error: '仅本机单机版支持此重置方式' };
+    const next = String(payload?.password ?? '');
+    if (next.length < 8) return { ok: false, error: '新密码至少 8 位' };
+
+    // OS 级身份确认：macOS 优先走 Touch ID，否则弹原生确认框
+    if (process.platform === 'darwin' && systemPreferences.canPromptTouchID()) {
+      try {
+        await systemPreferences.promptTouchID('重置 Niuma Bot 本机登录密码');
+      } catch {
+        return { ok: false, error: '已取消本机身份验证' };
+      }
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: 'question',
+        buttons: ['取消', '确认重置'],
+        defaultId: 1,
+        cancelId: 0,
+        title: '重置本机登录密码',
+        message: '确定要重置本机 Niuma Bot 登录密码吗？',
+        detail: '所有 Bot、记忆、技能与对话数据都会完整保留，仅更新登录密码。',
+      });
+      if (response !== 1) return { ok: false, error: '已取消重置' };
+    }
+
+    const token = process.env.ADMIN_TOKEN || ensureLocalAdminToken();
+    try {
+      const res = await fetch(`${apiBase}/api/auth/local-reset-password`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ...(payload?.email?.trim() ? { email: payload.email.trim() } : {}), next }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; email?: string; error?: string };
+      if (!res.ok || !body.ok) return { ok: false, error: body.error || `重置失败（${res.status}）` };
+      return { ok: true, email: body.email };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || '无法连接本机服务' };
+    }
+  });
+
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents === mainWindow?.webContents) return;
+    contents.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith('http://') || url.startsWith('https://')) void openExternalUrl(url);
+      return { action: 'deny' };
+    });
   });
 
   ipcMain.handle('connect:get-state', (event) => {

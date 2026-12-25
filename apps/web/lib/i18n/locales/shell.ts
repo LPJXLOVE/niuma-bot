@@ -257,6 +257,13 @@ export const shellMessages = {
   'login.confirmPassword': { 'zh-CN': '再输一次密码', en: 'Confirm Password' },
   'login.createAndEnter': { 'zh-CN': '创建并进入', en: 'Create & Continue' },
   'login.signIn': { 'zh-CN': '登录', en: 'Sign In' },
+  'login.forgotLocal': { 'zh-CN': '忘记本机密码？', en: 'Forgot local password?' },
+  'login.resetTitle': { 'zh-CN': '重置本机登录密码', en: 'Reset Local Password' },
+  'login.resetSubtitle': { 'zh-CN': '通过本机身份确认重置密码，所有 Bot 与数据完整保留', en: 'Verify on this device to reset password. All bots & data are preserved.' },
+  'login.emailOptionalHint': { 'zh-CN': '（留空默认重置本机管理员）', en: ' (optional, defaults to local owner)' },
+  'login.newPassword': { 'zh-CN': '新密码', en: 'New Password' },
+  'login.resetBtn': { 'zh-CN': '验证并重置密码', en: 'Verify & Reset Password' },
+  'login.backToLogin': { 'zh-CN': '返回登录', en: 'Back to Sign In' },
 
   // Account page
   'account.title': { 'zh-CN': '账号设置', en: 'Account' },

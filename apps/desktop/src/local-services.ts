@@ -223,6 +223,11 @@ function ensureSecretKey(): string {
   return persistedSecret('secret.key', 32);
 }
 
+/** 本机桌面端持有的一次性管理令牌，用于仅限本机回环的维护操作（如忘记密码重置） */
+export function ensureLocalAdminToken(): string {
+  return persistedSecret('admin.token', 32);
+}
+
 export interface PortConflict {
   port: number;
   /** 这个端口原本给哪个服务用 */
@@ -681,6 +686,7 @@ export class LocalServiceManager {
           NODE_ENV: 'production',
           DATA_DIR: dataDir,
           SECRET_KEY: process.env.SECRET_KEY || ensureSecretKey(),
+          ADMIN_TOKEN: process.env.ADMIN_TOKEN || ensureLocalAdminToken(),
           RUN_MIGRATIONS: '1',
           ...(embedded && !isWeb ? { DATABASE_URL: embeddedDatabaseUrl(), REDIS_URL: `redis://127.0.0.1:${EMBEDDED_REDIS_PORT}` } : {}),
           // API 要知道网页的地址（跨域、通知里的链接）；网页里的 API 地址是 bundle.mjs 构建时写进去的
