@@ -503,7 +503,7 @@ export const chatMessages = {
   'live.takeover': { 'zh-CN': '接管', en: 'Control' },
   'live.pickElement': { 'zh-CN': '点选元素', en: 'Pick element' },
   'live.pickHint': { 'zh-CN': '点击画面任意元素高亮预览（Esc 退出）', en: 'Click any element on screen to inspect (Esc to exit)' },
-  'live.pickInsert': { 'zh-CN': '引用到对话', en: 'Add to chat' },
+  'live.pickInsert': { 'zh-CN': '引用', en: 'Add' },
   'live.pickCopySelector': { 'zh-CN': '复制选择器', en: 'Copy selector' },
   'live.pickSelectorCopied': { 'zh-CN': '已复制选择器', en: 'Selector copied' },
   'live.pickCopied': { 'zh-CN': '已引用到对话输入框', en: 'Added to chat input' },

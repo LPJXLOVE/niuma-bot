@@ -234,32 +234,28 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
             </div>
           )}
           {pickedElements.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 px-2 pt-1.5 pb-1">
+            <div className="flex flex-wrap items-center gap-1.5 px-2.5 pt-1.5 pb-0.5">
               {pickedElements.map((el) => {
                 const label = el.text || el.ariaLabel || el.placeholder || '';
-                const tip = [el.selector, el.pageTitle, el.url].filter(Boolean).join('\n');
+                const display = label || (el.found ? `<${el.tag || 'el'}>` : `${el.x},${el.y}`);
+                const tip = [el.found ? `<${el.tag || 'el'}>${el.ref ? ` #${el.ref}` : ''}` : null, el.selector, el.pageTitle].filter(Boolean).join('\n');
                 return (
                   <span
                     key={el.id}
                     title={tip || undefined}
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft/45 py-0.5 pr-1 pl-2 text-xs text-fg transition hover:border-accent/45"
+                    className="inline-flex max-w-full items-center gap-1 rounded-full bg-hover py-0.5 pr-1 pl-2 text-xs text-fg/90 transition hover:bg-active"
                   >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="size-3.5 shrink-0 text-accent">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3 shrink-0 text-accent">
                       <circle cx="12" cy="12" r="7" />
                       <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
-                      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
                     </svg>
-                    <span className="shrink-0 font-mono text-[11px] font-medium text-accent">
-                      {el.found ? `<${el.tag || 'el'}>` : `${el.x},${el.y}`}
-                    </span>
-                    {label && <span className="max-w-[160px] truncate font-medium">{label}</span>}
-                    {el.ref && <span className="shrink-0 font-mono text-[10px] text-muted">#{el.ref}</span>}
+                    <span className={`max-w-[160px] truncate ${label ? '' : 'font-mono text-[11px]'}`}>{display}</span>
                     {onRemovePickedElement && (
                       <button
                         type="button"
                         onClick={() => onRemovePickedElement(el.id)}
                         aria-label={t('remove')}
-                        className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-panel hover:text-fg"
+                        className="flex size-4 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-panel hover:text-fg"
                       >
                         <XIcon className="size-2.5" />
                       </button>

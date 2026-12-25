@@ -560,7 +560,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
               )}
               {picked?.screenRect && picked.screenRect.width > 0 && picked.screenRect.height > 0 && (
                 <div
-                  className="pointer-events-none absolute rounded-[5px] border-2 border-accent bg-accent/15 shadow-[0_0_0_1px_rgba(255,255,255,0.75),0_4px_16px_rgba(0,0,0,0.22)] transition-all duration-150"
+                  className="pointer-events-none absolute rounded-[4px] border-[1.5px] border-accent bg-accent/12 transition-all duration-150"
                   style={{
                     left: `${Math.max(0, (picked.screenRect.x / size.width) * 100)}%`,
                     top: `${Math.max(0, (picked.screenRect.y / size.height) * 100)}%`,
@@ -569,87 +569,47 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
                   }}
                 >
                   <span
-                    className={`absolute left-0 flex items-center gap-1 whitespace-nowrap rounded-md bg-fg/92 px-1.5 py-0.5 font-mono text-[10px] leading-none text-bg shadow-md ${
-                      picked.screenRect.y < 30 ? 'top-1' : '-top-5'
+                    className={`absolute left-0 whitespace-nowrap rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] leading-none text-white shadow-sm ${
+                      picked.screenRect.y < 26 ? 'top-1' : '-top-5'
                     }`}
                   >
-                    <span>{picked.tag || 'el'}</span>
-                    {picked.ref && <span className="text-accent-soft">#{picked.ref}</span>}
-                    <span className="opacity-65">{picked.screenRect.width}×{picked.screenRect.height}</span>
+                    {picked.tag || 'el'}
                   </span>
                 </div>
               )}
               {picked && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-3 bottom-3 left-3 z-30 flex items-center gap-2.5 rounded-2xl border border-line/80 bg-panel/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+                  title={[picked.selector, picked.pageTitle, picked.url].filter(Boolean).join('\n') || undefined}
+                  className="absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-line/80 bg-panel/95 py-1 pr-1.5 pl-3 text-xs shadow-lg backdrop-blur-md"
                 >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="size-4">
-                      <circle cx="12" cy="12" r="7" />
-                      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
-                      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-                    </svg>
+                  <span className="shrink-0 font-mono text-[11px] font-medium text-accent">
+                    {picked.found ? `<${picked.tag || 'el'}>` : `${picked.x},${picked.y}`}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent">
-                        {picked.found ? `<${picked.tag || 'el'}>` : `${picked.x}, ${picked.y}`}
-                      </span>
-                      {picked.ref && (
-                        <span className="shrink-0 rounded-md bg-hover px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                          #{picked.ref}
-                        </span>
-                      )}
-                      <span className="truncate font-medium text-fg">
-                        {picked.text || picked.ariaLabel || picked.placeholder || picked.pageTitle || ''}
-                      </span>
-                    </div>
-                    {(picked.selector || picked.url) && (
-                      <div className="mt-0.5 flex items-center gap-1.5 truncate font-mono text-[10px] text-muted">
-                        {picked.selector && <span className="truncate">{picked.selector}</span>}
-                        {picked.url && !picked.url.startsWith('file://') && (
-                          <span className="shrink-0 opacity-70">· {spaceHost(picked.url, '')}</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {picked.selector && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(picked.selector!).catch(() => {});
-                          flashNotice(tc('live.pickSelectorCopied'));
-                        }}
-                        title={tc('live.pickCopySelector')}
-                        aria-label={tc('live.pickCopySelector')}
-                        className="icon-btn size-7"
-                      >
-                        <CopyIcon className="size-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onPickElement?.(picked);
-                        flashNotice(tc('live.pickCopied'));
-                        setPicked(null);
-                        setPicking(false);
-                      }}
-                      className="btn-primary h-7 rounded-full px-3 py-0 text-[11px]"
-                    >
-                      {tc('live.pickInsert')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setPicked(null); setPicking(false); }}
-                      className="icon-btn size-7"
-                      aria-label={t('close')}
-                    >
-                      <XIcon className="size-3.5" />
-                    </button>
-                  </div>
+                  {(picked.text || picked.ariaLabel || picked.placeholder) && (
+                    <span className="max-w-[200px] truncate text-fg">
+                      {picked.text || picked.ariaLabel || picked.placeholder}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPickElement?.(picked);
+                      setPicked(null);
+                      setPicking(false);
+                    }}
+                    className="btn-primary h-6 shrink-0 rounded-full px-2.5 py-0 text-[11px]"
+                  >
+                    {tc('live.pickInsert')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setPicked(null); setPicking(false); }}
+                    className="icon-btn size-6 shrink-0"
+                    aria-label={t('close')}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
                 </div>
               )}
             </div>
