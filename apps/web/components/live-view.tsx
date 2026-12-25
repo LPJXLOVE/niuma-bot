@@ -47,6 +47,40 @@ function sendCtrlKey(rfb: any, keysym: number, code: string) {
   rfb.sendKey(XK_CONTROL_L, 'ControlLeft', false);
 }
 
+export interface PickedElement {
+  id: string;
+  found: boolean;
+  tag?: string;
+  role?: string | null;
+  text?: string;
+  ariaLabel?: string | null;
+  placeholder?: string | null;
+  ref?: string | null;
+  selector?: string;
+  url?: string;
+  pageTitle?: string;
+  x: number;
+  y: number;
+  screenRect?: { x: number; y: number; width: number; height: number } | null;
+}
+
+export function formatPickedElementPrompt(item: PickedElement): string {
+  const parts: string[] = [];
+  if (item.found) {
+    const label = item.text || item.ariaLabel || item.placeholder || '';
+    const tagPart = item.role ? `<${item.tag} role="${item.role}">` : `<${item.tag || 'element'}>`;
+    parts.push(label ? `[页面元素] ${tagPart}「${label}」` : `[页面元素] ${tagPart}`);
+    if (item.ref) parts.push(`ref: ${item.ref}`);
+    if (item.selector) parts.push(`selector: ${item.selector}`);
+  } else {
+    parts.push(`[页面坐标] (${item.x}, ${item.y})`);
+  }
+  if (item.pageTitle || item.url) {
+    parts.push(`页面: ${item.pageTitle || item.url}${item.pageTitle && item.url ? ` (${item.url})` : ''}`);
+  }
+  return parts.join(' | ');
+}
+
 /** 云电脑实时画面：可以只看，也可以接管鼠标键盘 */
 export function LiveView({ onClose, control, onControlChange, banner, botId, onSkillSaved, onPickElement }: {
   onClose: () => void;
@@ -56,8 +90,8 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   /** 传了才显示「录制」：录好的技能存到这个 Bot */
   botId?: string;
   onSkillSaved?: () => void;
-  /** 传了才显示「点选元素」：点击云电脑画面中的任意元素，提取选择器与文字填入聊天输入框 */
-  onPickElement?: (snippet: string) => void;
+  /** 传了才显示准星图标：点击云电脑画面中的任意元素，高亮预览后作为 Chip 引用到聊天输入框 */
+  onPickElement?: (el: PickedElement) => void;
 }) {
   const { t } = useI18n();
   const tc = useMessages(chatMessages);
@@ -81,21 +115,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const [clipBusy, setClipBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [pickBusy, setPickBusy] = useState(false);
-  const [picked, setPicked] = useState<{
-    found: boolean;
-    tag?: string;
-    role?: string | null;
-    text?: string;
-    ariaLabel?: string | null;
-    placeholder?: string | null;
-    ref?: string | null;
-    selector?: string;
-    url?: string;
-    pageTitle?: string;
-    x: number;
-    y: number;
-    screenRect?: { x: number; y: number; width: number; height: number } | null;
-  } | null>(null);
+  const [picked, setPicked] = useState<PickedElement | null>(null);
 
   const flashNotice = useCallback((msg: string) => {
     setClipNotice(msg);
@@ -114,23 +134,6 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [picking]);
-
-  const formatPickedSnippet = useCallback((item: NonNullable<typeof picked>) => {
-    const parts: string[] = [];
-    if (item.found) {
-      const label = item.text || item.ariaLabel || item.placeholder || '';
-      const tagPart = item.role ? `<${item.tag} role="${item.role}">` : `<${item.tag || 'element'}>`;
-      parts.push(label ? `[页面元素] ${tagPart}「${label}」` : `[页面元素] ${tagPart}`);
-      if (item.ref) parts.push(`ref: ${item.ref}`);
-      if (item.selector) parts.push(`selector: ${item.selector}`);
-    } else {
-      parts.push(`[页面坐标] (${item.x}, ${item.y})`);
-    }
-    if (item.pageTitle || item.url) {
-      parts.push(`页面: ${item.pageTitle || item.url}${item.pageTitle && item.url ? ` (${item.url})` : ''}`);
-    }
-    return `${parts.join(' | ')}\n`;
-  }, []);
 
   const handlePickClick = useCallback(async (e: React.MouseEvent<HTMLDivElement>) => {
     if (!onPickElement || pickBusy) return;
@@ -159,6 +162,7 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
         body: { x, y, profile: activeProfile },
       });
       setPicked({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         found: Boolean(res?.found),
         tag: res?.tag,
         role: res?.role,
@@ -547,48 +551,70 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           {picking && status === 'connected' && (
             <div
               onClick={(e) => void handlePickClick(e)}
-              className="absolute inset-0 z-20 cursor-crosshair bg-accent/5 ring-2 ring-inset ring-accent/50"
+              className="absolute inset-0 z-20 cursor-crosshair bg-black/5 ring-2 ring-inset ring-accent/45"
             >
               {!picked && (
-                <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-fg/90 px-3 py-1 text-xs font-medium text-bg shadow-soft">
+                <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-fg/90 px-3 py-1 text-[11px] font-medium text-bg shadow-lg backdrop-blur-sm">
                   {pickBusy ? t('pleaseWait') : tc('live.pickHint')}
                 </div>
               )}
               {picked?.screenRect && picked.screenRect.width > 0 && picked.screenRect.height > 0 && (
                 <div
-                  className="pointer-events-none absolute rounded border-2 border-accent bg-accent/15 shadow-[0_0_0_1px_rgba(255,255,255,0.6)] transition-all duration-150"
+                  className="pointer-events-none absolute rounded-[5px] border-2 border-accent bg-accent/15 shadow-[0_0_0_1px_rgba(255,255,255,0.75),0_4px_16px_rgba(0,0,0,0.22)] transition-all duration-150"
                   style={{
                     left: `${Math.max(0, (picked.screenRect.x / size.width) * 100)}%`,
                     top: `${Math.max(0, (picked.screenRect.y / size.height) * 100)}%`,
                     width: `${Math.min(100, (picked.screenRect.width / size.width) * 100)}%`,
                     height: `${Math.min(100, (picked.screenRect.height / size.height) * 100)}%`,
                   }}
-                />
+                >
+                  <span
+                    className={`absolute left-0 flex items-center gap-1 whitespace-nowrap rounded-md bg-fg/92 px-1.5 py-0.5 font-mono text-[10px] leading-none text-bg shadow-md ${
+                      picked.screenRect.y < 30 ? 'top-1' : '-top-5'
+                    }`}
+                  >
+                    <span>{picked.tag || 'el'}</span>
+                    {picked.ref && <span className="text-accent-soft">#{picked.ref}</span>}
+                    <span className="opacity-65">{picked.screenRect.width}×{picked.screenRect.height}</span>
+                  </span>
+                </div>
               )}
               {picked && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-2.5 bottom-2.5 left-2.5 z-30 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-panel/95 px-3 py-2 text-xs shadow-soft backdrop-blur-md"
+                  className="absolute right-3 bottom-3 left-3 z-30 flex items-center gap-2.5 rounded-2xl border border-line/80 bg-panel/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
                 >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-1.5 font-medium text-fg">
-                      <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent">
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="size-4">
+                      <circle cx="12" cy="12" r="7" />
+                      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                    </svg>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent">
                         {picked.found ? `<${picked.tag || 'el'}>` : `${picked.x}, ${picked.y}`}
                       </span>
                       {picked.ref && (
-                        <span className="rounded bg-hover px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                        <span className="shrink-0 rounded-md bg-hover px-1.5 py-0.5 font-mono text-[10px] text-muted">
                           #{picked.ref}
                         </span>
                       )}
-                      <span className="truncate">
+                      <span className="truncate font-medium text-fg">
                         {picked.text || picked.ariaLabel || picked.placeholder || picked.pageTitle || ''}
                       </span>
                     </div>
-                    {picked.selector && (
-                      <div className="truncate font-mono text-[10px] text-muted">{picked.selector}</div>
+                    {(picked.selector || picked.url) && (
+                      <div className="mt-0.5 flex items-center gap-1.5 truncate font-mono text-[10px] text-muted">
+                        {picked.selector && <span className="truncate">{picked.selector}</span>}
+                        {picked.url && !picked.url.startsWith('file://') && (
+                          <span className="shrink-0 opacity-70">· {spaceHost(picked.url, '')}</span>
+                        )}
+                      </div>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1">
                     {picked.selector && (
                       <button
                         type="button"
@@ -596,20 +622,22 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
                           void navigator.clipboard?.writeText(picked.selector!).catch(() => {});
                           flashNotice(tc('live.pickSelectorCopied'));
                         }}
-                        className="btn h-7 px-2 py-0 text-[11px]"
+                        title={tc('live.pickCopySelector')}
+                        aria-label={tc('live.pickCopySelector')}
+                        className="icon-btn size-7"
                       >
-                        {tc('live.pickCopySelector')}
+                        <CopyIcon className="size-3.5" />
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => {
-                        onPickElement?.(formatPickedSnippet(picked));
+                        onPickElement?.(picked);
                         flashNotice(tc('live.pickCopied'));
                         setPicked(null);
                         setPicking(false);
                       }}
-                      className="btn-primary h-7 px-2.5 py-0 text-[11px]"
+                      className="btn-primary h-7 rounded-full px-3 py-0 text-[11px]"
                     >
                       {tc('live.pickInsert')}
                     </button>

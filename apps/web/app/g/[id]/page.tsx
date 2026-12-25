@@ -11,7 +11,7 @@ import { CloudCopiesProvider } from '@/components/cloud-artifacts';
 import { PreviewConversationContext } from '@/components/markdown-preview';
 import { BackIcon, ChevronDownIcon, EditIcon, GearIcon, ListIcon, MonitorIcon, PlusIcon, SmartphoneIcon, StarIcon, TrashIcon } from '@/components/icons';
 import { LearnedStrip, type Feedback, type LearnedMemory } from '@/components/learning';
-import { LiveView } from '@/components/live-view';
+import { LiveView, type PickedElement } from '@/components/live-view';
 import { MobileLiveView } from '@/components/mobile-live-view';
 import { MessageList, ThreadSkeleton, UserBubble, type Speaker } from '@/components/messages';
 import { RunLine, type RunInfo } from '@/components/run-status';
@@ -99,6 +99,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
   const scroller = useRef<HTMLDivElement>(null);
   const addFilesRef = useRef<((files: File[]) => void) | null>(null);
   const fillRef = useRef<((text: string, mode: 'replace' | 'quote' | 'append') => void) | null>(null);
+  const [pickedElements, setPickedElements] = useState<PickedElement[]>([]);
 
   const detailRequest = useRef(0);
   const load = useCallback(async () => {
@@ -751,6 +752,9 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
         skills={[]}
         addFilesRef={addFilesRef}
         fillRef={fillRef}
+        pickedElements={pickedElements}
+        onRemovePickedElement={(id) => setPickedElements((prev) => prev.filter((x) => x.id !== id))}
+        onClearPickedElements={() => setPickedElements([])}
         mentions={members}
         queueWhileRunning
       />
@@ -788,7 +792,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           control={screen.control}
           onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
           botId={liveBot ?? members[0]?.id}
-          onPickElement={(text) => fillRef.current?.(text, 'append')}
+          onPickElement={(el) => setPickedElements((prev) => [...prev.filter((x) => x.selector !== el.selector || x.x !== el.x || x.y !== el.y), el].slice(-6))}
           banner={approvals
             .filter((a) => a.toolName === 'request_human_takeover')
             .map((a) => (

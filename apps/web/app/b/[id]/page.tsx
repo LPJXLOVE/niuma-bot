@@ -6,7 +6,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Avatar } from '@/components/avatar';
 import { BackIcon, EditIcon, FolderIcon, GearIcon, HistoryIcon, MonitorIcon, PlusIcon, SearchIcon, SendIcon, SmartphoneIcon, StopIcon, TrashIcon, XIcon } from '@/components/icons';
 import { CanvasContext, CanvasPanel } from '@/components/canvas-panel';
-import { LiveView } from '@/components/live-view';
+import { LiveView, type PickedElement } from '@/components/live-view';
 import { MobileLiveView } from '@/components/mobile-live-view';
 import { BotSettings } from '@/components/bot-settings';
 import { BotContext } from '@/components/media';
@@ -432,6 +432,7 @@ function BotChatPage({ botId }: { botId: string }) {
   }, [convs, tc]);
 
   const fillRef = useRef<((text: string, mode: 'replace' | 'quote' | 'append', opts?: { persist?: boolean }) => void) | null>(null);
+  const [pickedElements, setPickedElements] = useState<PickedElement[]>([]);
   const [editing, setEditing] = useState<{ id: string } | null>(null);
   const [returnDelegation, setReturnDelegation] = useState(true);
   const [returningDelegation, setReturningDelegation] = useState(false);
@@ -830,6 +831,9 @@ function BotChatPage({ botId }: { botId: string }) {
             discoveredSkills={discoveredSkills}
             addFilesRef={addFilesRef}
             fillRef={fillRef}
+            pickedElements={pickedElements}
+            onRemovePickedElement={(id) => setPickedElements((prev) => prev.filter((x) => x.id !== id))}
+            onClearPickedElements={() => setPickedElements([])}
             banner={editing ? { text: tc('page.editBanner'), onCancel: () => setEditing(null) } : null}
             mentions={mentions}
             mentionLabel={tc('page.mentionLabel')}
@@ -864,7 +868,7 @@ function BotChatPage({ botId }: { botId: string }) {
           onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
           botId={botId}
           onSkillSaved={() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => {})}
-          onPickElement={(text) => fillRef.current?.(text, 'append')}
+          onPickElement={(el) => setPickedElements((prev) => [...prev.filter((x) => x.selector !== el.selector || x.x !== el.x || x.y !== el.y), el].slice(-6))}
           banner={approvals
             .filter((a) => a.toolName === 'request_human_takeover')
             .map((a) => (

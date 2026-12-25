@@ -7,13 +7,14 @@ import { useI18n, useMessages } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { Avatar } from './avatar';
 import { FolderIcon, PlayIcon, PlusIcon, SendIcon, StopIcon, XIcon } from './icons';
+import { formatPickedElementPrompt, type PickedElement } from './live-view';
 import { FileChip } from './media';
 
 export interface Mentionable { id: string; name: string; avatar: string; description?: string }
 
 interface PendingFile { key: string; file: File; preview?: string; status: 'uploading' | 'done' | 'error'; att?: Attachment; error?: string }
 
-export function Composer({ name, draftKey, disabled, running, onSend, onStop, skills, discoveredSkills = [], addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, isDraftBusy, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel }: {
+export function Composer({ name, draftKey, disabled, running, onSend, onStop, skills, discoveredSkills = [], addFilesRef, fillRef, banner, mentions = [], mentionLabel, queueWhileRunning = false, isDraftBusy, runningHint, queueLabel, sending = false, stopping = false, onSwitchEngine, activeEngineLabel, pickedElements = [], onRemovePickedElement, onClearPickedElements }: {
   name: string;
   /** 草稿持久化键：按会话隔离保存未发送的输入内容 */
   draftKey?: string;
@@ -37,6 +38,10 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
   /** 在「+」菜单中提供本对话切换引擎/模型入口 */
   onSwitchEngine?: () => void;
   activeEngineLabel?: string;
+  /** 从云电脑画面点选引用的页面元素（以 Chip 形式挂在输入框上方，发送时自动拼装上下文） */
+  pickedElements?: PickedElement[];
+  onRemovePickedElement?: (id: string) => void;
+  onClearPickedElements?: () => void;
 }) {
   const { t } = useI18n();
   const tc = useMessages(chatMessages);
@@ -138,18 +143,21 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
 
   const uploading = files.some((f) => f.status === 'uploading');
   const ready = files.filter((f) => f.status === 'done' && f.att);
-  const canSend = !disabled && !sending && online && (!running || queueWhileRunning) && !uploading && (!!text.trim() || ready.length > 0);
+  const canSend = !disabled && !sending && online && (!running || queueWhileRunning) && !uploading && (!!text.trim() || ready.length > 0 || pickedElements.length > 0);
 
   const submit = (interrupt = false) => {
     if (!canSend) return;
     const previews = Object.fromEntries(ready.filter((f) => f.preview).map((f) => [f.att!.id, f.preview!]));
-    onSend(text.trim(), ready.map((f) => f.att!), previews, { interrupt });
+    const prefix = pickedElements.length > 0 ? `${pickedElements.map(formatPickedElementPrompt).join('\n')}\n` : '';
+    const finalText = prefix ? (text.trim() ? `${prefix}\n${text.trim()}` : prefix.trim()) : text.trim();
+    onSend(finalText, ready.map((f) => f.att!), previews, { interrupt });
     if (banner) {
       updateText(readDraft(draftKey), false);
     } else {
       updateText('', true);
     }
     setFiles([]);
+    onClearPickedElements?.();
   };
 
   return (
@@ -223,6 +231,42 @@ export function Composer({ name, draftKey, disabled, running, onSend, onStop, sk
             <div className="mx-1.5 mt-0.5 mb-1 flex items-center gap-2 rounded-2xl bg-accent-soft px-3 py-1.5 text-xs text-accent">
               <span className="min-w-0 flex-1 truncate">{banner.text}</span>
               <button type="button" className="shrink-0 rounded-full p-0.5 hover:bg-panel" onClick={() => { banner.onCancel(); updateText(readDraft(draftKey), false); }} aria-label={t('cancel')} title={tc('composer.cancelEsc')}><XIcon className="size-3.5" /></button>
+            </div>
+          )}
+          {pickedElements.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 px-2 pt-1.5 pb-1">
+              {pickedElements.map((el) => {
+                const label = el.text || el.ariaLabel || el.placeholder || '';
+                const tip = [el.selector, el.pageTitle, el.url].filter(Boolean).join('\n');
+                return (
+                  <span
+                    key={el.id}
+                    title={tip || undefined}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft/45 py-0.5 pr-1 pl-2 text-xs text-fg transition hover:border-accent/45"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="size-3.5 shrink-0 text-accent">
+                      <circle cx="12" cy="12" r="7" />
+                      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                    </svg>
+                    <span className="shrink-0 font-mono text-[11px] font-medium text-accent">
+                      {el.found ? `<${el.tag || 'el'}>` : `${el.x},${el.y}`}
+                    </span>
+                    {label && <span className="max-w-[160px] truncate font-medium">{label}</span>}
+                    {el.ref && <span className="shrink-0 font-mono text-[10px] text-muted">#{el.ref}</span>}
+                    {onRemovePickedElement && (
+                      <button
+                        type="button"
+                        onClick={() => onRemovePickedElement(el.id)}
+                        aria-label={t('remove')}
+                        className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-panel hover:text-fg"
+                      >
+                        <XIcon className="size-2.5" />
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
             </div>
           )}
           {files.length > 0 && (
