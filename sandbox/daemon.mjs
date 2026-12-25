@@ -1148,10 +1148,26 @@ async function browser(body) {
           return { found: false, vx, vy };
         }
         let el = document.elementFromPoint(vx, vy);
-        while (el && el.shadowRoot) {
-          const inner = el.shadowRoot.elementFromPoint(vx, vy);
-          if (!inner || inner === el) break;
-          el = inner;
+        let cx = vx;
+        let cy = vy;
+        for (let depth = 0; depth < 4 && el; depth++) {
+          if (el.shadowRoot) {
+            const inner = el.shadowRoot.elementFromPoint(cx, cy);
+            if (inner && inner !== el) { el = inner; continue; }
+          }
+          if (el.tagName === 'IFRAME') {
+            try {
+              const doc = el.contentDocument;
+              if (doc) {
+                const fr = el.getBoundingClientRect();
+                cx -= fr.left;
+                cy -= fr.top;
+                const inner = doc.elementFromPoint(cx, cy);
+                if (inner) { el = inner; continue; }
+              }
+            } catch {}
+          }
+          break;
         }
         if (!el) return { found: false, vx, vy };
         const cssEscape = (s) => {

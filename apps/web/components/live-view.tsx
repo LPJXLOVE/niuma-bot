@@ -408,20 +408,24 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           <button className={`rounded-full px-2.5 py-1 ${!control ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => onControlChange(false)}>{tc('live.watch')}</button>
           <button className={`rounded-full px-2.5 py-1 ${control ? 'bg-accent font-medium text-white' : 'text-muted'}`} onClick={() => onControlChange(true)}>{tc('live.takeover')}</button>
         </div>
+        {botId && <RecordSkill botId={botId} onStart={() => onControlChange(true)} onSaved={onSkillSaved} />}
+        <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover @max-[600px]:hidden" onClick={() => setFit(!fit)} title={tc('live.toggleScale')}>{fit ? tc('live.fit') : '100%'}</button>
         {onPickElement && status === 'connected' && (
           <button
             type="button"
+            className={`icon-btn ${picking ? 'bg-accent text-white hover:bg-accent' : ''}`}
             onClick={() => setPicking((v) => !v)}
             title={tc('live.pickHint')}
-            className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
-              picking ? 'bg-accent text-white shadow-soft' : 'bg-hover text-fg hover:bg-active'
-            }`}
+            aria-label={tc('live.pickElement')}
+            aria-pressed={picking}
           >
-            {tc('live.pickElement')}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="size-[18px]">
+              <circle cx="12" cy="12" r="7" />
+              <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+            </svg>
           </button>
         )}
-        {botId && <RecordSkill botId={botId} onStart={() => onControlChange(true)} onSaved={onSkillSaved} />}
-        <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover @max-[600px]:hidden" onClick={() => setFit(!fit)} title={tc('live.toggleScale')}>{fit ? tc('live.fit') : '100%'}</button>
         <button className={`icon-btn ${clipOpen ? 'bg-hover text-accent' : ''}`} onClick={() => setClipOpen((v) => !v)} title={tc('live.clipboardTitle')}><CopyIcon /></button>
         <button className="icon-btn" onClick={() => void wake()} title={tc('live.wakeTitle')} disabled={waking}><RefreshIcon className={waking ? 'size-[18px] animate-spin' : 'size-[18px]'} /></button>
         <button className="icon-btn" onClick={toggleFull} title={full ? tc('live.exitFullscreen') : tc('live.fullscreen')}>{full ? <ShrinkIcon /> : <ExpandIcon />}</button>
