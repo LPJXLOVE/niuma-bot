@@ -168,6 +168,9 @@ function createQuickWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // 阻止网页 <video> / 云电脑 requestFullscreen 触发 macOS 原生 Space 全屏切换，
+      // 避免动画被系统打断后瞬间退出回弹，改为在当前窗口内即时铺满
+      disableHtmlFullscreenWindowResize: true,
     },
   });
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -670,6 +673,9 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // 阻止网页 <video> / 云电脑 requestFullscreen 触发 macOS 原生 Space 全屏切换，
+      // 避免动画被系统打断后瞬间退出回弹，改为在当前窗口内即时铺满
+      disableHtmlFullscreenWindowResize: true,
     },
   });
 
@@ -687,7 +693,7 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isFullScreen()) return;
       const maximized = mainWindow.isMaximized();
       const b = maximized ? config.windowBounds : mainWindow.getBounds();
       config = saveConfig({

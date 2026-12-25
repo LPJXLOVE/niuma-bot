@@ -864,6 +864,7 @@ function BotChatPage({ botId }: { botId: string }) {
           onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
           botId={botId}
           onSkillSaved={() => api<Skill[]>(`/api/bots/${botId}/skills`).then(setSkills).catch(() => {})}
+          onPickElement={(text) => fillRef.current?.(text, 'append')}
           banner={approvals
             .filter((a) => a.toolName === 'request_human_takeover')
             .map((a) => (

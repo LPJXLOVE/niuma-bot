@@ -1086,12 +1086,12 @@ async function browser(body) {
     actionSeq.delete(owner);
     return { closed: pages.length };
   }
-  // 只有会改变页面状态的写动作才递增 actionSeq，只读截屏/快照/查网络/wake 不应打断同 owner 正在进行的 browser_run / wait
-  const readonlyAction = body.action === 'snapshot' || body.action === 'screenshot' || body.action === 'network' || body.action === 'extract' || body.action === 'wake';
+  // 只有会改变页面状态的写动作才递增 actionSeq，只读截屏/快照/查网络/wake/pick_element 不应打断同 owner 正在进行的 browser_run / wait
+  const readonlyAction = body.action === 'snapshot' || body.action === 'screenshot' || body.action === 'network' || body.action === 'extract' || body.action === 'wake' || body.action === 'pick_element';
   const seq = readonlyAction ? (actionSeq.get(owner) ?? 0) : (actionSeq.get(owner) ?? 0) + 1;
   if (!readonlyAction) actionSeq.set(owner, seq);
   const mine = slot.owned.get(owner);
-  let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
+  let p = (body.action === 'wake' || body.action === 'pick_element') && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
   p.__obLastUsedAt = Date.now();
   wirePage(p); // 开机时的第一个标签页不经过 ctx 的 page 事件：补上，弹出新标签页时才认得出是它打开的
   // 仅在单任务常规观看或人工接管（wake）时置顶窗口；多 owner 并发、子任务或人工接管期间禁止抢焦点
@@ -1131,6 +1131,83 @@ async function browser(body) {
         timer.unref();
       }
       return { profile: slot.id, url: p.url(), title: await p.title() };
+    case 'pick_element': {
+      const sx = Number(body.x);
+      const sy = Number(body.y);
+      const url = p.url();
+      const pageTitle = await p.title().catch(() => '');
+      if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
+        return { found: false, url, pageTitle, x: sx, y: sy };
+      }
+      const info = await p.evaluate(({ screenX, screenY }) => {
+        const chromeY = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
+        const chromeX = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
+        const vx = Math.round(screenX - (window.screenX || 0) - Math.floor(chromeX / 2));
+        const vy = Math.round(screenY - (window.screenY || 0) - chromeY);
+        if (vx < 0 || vy < 0 || vx > window.innerWidth || vy > window.innerHeight) {
+          return { found: false, vx, vy };
+        }
+        let el = document.elementFromPoint(vx, vy);
+        while (el && el.shadowRoot) {
+          const inner = el.shadowRoot.elementFromPoint(vx, vy);
+          if (!inner || inner === el) break;
+          el = inner;
+        }
+        if (!el) return { found: false, vx, vy };
+        const cssEscape = (s) => {
+          try { return CSS.escape(s); } catch { return s.replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
+        };
+        const buildSelector = (node) => {
+          if (node.id) return `#${cssEscape(node.id)}`;
+          const parts = [];
+          let cur = node;
+          for (let i = 0; i < 4 && cur && cur.nodeType === 1 && cur.tagName !== 'HTML' && cur.tagName !== 'BODY'; i++) {
+            let part = cur.tagName.toLowerCase();
+            if (cur.id) { parts.unshift(`#${cssEscape(cur.id)}`); break; }
+            const testId = cur.getAttribute('data-testid') || cur.getAttribute('name');
+            if (testId) {
+              part += cur.getAttribute('data-testid')
+                ? `[data-testid="${testId.replace(/"/g, '\\"')}"]`
+                : `[name="${testId.replace(/"/g, '\\"')}"]`;
+              parts.unshift(part);
+              break;
+            }
+            const cls = typeof cur.className === 'string'
+              ? cur.className.trim().split(/\s+/).filter((c) => c && !/^(hover:|focus:|active:|sm:|md:|lg:|xl:)/.test(c)).slice(0, 2)
+              : [];
+            if (cls.length) part += '.' + cls.map(cssEscape).join('.');
+            const parent = cur.parentElement;
+            if (parent) {
+              const same = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+              if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
+            }
+            parts.unshift(part);
+            cur = parent;
+          }
+          return parts.join(' > ') || node.tagName.toLowerCase();
+        };
+        const interactive = el.closest('a,button,input,textarea,select,[role="button"],[role="textbox"],[contenteditable],[data-ob-ref]') || el;
+        const refEl = el.closest('[data-ob-ref]');
+        const ref = refEl ? refEl.getAttribute('data-ob-ref') : null;
+        const rawText = (interactive.innerText || interactive.textContent || interactive.getAttribute('value') || '').replace(/\s+/g, ' ').trim();
+        const r = interactive.getBoundingClientRect();
+        return {
+          found: true,
+          vx,
+          vy,
+          tag: interactive.tagName.toLowerCase(),
+          role: interactive.getAttribute('role') || null,
+          text: rawText.slice(0, 80),
+          ariaLabel: interactive.getAttribute('aria-label') || null,
+          placeholder: interactive.getAttribute('placeholder') || null,
+          href: interactive.getAttribute('href') || null,
+          ref,
+          selector: buildSelector(interactive),
+          rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
+        };
+      }, { screenX: sx, screenY: sy }).catch(() => ({ found: false, vx: sx, vy: sy }));
+      return { ...info, url, pageTitle, x: sx, y: sy };
+    }
     case 'click': {
       const before = count();
       await (await locateRef(p, body.ref)).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });

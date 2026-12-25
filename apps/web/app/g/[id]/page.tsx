@@ -788,6 +788,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
           control={screen.control}
           onControlChange={(control) => setScreen((x) => ({ ...x, control }))}
           botId={liveBot ?? members[0]?.id}
+          onPickElement={(text) => fillRef.current?.(text, 'append')}
           banner={approvals
             .filter((a) => a.toolName === 'request_human_takeover')
             .map((a) => (

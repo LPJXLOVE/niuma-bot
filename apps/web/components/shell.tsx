@@ -107,6 +107,7 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
   const [showArchived, setShowArchived] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [inboxCount, setInboxCount] = useState(0);
+  const [activeRunCount, setActiveRunCount] = useState(0);
   const shellRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const shell = shellRef.current;
@@ -136,7 +137,14 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
       .then((b) => { if (request === refreshId.current) { setBots(b); setOffline(false); } })
       .catch(() => { if (request === refreshId.current) setOffline(true); });
     api<GroupInfo[]>('/api/groups').then((g) => { if (request === refreshId.current) setGroups(g); }).catch(() => {});
-    api<{ counts?: { total?: number } }>('/api/inbox').then((r) => { if (request === refreshId.current) setInboxCount(r?.counts?.total ?? 0); }).catch(() => {});
+    api<{ counts?: { total?: number }; activeRuns?: unknown[] }>('/api/inbox')
+      .then((r) => {
+        if (request === refreshId.current) {
+          setInboxCount(r?.counts?.total ?? 0);
+          setActiveRunCount(r?.activeRuns?.length ?? 0);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -270,16 +278,37 @@ function SignedInShell({ children, me, auth }: { children: React.ReactNode; me: 
           {isHome && filtered?.length === 0 && shownGroups.length === 0 && (
             <p className="px-3 py-8 text-center text-sm text-muted md:hidden">{q ? t('shell.noMatchingChats') : t('shell.noChatsYet')}</p>
           )}
-          {!q && inboxCount > 0 && !path.startsWith('/inbox') && (
+          {!q && (
             <Link
               href="/inbox"
-              className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-warn-soft px-3 py-2 text-xs font-medium text-warn transition hover:brightness-95"
+              aria-current={path.startsWith('/inbox') ? 'page' : undefined}
+              className={`mb-2 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium transition ${
+                path.startsWith('/inbox')
+                  ? 'bg-active text-fg'
+                  : inboxCount > 0
+                    ? 'bg-warn-soft/80 text-warn hover:brightness-95'
+                    : activeRunCount > 0
+                      ? 'bg-accent-soft/60 text-accent hover:bg-accent-soft'
+                      : 'text-fg/85 hover:bg-hover'
+              }`}
             >
-              <span className="flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full bg-warn" />
-                <span>{t('shell.pendingCount', { count: inboxCount })}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <ListIcon className="size-4 shrink-0" />
+                <span className="truncate">{t('shell.commandCenter')}</span>
               </span>
-              <span>{t('shell.handleAction')}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                {activeRunCount > 0 && (
+                  <span className="flex items-center gap-1 rounded-full bg-ok/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-ok">
+                    <span className="size-1.5 animate-pulse rounded-full bg-ok" />
+                    {t('shell.runningCount', { count: activeRunCount })}
+                  </span>
+                )}
+                {inboxCount > 0 && (
+                  <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-warn">
+                    {inboxCount > 99 ? '99+' : inboxCount}
+                  </span>
+                )}
+              </span>
             </Link>
           )}
           {shownGroups.length > 0 && (

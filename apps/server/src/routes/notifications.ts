@@ -29,7 +29,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         .orderBy(desc(schema.suggestions.createdAt))
         .limit(50)
     ).map((r) => ({ ...r.s, botName: r.botName, botAvatar: r.botAvatar }));
-    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns, activeRunRows, todayRow, connectors] = await Promise.all([
+    const [pendingApprovals, pendingReviews, pendingMemories, recentRoutineRuns, recentArtifacts, factories, factoryRuns, activeRunRows, recentRunRows, todayRow, connectors] = await Promise.all([
       db
         .select({
           a: schema.approvals,
@@ -137,6 +137,35 @@ export async function notificationRoutes(app: FastifyInstance) {
         .where(and(eq(schema.bots.teamId, teamId), inArray(schema.runs.status, ['queued', 'running', 'waiting_approval'])))
         .orderBy(desc(schema.runs.createdAt))
         .limit(12),
+      db
+        .select({
+          id: schema.runs.id,
+          status: schema.runs.status,
+          trigger: schema.runs.trigger,
+          error: schema.runs.error,
+          createdAt: schema.runs.createdAt,
+          finishedAt: schema.runs.finishedAt,
+          botId: schema.bots.id,
+          botName: schema.bots.name,
+          botAvatar: schema.bots.avatar,
+          conversationId: schema.conversations.id,
+          conversationTitle: schema.conversations.title,
+          conversationKind: schema.conversations.kind,
+          conversationParentId: schema.conversations.parentConversationId,
+        })
+        .from(schema.runs)
+        .innerJoin(schema.bots, eq(schema.bots.id, schema.runs.botId))
+        .innerJoin(schema.conversations, eq(schema.conversations.id, schema.runs.conversationId))
+        .where(
+          and(
+            eq(schema.bots.teamId, teamId),
+            inArray(schema.runs.status, ['succeeded', 'failed', 'cancelled']),
+            gte(schema.runs.finishedAt, new Date(Date.now() - 30 * 60_000)),
+            sql`${schema.runs.trigger} not in ('reflect', 'cloud')`,
+          ),
+        )
+        .orderBy(desc(schema.runs.finishedAt))
+        .limit(6),
       db
         .execute(sql`
           select
@@ -322,11 +351,39 @@ export async function notificationRoutes(app: FastifyInstance) {
       failedRoutines,
       failedFactories,
       deliveries,
-      activeRuns: activeRunRows.map((r) => ({
+      activeRuns: activeRunRows
+        .map((r) => {
+          const takeover = actionApprovals.find((a) => a.runId === r.id && a.toolName === 'request_human_takeover');
+          const pendingAppr = actionApprovals.find((a) => a.runId === r.id);
+          return {
+            id: r.id,
+            status: r.status,
+            trigger: r.trigger,
+            createdAt: r.createdAt,
+            botId: r.botId,
+            botName: r.botName,
+            botAvatar: r.botAvatar,
+            conversationId: r.conversationId,
+            conversationTitle: r.conversationTitle,
+            conversationKind: r.conversationKind,
+            rootGroupId: r.conversationKind === 'group' ? (r.conversationParentId ?? r.conversationId) : null,
+            waitingTakeover: Boolean(takeover),
+            waitingTakeoverTarget: takeover ? ((takeover.input as any)?.target === 'mobile' ? 'mobile' : 'browser') : null,
+            waitingApprovalId: pendingAppr?.id ?? null,
+          };
+        })
+        .sort((a, b) => {
+          const rank = (x: { status: string; waitingTakeover: boolean }) =>
+            x.waitingTakeover ? 0 : x.status === 'waiting_approval' ? 1 : x.status === 'running' ? 2 : 3;
+          return rank(a) - rank(b);
+        }),
+      recentRuns: recentRunRows.map((r) => ({
         id: r.id,
         status: r.status,
         trigger: r.trigger,
+        error: r.error,
         createdAt: r.createdAt,
+        finishedAt: r.finishedAt,
         botId: r.botId,
         botName: r.botName,
         botAvatar: r.botAvatar,

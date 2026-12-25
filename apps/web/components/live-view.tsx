@@ -48,7 +48,7 @@ function sendCtrlKey(rfb: any, keysym: number, code: string) {
 }
 
 /** 云电脑实时画面：可以只看，也可以接管鼠标键盘 */
-export function LiveView({ onClose, control, onControlChange, banner, botId, onSkillSaved }: {
+export function LiveView({ onClose, control, onControlChange, banner, botId, onSkillSaved, onPickElement }: {
   onClose: () => void;
   control: boolean;
   onControlChange: (v: boolean) => void;
@@ -56,6 +56,8 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   /** 传了才显示「录制」：录好的技能存到这个 Bot */
   botId?: string;
   onSkillSaved?: () => void;
+  /** 传了才显示「点选元素」：点击云电脑画面中的任意元素，提取选择器与文字填入聊天输入框 */
+  onPickElement?: (snippet: string) => void;
 }) {
   const { t } = useI18n();
   const tc = useMessages(chatMessages);
@@ -77,11 +79,77 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const [clipText, setClipText] = useState('');
   const [clipNotice, setClipNotice] = useState<string | null>(null);
   const [clipBusy, setClipBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [pickBusy, setPickBusy] = useState(false);
+  const [pickRing, setPickRing] = useState<{ leftPct: number; topPct: number } | null>(null);
 
   const flashNotice = useCallback((msg: string) => {
     setClipNotice(msg);
     window.setTimeout(() => setClipNotice((cur) => (cur === msg ? null : cur)), 2000);
   }, []);
+
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPicking(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picking]);
+
+  const handlePickClick = useCallback(async (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onPickElement || pickBusy) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    const x = Math.round(relX * size.width);
+    const y = Math.round(relY * size.height);
+    setPickRing({ leftPct: relX * 100, topPct: relY * 100 });
+    setPickBusy(true);
+    try {
+      const focusedSpace = spaces.find((s) => s.focused);
+      const res = await api<{
+        found?: boolean;
+        tag?: string;
+        role?: string | null;
+        text?: string;
+        ariaLabel?: string | null;
+        placeholder?: string | null;
+        ref?: string | null;
+        selector?: string;
+        url?: string;
+        pageTitle?: string;
+      }>('/api/sandbox/pick-element', {
+        method: 'POST',
+        body: { x, y, botId, owner: focusedSpace?.owner, profile: activeProfile },
+      });
+      const parts: string[] = [];
+      if (res?.found) {
+        const label = res.text || res.ariaLabel || res.placeholder || '';
+        const tagPart = res.role ? `<${res.tag} role="${res.role}">` : `<${res.tag || 'element'}>`;
+        parts.push(label ? `[页面元素] ${tagPart}「${label}」` : `[页面元素] ${tagPart}`);
+        if (res.ref) parts.push(`ref: ${res.ref}`);
+        if (res.selector) parts.push(`selector: ${res.selector}`);
+      } else {
+        parts.push(`[页面坐标] (${x}, ${y})`);
+      }
+      if (res?.pageTitle || res?.url) {
+        parts.push(`页面: ${res.pageTitle || res.url}${res.pageTitle && res.url ? ` (${res.url})` : ''}`);
+      }
+      onPickElement(`${parts.join(' | ')}\n`);
+      flashNotice(tc('live.pickCopied'));
+      setPicking(false);
+    } catch {
+      flashNotice(tc('live.pickFailed'));
+    } finally {
+      setPickBusy(false);
+      window.setTimeout(() => setPickRing(null), 900);
+    }
+  }, [activeProfile, botId, flashNotice, onPickElement, pickBusy, size.height, size.width, spaces, tc]);
 
   const pushToRemote = useCallback(async (text: string) => {
     try {
@@ -340,6 +408,18 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           <button className={`rounded-full px-2.5 py-1 ${!control ? 'bg-panel font-medium shadow-soft' : 'text-muted'}`} onClick={() => onControlChange(false)}>{tc('live.watch')}</button>
           <button className={`rounded-full px-2.5 py-1 ${control ? 'bg-accent font-medium text-white' : 'text-muted'}`} onClick={() => onControlChange(true)}>{tc('live.takeover')}</button>
         </div>
+        {onPickElement && status === 'connected' && (
+          <button
+            type="button"
+            onClick={() => setPicking((v) => !v)}
+            title={tc('live.pickHint')}
+            className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition ${
+              picking ? 'bg-accent text-white shadow-soft' : 'bg-hover text-fg hover:bg-active'
+            }`}
+          >
+            {tc('live.pickElement')}
+          </button>
+        )}
         {botId && <RecordSkill botId={botId} onStart={() => onControlChange(true)} onSaved={onSkillSaved} />}
         <button className="shrink-0 rounded-full px-2 py-1 text-xs text-muted hover:bg-hover @max-[600px]:hidden" onClick={() => setFit(!fit)} title={tc('live.toggleScale')}>{fit ? tc('live.fit') : '100%'}</button>
         <button className={`icon-btn ${clipOpen ? 'bg-hover text-accent' : ''}`} onClick={() => setClipOpen((v) => !v)} title={tc('live.clipboardTitle')}><CopyIcon /></button>
@@ -426,6 +506,27 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           }
         >
           <div ref={screen} className="size-full [&>div]:!bg-transparent" />
+          {picking && status === 'connected' && (
+            <div
+              onClick={(e) => void handlePickClick(e)}
+              className="absolute inset-0 z-20 cursor-crosshair bg-accent/5 ring-2 ring-inset ring-accent/60"
+            >
+              <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-fg/90 px-3 py-1 text-xs font-medium text-bg shadow-soft">
+                {pickBusy ? t('pleaseWait') : tc('live.pickHint')}
+              </div>
+              {pickRing && (
+                <span
+                  className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2 border-accent bg-accent/25"
+                  style={{ left: `${pickRing.leftPct}%`, top: `${pickRing.topPct}%` }}
+                />
+              )}
+            </div>
+          )}
+          {clipNotice && !clipOpen && (
+            <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-fg/90 px-3 py-1 text-xs font-medium text-bg shadow-soft">
+              {clipNotice}
+            </div>
+          )}
           {status !== 'connected' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-sidebar/90 text-sm text-muted">
             {status === 'connecting' ? tc('live.connectingMsg') : error ?? tc('live.disconnectedMsg')}

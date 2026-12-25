@@ -24,6 +24,8 @@ export const shellMessages = {
     'zh-CN': '还没有对话。点右上角的新建按钮开始。',
     en: 'No conversations yet. Click the New button in the top right to start.',
   },
+  'shell.commandCenter': { 'zh-CN': '指挥台', en: 'Command Center' },
+  'shell.runningCount': { 'zh-CN': '运行 {count}', en: '{count} live' },
   'shell.pendingCount': { 'zh-CN': '{count} 项待处理', en: '{count} pending' },
   'shell.handleAction': { 'zh-CN': '处理 →', en: 'Review →' },
   'shell.groups': { 'zh-CN': '群聊', en: 'Groups' },
@@ -238,6 +240,15 @@ export const shellMessages = {
   },
   'home.step2Title': { 'zh-CN': '创建 Bot', en: 'Create a Bot' },
   'home.step2Desc': { 'zh-CN': '选择模板或从空白开始', en: 'Pick a template or start from scratch' },
+  'home.byosTitle': { 'zh-CN': '检测到本机已安装 AI 工具，免配 API Key', en: 'Local AI tools detected — no API key needed' },
+  'home.byosDesc': {
+    'zh-CN': '直接复用你本机已有的订阅，点一下立即创建首个助手开始对话。',
+    en: 'Reuse your existing local subscription and start chatting in one click.',
+  },
+  'home.byosLoggedIn': { 'zh-CN': '已登录', en: 'Signed in' },
+  'home.byosStart': { 'zh-CN': '一键启用', en: 'Use now' },
+  'home.byosStarting': { 'zh-CN': '创建中…', en: 'Starting…' },
+  'home.byosBotName': { 'zh-CN': '{name} 助手', en: '{name} Assistant' },
 
   // Login & Setup
   'login.connectFailed': { 'zh-CN': '无法连接服务：{error}', en: 'Unable to connect to server: {error}' },

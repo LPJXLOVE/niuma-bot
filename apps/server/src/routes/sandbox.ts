@@ -67,6 +67,29 @@ export async function sandboxRoutes(app: FastifyInstance) {
     return sandboxCall(teamId, '/browser', { action: 'wake', owner, profile, proxy }, 60_000);
   });
 
+  /** 云电脑画面点选元素：把屏幕坐标转成当前页面的 DOM 元素信息（selector / ref / 文本），供用户直接注入聊天输入框 */
+  app.post<{ Body: { x: number; y: number; botId?: string; owner?: string; profile?: string } }>('/api/sandbox/pick-element', async (req) => {
+    const { teamId } = tenant(req);
+    const body = z.object({
+      x: z.number().finite(),
+      y: z.number().finite(),
+      botId: z.string().max(120).optional(),
+      owner: z.string().max(160).optional(),
+      profile: z.string().max(120).optional(),
+    }).parse(req.body);
+    let owner = body.owner;
+    let profile = body.profile ? await resolveBrowserProfileId(teamId, body.profile) : undefined;
+    if (body.botId) {
+      const [b] = await db
+        .select({ id: schema.bots.id, agentConfig: schema.bots.agentConfig })
+        .from(schema.bots)
+        .where(and(eq(schema.bots.id, body.botId), eq(schema.bots.teamId, teamId)));
+      if (!owner) owner = b?.id;
+      if (!profile) profile = await resolveBrowserProfileId(teamId, b?.agentConfig?.browserProfileId);
+    }
+    return sandboxCall(teamId, '/browser', { action: 'pick_element', x: body.x, y: body.y, owner, profile }, 10_000);
+  });
+
   /** 列出当前云电脑浏览器中所有活跃的独立 Space 窗口（供实时画面顶栏可视化与一键切换） */
   app.get<{ Querystring: { profile?: string } }>('/api/sandbox/spaces', async (req) => {
     const { teamId } = tenant(req);
