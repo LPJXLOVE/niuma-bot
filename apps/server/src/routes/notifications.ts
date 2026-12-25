@@ -324,6 +324,38 @@ export async function notificationRoutes(app: FastifyInstance) {
       };
     } catch { /* ignore */ }
 
+    // 实时当前步骤：为正在运行的任务批量取最新一条工具调用，避免指挥台黑盒转圈
+    const latestStepByRun = new Map<string, { tool: string | null; hint: string | null }>();
+    if (activeRunRows.length > 0) {
+      const activeIds = activeRunRows.map((r) => r.id);
+      const recentMsgs = await db
+        .select({ runId: schema.messages.runId, content: schema.messages.content })
+        .from(schema.messages)
+        .where(and(inArray(schema.messages.runId, activeIds), eq(schema.messages.role, 'assistant')))
+        .orderBy(desc(schema.messages.seq))
+        .limit(40);
+      for (const m of recentMsgs) {
+        if (!m.runId || latestStepByRun.has(m.runId)) continue;
+        const parts = Array.isArray(m.content) ? m.content : [];
+        for (let i = parts.length - 1; i >= 0; i--) {
+          const p: any = parts[i];
+          if (p?.type === 'tool-call' && typeof p.toolName === 'string') {
+            const input = p.input ?? p.args ?? {};
+            const hint =
+              (typeof input?.url === 'string' && input.url)
+              || (typeof input?.task === 'string' && input.task)
+              || (typeof input?.command === 'string' && input.command)
+              || (typeof input?.path === 'string' && input.path)
+              || (typeof input?.query === 'string' && input.query)
+              || (Array.isArray(input?.steps) && input.steps[0]?.action ? String(input.steps[0].action) : null)
+              || null;
+            latestStepByRun.set(m.runId, { tool: p.toolName, hint: hint ? String(hint).slice(0, 80) : null });
+            break;
+          }
+        }
+      }
+    }
+
     return {
       latestDigest,
       approvals: actionApprovals,
@@ -355,6 +387,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         .map((r) => {
           const takeover = actionApprovals.find((a) => a.runId === r.id && a.toolName === 'request_human_takeover');
           const pendingAppr = actionApprovals.find((a) => a.runId === r.id);
+          const step = latestStepByRun.get(r.id);
           return {
             id: r.id,
             status: r.status,
@@ -370,6 +403,8 @@ export async function notificationRoutes(app: FastifyInstance) {
             waitingTakeover: Boolean(takeover),
             waitingTakeoverTarget: takeover ? ((takeover.input as any)?.target === 'mobile' ? 'mobile' : 'browser') : null,
             waitingApprovalId: pendingAppr?.id ?? null,
+            currentTool: step?.tool ?? null,
+            currentHint: step?.hint ?? null,
           };
         })
         .sort((a, b) => {

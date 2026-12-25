@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { api, groupTopicHref, kindOf, mediaUrl, relTime, type Approval, type DecideOpts, type Suggestion, type UserForm } from '@/lib/api';
+import { api, groupTopicHref, kindOf, mediaUrl, relTime, toolLabel, type Approval, type BotOverview, type DecideOpts, type Suggestion, type UserForm } from '@/lib/api';
 import { ApprovalCard, type ApprovalDecision } from '@/components/approval-card';
 import { SuggestionCard } from '@/components/inbox';
 import { Markdown } from '@/components/markdown';
@@ -128,6 +128,8 @@ interface InboxActiveRun {
   waitingTakeover?: boolean;
   waitingTakeoverTarget?: 'browser' | 'mobile' | null;
   waitingApprovalId?: string | null;
+  currentTool?: string | null;
+  currentHint?: string | null;
 }
 
 interface InboxRecentRun {
@@ -556,6 +558,36 @@ export default function InboxPage() {
   const [digestAskBusy, setDigestAskBusy] = useState(false);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [bots, setBots] = useState<BotOverview[]>([]);
+  const [dispatchBotId, setDispatchBotId] = useState('');
+  const [dispatchText, setDispatchText] = useState('');
+  const [dispatchBusy, setDispatchBusy] = useState(false);
+
+  useEffect(() => {
+    api<BotOverview[]>('/api/bots/overview')
+      .then((list) => {
+        setBots(list);
+        if (list.length > 0) setDispatchBotId((cur) => cur || list[0].id);
+      })
+      .catch(() => {});
+  }, []);
+
+  async function quickDispatch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!dispatchBotId || !dispatchText.trim() || dispatchBusy) return;
+    setDispatchBusy(true);
+    setError(null);
+    try {
+      await api('/api/chat', { method: 'POST', body: { botId: dispatchBotId, text: dispatchText.trim() } });
+      setDispatchText('');
+      await load();
+      window.dispatchEvent(new Event('openbot:refresh'));
+    } catch (err: any) {
+      setError(err?.message ?? t('inbox.actionFailed'));
+    } finally {
+      setDispatchBusy(false);
+    }
+  }
 
   const hasActiveRuns = (data?.activeRuns?.length ?? 0) > 0;
   useEffect(() => {
@@ -721,6 +753,9 @@ export default function InboxPage() {
   })();
 
   const pendingTotal = data?.counts.total ?? 0;
+  const pendingApprovalRunIds = new Set((data?.approvals ?? []).map((a) => a.runId));
+  // 已有待审批/人工接管卡片的任务直接归入下方待处理区，避免同一阻塞任务在「正在运行」和「待批准」重复显示两次
+  const liveRuns = (data?.activeRuns ?? []).filter((r) => !pendingApprovalRunIds.has(r.id));
   const activeScreenApproval = screen.approvalId
     ? data?.approvals.find((a) => a.id === screen.approvalId && a.toolName === 'request_human_takeover')
     : data?.approvals.find((a) => a.toolName === 'request_human_takeover' && (a.input as any)?.target !== 'mobile');
@@ -733,7 +768,7 @@ export default function InboxPage() {
     ...(data?.latestDigest?.history ?? []),
   ];
   const activeDigest = digestOptions[digestIdx] ?? digestOptions[0] ?? null;
-  const activityCount = deliveryGroups.length + routines.length;
+  const activityCount = (data?.recentRuns?.length ?? 0) + deliveryGroups.length + routines.length;
 
   return (
     <div className="flex h-full min-h-0">
@@ -777,12 +812,6 @@ export default function InboxPage() {
             </nav>
           </div>
           <div className="flex items-center gap-2">
-            <Link
-              href="/team?tab=%E6%AF%8F%E6%97%A5%E7%AE%80%E6%8A%A5"
-              className="btn h-8 px-2.5 py-0 text-xs text-muted hover:text-fg"
-            >
-              {t('inbox.digestSettings')}
-            </Link>
             <button type="button" className="icon-btn" title={tc('refresh')} aria-label={tc('refresh')} onClick={() => void load()}>
               <RefreshIcon className="size-4" />
             </button>
@@ -872,6 +901,12 @@ export default function InboxPage() {
                 )}
               </div>
               <div className="flex items-center gap-2">
+                <Link
+                  href="/team?tab=%E6%AF%8F%E6%97%A5%E7%AE%80%E6%8A%A5"
+                  className="btn h-7 px-2.5 py-0 text-xs text-muted hover:text-fg"
+                >
+                  {t('inbox.digestSettings')}
+                </Link>
                 {activeDigest?.content && (
                   <button
                     type="button"
@@ -904,6 +939,35 @@ export default function InboxPage() {
           </section>
         ) : inboxTab === 'pending' ? (
           <>
+            {bots.length > 0 && (
+              <form onSubmit={quickDispatch} className="flex items-center gap-2 rounded-2xl border border-line bg-panel p-1.5 shadow-soft focus-within:border-accent/50">
+                <select
+                  aria-label={t('inbox.dispatchSelectBot')}
+                  value={dispatchBotId}
+                  onChange={(e) => setDispatchBotId(e.target.value)}
+                  className="h-8 max-w-40 shrink-0 truncate rounded-xl border border-line bg-sidebar px-2.5 text-xs font-medium text-fg outline-none hover:bg-hover"
+                >
+                  {bots.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+                <input
+                  value={dispatchText}
+                  onChange={(e) => setDispatchText(e.target.value)}
+                  disabled={dispatchBusy}
+                  placeholder={t('inbox.dispatchPlaceholder')}
+                  className="h-8 min-w-0 flex-1 bg-transparent px-2 text-sm text-fg outline-none placeholder:text-muted"
+                />
+                <button
+                  type="submit"
+                  disabled={dispatchBusy || !dispatchText.trim() || !dispatchBotId}
+                  className="btn-primary h-8 shrink-0 rounded-xl px-3.5 py-0 text-xs"
+                >
+                  {dispatchBusy ? t('inbox.dispatchSending') : t('inbox.dispatchBtn')}
+                </button>
+              </form>
+            )}
+
             {(data?.healthAlerts?.length ?? 0) > 0 && (
               <section aria-label={t('inbox.healthAlerts')} className="space-y-1.5">
                 {data!.healthAlerts!.map((alert, idx) => (
@@ -920,23 +984,19 @@ export default function InboxPage() {
               </section>
             )}
 
-            {(data?.activeRuns?.length ?? 0) > 0 && (
+            {liveRuns.length > 0 && (
               <section aria-label={t('inbox.runningSection')} className="space-y-2.5">
                 <h2 className="flex items-center gap-1.5 text-xs font-medium text-accent">
                   <span className="size-1.5 animate-pulse rounded-full bg-ok" />
-                  {t('inbox.runningCount', { count: data!.activeRuns!.length })}
+                  {t('inbox.runningCount', { count: liveRuns.length })}
                 </h2>
                 <div className="grid gap-2.5 sm:grid-cols-2">
-                  {data!.activeRuns!.map((r) => {
-                    const needsYou = r.waitingTakeover || r.status === 'waiting_approval';
+                  {liveRuns.map((r) => {
+                    const stepLabel = r.currentTool ? toolLabel(r.currentTool, locale) : null;
                     return (
                       <div
                         key={r.id}
-                        className={`flex flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-xs transition ${
-                          needsYou
-                            ? 'border-warn/40 bg-warn-soft/35'
-                            : 'border-accent/25 bg-panel'
-                        }`}
+                        className="flex flex-col justify-between gap-2.5 rounded-2xl border border-accent/25 bg-panel p-3.5 text-xs transition hover:border-accent/45"
                       >
                         <div className="flex items-start gap-2.5">
                           <Avatar id={r.botId} emoji={r.botAvatar} size={28} />
@@ -952,37 +1012,28 @@ export default function InboxPage() {
                             <div className="mt-0.5 truncate text-[11px] text-muted">
                               {r.conversationTitle}
                             </div>
-                            <div className={`mt-1 flex items-center gap-1.5 text-[11px] font-medium ${needsYou ? 'text-warn' : 'text-ok'}`}>
-                              <span className={`size-1.5 rounded-full ${needsYou ? 'animate-pulse bg-warn' : 'animate-pulse bg-ok'}`} />
-                              <span>
-                                {r.waitingTakeover
-                                  ? t('inbox.takeoverScreen')
-                                  : r.status === 'waiting_approval'
-                                    ? t('inbox.waitingApproval')
-                                    : r.status === 'queued'
-                                      ? t('inbox.queued')
-                                      : t('inbox.botRunning', { name: r.botName })}
+                            <div className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-ok">
+                              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-ok" />
+                              <span className="truncate">
+                                {r.status === 'queued'
+                                  ? t('inbox.queued')
+                                  : stepLabel
+                                    ? (r.currentHint ? `${stepLabel} · ${r.currentHint}` : stepLabel)
+                                    : t('inbox.botRunning', { name: r.botName })}
                               </span>
                             </div>
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-line/60 pt-2">
-                          {r.waitingTakeover && r.waitingApprovalId && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (r.waitingTakeoverTarget === 'mobile') {
-                                  setMobileScreen({ open: true, control: true, approvalId: r.waitingApprovalId! });
-                                } else {
-                                  setScreen({ open: true, control: true, approvalId: r.waitingApprovalId! });
-                                }
-                              }}
-                              className="btn-primary h-7 px-2.5 py-0 text-[11px]"
-                            >
-                              {r.waitingTakeoverTarget === 'mobile' ? <SmartphoneIcon className="size-3.5" /> : <MonitorIcon className="size-3.5" />}
-                              {t('inbox.takeoverScreen')}
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setScreen({ open: true, control: false, botId: r.botId })}
+                            title={t('inbox.watchScreen')}
+                            className="btn h-7 px-2 py-0 text-[11px]"
+                          >
+                            <MonitorIcon className="size-3.5" />
+                            <span>{t('inbox.watchScreen')}</span>
+                          </button>
                           <Link
                             href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)}
                             className="btn h-7 px-2.5 py-0 text-[11px]"
@@ -1001,37 +1052,6 @@ export default function InboxPage() {
                       </div>
                     );
                   })}
-                </div>
-              </section>
-            )}
-
-            {(data?.recentRuns?.length ?? 0) > 0 && (
-              <section aria-label={t('inbox.recentRuns')} className="space-y-1.5">
-                <h2 className="text-xs font-medium text-muted">{t('inbox.recentRuns')}</h2>
-                <div className="grid gap-1.5 sm:grid-cols-2">
-                  {data!.recentRuns!.map((r) => (
-                    <Link
-                      key={r.id}
-                      href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)}
-                      className="flex items-center gap-2 rounded-xl border border-line bg-panel/70 px-3 py-2 text-xs transition hover:border-line-strong hover:bg-panel"
-                    >
-                      <Avatar id={r.botId} emoji={r.botAvatar} size={20} />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-fg">{r.botName} · {r.conversationTitle}</div>
-                        {r.error && <div className="truncate text-[11px] text-err">{r.error}</div>}
-                      </div>
-                      <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                        r.status === 'succeeded'
-                          ? 'bg-ok/10 text-ok'
-                          : r.status === 'failed'
-                            ? 'bg-err/10 text-err'
-                            : 'bg-hover text-muted'
-                      }`}>
-                        {r.status === 'succeeded' ? t('inbox.runSucceeded') : r.status === 'failed' ? t('inbox.runFailed') : t('inbox.runCancelled')}
-                      </span>
-                      {r.finishedAt && <span className="shrink-0 text-[11px] text-muted">{relTime(r.finishedAt, locale)}</span>}
-                    </Link>
-                  ))}
                 </div>
               </section>
             )}
@@ -1336,10 +1356,41 @@ export default function InboxPage() {
           </>
         ) : (
           <>
-            {deliveryGroups.length === 0 && routines.length === 0 && (
+            {(data?.recentRuns?.length ?? 0) === 0 && deliveryGroups.length === 0 && routines.length === 0 && (
               <div className="rounded-2xl border border-line bg-panel/60 px-4 py-10 text-center text-sm text-muted">
                 {t('inbox.activityEmpty')}
               </div>
+            )}
+
+            {(data?.recentRuns?.length ?? 0) > 0 && (
+              <section aria-label={t('inbox.recentRuns')} className="space-y-2 pt-1">
+                <h2 className="text-xs font-medium text-muted">{t('inbox.recentRuns')} · {data!.recentRuns!.length}</h2>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {data!.recentRuns!.map((r) => (
+                    <Link
+                      key={r.id}
+                      href={convHref(r.botId, r.conversationId, r.conversationKind, r.rootGroupId)}
+                      className="flex items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-xs transition hover:border-line-strong"
+                    >
+                      <Avatar id={r.botId} emoji={r.botAvatar} size={20} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-fg">{r.botName} · {r.conversationTitle}</div>
+                        {r.error && <div className="truncate text-[11px] text-err">{r.error}</div>}
+                      </div>
+                      <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                        r.status === 'succeeded'
+                          ? 'bg-ok/10 text-ok'
+                          : r.status === 'failed'
+                            ? 'bg-err/10 text-err'
+                            : 'bg-hover text-muted'
+                      }`}>
+                        {r.status === 'succeeded' ? t('inbox.runSucceeded') : r.status === 'failed' ? t('inbox.runFailed') : t('inbox.runCancelled')}
+                      </span>
+                      {r.finishedAt && <span className="shrink-0 text-[11px] text-muted">{relTime(r.finishedAt, locale)}</span>}
+                    </Link>
+                  ))}
+                </div>
+              </section>
             )}
 
             {deliveryGroups.length > 0 && (
