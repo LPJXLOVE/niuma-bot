@@ -1105,6 +1105,7 @@ async function browser(body) {
   if (allowFocus) await focusWindow(slot, p, owner);
   const bgOpts = { background: !allowFocus };
   const count = () => new Set(slot.ctx?.pages() ?? []);
+  try {
   switch (body.action) {
     case 'navigate':
       await assertBrowsable(body.url, owner);
@@ -1335,6 +1336,24 @@ async function browser(body) {
     }
     default:
       throw new Error(`未知的浏览器操作: ${body.action}`);
+  }
+  } catch (e) {
+    // 单步 ref 操作遇到元素失效（弹窗异步关闭、React/Vue 重渲染等）时，像 browser_run 一样直接附带当前页面最新快照返回，
+    // 让模型当轮就能看到最新状态或新编号，省去再花一整轮调 browser_snapshot（省 5–8 万 tokens + 1 轮延迟）。
+    const msg = String(e?.message ?? e);
+    if (
+      ['click', 'hover', 'type', 'select', 'drag', 'upload', 'download'].includes(body.action)
+      && (msg.includes('找不到编号') || msg.includes('页面结构已经变化'))
+    ) {
+      const snap = await snapshot(p, bgOpts, slot).catch(() => null);
+      if (snap) {
+        return {
+          error: `${msg}（已自动附带当前页面最新快照，请直接核对最新状态或新编号，无需再调 browser_snapshot）`,
+          ...snap,
+        };
+      }
+    }
+    throw e;
   }
 }
 
