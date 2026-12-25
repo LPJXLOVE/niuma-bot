@@ -81,7 +81,21 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const [clipBusy, setClipBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [pickBusy, setPickBusy] = useState(false);
-  const [pickRing, setPickRing] = useState<{ leftPct: number; topPct: number } | null>(null);
+  const [picked, setPicked] = useState<{
+    found: boolean;
+    tag?: string;
+    role?: string | null;
+    text?: string;
+    ariaLabel?: string | null;
+    placeholder?: string | null;
+    ref?: string | null;
+    selector?: string;
+    url?: string;
+    pageTitle?: string;
+    x: number;
+    y: number;
+    screenRect?: { x: number; y: number; width: number; height: number } | null;
+  } | null>(null);
 
   const flashNotice = useCallback((msg: string) => {
     setClipNotice(msg);
@@ -94,11 +108,29 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
       if (e.key === 'Escape') {
         e.preventDefault();
         setPicking(false);
+        setPicked(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [picking]);
+
+  const formatPickedSnippet = useCallback((item: NonNullable<typeof picked>) => {
+    const parts: string[] = [];
+    if (item.found) {
+      const label = item.text || item.ariaLabel || item.placeholder || '';
+      const tagPart = item.role ? `<${item.tag} role="${item.role}">` : `<${item.tag || 'element'}>`;
+      parts.push(label ? `[页面元素] ${tagPart}「${label}」` : `[页面元素] ${tagPart}`);
+      if (item.ref) parts.push(`ref: ${item.ref}`);
+      if (item.selector) parts.push(`selector: ${item.selector}`);
+    } else {
+      parts.push(`[页面坐标] (${item.x}, ${item.y})`);
+    }
+    if (item.pageTitle || item.url) {
+      parts.push(`页面: ${item.pageTitle || item.url}${item.pageTitle && item.url ? ` (${item.url})` : ''}`);
+    }
+    return `${parts.join(' | ')}\n`;
+  }, []);
 
   const handlePickClick = useCallback(async (e: React.MouseEvent<HTMLDivElement>) => {
     if (!onPickElement || pickBusy) return;
@@ -108,10 +140,8 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
     const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     const x = Math.round(relX * size.width);
     const y = Math.round(relY * size.height);
-    setPickRing({ leftPct: relX * 100, topPct: relY * 100 });
     setPickBusy(true);
     try {
-      const focusedSpace = spaces.find((s) => s.focused);
       const res = await api<{
         found?: boolean;
         tag?: string;
@@ -123,33 +153,32 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
         selector?: string;
         url?: string;
         pageTitle?: string;
+        screenRect?: { x: number; y: number; width: number; height: number } | null;
       }>('/api/sandbox/pick-element', {
         method: 'POST',
-        body: { x, y, botId, owner: focusedSpace?.owner, profile: activeProfile },
+        body: { x, y, profile: activeProfile },
       });
-      const parts: string[] = [];
-      if (res?.found) {
-        const label = res.text || res.ariaLabel || res.placeholder || '';
-        const tagPart = res.role ? `<${res.tag} role="${res.role}">` : `<${res.tag || 'element'}>`;
-        parts.push(label ? `[页面元素] ${tagPart}「${label}」` : `[页面元素] ${tagPart}`);
-        if (res.ref) parts.push(`ref: ${res.ref}`);
-        if (res.selector) parts.push(`selector: ${res.selector}`);
-      } else {
-        parts.push(`[页面坐标] (${x}, ${y})`);
-      }
-      if (res?.pageTitle || res?.url) {
-        parts.push(`页面: ${res.pageTitle || res.url}${res.pageTitle && res.url ? ` (${res.url})` : ''}`);
-      }
-      onPickElement(`${parts.join(' | ')}\n`);
-      flashNotice(tc('live.pickCopied'));
-      setPicking(false);
+      setPicked({
+        found: Boolean(res?.found),
+        tag: res?.tag,
+        role: res?.role,
+        text: res?.text,
+        ariaLabel: res?.ariaLabel,
+        placeholder: res?.placeholder,
+        ref: res?.ref,
+        selector: res?.selector,
+        url: res?.url,
+        pageTitle: res?.pageTitle,
+        screenRect: res?.screenRect ?? null,
+        x,
+        y,
+      });
     } catch {
       flashNotice(tc('live.pickFailed'));
     } finally {
       setPickBusy(false);
-      window.setTimeout(() => setPickRing(null), 900);
     }
-  }, [activeProfile, botId, flashNotice, onPickElement, pickBusy, size.height, size.width, spaces, tc]);
+  }, [activeProfile, flashNotice, onPickElement, pickBusy, size.height, size.width, tc]);
 
   const pushToRemote = useCallback(async (text: string) => {
     try {
@@ -414,7 +443,12 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           <button
             type="button"
             className={`icon-btn ${picking ? 'bg-accent text-white hover:bg-accent' : ''}`}
-            onClick={() => setPicking((v) => !v)}
+            onClick={() => {
+              setPicking((v) => {
+                if (v) setPicked(null);
+                return !v;
+              });
+            }}
             title={tc('live.pickHint')}
             aria-label={tc('live.pickElement')}
             aria-pressed={picking}
@@ -513,16 +547,82 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           {picking && status === 'connected' && (
             <div
               onClick={(e) => void handlePickClick(e)}
-              className="absolute inset-0 z-20 cursor-crosshair bg-accent/5 ring-2 ring-inset ring-accent/60"
+              className="absolute inset-0 z-20 cursor-crosshair bg-accent/5 ring-2 ring-inset ring-accent/50"
             >
-              <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-fg/90 px-3 py-1 text-xs font-medium text-bg shadow-soft">
-                {pickBusy ? t('pleaseWait') : tc('live.pickHint')}
-              </div>
-              {pickRing && (
-                <span
-                  className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2 border-accent bg-accent/25"
-                  style={{ left: `${pickRing.leftPct}%`, top: `${pickRing.topPct}%` }}
+              {!picked && (
+                <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-fg/90 px-3 py-1 text-xs font-medium text-bg shadow-soft">
+                  {pickBusy ? t('pleaseWait') : tc('live.pickHint')}
+                </div>
+              )}
+              {picked?.screenRect && picked.screenRect.width > 0 && picked.screenRect.height > 0 && (
+                <div
+                  className="pointer-events-none absolute rounded border-2 border-accent bg-accent/15 shadow-[0_0_0_1px_rgba(255,255,255,0.6)] transition-all duration-150"
+                  style={{
+                    left: `${Math.max(0, (picked.screenRect.x / size.width) * 100)}%`,
+                    top: `${Math.max(0, (picked.screenRect.y / size.height) * 100)}%`,
+                    width: `${Math.min(100, (picked.screenRect.width / size.width) * 100)}%`,
+                    height: `${Math.min(100, (picked.screenRect.height / size.height) * 100)}%`,
+                  }}
                 />
+              )}
+              {picked && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-2.5 bottom-2.5 left-2.5 z-30 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-panel/95 px-3 py-2 text-xs shadow-soft backdrop-blur-md"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 font-medium text-fg">
+                      <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent">
+                        {picked.found ? `<${picked.tag || 'el'}>` : `${picked.x}, ${picked.y}`}
+                      </span>
+                      {picked.ref && (
+                        <span className="rounded bg-hover px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                          #{picked.ref}
+                        </span>
+                      )}
+                      <span className="truncate">
+                        {picked.text || picked.ariaLabel || picked.placeholder || picked.pageTitle || ''}
+                      </span>
+                    </div>
+                    {picked.selector && (
+                      <div className="truncate font-mono text-[10px] text-muted">{picked.selector}</div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {picked.selector && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(picked.selector!).catch(() => {});
+                          flashNotice(tc('live.pickSelectorCopied'));
+                        }}
+                        className="btn h-7 px-2 py-0 text-[11px]"
+                      >
+                        {tc('live.pickCopySelector')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPickElement?.(formatPickedSnippet(picked));
+                        flashNotice(tc('live.pickCopied'));
+                        setPicked(null);
+                        setPicking(false);
+                      }}
+                      className="btn-primary h-7 px-2.5 py-0 text-[11px]"
+                    >
+                      {tc('live.pickInsert')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setPicked(null); setPicking(false); }}
+                      className="icon-btn size-7"
+                      aria-label={t('close')}
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}

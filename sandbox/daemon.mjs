@@ -1078,6 +1078,125 @@ async function browser(body) {
     }
     return { profile: slot.id, spaces };
   }
+  if (body.action === 'pick_element') {
+    const sx = Number(body.x);
+    const sy = Number(body.y);
+    const pages = slot.ctx ? slot.ctx.pages().filter((pg) => pg && !pg.isClosed()) : [];
+    if (!pages.length || !Number.isFinite(sx) || !Number.isFinite(sy)) {
+      return { found: false, url: '', pageTitle: '', x: sx, y: sy };
+    }
+    // 只读检测当前屏幕真正可见的页面，绝不调用 pageFor / focusWindow / bringToFront，避免切换页面
+    let target = null;
+    for (const pg of [...pages].reverse()) {
+      const vis = await pg.evaluate(() => ({
+        visible: document.visibilityState === 'visible',
+        focused: document.hasFocus(),
+      })).catch(() => null);
+      if (vis?.visible && vis?.focused) { target = pg; break; }
+      if (vis?.visible && !target) target = pg;
+    }
+    if (!target) {
+      const front = frontProfile === slot.id && frontOwner ? slot.owned.get(frontOwner) : null;
+      target = (front && !front.isClosed()) ? front : pages[pages.length - 1];
+    }
+    const url = target.url();
+    const pageTitle = await target.title().catch(() => '');
+    const info = await target.evaluate(({ screenX, screenY }) => {
+      const chromeY = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
+      const chromeX = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
+      const offsetX = (window.screenX || 0) + Math.floor(chromeX / 2);
+      const offsetY = (window.screenY || 0) + chromeY;
+      const vx = Math.round(screenX - offsetX);
+      const vy = Math.round(screenY - offsetY);
+      if (vx < 0 || vy < 0 || vx > window.innerWidth || vy > window.innerHeight) {
+        return { found: false, vx, vy };
+      }
+      let el = document.elementFromPoint(vx, vy);
+      let cx = vx;
+      let cy = vy;
+      let frameOffsetX = 0;
+      let frameOffsetY = 0;
+      for (let depth = 0; depth < 4 && el; depth++) {
+        if (el.shadowRoot) {
+          const inner = el.shadowRoot.elementFromPoint(cx, cy);
+          if (inner && inner !== el) { el = inner; continue; }
+        }
+        if (el.tagName === 'IFRAME') {
+          try {
+            const doc = el.contentDocument;
+            if (doc) {
+              const fr = el.getBoundingClientRect();
+              cx -= fr.left;
+              cy -= fr.top;
+              frameOffsetX += fr.left;
+              frameOffsetY += fr.top;
+              const inner = doc.elementFromPoint(cx, cy);
+              if (inner) { el = inner; continue; }
+            }
+          } catch {}
+        }
+        break;
+      }
+      if (!el) return { found: false, vx, vy };
+      const cssEscape = (s) => {
+        try { return CSS.escape(s); } catch { return s.replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
+      };
+      const buildSelector = (node) => {
+        if (node.id) return `#${cssEscape(node.id)}`;
+        const parts = [];
+        let cur = node;
+        for (let i = 0; i < 4 && cur && cur.nodeType === 1 && cur.tagName !== 'HTML' && cur.tagName !== 'BODY'; i++) {
+          let part = cur.tagName.toLowerCase();
+          if (cur.id) { parts.unshift(`#${cssEscape(cur.id)}`); break; }
+          const testId = cur.getAttribute('data-testid') || cur.getAttribute('name');
+          if (testId) {
+            part += cur.getAttribute('data-testid')
+              ? `[data-testid="${testId.replace(/"/g, '\\"')}"]`
+              : `[name="${testId.replace(/"/g, '\\"')}"]`;
+            parts.unshift(part);
+            break;
+          }
+          const cls = typeof cur.className === 'string'
+            ? cur.className.trim().split(/\s+/).filter((c) => c && !/^(hover:|focus:|active:|sm:|md:|lg:|xl:)/.test(c)).slice(0, 2)
+            : [];
+          if (cls.length) part += '.' + cls.map(cssEscape).join('.');
+          const parent = cur.parentElement;
+          if (parent) {
+            const same = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+            if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
+          }
+          parts.unshift(part);
+          cur = parent;
+        }
+        return parts.join(' > ') || node.tagName.toLowerCase();
+      };
+      const interactive = el.closest('a,button,input,textarea,select,[role="button"],[role="textbox"],[contenteditable],[data-ob-ref]') || el;
+      const refEl = el.closest('[data-ob-ref]');
+      const ref = refEl ? refEl.getAttribute('data-ob-ref') : null;
+      const rawText = (interactive.innerText || interactive.textContent || interactive.getAttribute('value') || '').replace(/\s+/g, ' ').trim();
+      const r = interactive.getBoundingClientRect();
+      return {
+        found: true,
+        vx,
+        vy,
+        tag: interactive.tagName.toLowerCase(),
+        role: interactive.getAttribute('role') || null,
+        text: rawText.slice(0, 80),
+        ariaLabel: interactive.getAttribute('aria-label') || null,
+        placeholder: interactive.getAttribute('placeholder') || null,
+        href: interactive.getAttribute('href') || null,
+        ref,
+        selector: buildSelector(interactive),
+        screenRect: {
+          x: Math.round(r.x + frameOffsetX + offsetX),
+          y: Math.round(r.y + frameOffsetY + offsetY),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        },
+      };
+    }, { screenX: sx, screenY: sy }).catch(() => ({ found: false, vx: sx, vy: sy }));
+    return { ...info, url, pageTitle, x: sx, y: sy };
+  }
   if (body.action === 'close_owner') {
     if (!owner) return { closed: 0 };
     const pages = slot.ctx ? tabsOf(slot, owner) : [];
@@ -1086,12 +1205,12 @@ async function browser(body) {
     actionSeq.delete(owner);
     return { closed: pages.length };
   }
-  // 只有会改变页面状态的写动作才递增 actionSeq，只读截屏/快照/查网络/wake/pick_element 不应打断同 owner 正在进行的 browser_run / wait
-  const readonlyAction = body.action === 'snapshot' || body.action === 'screenshot' || body.action === 'network' || body.action === 'extract' || body.action === 'wake' || body.action === 'pick_element';
+  // 只有会改变页面状态的写动作才递增 actionSeq，只读截屏/快照/查网络/wake 不应打断同 owner 正在进行的 browser_run / wait
+  const readonlyAction = body.action === 'snapshot' || body.action === 'screenshot' || body.action === 'network' || body.action === 'extract' || body.action === 'wake';
   const seq = readonlyAction ? (actionSeq.get(owner) ?? 0) : (actionSeq.get(owner) ?? 0) + 1;
   if (!readonlyAction) actionSeq.set(owner, seq);
   const mine = slot.owned.get(owner);
-  let p = (body.action === 'wake' || body.action === 'pick_element') && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
+  let p = body.action === 'wake' && !(mine && !mine.isClosed()) ? await getPage(slot.id) : await pageFor(owner, slot.id);
   p.__obLastUsedAt = Date.now();
   wirePage(p); // 开机时的第一个标签页不经过 ctx 的 page 事件：补上，弹出新标签页时才认得出是它打开的
   // 仅在单任务常规观看或人工接管（wake）时置顶窗口；多 owner 并发、子任务或人工接管期间禁止抢焦点
@@ -1131,99 +1250,6 @@ async function browser(body) {
         timer.unref();
       }
       return { profile: slot.id, url: p.url(), title: await p.title() };
-    case 'pick_element': {
-      const sx = Number(body.x);
-      const sy = Number(body.y);
-      const url = p.url();
-      const pageTitle = await p.title().catch(() => '');
-      if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
-        return { found: false, url, pageTitle, x: sx, y: sy };
-      }
-      const info = await p.evaluate(({ screenX, screenY }) => {
-        const chromeY = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
-        const chromeX = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
-        const vx = Math.round(screenX - (window.screenX || 0) - Math.floor(chromeX / 2));
-        const vy = Math.round(screenY - (window.screenY || 0) - chromeY);
-        if (vx < 0 || vy < 0 || vx > window.innerWidth || vy > window.innerHeight) {
-          return { found: false, vx, vy };
-        }
-        let el = document.elementFromPoint(vx, vy);
-        let cx = vx;
-        let cy = vy;
-        for (let depth = 0; depth < 4 && el; depth++) {
-          if (el.shadowRoot) {
-            const inner = el.shadowRoot.elementFromPoint(cx, cy);
-            if (inner && inner !== el) { el = inner; continue; }
-          }
-          if (el.tagName === 'IFRAME') {
-            try {
-              const doc = el.contentDocument;
-              if (doc) {
-                const fr = el.getBoundingClientRect();
-                cx -= fr.left;
-                cy -= fr.top;
-                const inner = doc.elementFromPoint(cx, cy);
-                if (inner) { el = inner; continue; }
-              }
-            } catch {}
-          }
-          break;
-        }
-        if (!el) return { found: false, vx, vy };
-        const cssEscape = (s) => {
-          try { return CSS.escape(s); } catch { return s.replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
-        };
-        const buildSelector = (node) => {
-          if (node.id) return `#${cssEscape(node.id)}`;
-          const parts = [];
-          let cur = node;
-          for (let i = 0; i < 4 && cur && cur.nodeType === 1 && cur.tagName !== 'HTML' && cur.tagName !== 'BODY'; i++) {
-            let part = cur.tagName.toLowerCase();
-            if (cur.id) { parts.unshift(`#${cssEscape(cur.id)}`); break; }
-            const testId = cur.getAttribute('data-testid') || cur.getAttribute('name');
-            if (testId) {
-              part += cur.getAttribute('data-testid')
-                ? `[data-testid="${testId.replace(/"/g, '\\"')}"]`
-                : `[name="${testId.replace(/"/g, '\\"')}"]`;
-              parts.unshift(part);
-              break;
-            }
-            const cls = typeof cur.className === 'string'
-              ? cur.className.trim().split(/\s+/).filter((c) => c && !/^(hover:|focus:|active:|sm:|md:|lg:|xl:)/.test(c)).slice(0, 2)
-              : [];
-            if (cls.length) part += '.' + cls.map(cssEscape).join('.');
-            const parent = cur.parentElement;
-            if (parent) {
-              const same = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
-              if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
-            }
-            parts.unshift(part);
-            cur = parent;
-          }
-          return parts.join(' > ') || node.tagName.toLowerCase();
-        };
-        const interactive = el.closest('a,button,input,textarea,select,[role="button"],[role="textbox"],[contenteditable],[data-ob-ref]') || el;
-        const refEl = el.closest('[data-ob-ref]');
-        const ref = refEl ? refEl.getAttribute('data-ob-ref') : null;
-        const rawText = (interactive.innerText || interactive.textContent || interactive.getAttribute('value') || '').replace(/\s+/g, ' ').trim();
-        const r = interactive.getBoundingClientRect();
-        return {
-          found: true,
-          vx,
-          vy,
-          tag: interactive.tagName.toLowerCase(),
-          role: interactive.getAttribute('role') || null,
-          text: rawText.slice(0, 80),
-          ariaLabel: interactive.getAttribute('aria-label') || null,
-          placeholder: interactive.getAttribute('placeholder') || null,
-          href: interactive.getAttribute('href') || null,
-          ref,
-          selector: buildSelector(interactive),
-          rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
-        };
-      }, { screenX: sx, screenY: sy }).catch(() => ({ found: false, vx: sx, vy: sy }));
-      return { ...info, url, pageTitle, x: sx, y: sy };
-    }
     case 'click': {
       const before = count();
       await (await locateRef(p, body.ref)).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
