@@ -14,6 +14,7 @@ async function render() {
   const paired = !!(server && token);
   const st = await chrome.runtime.sendMessage({ type: 'status' }).catch(() => ({ state: 'idle', error: '' }));
   $('dot').className = `dot ${st.state}`;
+  if ($('stateBadge')) $('stateBadge').className = `badge ${st.state}`;
   $('state').textContent = STATE[st.state] ?? '';
   $('err').hidden = !st.error;
   $('err').textContent = st.error ?? '';
@@ -115,20 +116,9 @@ function parsePairingInput(raw) {
   }
   return { code: v, origin: null };
 }
-/** 弹窗里 fetch 服务器需要它的主机权限；首次连接时一并申请所有网站与 debugger（完整操作），拒绝时退回仅申请服务器权限。必须在点击事件里直接申请 */
+/** 弹窗里 fetch 服务器需要它的主机权限；必须同步在点击事件里直接申请，避免前置 await 丢失用户手势。 */
 async function serverAccess(origin) {
-  const [hasDebug, hasAll] = await Promise.all([
-    chrome.permissions.contains({ permissions: ['debugger'] }).catch(() => false),
-    allSitesGranted().catch(() => false),
-  ]);
-  if (!hasDebug || !hasAll) {
-    const full = await chrome.permissions.request({ origins: ALL_SITES, permissions: ['debugger'] }).catch(() => false);
-    if (full) {
-      await store.set({ pending: [] });
-      return true;
-    }
-  }
-  if (await chrome.permissions.request({ origins: [`${origin}/*`] })) return true;
+  if (await chrome.permissions.request({ origins: [`${origin}/*`] }).catch(() => false)) return true;
   fail('需要允许扩展访问你的服务器，才能完成连接。');
   return false;
 }
@@ -230,20 +220,28 @@ async function suggestServer() {
     else showDetectedServer('');
   } catch { /* 预填只是方便，失败不影响 */ }
 }
+// 在 macOS Chrome 上，从 popup 直接调用 chrome.permissions.request 会导致弹窗失焦销毁、授权被中止；
+// 开启权限时改用独立常驻标签页（grant.html）完成原生确认，关闭权限则直接在弹窗移除。
 $('shot').onchange = async () => {
-  // 必须在点击事件里直接调用
-  if ($('shot').checked) await chrome.permissions.request({ permissions: ['debugger'] });
-  else await chrome.permissions.remove({ permissions: ['debugger'] });
+  if ($('shot').checked) {
+    $('shot').checked = false;
+    await chrome.tabs.create({ url: chrome.runtime.getURL('grant.html?mode=debugger') });
+    return;
+  }
+  await chrome.permissions.remove({ permissions: ['debugger'] });
   render();
 };
-// 「自动允许所有网站」：申请 http / https 的通配权限，Chrome 会弹出自己的确认框（必须由点击触发）。
+// 「自动允许所有网站」：申请 http / https 的通配权限，Chrome 会弹出自己的确认框。
 // 后台的检查用的是 permissions.contains，通配权限一授予，所有网站都算已允许，不需要改别的逻辑。
 const ALL_SITES = ['http://*/*', 'https://*/*'];
 const allSitesGranted = () => chrome.permissions.contains({ origins: ALL_SITES });
 $('auto').onchange = async () => {
   if ($('auto').checked) {
-    if (await chrome.permissions.request({ origins: ALL_SITES })) await store.set({ pending: [] });
-  } else await chrome.permissions.remove({ origins: ALL_SITES });
+    $('auto').checked = false;
+    await chrome.tabs.create({ url: chrome.runtime.getURL('grant.html?mode=all_sites') });
+    return;
+  }
+  await chrome.permissions.remove({ origins: ALL_SITES });
   render();
 };
 $('openApp').onclick = async () => {
@@ -260,4 +258,6 @@ $('unpair').onclick = async () => {
 };
 
 chrome.storage.onChanged.addListener(render);
+chrome.permissions.onAdded.addListener(render);
+chrome.permissions.onRemoved.addListener(render);
 render();

@@ -4,94 +4,254 @@
 <meta charset="utf-8">
 <title>Niuma Bot</title>
 <style>
-  :root { color-scheme: light dark; --bg: #fff; --fg: #111827; --muted: #6b7280; --line: #e5e7eb; --accent: #7c3aed; --ok: #16a34a; --bad: #dc2626; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #18181b; --fg: #f4f4f5; --muted: #a1a1aa; --line: #3f3f46; } }
-  body { margin: 0; width: 312px; background: var(--bg); color: var(--fg); font: 13px/1.5 system-ui, -apple-system, sans-serif; }
-  main { padding: 14px 16px; display: grid; gap: 12px; }
-  h1 { font-size: 14px; margin: 0; display: flex; align-items: center; gap: 8px; }
-  h2 { font-size: 12px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
-  .dot.connected { background: var(--ok); } .dot.error { background: var(--bad); }
-  input { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; margin-bottom: 8px; }
-  button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
-  button.full { width: 100%; padding: 8px 12px; }
-  button.link { border: 0; padding: 2px 4px; color: var(--muted); font-size: 12px; }
-  button.link:hover { color: var(--fg); }
-  .server-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; }
-  .server-url { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .note { margin: 10px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
-  .card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; cursor: pointer; }
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --surface-hover: #f1f5f9;
+    --fg: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --accent: #7c3aed;
+    --accent-hover: #6d28d9;
+    --accent-soft: rgba(124, 58, 237, .10);
+    --ok: #16a34a;
+    --ok-soft: rgba(22, 163, 74, .12);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, .12);
+    --bad: #dc2626;
+    --bad-soft: rgba(220, 38, 38, .10);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111114;
+      --surface: #18181c;
+      --surface-hover: #222228;
+      --fg: #f4f4f5;
+      --muted: #a1a1aa;
+      --line: #27272d;
+      --accent: #8b5cf6;
+      --accent-hover: #7c3aed;
+      --accent-soft: rgba(139, 92, 246, .16);
+      --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, .15);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, .16);
+      --bad: #f87171;
+      --bad-soft: rgba(248, 113, 113, .14);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    width: 344px;
+    background: var(--bg);
+    color: var(--fg);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { padding: 14px 16px 16px; display: grid; gap: 12px; }
+
+  /* Header */
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brand img { width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0; }
+  .brand-name { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 500;
+    background: var(--surface); color: var(--muted);
+    border: 1px solid var(--line);
+  }
+  .badge.connected { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+  .badge.error { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+  .badge.paused { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+  .badge.connecting { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+  /* Alerts & Errors */
+  .err-banner {
+    padding: 8px 10px; border-radius: 10px;
+    background: var(--bad-soft); color: var(--bad);
+    font-size: 12px; line-height: 1.45;
+  }
+  .alert {
+    border: 1px solid var(--warn); background: var(--warn-soft);
+    border-radius: 12px; padding: 10px 12px;
+  }
+  .alert h2 { color: var(--warn); margin-bottom: 6px; }
+
+  /* Typography */
+  h2 { font-size: 11.5px; margin: 0 0 6px; color: var(--muted); font-weight: 600; letter-spacing: 0.01em; }
+  .muted { color: var(--muted); }
+  .bad { color: var(--bad); }
+
+  /* Cards */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .server-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .server-label { font-size: 11px; color: var(--muted); line-height: 1.2; }
+  .server-url {
+    font-size: 12.5px; font-weight: 600; margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  /* Inputs & Buttons */
+  input[type="text"], input:not([type]) {
+    width: 100%; padding: 8px 11px; margin-bottom: 8px;
+    border: 1px solid var(--line); border-radius: 10px;
+    background: var(--surface); color: inherit; font: inherit; font-size: 12.5px;
+    outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  input[type="text"]:focus, input:not([type]):focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  button {
+    padding: 6px 11px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--bg); color: inherit; font: inherit; font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: background .15s, border-color .15s, opacity .15s;
+  }
+  button:hover { background: var(--surface-hover); }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: #fff;
+  }
+  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.full { width: 100%; padding: 8px 12px; font-size: 13px; }
+  button.link {
+    border: 0; background: transparent; padding: 3px 6px;
+    color: var(--accent); font-size: 12px; font-weight: 500;
+  }
+  button.link:hover { background: var(--accent-soft); border-radius: 7px; }
+  button.danger {
+    border: 0; background: transparent; padding: 4px 8px;
+    color: var(--muted); font-size: 12px;
+  }
+  button.danger:hover { color: var(--bad); background: var(--bad-soft); }
+
+  /* Toggles */
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 12px; cursor: pointer; transition: background .12s;
+  }
+  .toggle-row:hover { background: var(--surface-hover); }
   .toggle-row + .toggle-row { border-top: 1px solid var(--line); }
-  .toggle-title { font-size: 12.5px; font-weight: 500; line-height: 1.3; }
+  .toggle-title { font-size: 12.5px; font-weight: 600; line-height: 1.3; }
   .toggle-sub { font-size: 11px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
-  .switch { appearance: none; -webkit-appearance: none; width: 32px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--line); position: relative; flex-shrink: 0; cursor: pointer; transition: background .15s; }
-  .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
+  .switch {
+    appearance: none; -webkit-appearance: none;
+    width: 34px; height: 20px; margin: 0; padding: 0; border: 0;
+    border-radius: 999px; background: var(--line);
+    position: relative; flex-shrink: 0; cursor: pointer;
+    transition: background .18s ease;
+  }
+  .switch::after {
+    content: ''; position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,.22);
+    transition: transform .18s ease;
+  }
   .switch:checked { background: var(--accent); }
   .switch:checked::after { transform: translateX(14px); }
-  .ctl-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; }
-  button.danger { border: 0; padding: 4px 6px; color: var(--muted); font-size: 12px; }
-  button.danger:hover { color: var(--bad); }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+
+  /* Lists & Details */
+  .list-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 4px 12px; max-height: 150px; overflow-y: auto;
+  }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px;
+  }
   .row:first-of-type { border-top: 0; }
-  .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .muted { color: var(--muted); } .bad { color: var(--bad); }
-  .alert { border: 1px solid var(--bad); border-radius: 8px; padding: 8px 10px; }
+  .row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  details summary {
+    cursor: pointer; font-size: 12px; color: var(--muted);
+    list-style: none; display: flex; align-items: center; justify-content: space-between;
+    padding: 2px 0; user-select: none;
+  }
+  details summary::-webkit-details-marker { display: none; }
+  details summary::after { content: '▸'; font-size: 11px; transition: transform .15s; }
+  details[open] summary::after { transform: rotate(90deg); }
+
+  /* Footer */
+  .ctl-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding-top: 8px; border-top: 1px solid var(--line);
+  }
+  .note { margin: 8px 0 0; font-size: 11px; color: var(--muted); text-align: center; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
-  <h1><span id="dot" class="dot"></span><span>Niuma Bot</span><span id="state" class="muted"></span></h1>
-  <div id="err" class="bad" hidden></div>
+  <header class="header">
+    <div class="brand">
+      <img src="icons/icon-32.png" alt="Niuma Bot">
+      <span class="brand-name">Niuma Bot</span>
+    </div>
+    <span id="stateBadge" class="badge"><span id="dot" class="dot"></span><span id="state">未连接</span></span>
+  </header>
+
+  <div id="err" class="err-banner" hidden></div>
 
   <section id="pair" hidden>
-    <div id="detectedBox" class="server-card" hidden>
+    <div id="detectedBox" class="server-card" style="margin-bottom:10px" hidden>
       <div style="min-width:0">
-        <div class="muted" style="font-size:11px">已识别服务器</div>
+        <div class="server-label">已识别服务器</div>
         <div id="detectedUrl" class="server-url"></div>
       </div>
       <button id="editServer" type="button" class="link" style="flex-shrink:0">更换</button>
     </div>
-    <input id="server" placeholder="服务器地址，如 https://bot.example.com" autocomplete="off">
+    <input id="server" type="text" placeholder="服务器地址，如 https://bot.example.com" autocomplete="off">
     <button id="connect" class="primary full">连接</button>
     <button id="openLogin" class="full" style="margin-top:6px" hidden>打开登录页</button>
     <details id="codeDetails" style="margin-top:10px">
-      <summary class="muted" style="cursor:pointer;font-size:12px">改用配对码连接</summary>
+      <summary>改用配对码连接</summary>
       <div style="margin-top:8px">
-        <input id="code" placeholder="粘贴配对码（云电脑与设备 → Chrome 扩展）" autocomplete="off">
+        <input id="code" type="text" placeholder="粘贴配对码" autocomplete="off">
         <button id="connectCode" class="full">用配对码连接</button>
       </div>
     </details>
-    <p class="note">仅在「Niuma Bot」标签组内操作，网站需授权。</p>
+    <p class="note">仅在「Niuma Bot」标签组内操作</p>
   </section>
 
-  <section id="connBox" class="server-card" style="margin-bottom:0" hidden>
+  <section id="connBox" class="server-card" hidden>
     <div style="min-width:0">
-      <div class="muted" style="font-size:11px">当前服务器</div>
+      <div class="server-label">已连接服务器</div>
       <div id="connUrl" class="server-url"></div>
     </div>
-    <button id="openApp" type="button" class="link" style="flex-shrink:0">打开网页</button>
+    <button id="openApp" type="button" class="link" style="flex-shrink:0">打开网页 ↗</button>
   </section>
 
   <section id="pendingBox" class="alert" hidden>
-    <h2 style="color:var(--bad)">Bot 请求访问网站</h2>
+    <h2>Bot 请求访问网站</h2>
     <div id="pending"></div>
   </section>
 
   <section id="prefsBox" class="card" hidden>
     <label id="shotBox" class="toggle-row">
       <div style="min-width:0">
-        <div class="toggle-title">完整操作（推荐）</div>
-        <div class="toggle-sub">支持截图、拖拽与真实点击</div>
+        <div class="toggle-title">完整操作</div>
+        <div class="toggle-sub">截图、拖拽与真实点击</div>
       </div>
       <input id="shot" type="checkbox" class="switch">
     </label>
     <label id="autoBox" class="toggle-row">
       <div style="min-width:0">
         <div class="toggle-title">自动允许所有网站</div>
-        <div class="toggle-sub">免逐个确认，仅在标签组内操作</div>
+        <div class="toggle-sub">免逐个确认，限标签组内</div>
       </div>
       <input id="auto" type="checkbox" class="switch">
     </label>
@@ -99,19 +259,19 @@
 
   <section id="sitesBox" hidden>
     <h2 id="sitesTitle">已允许的网站</h2>
-    <div id="sites"></div>
+    <div id="sites" class="list-card"></div>
   </section>
 
   <section id="logBox" hidden>
     <details>
-      <summary id="logTitle" class="muted" style="cursor:pointer;font-size:12px">最近的操作</summary>
-      <div id="log" style="margin-top:6px"></div>
+      <summary id="logTitle">最近的操作</summary>
+      <div id="log" class="list-card" style="margin-top:6px"></div>
     </details>
   </section>
 
   <section id="ctl" class="ctl-bar" hidden>
-    <button id="pause" style="font-size:12px"></button>
-    <button id="unpair" class="danger">断开连接</button>
+    <button id="pause" type="button"></button>
+    <button id="unpair" type="button" class="danger">断开连接</button>
   </section>
 </main>
 <script src="popup.js" type="module"></script>
