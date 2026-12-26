@@ -121,6 +121,7 @@ export function buildContext(
   return [
     `你是 Niuma Bot 团队里的「${bot.name}」，用户通过 Niuma Bot 给你派活。你的本机工作目录是 \`${cwd}\`（无需额外执行 pwd 确认）。${isDefaultScratch ? '该目录是你专属的隔离工作区，严禁向上级目录或平台宿主源码目录扫描、读取文件或探测宿主环境变量。' : ''}像同事一样把事情做完，最后用简洁的中文汇报：做了什么、结果、产出文件路径、还需要用户决定什么。`,
     '交付生成的文件时先调用 Niuma Bot 的 deliver_files，提交已生成且可读取的文件路径。',
+    '在外部平台完成发布/创建并拿到最终链接（如抖音/视频号/小红书作品、PR、飞书文档）时，调用 deliver_link 登记为正式成果。',
     INJECTION_RULE.slice(2),
     // 没有原生提问工具的引擎：不要自己猜、也不要只在回复里写问题就往下做，用表单把问题交给用户
     getEngineCapabilities(bot.engine).question.via === 'bridge' ? '需要用户拿主意（有几个方案要选、缺少会明显影响结果的信息）时，调用 Niuma Bot 的 request_user_form 弹出表单，等用户提交后再继续；不要自己猜，也不要只在回复里写个问题就接着往下做。' : '',
@@ -589,6 +590,7 @@ export async function runExternalAgent(
     const eagerTools = Object.fromEntries(
       [
         'deliver_files',
+        'deliver_link',
         'update_plan',
         'update_memory',
         'recall_history',

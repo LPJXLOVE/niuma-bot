@@ -110,8 +110,36 @@ export async function registerFile(
   return file;
 }
 
-/** 登记外部平台发布结果链接（抖音/小红书/视频号/GitHub PR/飞书文档等），作为正式交付物进入成果页 */
+/** 登记外部平台发布结果链接（抖音/小红书/视频号/GitHub PR/飞书文档等），按同团队同 Bot 同 URL 去重更新 */
 export async function registerLink(opts: { bot: Bot; conversationId: string | null; title: string; url: string; description?: string }) {
+  const cleanUrl = opts.url.trim();
+  const cleanTitle = opts.title.trim().slice(0, 160);
+  const cleanDesc = (opts.description ?? '').trim().slice(0, 500);
+  const [existing] = await db
+    .select()
+    .from(schema.artifacts)
+    .where(and(
+      eq(schema.artifacts.teamId, opts.bot.teamId),
+      eq(schema.artifacts.botId, opts.bot.id),
+      eq(schema.artifacts.kind, 'link'),
+      eq(schema.artifacts.url, cleanUrl),
+    ))
+    .limit(1);
+  if (existing) {
+    const [updated] = await db
+      .update(schema.artifacts)
+      .set({
+        title: cleanTitle,
+        description: cleanDesc || existing.description,
+        conversationId: opts.conversationId ?? existing.conversationId,
+        tier: 'deliverable',
+        version: existing.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.artifacts.id, existing.id))
+      .returning();
+    return updated;
+  }
   const [row] = await db
     .insert(schema.artifacts)
     .values({
@@ -121,9 +149,9 @@ export async function registerLink(opts: { bot: Bot; conversationId: string | nu
       conversationId: opts.conversationId,
       kind: 'link',
       tier: 'deliverable',
-      title: opts.title.trim().slice(0, 160),
-      url: opts.url.trim(),
-      description: (opts.description ?? '').trim().slice(0, 500),
+      title: cleanTitle,
+      url: cleanUrl,
+      description: cleanDesc,
     })
     .returning();
   return row;

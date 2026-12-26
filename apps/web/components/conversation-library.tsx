@@ -209,9 +209,9 @@ function FileDetails({ entry, src, download, onClose }: { entry: Entry; src: str
   );
 }
 
-function LibraryEntry({ entry, gallery, showSource, saving, onSelect, onPin, onClose }: {
+function LibraryEntry({ entry, gallery, showSource, saving, onSelect, onPin, onPromote, onClose }: {
   entry: Entry; gallery?: boolean; showSource: boolean; saving: boolean;
-  onSelect: () => void; onPin: () => void; onClose: () => void;
+  onSelect: () => void; onPin: () => void; onPromote?: () => void; onClose: () => void;
 }) {
   const { locale } = useI18n();
   const tc = useMessages(chatMessages);
@@ -235,9 +235,14 @@ function LibraryEntry({ entry, gallery, showSource, saving, onSelect, onPin, onC
       title={pinLabel} aria-label={`${pinLabel} ${entry.title}`}
       aria-pressed={entry.pinned} disabled={saving} onClick={onPin}><PinIcon className="size-4" /></button>
   );
-  const actions = (gallery || showSource) && (
+  const actions = (gallery || showSource || onPromote) && (
     <div className={`flex items-center gap-2 text-xs text-muted ${gallery ? 'px-2 py-1' : 'pb-2 pl-[3.375rem] pr-2'}`}>
       {showSource && <Link className="hover:text-accent" href={sourceUrl(entry)} onClick={onClose}>{tc('lib.sourceConv')}</Link>}
+      {onPromote && (
+        <button type="button" disabled={saving} onClick={onPromote} className="text-accent hover:underline disabled:opacity-50">
+          {tc('lib.markDeliverable')}
+        </button>
+      )}
       {gallery && <div className="ml-auto">{pin}</div>}
     </div>
   );
@@ -245,6 +250,7 @@ function LibraryEntry({ entry, gallery, showSource, saving, onSelect, onPin, onC
     <li className={`min-w-0 ${gallery ? 'rounded-xl border border-line bg-panel' : 'rounded-lg hover:bg-hover/70 focus-within:bg-hover/70'}`}>
       <div className={gallery ? '' : 'flex items-center pr-1'}>
         {entry.kind === 'page' ? <Link className={action} href={`/pages/${entry.id}`}>{details}</Link> :
+          entry.kind === 'link' && entry.url ? <a className={action} href={entry.url} target="_blank" rel="noopener noreferrer">{details}</a> :
           canOpen ? <button type="button" className={action} onClick={onSelect}>{details}</button> :
           <div className={action}>{details}</div>}
         {!gallery && pin}
@@ -317,9 +323,22 @@ export function ConversationLibrary({ conversationId, onClose, embedded = false 
   });
   const activeMedia = media.find((entry) => entry.id === selected);
 
+  async function promoteToDeliverable(entry: Entry) {
+    setSaving(entry.id);
+    try {
+      await api(`/api/artifacts/${entry.id}/tier`, { method: 'PATCH', body: { tier: 'deliverable' } });
+      setItems((prev) => prev?.map((x) => (x.id === entry.id ? { ...x, tier: 'deliverable' } : x)) ?? null);
+      window.dispatchEvent(new Event('openbot:artifacts'));
+    } finally {
+      setSaving(null);
+    }
+  }
+
   function renderEntry(entry: Entry, gallery = false) {
+    const canPromote = entry.tier === 'working';
     return <LibraryEntry key={entry.id} entry={entry} gallery={gallery} showSource={entry.conversationId !== conversationId}
-      saving={saving !== null} onClose={onClose} onSelect={() => setSelected(entry.id)} onPin={() => void togglePin(entry)} />;
+      saving={saving !== null} onClose={onClose} onSelect={() => setSelected(entry.id)} onPin={() => void togglePin(entry)}
+      onPromote={canPromote ? () => void promoteToDeliverable(entry) : undefined} />;
   }
 
   async function reconcile() {

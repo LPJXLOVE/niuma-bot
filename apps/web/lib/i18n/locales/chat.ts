@@ -664,6 +664,7 @@ export const chatMessages = {
   'lib.unpin': { 'zh-CN': '取消置顶', en: 'Unpin' },
   'lib.pin': { 'zh-CN': '置顶', en: 'Pin' },
   'lib.sourceConv': { 'zh-CN': '来源对话 ↗', en: 'Source chat ↗' },
+  'lib.markDeliverable': { 'zh-CN': '标为交付物', en: 'Mark deliverable' },
   'lib.loadError': { 'zh-CN': '无法加载产物', en: 'Unable to load artifacts' },
   'lib.section.pinned': { 'zh-CN': '已置顶', en: 'Pinned' },
   'lib.section.today': { 'zh-CN': '今天', en: 'Today' },
