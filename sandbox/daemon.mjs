@@ -741,6 +741,9 @@ async function recordVisualAction(slot, owner, pg, action, targetOrCoords) {
       y = Math.round(targetOrCoords.y + off.oy);
       label = String(targetOrCoords.label ?? '').slice(0, 40);
     } else if (targetOrCoords && typeof targetOrCoords.boundingBox === 'function') {
+      if (typeof targetOrCoords.scrollIntoViewIfNeeded === 'function') {
+        await targetOrCoords.scrollIntoViewIfNeeded({ timeout: 500 }).catch(() => {});
+      }
       const [box, off, text] = await Promise.all([
         targetOrCoords.boundingBox({ timeout: 500 }).catch(() => null),
         pg.evaluate(() => ({
