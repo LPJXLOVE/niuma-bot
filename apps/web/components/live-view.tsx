@@ -22,6 +22,17 @@ interface BrowserSpace {
   focused: boolean;
 }
 
+interface BrowserVisualAction {
+  seq: number;
+  at: number;
+  owner: string;
+  profile: string;
+  action: string;
+  label: string;
+  x: number;
+  y: number;
+}
+
 function spaceHost(url: string, readyLabel: string): string {
   const raw = String(url ?? '').trim();
   if (!raw || raw === 'about:blank' || raw.startsWith('file://')) return readyLabel;
@@ -131,6 +142,10 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const [picking, setPicking] = useState(false);
   const [pickBusy, setPickBusy] = useState(false);
   const [picked, setPicked] = useState<PickedElement | null>(null);
+  const [ripples, setRipples] = useState<BrowserVisualAction[]>([]);
+  const [actionPill, setActionPill] = useState<BrowserVisualAction | null>(null);
+  const lastActionSeqRef = useRef(0);
+  const actionPillTimerRef = useRef<number | null>(null);
 
   const flashNotice = useCallback((msg: string) => {
     setClipNotice(msg);
@@ -234,17 +249,45 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
   const refreshSpaces = useCallback(async (profileId?: string) => {
     const target = profileId ?? activeProfile;
     try {
-      const res = await api<{ spaces?: BrowserSpace[] }>(`/api/sandbox/spaces?profile=${encodeURIComponent(target)}`);
+      const since = lastActionSeqRef.current;
+      const res = await api<{ spaces?: BrowserSpace[]; actions?: BrowserVisualAction[] }>(
+        `/api/sandbox/spaces?profile=${encodeURIComponent(target)}&since=${since}`,
+      );
       if (Array.isArray(res?.spaces)) setSpaces(res.spaces);
+      if (Array.isArray(res?.actions) && res.actions.length > 0) {
+        const maxSeq = res.actions.reduce((m, a) => Math.max(m, a.seq), since);
+        lastActionSeqRef.current = maxSeq;
+        if (!control) {
+          const focused = res.spaces?.find((s) => s.focused)?.owner;
+          const visible = focused ? res.actions.filter((a) => !a.owner || a.owner === focused) : res.actions;
+          if (visible.length > 0) {
+            const latest = visible[visible.length - 1];
+            setRipples((prev) => [...prev.slice(-4), latest]);
+            window.setTimeout(() => {
+              setRipples((prev) => prev.filter((r) => r.seq !== latest.seq));
+            }, 750);
+            setActionPill(latest);
+            if (actionPillTimerRef.current) window.clearTimeout(actionPillTimerRef.current);
+            actionPillTimerRef.current = window.setTimeout(() => setActionPill(null), 2200);
+          }
+        }
+      }
     } catch {}
-  }, [activeProfile]);
+  }, [activeProfile, control]);
 
   useEffect(() => {
     if (status !== 'connected') return;
     void refreshSpaces();
-    const timer = window.setInterval(() => void refreshSpaces(), 3000);
+    const timer = window.setInterval(() => void refreshSpaces(), control ? 3000 : 1200);
     return () => window.clearInterval(timer);
-  }, [status, refreshSpaces]);
+  }, [status, control, refreshSpaces]);
+
+  useEffect(() => {
+    if (control) {
+      setRipples([]);
+      setActionPill(null);
+    }
+  }, [control]);
 
   useEffect(() => {
     let cancelled = false;
@@ -563,6 +606,35 @@ export function LiveView({ onClose, control, onControlChange, banner, botId, onS
           }
         >
           <div ref={screen} className="size-full [&>div]:!bg-transparent" />
+          {!control && !picking && status === 'connected' && (
+            <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+              {ripples.map((r) => (
+                <span
+                  key={r.seq}
+                  className="absolute -translate-x-1/2 -translate-y-1/2"
+                  style={{
+                    left: `${Math.max(0, Math.min(100, (r.x / size.width) * 100))}%`,
+                    top: `${Math.max(0, Math.min(100, (r.y / size.height) * 100))}%`,
+                  }}
+                >
+                  <span className="block size-7 animate-ping rounded-full border-2 border-accent bg-accent/20" />
+                  <span className="absolute top-1/2 left-1/2 block size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent shadow-sm" />
+                </span>
+              ))}
+              {actionPill && (
+                <div className="absolute bottom-3 left-1/2 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1.5 rounded-full bg-fg/85 px-3 py-1 text-[11px] font-medium text-bg shadow-md backdrop-blur-sm">
+                  <span className="size-1.5 shrink-0 rounded-full bg-accent" />
+                  <span className="shrink-0">{tc(`live.act.${actionPill.action}` as any)}</span>
+                  {actionPill.label && (
+                    <>
+                      <span className="opacity-45">·</span>
+                      <span className="truncate opacity-90">{actionPill.label}</span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           {picking && status === 'connected' && (
             <div
               onClick={(e) => void handlePickClick(e)}

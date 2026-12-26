@@ -90,10 +90,11 @@ export async function sandboxRoutes(app: FastifyInstance) {
     return sandboxCall(teamId, '/browser', { action: 'pick_element', x: body.x, y: body.y, owner, profile }, 10_000);
   });
 
-  /** 列出当前云电脑浏览器中所有活跃的独立 Space 窗口（供实时画面顶栏可视化与一键切换） */
-  app.get<{ Querystring: { profile?: string } }>('/api/sandbox/spaces', async (req) => {
+  /** 列出当前云电脑浏览器中所有活跃的独立 Space 窗口（供实时画面顶栏可视化与一键切换），同时增量返回最近操作落点供观看模式叠加涟漪 */
+  app.get<{ Querystring: { profile?: string; since?: string } }>('/api/sandbox/spaces', async (req) => {
     const { teamId } = tenant(req);
     const profile = req.query?.profile ? await resolveBrowserProfileId(teamId, req.query.profile) : 'default';
+    const since = Number(req.query?.since) || 0;
     const raw = await sandboxCall<{
       profile: string;
       spaces: {
@@ -108,7 +109,17 @@ export async function sandboxRoutes(app: FastifyInstance) {
         active: boolean;
         focused: boolean;
       }[];
-    }>(teamId, '/browser', { action: 'list_spaces', profile }, 10_000).catch(() => ({ profile, spaces: [] }));
+      actions?: {
+        seq: number;
+        at: number;
+        owner: string;
+        profile: string;
+        action: string;
+        label: string;
+        x: number;
+        y: number;
+      }[];
+    }>(teamId, '/browser', { action: 'list_spaces', profile, since }, 10_000).catch(() => ({ profile, spaces: [], actions: [] }));
 
     const bots = await db
       .select({ id: schema.bots.id, name: schema.bots.name })
@@ -125,6 +136,7 @@ export async function sandboxRoutes(app: FastifyInstance) {
           botName: botNames.get(baseId) ?? baseId,
         };
       }),
+      actions: raw.actions ?? [],
     };
   });
 

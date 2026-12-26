@@ -724,6 +724,55 @@ const humanDialogs = new Map();
 let dialogSeq = 0;
 /** 每个 Bot 的操作序号：等待期间这个 Bot 又发来新的操作（或被停止后重新开始），旧的等待就让出来 */
 const actionSeq = new Map();
+/** 最近动作落点环形缓冲（供前端 LiveView 观看模式叠加轻量涟漪，零侵入远程网页 DOM） */
+let visualActionSeq = 0;
+const visualActions = [];
+async function recordVisualAction(slot, owner, pg, action, targetOrCoords) {
+  try {
+    let x = null;
+    let y = null;
+    let label = '';
+    if (targetOrCoords && typeof targetOrCoords.x === 'number' && typeof targetOrCoords.y === 'number') {
+      const off = await pg.evaluate(() => ({
+        ox: (window.screenX || 0) + Math.floor(Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0)) / 2),
+        oy: (window.screenY || 0) + Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0)),
+      })).catch(() => ({ ox: 0, oy: 0 }));
+      x = Math.round(targetOrCoords.x + off.ox);
+      y = Math.round(targetOrCoords.y + off.oy);
+      label = String(targetOrCoords.label ?? '').slice(0, 40);
+    } else if (targetOrCoords && typeof targetOrCoords.boundingBox === 'function') {
+      const [box, off, text] = await Promise.all([
+        targetOrCoords.boundingBox({ timeout: 500 }).catch(() => null),
+        pg.evaluate(() => ({
+          ox: (window.screenX || 0) + Math.floor(Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0)) / 2),
+          oy: (window.screenY || 0) + Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0)),
+        })).catch(() => ({ ox: 0, oy: 0 })),
+        targetOrCoords.evaluate((el) => (el.innerText || el.getAttribute?.('aria-label') || el.getAttribute?.('placeholder') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 40)).catch(() => ''),
+      ]);
+      if (box && box.width > 0 && box.height > 0) {
+        x = Math.round(box.x + box.width / 2 + off.ox);
+        y = Math.round(box.y + box.height / 2 + off.oy);
+      }
+      label = text || '';
+    }
+    if (x === null || y === null) return;
+    visualActions.push({
+      seq: ++visualActionSeq,
+      at: Date.now(),
+      owner: owner || '',
+      profile: slot?.id || 'default',
+      action,
+      label,
+      x,
+      y,
+    });
+    if (visualActions.length > 30) visualActions.splice(0, visualActions.length - 30);
+  } catch {}
+}
+function recentVisualActions(slot, since = 0) {
+  const cutoff = Date.now() - 8_000;
+  return visualActions.filter((a) => a.profile === slot.id && a.seq > since && a.at >= cutoff);
+}
 /** 每个页面的 XHR/Fetch 捕获环形缓冲（最多 100 条），供 browser_network 和 wait xhr 使用 */
 const networkLogs = new WeakMap();
 const MAX_NET_LOGS = 100;
@@ -1076,7 +1125,8 @@ async function browser(body) {
       }
       spaces.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
     }
-    return { profile: slot.id, spaces };
+    const since = Number(body.since) || 0;
+    return { profile: slot.id, spaces, actions: recentVisualActions(slot, since) };
   }
   if (body.action === 'pick_element') {
     const sx = Number(body.x);
@@ -1252,28 +1302,37 @@ async function browser(body) {
       return { profile: slot.id, url: p.url(), title: await p.title() };
     case 'click': {
       const before = count();
-      await (await locateRef(p, body.ref)).click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
+      const loc = await locateRef(p, body.ref);
+      await recordVisualAction(slot, owner, p, 'click', loc);
+      await loc.click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
       return snapshot(await settle(p, before, owner, slot), {}, slot);
     }
     case 'click_xy': {
       const before = count();
+      await recordVisualAction(slot, owner, p, 'click', { x: Number(body.x), y: Number(body.y) });
       await p.mouse.click(Number(body.x), Number(body.y), { clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
       return snapshot(await settle(p, before, owner, slot), {}, slot);
     }
-    case 'hover':
-      await hoverWithDiag(await locateRef(p, body.ref), 3500);
+    case 'hover': {
+      const loc = await locateRef(p, body.ref);
+      await recordVisualAction(slot, owner, p, 'hover', loc);
+      await hoverWithDiag(loc, 3500);
       await waitForPaint(p);
       return snapshot(p, {}, slot);
-    case 'type':
-      await fillField(await locateRef(p, body.ref), body.text ?? '');
+    }
+    case 'type': {
+      const loc = await locateRef(p, body.ref);
+      await recordVisualAction(slot, owner, p, 'type', loc);
+      await fillField(loc, body.text ?? '');
       if (body.submit) {
         const before = count();
         const textBefore = await p.evaluate(() => document.body?.innerText ?? '').catch(() => null);
-        await (await locateRef(p, body.ref)).press('Enter');
+        await loc.press('Enter');
         return snapshot(await settle(p, before, owner, slot, { popupWaitMs: 2000, textBefore }), {}, slot);
       }
       await waitForPaint(p);
       return snapshot(p, {}, slot);
+    }
     case 'select': {
       const loc = await locateRef(p, body.ref);
       const values = [].concat(body.values ?? body.value ?? []).map(String);
@@ -1377,6 +1436,7 @@ async function browser(body) {
       let dialogSeen = dialogSeq;
       const r = await runSteps(p, body.steps, {
         mark: () => { pagesBefore = count(); },
+        onAction: (pg, act, target) => recordVisualAction(slot, owner, pg, act, target),
         settle: (pg, o) => settle(pg, pagesBefore, owner, slot, { popupWaitMs: o?.enter ? 2000 : 0 }),
         adopt: (pg) => adoptPopup(slot, pg, owner),
         files: async (paths) => {

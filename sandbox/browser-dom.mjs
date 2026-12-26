@@ -391,11 +391,19 @@ export async function runSteps(page, steps, hooks = {}) {
     },
     toggle: (h) => h.evaluate(toggleState),
     value: (h) => h.evaluate(fieldValue, undefined, { timeout: 2000 }),
-    click: (h) => clickWithDiag(inspected.get(h)?.element ?? h, 3500),
-    hover: (h) => hoverWithDiag(h, 3500),
+    click: async (h) => {
+      const el = inspected.get(h)?.element ?? h;
+      await hooks.onAction?.(cur, 'click', el);
+      return clickWithDiag(el, 3500);
+    },
+    hover: async (h) => {
+      await hooks.onAction?.(cur, 'hover', h);
+      return hoverWithDiag(h, 3500);
+    },
     type: async (h, text, submit) => {
       const check = inspected.get(h);
       const element = check?.element ?? h;
+      await hooks.onAction?.(cur, 'type', element);
       await fillField(element, text);
       if (submit) {
         if (check && (cur.url() !== check.url || !sameActionTarget(check.live, await element.evaluate(actionContext)))) {
@@ -415,7 +423,10 @@ export async function runSteps(page, steps, hooks = {}) {
       await element.selectOption(values.map((label) => ({ label })), { timeout: 10_000 }).catch(() => element.selectOption(values, { timeout: 10_000 }));
       return element.evaluate(selectedOptions);
     },
-    upload: async (h, paths) => uploadToElement(cur, h, (await hooks.files?.(paths)) ?? paths),
+    upload: async (h, paths) => {
+      await hooks.onAction?.(cur, 'upload', h);
+      return uploadToElement(cur, h, (await hooks.files?.(paths)) ?? paths);
+    },
     navigate: async (url) => {
       await hooks.checkUrl?.(url);
       await cur.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
