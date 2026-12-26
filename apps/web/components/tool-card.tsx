@@ -273,6 +273,17 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
     conversationId: delegationResult.conversationId ?? target?.conversationId,
   };
   const delivered = name === 'deliver_files' && !deliveryShown ? readDeliveryResult(output) : null;
+  let deliveredLink: { title?: string; url?: string; description?: string } | null = null;
+  if (name === 'deliver_link' && !pending) {
+    let raw: any = output;
+    if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
+    if (typeof raw === 'string') {
+      try { raw = JSON.parse(raw); } catch { raw = null; }
+    }
+    if (raw && typeof raw === 'object' && raw.ok && typeof raw.url === 'string') {
+      deliveredLink = { title: raw.title, url: raw.url, description: raw.description };
+    }
+  }
   let newBot = name === 'create_bot' ? output as { botId?: string; name?: string; created?: boolean; ready?: boolean } | null : null;
   if (typeof newBot === 'string') {
     try { newBot = JSON.parse(newBot); } catch { newBot = null; }
@@ -306,6 +317,23 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       </button>}
       {failure && !extrasOnly && !open && <div className="-mt-0.5 mb-0.5 ml-7 truncate text-xs text-err/90" title={failure}>{shortenPaths(failure)}</div>}
       {!pending && <UndoChip output={output} />}
+      {deliveredLink?.url && (
+        <div className="mt-1 mb-1 ml-6">
+          <a
+            href={deliveredLink.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex max-w-md items-start gap-2.5 rounded-2xl border border-line bg-panel px-3.5 py-2.5 text-xs transition hover:border-accent/50 hover:bg-hover/40"
+          >
+            <span className="mt-0.5 shrink-0 text-sm">🔗</span>
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="block truncate font-medium text-fg">{deliveredLink.title || deliveredLink.url}</span>
+              {deliveredLink.description && <span className="line-clamp-2 block text-muted">{deliveredLink.description}</span>}
+              <span className="block truncate font-mono text-[11px] text-accent">{deliveredLink.url}</span>
+            </span>
+          </a>
+        </div>
+      )}
       {name === 'publish_page' && (output as any)?.pageId && (
         <div className="mt-1 mb-1 ml-6">
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
