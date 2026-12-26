@@ -753,7 +753,10 @@ export default function InboxPage() {
   })();
 
   const pendingTotal = data?.counts.total ?? 0;
-  const pendingApprovalRunIds = new Set((data?.approvals ?? []).map((a) => a.runId));
+  const pendingApprovalRunIds = new Set([
+    ...(data?.approvals ?? []).map((a) => a.runId),
+    ...(data?.forms ?? []).map((f) => f.runId),
+  ]);
   // 已有待审批/人工接管卡片的任务直接归入下方待处理区，避免同一阻塞任务在「正在运行」和「待批准」重复显示两次
   const liveRuns = (data?.activeRuns ?? []).filter((r) => !pendingApprovalRunIds.has(r.id));
   const activeScreenApproval = screen.approvalId
