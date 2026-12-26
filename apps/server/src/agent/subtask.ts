@@ -260,6 +260,7 @@ export function formatSubtaskOutput(raw: {
   steps: number;
   seconds: number;
   toolsUsed: string[];
+  tokens?: number;
   secrets?: string[];
 }) {
   const clean = (s: string) => {
@@ -271,6 +272,7 @@ export function formatSubtaskOutput(raw: {
     profile: raw.profile,
     seconds: raw.seconds,
     steps: raw.steps,
+    ...(raw.tokens && raw.tokens > 0 ? { tokens: raw.tokens } : {}),
     toolsUsed: [...new Set(raw.toolsUsed)],
   };
   if (raw.incomplete || raw.error) {
@@ -394,17 +396,26 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
   const prompt = buildSubtaskPrompt(input);
 
   const recordRun = !opts.executeModel;
+  const recordUsage = recordRun ? usageRecorder({ runId: usageRunId }) : null;
   const publishStatus = (msg: string | null) =>
     recordRun ? publish(ctx.conversationId, { type: 'run-status', runId: ctx.runId, status: msg }).catch(() => {}) : Promise.resolve();
 
   try {
     if (recordRun) {
+      // 继承父任务的 routineId，确保定时任务派出的子任务 Token 准确归因到该定时任务账单
+      const [parentRow] = await db
+        .select({ routineId: schema.runs.routineId })
+        .from(schema.runs)
+        .where(eq(schema.runs.id, ctx.runId))
+        .limit(1)
+        .catch(() => []);
       await db.insert(schema.runs).values({
         id: usageRunId,
         teamId: ctx.bot.teamId,
         conversationId: ctx.conversationId,
         botId: ctx.bot.id,
         parentRunId: ctx.runId,
+        routineId: parentRow?.routineId ?? null,
         providerId: opts.providerId,
         modelId: opts.modelId,
         trigger: 'cloud',
@@ -427,7 +438,7 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
       let hitStepLimit = false;
       let hitTimeoutWrapUp = false;
       const result = streamText({
-        onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
+        onLanguageModelCallEnd: recordUsage ?? undefined,
         model: opts.model,
         system,
         prompt,
@@ -446,7 +457,7 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
           }
           const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruned, {
             inspect: subCtx.imagesInToolResults
-              ? (img) => inspectScreen(opts.model, img, { abortSignal: signal, onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }) })
+              ? (img) => inspectScreen(opts.model, img, { abortSignal: signal, onLanguageModelCallEnd: recordUsage ?? undefined })
               : undefined,
           });
           return r;
@@ -504,21 +515,42 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
     }
   }
 
+  let recordedTokens = 0;
   if (recordRun) {
+    await recordUsage?.flush().catch(() => {});
+    const liveTotals = recordUsage?.totals();
+    const hasLiveUsage = Boolean(liveTotals && liveTotals.calls > 0 && (liveTotals.inputTokens > 0 || liveTotals.outputTokens > 0));
+    const finalNorm = hasLiveUsage ? liveTotals! : (usage ? normalizeUsage(usage) : null);
+    recordedTokens = finalNorm ? finalNorm.inputTokens + finalNorm.outputTokens : 0;
     await db
       .update(schema.runs)
       .set({
         status,
         error,
         finishedAt: new Date(),
-        ...(usage ? { ...normalizeUsage(usage), usage: { ...(usage as object), subtask: { parentRunId: ctx.runId, profile, steps: used.length } } } : {}),
+        ...(finalNorm
+          ? {
+              inputTokens: finalNorm.inputTokens,
+              cachedInputTokens: finalNorm.cachedInputTokens,
+              outputTokens: finalNorm.outputTokens,
+              costUsd: finalNorm.costUsd,
+              usage: {
+                ...(usage && typeof usage === 'object' ? (usage as object) : {}),
+                ...finalNorm,
+                subtask: { parentRunId: ctx.runId, profile, steps: used.length },
+              },
+            }
+          : {}),
       })
       .where(eq(schema.runs.id, usageRunId))
       .catch(() => {});
+  } else if (usage) {
+    const norm = normalizeUsage(usage);
+    recordedTokens = norm.inputTokens + norm.outputTokens;
   }
 
   const seconds = Math.round((Date.now() - startedAt.getTime()) / 1000);
-  return formatSubtaskOutput({ text, error, incomplete, profile, steps: used.length, seconds, toolsUsed: used, secrets });
+  return formatSubtaskOutput({ text, error, incomplete, profile, steps: used.length, seconds, toolsUsed: used, tokens: recordedTokens || undefined, secrets });
 }
 
 /** 生成主 Agent 可调用的 run_subtask 工具（按实际可用工具动态收窄 profile 枚举） */

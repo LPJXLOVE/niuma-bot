@@ -45,12 +45,14 @@ export function usageRecorder(target: { runId: string } | { botId: string; conve
   const id = 'runId' in target ? target.runId : newId('run');
   const startedAt = new Date();
   let pending = Promise.resolve();
-  return (event: { callId: string; usage: unknown }) => {
-    calls.set(event.callId, normalizeUsage(event.usage));
-    const totals = [...calls.values()].reduce((a, b) => ({
+  const computeTotals = () =>
+    [...calls.values()].reduce((a, b) => ({
       inputTokens: a.inputTokens + b.inputTokens, cachedInputTokens: a.cachedInputTokens + b.cachedInputTokens,
       outputTokens: a.outputTokens + b.outputTokens, costUsd: a.costUsd === null && b.costUsd === null ? null : (a.costUsd ?? 0) + (b.costUsd ?? 0),
     }), { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: null } as ReturnType<typeof normalizeUsage>);
+  const record = (event: { callId: string; usage: unknown }) => {
+    calls.set(event.callId, normalizeUsage(event.usage));
+    const totals = computeTotals();
     const usage = { ...totals, calls: calls.size, checkpoint: true,
       ...('runId' in target ? {} : { background: target.kind, parentRunId: target.parentRunId }) };
     const save = async () => {
@@ -62,6 +64,9 @@ export function usageRecorder(target: { runId: string } | { botId: string; conve
     pending = pending.then(save);
     return pending;
   };
+  record.totals = () => ({ ...computeTotals(), calls: calls.size });
+  record.flush = () => pending;
+  return record;
 }
 
 /** 常见文本模型参考单价（美元 / 百万 token：新输入、缓存命中、输出；仅用于未上报费用时的估算） */
