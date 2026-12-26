@@ -37,7 +37,7 @@ export function imageTools(ctx: RunContext): ToolSet {
           const dest = ws.at(`images/${slug}-${Date.now().toString(36)}.${img.ext}`);
           const written = await ws.write({ path: dest, content: img.bytes.toString('base64'), encoding: 'base64' });
           const path = ws.kind === 'cloud' ? dest : written.path;
-          await registerFile(ctx.bot, ctx.conversationId, path, img.bytes.length);
+          await registerFile(ctx.bot, ctx.conversationId, path, img.bytes.length, false, undefined, 'deliverable');
           await recordImage(ctx.bot.teamId, { botId: ctx.bot.id, runId: ctx.runId, model: img.model, costUsd: img.costUsd });
           await audit({ teamId: ctx.bot.teamId, actor: { type: 'bot', id: ctx.bot.id, name: ctx.bot.name }, action: 'image.generate', target: { type: 'bot', id: ctx.bot.id }, summary: `生成图片「${description.slice(0, 40)}」（${img.model}）`, detail: { runId: ctx.runId } }).catch(() => {});
           return { ok: true, path, size: img.bytes.length, model: img.model, last24h: await imagesLast24h(ctx.bot.teamId), note: '图片已保存并显示在对话里。需要发给用户时可以用 deliver_files，或者在回复里写出这个路径。如果图片有问题，如实告诉用户；不要改用别的在线图片服务。' };

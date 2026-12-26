@@ -205,7 +205,7 @@ export async function executeExternalEngineRun(p: ExternalEngineRunParams): Prom
       if (part.type !== 'tool-call' || results.get(part.toolCallId)) continue;
       const inp = part.input as any;
       const paths: string[] = part.toolName === 'edit_files' ? (inp?.changes ?? []).filter((ch: any) => ch.kind !== 'delete').map((ch: any) => ch.path) : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(part.toolName) && inp?.file_path ? [inp.file_path] : [];
-      for (const fp of paths) await registerFile(activeBot, conversationId, fp).catch(() => {});
+      for (const fp of paths) await registerFile(activeBot, conversationId, fp, undefined, false, undefined, 'deliverable').catch(() => {});
     }
   for (const m of r.messages)
     for (const part of m.content)

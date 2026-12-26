@@ -108,8 +108,9 @@ export async function notificationRoutes(app: FastifyInstance) {
         .where(
           and(
             eq(schema.artifacts.teamId, teamId),
+            eq(schema.artifacts.tier, 'deliverable'),
             isNotNull(schema.artifacts.conversationId),
-            // 过程调试截图留在资料库，不占「近期交付」的全局名额，避免单次对话刷屏挤掉全团队其他交付物
+            // 兼容历史数据：过程调试截图留在资料库，不占「近期交付」的全局名额
             sql`not (coalesce(${schema.artifacts.path}, '') like '/workspace/screenshots/%' or (${schema.artifacts.kind} = 'file' and ${schema.artifacts.title} ~* '^(shot|frame)[-_]?[0-9]+\\.(png|jpe?g|webp)$'))`,
           ),
         )
@@ -248,7 +249,7 @@ export async function notificationRoutes(app: FastifyInstance) {
     // 按会话/群聊分桶取最近 6 组、每组最多 8 个交付物，防止单个高产对话把其他 Bot 的近期交付全挤掉
     const perGroupCount = new Map<string, number>();
     const deliveries: {
-      id: string; kind: string; title: string; description: string | null; path: string | null; mediaType: string | null;
+      id: string; kind: string; title: string; description: string | null; path: string | null; url: string | null; mediaType: string | null;
       size: number | null; updatedAt: Date; botId: string; botName: string; botAvatar: string;
       conversationId: string; conversationTitle: string; conversationKind: string; rootGroupId: string | null;
     }[] = [];
@@ -265,6 +266,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         title: x.art.title,
         description: x.art.description || null,
         path: x.art.path,
+        url: x.art.url ?? null,
         mediaType: x.art.mediaType,
         size: x.art.size,
         updatedAt: x.art.updatedAt,

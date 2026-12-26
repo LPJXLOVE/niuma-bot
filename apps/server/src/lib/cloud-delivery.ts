@@ -71,7 +71,7 @@ export async function copyArtifactToCloud(bot: Bot, conversationId: string, sour
     await sandbox.call('/fs/write', { path: target, content: content.toString('base64'), encoding: 'base64' }, 300_000);
     if (!(await matchesCopy(sandbox, target, content.length, hash))) throw deliveryError('写入后无法验证云端文件，请重试', 502);
   }
-  const file = await registerFile(bot, conversationId, target, content.length, true, source.path);
+  const file = await registerFile(bot, conversationId, target, content.length, true, source.path, 'deliverable');
   await pruneSupersededLocalArtifact(bot.teamId, bot.id, conversationId, source.path).catch(() => {});
   if (file) return file;
   const [existing] = await db.select().from(schema.artifacts).where(and(

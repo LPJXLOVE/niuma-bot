@@ -6,8 +6,10 @@
 
 const PROCESS_EXT = /\.(?:json|jsonl|ndjson|log|ya?ml|toml|lock|map|tmp|bak|ini|cfg)$/i;
 
-export function isProcessArtifact(item: { kind: string; title: string; path?: string | null; pinned?: boolean }): boolean {
-  if (item.kind === 'page' || item.pinned) return false;
+export function isProcessArtifact(item: { kind: string; tier?: string | null; title: string; path?: string | null; pinned?: boolean }): boolean {
+  if (item.pinned) return false;
+  if (item.tier === 'working') return true;
+  if (item.kind === 'page' || item.kind === 'link') return false;
   return PROCESS_EXT.test(item.path ?? item.title);
 }
 

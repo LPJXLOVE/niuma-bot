@@ -692,9 +692,13 @@ export const artifacts = pgTable(
     teamId: teamId(),
     botId: text('bot_id').references(() => bots.id, { onDelete: 'set null' }),
     conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
-    kind: text('kind', { enum: ['page', 'file'] }).notNull(),
+    kind: text('kind', { enum: ['page', 'file', 'link'] }).notNull(),
+    /** deliverable = 显式交付的正式成果（进成果页与近期交付）；working = 工作区过程文件（留资料库备查，不污染成果页） */
+    tier: text('tier', { enum: ['deliverable', 'working'] }).notNull().default('deliverable'),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
+    /** 外部链接交付物（kind = 'link'，如已发布的抖音/小红书/PR/飞书文档链接） */
+    url: text('url'),
     /** 文件：Bot 视角下的路径 */
     path: text('path'),
     sourcePath: text('source_path'),

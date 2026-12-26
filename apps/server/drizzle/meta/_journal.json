@@ -288,6 +288,13 @@
       "when": 1798070400000,
       "tag": "0040_proactivity_follow_ups",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798277602492,
+      "tag": "0041_deliverable_tier_and_links",
+      "breakpoints": true
     }
   ]
 }

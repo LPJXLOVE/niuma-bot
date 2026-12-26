@@ -153,13 +153,13 @@ export function deliveryTools(ctx: RunContext): ToolSet {
             } catch (e: any) {
               // 显式指定 deliveryLocation === 'cloud' 时报告云端失败；默认自动同步失败则无缝降级为本机交付，不打断用户
               if (ctx.bot.agentConfig.deliveryLocation === 'cloud') {
-                await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, true);
+                await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, true, undefined, 'deliverable');
                 cloudFailures.push({ path: verified.path, message: e?.statusCode ? e.message : '云电脑暂时无法接收文件，请重试' });
                 continue;
               }
             }
           }
-          const file = await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size);
+          const file = await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, false, undefined, 'deliverable');
           if (file) files.push({ id: file.id, botId: ctx.bot.id, path: verified.path, title: file.title, size: file.size, ...(inspection.meta ? { meta: inspection.meta } : {}) });
         }
         const error = !files.length
@@ -177,6 +177,20 @@ export function deliveryTools(ctx: RunContext): ToolSet {
           ...(cloudFailures.length ? { cloudFailures } : {}),
           ...(error ? { error } : {}),
         };
+      },
+    }),
+    deliver_link: tool({
+      description: '把在外部平台完成发布/创建后的正式成果链接登记为交付物（如抖音/视频号/小红书已发布作品、GitHub PR、飞书/Notion 文档链接），让用户能在成果页和近期交付里直接查看与溯源。仅用于真实已完成的最终成果链接。',
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(160).describe('成果标题，如「抖音已发布：EP-46 科技简报」'),
+        url: z.string().trim().url().max(2000).describe('外部成果链接（http/https）'),
+        description: z.string().trim().max(500).optional().describe('可选：平台、发布状态或核心摘要'),
+      }),
+      execute: async ({ title, url, description }) => {
+        if (!/^https?:\/\//i.test(url)) return { ok: false, error: '仅支持 http 或 https 链接' };
+        const { registerLink } = await import('../../lib/artifacts.js');
+        const row = await registerLink({ bot: ctx.bot, conversationId: ctx.conversationId, title, url, description });
+        return { ok: true, id: row.id, title: row.title, url: row.url, description: row.description };
       },
     }),
     update_plan: tool({

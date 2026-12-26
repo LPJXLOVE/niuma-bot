@@ -13,9 +13,15 @@ import { pagesMessages } from '@/lib/i18n/locales/pages';
 const TABS = [
   { id: 'all', key: 'results.tab.all' as const },
   { id: 'page', key: 'results.tab.page' as const },
+  { id: 'link', key: 'results.tab.link' as const },
   { id: 'image', key: 'results.tab.image' as const },
   { id: 'file', key: 'results.tab.file' as const },
 ] as const;
+
+const hostOf = (url?: string | null) => {
+  if (!url) return '';
+  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch { return url; }
+};
 
 const dirOf = (p: string) => {
   const clean = p.replace(/\/+$/, '');
@@ -51,7 +57,7 @@ export default function ResultsPage() {
     if (bot && i.botId !== bot) return false;
     if (group && i.conversation?.rootGroupId !== group) return false;
     const media = i.kind === 'file' && ['image', 'video', 'audio'].includes(kindOf(i.mediaType || i.path || ''));
-    return tab === 'all' || (tab === 'page' && i.kind === 'page') || (tab === 'image' && media) || (tab === 'file' && i.kind === 'file' && !media);
+    return tab === 'all' || (tab === 'page' && i.kind === 'page') || (tab === 'link' && i.kind === 'link') || (tab === 'image' && media) || (tab === 'file' && i.kind === 'file' && !media);
   });
 
   async function publish(f: Artifact) {
@@ -59,6 +65,13 @@ export default function ResultsPage() {
       const p = await api<Artifact>('/api/artifacts/from-file', { method: 'POST', body: { fileId: f.id } });
       setMsg(t('results.published', { title: p.title }));
       load();
+    } catch (e: any) { setMsg(`❌ ${e.message}`); }
+  }
+
+  async function demote(a: Artifact) {
+    try {
+      await api(`/api/artifacts/${a.id}/tier`, { method: 'PATCH', body: { tier: 'working' } });
+      setItems((prev) => prev.filter((x) => x.id !== a.id));
     } catch (e: any) { setMsg(`❌ ${e.message}`); }
   }
 
@@ -97,6 +110,23 @@ export default function ResultsPage() {
               <div key={a.id} className="space-y-1.5">
                 {a.kind === 'page' ? (
                   <PageCard id={a.id} title={a.title} version={a.version} />
+                ) : a.kind === 'link' && a.url ? (
+                  <a
+                    href={a.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex h-full flex-col justify-between gap-2 rounded-2xl border border-line bg-panel p-3.5 transition hover:border-accent/50 hover:bg-hover/40"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 text-[11px] text-accent">
+                        <span>🔗</span>
+                        <span className="truncate font-mono">{hostOf(a.url)}</span>
+                      </div>
+                      <div className="line-clamp-2 text-sm font-medium text-fg">{a.title}</div>
+                      {a.description && <p className="line-clamp-2 text-xs text-muted">{a.description}</p>}
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-muted">{a.url}</div>
+                  </a>
                 ) : a.botId && a.path && kindOf(a.mediaType || a.path) === 'image' ? (
                   <ImageCard
                     src={mediaUrl(a.botId, a.path)}
@@ -143,6 +173,14 @@ export default function ResultsPage() {
                   <span>· {relTime(a.updatedAt, locale)}</span>
                   {a.shared && <span className="rounded-full bg-accent-soft px-1.5 text-[10px] text-accent">{t('results.shared')}</span>}
                   <span className="ml-auto flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void demote(a)}
+                      className="hover:text-err"
+                      title={t('results.demoteTitle')}
+                    >
+                      {t('results.demote')}
+                    </button>
                     {a.kind === 'file' && a.path?.startsWith('/workspace/') && (
                       <Link
                         className="hover:text-accent"

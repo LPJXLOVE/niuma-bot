@@ -126,6 +126,7 @@ const WORKSPACE_EXTRA_TOOLS = new Set([
   'request_network_access',
   'request_task_permissions',
   'deliver_files',
+  'deliver_link',
 ]);
 
 const BROWSER_EXTRA_TOOLS = new Set([
@@ -147,6 +148,7 @@ const BROWSER_EXTRA_TOOLS = new Set([
   'request_task_permissions',
   'write_file',
   'deliver_files',
+  'deliver_link',
 ]);
 
 /** 严禁子任务调用的工具：禁止递归套娃、禁止团队外派、禁止修改长期记忆或定时任务 */

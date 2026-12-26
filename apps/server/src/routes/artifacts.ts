@@ -138,16 +138,18 @@ export async function artifactRoutes(app: FastifyInstance) {
     return { added };
   });
 
-  app.get<{ Querystring: { kind?: string; botId?: string; conversationId?: string; limit?: string } }>('/api/artifacts', async (req) => {
+  app.get<{ Querystring: { kind?: string; tier?: string; botId?: string; conversationId?: string; limit?: string } }>('/api/artifacts', async (req) => {
     const { teamId } = tenant(req);
     const q = req.query;
+    const tierFilter = q.tier === 'all' ? undefined : q.tier === 'working' ? eq(schema.artifacts.tier, 'working') : eq(schema.artifacts.tier, 'deliverable');
     const rows = await db
       .select()
       .from(schema.artifacts)
       .where(
         and(
           eq(schema.artifacts.teamId, teamId),
-          q.kind === 'page' || q.kind === 'file' ? eq(schema.artifacts.kind, q.kind) : undefined,
+          tierFilter,
+          q.kind === 'page' || q.kind === 'file' || q.kind === 'link' ? eq(schema.artifacts.kind, q.kind) : undefined,
           q.botId ? eq(schema.artifacts.botId, q.botId) : undefined,
           q.conversationId ? eq(schema.artifacts.conversationId, q.conversationId) : undefined,
         ),
@@ -232,6 +234,23 @@ export async function artifactRoutes(app: FastifyInstance) {
     const u = await restoreVersion(teamId, a.id, version, 'user');
     await auditReq(req, { action: 'artifact.restore', target: { type: 'artifact', id: a.id }, summary: `把页面「${a.title}」恢复到第 ${version} 版` });
     return present(u);
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/artifacts/:id/tier', async (req) => {
+    const { teamId } = tenant(req);
+    const a = await artifactOf(teamId, req.params.id);
+    const { tier } = z.object({ tier: z.enum(['deliverable', 'working']) }).parse(req.body);
+    const [updated] = await db
+      .update(schema.artifacts)
+      .set({ tier, updatedAt: new Date() })
+      .where(and(eq(schema.artifacts.id, a.id), eq(schema.artifacts.teamId, teamId)))
+      .returning();
+    await auditReq(req, {
+      action: tier === 'deliverable' ? 'artifact.promote' : 'artifact.demote',
+      target: { type: 'artifact', id: a.id },
+      summary: tier === 'deliverable' ? `将「${a.title}」标为交付物` : `将「${a.title}」移出成果`,
+    });
+    return present(updated);
   });
 
   app.patch<{ Params: { id: string } }>('/api/artifacts/:id/pin', async (req) => {

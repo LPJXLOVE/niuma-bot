@@ -59,9 +59,10 @@ interface InboxReview {
 
 interface InboxDelivery {
   id: string;
-  kind: 'file' | 'page';
+  kind: 'file' | 'page' | 'link';
   title: string;
   path: string | null;
+  url?: string | null;
   mediaType: string | null;
   size: number | null;
   description?: string | null;
@@ -324,7 +325,7 @@ const isMediaDelivery = (d: InboxDelivery) => {
 };
 
 const deliveryPriority = (d: InboxDelivery) => {
-  if (d.kind === 'page') return 0;
+  if (d.kind === 'page' || d.kind === 'link') return 0;
   const k = kindOf(d.mediaType || d.path || '');
   if (k === 'video') return 1;
   if (k === 'html') return 2;
@@ -356,6 +357,14 @@ function DeliveryThumb({ d }: { d: InboxDelivery }) {
         <span>🌐</span>
         <span className="max-w-48 truncate font-medium">{d.title}</span>
       </Link>
+    );
+  }
+  if (d.kind === 'link' && d.url) {
+    return (
+      <a href={d.url} target="_blank" rel="noopener noreferrer" title={metaSummary || d.url} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-bg/60 px-2.5 py-1.5 text-xs transition hover:border-accent/45 hover:bg-hover">
+        <span>🔗</span>
+        <span className="max-w-52 truncate font-medium text-fg">{d.title}</span>
+      </a>
     );
   }
   if (!d.path) return null;

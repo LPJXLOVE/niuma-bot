@@ -165,6 +165,7 @@ export const commonMessages = {
   'tool.canvas_edit': { 'zh-CN': '修改 Canvas', en: 'Edit Canvas' },
   'tool.canvas_read': { 'zh-CN': '读取 Canvas', en: 'Read Canvas' },
   'tool.deliver_files': { 'zh-CN': '交付文件', en: 'Deliver files' },
+  'tool.deliver_link': { 'zh-CN': '登记外部成果', en: 'Deliver link' },
   'tool.handoff': { 'zh-CN': '交给其他成员', en: 'Handoff to teammate' },
   'tool.ask_members': { 'zh-CN': '并行分派', en: 'Assign in parallel' },
   'tool.board_update': { 'zh-CN': '更新看板', en: 'Update board' },
