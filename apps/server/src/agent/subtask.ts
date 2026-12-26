@@ -29,19 +29,19 @@ import { inspectScreen } from './visual-check.js';
 const cancelKey = (runId: string) => `cancel:${runId}`;
 
 export const SUBTASK_TOOL_NAME = 'run_subtask';
-export const DEFAULT_SUBTASK_STEPS = 40;
+export const DEFAULT_SUBTASK_STEPS = 60;
 export const DEFAULT_SUBTASK_STEPS_BY_PROFILE: Record<SubtaskProfile, number> = {
-  research: 40,
-  workspace: 60,
-  browser: 80,
+  research: 60,
+  workspace: 100,
+  browser: 150,
 };
 const envMaxSubtaskSteps = Number(process.env.SUBTASK_MAX_STEPS);
-export const MAX_SUBTASK_STEPS = Number.isInteger(envMaxSubtaskSteps) && envMaxSubtaskSteps >= 10 ? envMaxSubtaskSteps : 120;
-export const SUBTASK_TIMEOUT_MS = 15 * 60_000;
+export const MAX_SUBTASK_STEPS = Number.isInteger(envMaxSubtaskSteps) && envMaxSubtaskSteps >= 10 ? envMaxSubtaskSteps : 200;
+export const SUBTASK_TIMEOUT_MS = 25 * 60_000;
 export const SUBTASK_TIMEOUT_MS_BY_PROFILE: Record<SubtaskProfile, number> = {
-  research: 10 * 60_000,
-  workspace: 15 * 60_000,
-  browser: 15 * 60_000,
+  research: 15 * 60_000,
+  workspace: 20 * 60_000,
+  browser: 25 * 60_000,
 };
 export const SUBTASK_WRAPUP_BUFFER_MS = 45_000;
 export const MAX_SUBTASK_RESULT_CHARS = 3000;
