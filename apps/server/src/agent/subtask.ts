@@ -28,6 +28,11 @@ import { toolTitle } from './tool-names.js';
 const cancelKey = (runId: string) => `cancel:${runId}`;
 
 export const SUBTASK_TOOL_NAME = 'run_subtask';
+export const SUBTASKS_BATCH_TOOL_NAME = 'run_subtasks';
+export const DEFAULT_SUBTASK_CONCURRENCY = 2;
+const envMaxSubtaskConcurrency = Number(process.env.SUBTASK_MAX_CONCURRENCY);
+export const MAX_SUBTASK_CONCURRENCY =
+  Number.isInteger(envMaxSubtaskConcurrency) && envMaxSubtaskConcurrency >= 1 && envMaxSubtaskConcurrency <= 8 ? envMaxSubtaskConcurrency : 4;
 export const DEFAULT_SUBTASK_STEPS = 60;
 export const DEFAULT_SUBTASK_STEPS_BY_PROFILE: Record<SubtaskProfile, number> = {
   research: 60,
@@ -146,7 +151,6 @@ const BROWSER_EXTRA_TOOLS = new Set([
   'browser_press',
   'browser_fill_secret',
   'cloud_screen_record',
-  'cloud_clipboard',
   'list_secrets',
   'request_human_takeover',
   'request_task_permissions',
@@ -155,9 +159,11 @@ const BROWSER_EXTRA_TOOLS = new Set([
   'deliver_link',
 ]);
 
-/** 严禁子任务调用的工具：禁止递归套娃、禁止团队外派、禁止修改长期记忆或定时任务 */
+/** 严禁子任务调用的工具：禁止递归套娃、禁止团队外派、禁止修改长期记忆/定时任务、禁止操作全局剪贴板（并发子任务会竞态串台） */
 const FORBIDDEN_SUBTASK_TOOLS = new Set([
   SUBTASK_TOOL_NAME,
+  SUBTASKS_BATCH_TOOL_NAME,
+  'cloud_clipboard',
   'delegate_task',
   'transfer_task',
   'stop_delegation',
@@ -562,7 +568,44 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
   return formatSubtaskOutput({ text, error, incomplete, profile, steps: used.length, seconds, toolsUsed: used, tokens: recordedTokens || undefined, secrets });
 }
 
-/** 生成主 Agent 可调用的 run_subtask 工具（按实际可用工具动态收窄 profile 枚举） */
+/** 批量受控并发执行多个独立子任务：用显式数组 + 信号量消除模型“概率性串行”与容器资源过载 */
+export async function runSubtasksBatch(
+  ctx: RunContext,
+  opts: SubtaskRunnerOptions,
+  input: { tasks: SubtaskInput[]; concurrency?: number },
+) {
+  const startedAt = Date.now();
+  const limit = Math.min(Math.max(1, input.concurrency ?? DEFAULT_SUBTASK_CONCURRENCY), MAX_SUBTASK_CONCURRENCY, input.tasks.length);
+  const results: Array<{ index: number; goal: string; [k: string]: unknown }> = new Array(input.tasks.length);
+  let next = 0;
+
+  const worker = async () => {
+    while (true) {
+      const idx = next++;
+      if (idx >= input.tasks.length) return;
+      const item = input.tasks[idx];
+      try {
+        const res = await runSubtask(ctx, opts, item);
+        results[idx] = { index: idx, goal: item.goal, ...res };
+      } catch (e: any) {
+        results[idx] = { index: idx, goal: item.goal, profile: item.profile ?? 'research', error: String(e?.message ?? e) };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  const failed = results.filter((r) => Boolean(r.error) || r.incomplete === true).length;
+  return {
+    total: results.length,
+    succeeded: results.length - failed,
+    failed,
+    concurrency: limit,
+    wallSeconds: Math.round((Date.now() - startedAt) / 1000),
+    results,
+  };
+}
+
+/** 生成主 Agent 可调用的 run_subtask / run_subtasks 工具（按实际可用工具动态收窄 profile 枚举） */
 export function subtaskTools(ctx: RunContext, opts: SubtaskRunnerOptions): ToolSet {
   // 轻量问答（exchange）、未列入 Bot 工具白名单、显式禁用或没有任何可用档位时不暴露
   if (ctx.trigger === 'exchange') return {};
@@ -571,12 +614,28 @@ export function subtaskTools(ctx: RunContext, opts: SubtaskRunnerOptions): ToolS
   const profiles = availableSubtaskProfiles(opts.poolTools);
   if (!profiles.length) return {};
   const schemaForBot = buildSubtaskInputSchema(profiles as [SubtaskProfile, ...SubtaskProfile[]]);
+  const batchSchemaForBot = z.object({
+    tasks: z.array(schemaForBot).min(2).max(8).describe('要并行执行的 2～8 个互不依赖的子任务列表'),
+    concurrency: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_SUBTASK_CONCURRENCY)
+      .optional()
+      .describe(`并发上限（默认 ${DEFAULT_SUBTASK_CONCURRENCY}，最高 ${MAX_SUBTASK_CONCURRENCY}；浏览器重交互任务建议保持默认 2～3 以防容器过载）`),
+  });
   return {
     [SUBTASK_TOOL_NAME]: tool({
       description:
-        '派出一个干净上下文的临时子 Agent 独立完成高噪声的一次性局部任务（如大范围读文件/日志排查、多网页信息搜集、批量比对、跑验证脚本），只返回精简结论与产物路径，避免把中间大量快照/日志塞进当前主对话。可在一轮里并行调用多个子任务（浏览器子任务各自使用独立标签页并在结束后自动关闭）。简单 1～2 步操作请自己直接做；需要团队里已有专业 Bot 长期跟进或用户 @了某位同事时，仍用 delegate_task。',
+        '派出单个干净上下文的临时子 Agent 独立完成高噪声的一次性局部任务（如大范围读文件/日志排查、单网页交互、跑验证脚本），只返回精简结论与产物路径。若有 2 个及以上互不依赖的目标（如多平台发布、多网页调研），优先使用 run_subtasks 批量并行执行。简单 1～2 步操作请自己直接做；需要团队里已有专业 Bot 长期跟进或用户 @了某位同事时，仍用 delegate_task。',
       inputSchema: schemaForBot,
       execute: (input) => runSubtask(ctx, opts, input),
+    }),
+    [SUBTASKS_BATCH_TOOL_NAME]: tool({
+      description:
+        '受控并发派出 2～8 个互不依赖的临时子 Agent（如多平台网页发布、多网页并行调研、批量文件/日志核查）。运行时按 concurrency 确定性并发执行（浏览器子任务各自使用独立标签页并在结束后自动关闭，禁止操作全局剪贴板以防串台），所有子任务完成后按顺序返回全部结果。',
+      inputSchema: batchSchemaForBot,
+      execute: (input) => runSubtasksBatch(ctx, opts, input),
     }),
   };
 }

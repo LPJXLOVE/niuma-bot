@@ -15,8 +15,10 @@ import {
   MAX_SUBTASK_STEPS,
   resolveSubtaskMaxSteps,
   runSubtask,
+  runSubtasksBatch,
   selectSubtaskTools,
   SUBTASK_TOOL_NAME,
+  SUBTASKS_BATCH_TOOL_NAME,
   subtaskClock,
   subtaskPromptCacheKey,
   subtaskTimeoutWrapUpStep,
@@ -48,8 +50,10 @@ const fullPool: ToolSet = {
   deliver_files: stubTool(),
   list_secrets: stubTool(),
   request_human_takeover: stubTool(),
+  cloud_clipboard: stubTool(),
   // 禁止递归 / 禁止污染长期记忆 / 禁止外派
   run_subtask: stubTool(),
+  run_subtasks: stubTool(),
   delegate_task: stubTool(),
   transfer_task: stubTool(),
   remember: stubTool(),
@@ -242,7 +246,7 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
     const baseOpts = { model: {} as LanguageModel, providerId: 'p', modelId: 'm', poolTools: fullPool };
     assert.deepEqual(Object.keys(subtaskTools(makeCtx({ trigger: 'exchange' }), baseOpts)), []);
     assert.deepEqual(Object.keys(subtaskTools(makeCtx(), { ...baseOpts, poolTools: {} })), []);
-    assert.deepEqual(Object.keys(subtaskTools(makeCtx(), baseOpts)), [SUBTASK_TOOL_NAME]);
+    assert.deepEqual(Object.keys(subtaskTools(makeCtx(), baseOpts)), [SUBTASK_TOOL_NAME, SUBTASKS_BATCH_TOOL_NAME]);
   });
 
   it('subtaskTools 遵守 Bot 工具白名单和显式禁用配置', () => {
@@ -252,7 +256,7 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
       assert.deepEqual(subtaskTools(makeCtx({ bot: { ...bot, enabledTools } }), baseOpts), {});
     }
     const enabled = { ...bot, enabledTools: ['read_file', SUBTASK_TOOL_NAME] };
-    assert.deepEqual(Object.keys(subtaskTools(makeCtx({ bot: enabled }), baseOpts)), [SUBTASK_TOOL_NAME]);
+    assert.deepEqual(Object.keys(subtaskTools(makeCtx({ bot: enabled }), baseOpts)), [SUBTASK_TOOL_NAME, SUBTASKS_BATCH_TOOL_NAME]);
     const blocked = { ...enabled, agentConfig: { mcpToolPolicy: { [SUBTASK_TOOL_NAME]: 'block' as const } } };
     assert.deepEqual(subtaskTools(makeCtx({ bot: blocked }), baseOpts), {});
   });
@@ -382,12 +386,62 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
     assert.match(String(wrap.messages[1].content), /已经到达子任务步数上限（15 步）/);
   });
 
-  it('策略与名称：run_subtask 外层自动放行（内部工具各自审批）且有中文名称', () => {
+  it('策略与名称：run_subtask / run_subtasks 外层自动放行（内部工具各自审批）且有中文名称', () => {
     const bot = makeCtx().bot;
-    const d = decide({ ...bot, approvalMode: 'always' }, SUBTASK_TOOL_NAME, { goal: '查日志' });
-    assert.equal(d.action, 'allow');
-    assert.equal(d.basis, 'safe');
+    for (const name of [SUBTASK_TOOL_NAME, SUBTASKS_BATCH_TOOL_NAME]) {
+      const d = decide({ ...bot, approvalMode: 'always' }, name, { goal: '查日志' });
+      assert.equal(d.action, 'allow');
+      assert.equal(d.basis, 'safe');
+    }
     assert.equal(toolTitle(SUBTASK_TOOL_NAME), '派出临时子任务');
+    assert.equal(toolTitle(SUBTASKS_BATCH_TOOL_NAME), '并行派出多个临时子任务');
+  });
+
+  it('browser 子任务禁止使用全局 cloud_clipboard 与 run_subtasks，防止并发串台与递归', () => {
+    const picked = Object.keys(selectSubtaskTools(fullPool, 'browser'));
+    assert.ok(!picked.includes('cloud_clipboard'), '并发 browser 子任务不应暴露全局剪贴板');
+    assert.ok(!picked.includes(SUBTASKS_BATCH_TOOL_NAME), '子任务不应递归调用 run_subtasks');
+  });
+
+  it('runSubtasksBatch 按 concurrency 确定性并发执行并保持结果顺序', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const out = await runSubtasksBatch(
+      makeCtx(),
+      {
+        model: {} as LanguageModel,
+        providerId: null,
+        modelId: null,
+        poolTools: fullPool,
+        executeModel: async ({ prompt }) => {
+          inFlight++;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((r) => setTimeout(r, 25));
+          inFlight--;
+          if (prompt.includes('task-2')) throw new Error('boom');
+          return { text: `done:${prompt.slice(0, 20)}` };
+        },
+      },
+      {
+        concurrency: 2,
+        tasks: [
+          { goal: 'task-0', profile: 'research' },
+          { goal: 'task-1', profile: 'research' },
+          { goal: 'task-2', profile: 'research' },
+          { goal: 'task-3', profile: 'research' },
+        ],
+      },
+    );
+    assert.equal(maxInFlight, 2);
+    assert.equal(out.concurrency, 2);
+    assert.equal(out.total, 4);
+    assert.equal(out.succeeded, 3);
+    assert.equal(out.failed, 1);
+    assert.deepEqual(
+      out.results.map((r) => r.goal),
+      ['task-0', 'task-1', 'task-2', 'task-3'],
+    );
+    assert.match(String(out.results[2].error), /boom/);
   });
 
   it('subtaskPromptCacheKey 按 profile 共享缓存键，不同档位互不冲突', () => {
