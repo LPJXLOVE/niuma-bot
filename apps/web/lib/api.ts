@@ -183,13 +183,15 @@ export interface RunStat {
 
 export interface RunArtifact {
   id: string;
-  kind: 'file' | 'link';
+  kind: 'page' | 'file' | 'link';
   botId: string | null;
   title: string;
   description: string;
   url: string | null;
   path: string | null;
   sourcePath: string | null;
+  version?: number;
+  canvas?: boolean;
 }
 
 export interface ConversationDetail extends Conversation {

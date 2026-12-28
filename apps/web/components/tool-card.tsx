@@ -323,7 +323,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
           <DeliveryLinkCard link={{ title: deliveredLink.title, url: deliveredLink.url, description: deliveredLink.description }} />
         </div>
       )}
-      {name === 'publish_page' && (output as any)?.pageId && (
+      {name === 'publish_page' && !deliveryShown && (output as any)?.pageId && (
         <div className="mt-1 mb-1 ml-6">
           <PageCard id={(output as any).pageId} title={(output as any).title} version={(output as any).version} />
         </div>
@@ -333,7 +333,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
           <ChangeSetCard id={(output as any).changeSetId} />
         </div>
       )}
-      {(name === 'canvas_write' || name === 'canvas_edit') && (output as any)?.pageId && (
+      {(name === 'canvas_write' || name === 'canvas_edit') && !deliveryShown && (output as any)?.pageId && (
         <div className="mt-1 mb-1 ml-6">
           <CanvasChip id={(output as any).pageId} title={(output as any).title} version={(output as any).version} live={wasPending.current} />
         </div>

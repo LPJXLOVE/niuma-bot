@@ -14,6 +14,8 @@ import { hasUndo, DelegationResultBody, failureOf, readDeliveryResult, TeammateA
 import { Elapsed, extractPlan, liveDoing, RunAvatar, RunLine, RunProgress, type RunInfo } from './run-status';
 import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } from './cloud-artifacts';
 import { DeliveryLinkCard, type DeliveryLinkItem } from './delivery-link-card';
+import { useCanvas } from './canvas-panel';
+import { PageCard } from './page-card';
 
 /**
  * 一轮回复 = 过程（中途的说明、思考、工具调用）+ 最终回复。
@@ -101,6 +103,7 @@ function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
 const LIVE_TAIL = 6;
 type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string; meta?: { summary?: string } };
 type DeliveryLink = DeliveryLinkItem;
+type DeliveryPage = { id: string; title: string; version?: number; canvas: boolean };
 const basename = (path: string) => path.split('/').pop() || path;
 
 function readDeliveredLinks(output: unknown): DeliveryLink[] {
@@ -121,6 +124,7 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   const writes = writtenPaths(tools.map((tool) => ({ name: tool.name, input: tool.input, failed: !!failureOf(tool.output, tool.isError) })));
   const delivered = new Map<string, DeliveryFile>();
   const deliveredLinks = new Map<string, DeliveryLink>();
+  const deliveredPages = new Map<string, DeliveryPage>();
   const deliverySteps = new Set<string>();
   const unavailable = new Set<string>();
   const local = new Map<string, string | undefined>();
@@ -128,7 +132,9 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   if (hasTruthSource) {
     // 单一事实源：优先使用后端 artifacts 表按 runId 查出的 deliverable 成果，确保与成果库 100% 同步
     for (const a of turnArtifacts!) {
-      if (a.kind === 'link' && a.url && /^https?:\/\//i.test(a.url)) {
+      if (a.kind === 'page') {
+        deliveredPages.set(a.id, { id: a.id, title: a.title, version: a.version, canvas: Boolean(a.canvas) });
+      } else if (a.kind === 'link' && a.url && /^https?:\/\//i.test(a.url)) {
         deliveredLinks.set(a.url, { id: a.id, title: a.title, url: a.url, description: a.description || undefined });
       } else if (a.kind === 'file' && a.path) {
         const owner = a.botId ?? botId ?? '';
@@ -137,7 +143,16 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
     }
     for (const tool of tools) {
       if (tool.pending) continue;
-      if (tool.name === 'deliver_files' || tool.name === 'deliver_link' || tool.name === 'cloud_task' || tool.name === 'run_subtask' || tool.name === 'run_subtasks') {
+      if (
+        tool.name === 'deliver_files' ||
+        tool.name === 'deliver_link' ||
+        tool.name === 'publish_page' ||
+        tool.name === 'canvas_write' ||
+        tool.name === 'canvas_edit' ||
+        tool.name === 'cloud_task' ||
+        tool.name === 'run_subtask' ||
+        tool.name === 'run_subtasks'
+      ) {
         deliverySteps.add(tool.id);
         const result = readDeliveryResult(tool.output);
         for (const failure of result?.cloudFailures ?? []) local.set(failure.path, failure.message);
@@ -148,6 +163,19 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
     // 兼容旧历史轮次（run_id 字段上线前未入库关联的运行）
     for (const tool of tools) {
       if (tool.pending) continue;
+      if (tool.name === 'publish_page' || tool.name === 'canvas_write' || tool.name === 'canvas_edit') {
+        const out = tool.output as any;
+        if (out?.pageId) {
+          deliveredPages.set(out.pageId, {
+            id: out.pageId,
+            title: out.title || 'Page',
+            version: out.version,
+            canvas: tool.name !== 'publish_page' || Boolean(out.canvas),
+          });
+          deliverySteps.add(tool.id);
+        }
+        continue;
+      }
       if (tool.name === 'deliver_link') {
         let raw: any = tool.output;
         if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
@@ -226,7 +254,7 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   for (const path of unavailable) {
     if (paths.has(path)) unavailable.delete(path);
   }
-  return { primary, additional, links: Array.from(deliveredLinks.values()), paths, deliverySteps, local, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
+  return { primary, additional, pages: Array.from(deliveredPages.values()), links: Array.from(deliveredLinks.values()), paths, deliverySteps, local, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
 }
 
 function fmtTokens(n: number): string {
@@ -347,9 +375,10 @@ export function Turn({ steps, live, durationMs, runStat, turnArtifacts, streamin
         if (fail) return <RunEnded key={i} error={fail[1]} />;
         return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} deliveredPaths={delivery?.paths} />;
       })}
-      {/* 交付物放在回复下面：先看结论，再看产出（外链与文件统一收口在交付物区块） */}
-      {delivery && (delivery.links.length > 0 || delivery.primary.length > 0) && (
+      {/* 交付物放在回复下面：先看结论，再看产出（网页/Canvas、外链与文件全部收口在唯一交付物区块） */}
+      {delivery && (delivery.pages.length > 0 || delivery.links.length > 0 || delivery.primary.length > 0) && (
         <DeliveryFiles
+          pages={delivery.pages}
           links={delivery.links}
           files={delivery.primary}
           additional={delivery.additional}
@@ -361,7 +390,7 @@ export function Turn({ steps, live, durationMs, runStat, turnArtifacts, streamin
       {botId && upload && delivery && [...delivery.local]
         .filter(([path, failure]) => !!failure && !delivery.primary.some((f) => f.path === path) && !delivery.additional.some((f) => f.path === path))
         .map(([path, failure]) => <CloudUploadAction key={path} path={path} failure={failure} upload={() => upload(botId, path)} />)}
-      {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0 || delivery.links.length > 0} />}
+      {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0 || delivery.links.length > 0 || delivery.pages.length > 0} />}
     </div>
   );
 }
@@ -459,7 +488,31 @@ function DeliveryMediaCard({
   );
 }
 
+function DeliveryCanvasPill({ page }: { page: DeliveryPage }) {
+  const { openId, open } = useCanvas();
+  const active = openId === page.id;
+  return (
+    <button
+      type="button"
+      onClick={() => open(page.id)}
+      className={`group inline-flex max-w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition ${
+        active ? 'border-accent bg-accent-soft text-accent' : 'border-line/80 bg-panel text-fg hover:border-accent/45 hover:bg-hover/40'
+      }`}
+    >
+      <svg className="size-3.5 shrink-0 text-muted group-hover:text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <path d="M9 3v18" />
+        <path d="M14 9h4" />
+        <path d="M14 14h4" />
+      </svg>
+      <span className="truncate font-medium">{page.title}</span>
+      <span className="shrink-0 text-[11px] text-muted">Canvas{page.version && page.version > 1 ? ` v${page.version}` : ''}</span>
+    </button>
+  );
+}
+
 function DeliveryFiles({
+  pages,
   links,
   files,
   additional,
@@ -467,6 +520,7 @@ function DeliveryFiles({
   local,
   upload,
 }: {
+  pages: DeliveryPage[];
   links: DeliveryLink[];
   files: DeliveryFile[];
   additional: DeliveryFile[];
@@ -494,8 +548,15 @@ function DeliveryFiles({
   const failedPaths = upload && local ? [...files, ...additional].map((f) => f.path).filter((p) => !!local.get(p)) : [];
   const failedStateOf = (p: string) => (local?.get(p) ? { failure: local.get(p) } : undefined);
 
-  const totalCount = links.length + files.length + additional.length;
-  const compactItems: Array<{ kind: 'link'; key: string; link: DeliveryLink } | { kind: 'file'; key: string; file: DeliveryFile }> = [
+  const staticPages = pages.filter((p) => !p.canvas);
+  const canvasPages = pages.filter((p) => p.canvas);
+  const totalCount = pages.length + links.length + files.length + additional.length;
+  const compactItems: Array<
+    | { kind: 'canvas'; key: string; page: DeliveryPage }
+    | { kind: 'link'; key: string; link: DeliveryLink }
+    | { kind: 'file'; key: string; file: DeliveryFile }
+  > = [
+    ...canvasPages.map((page) => ({ kind: 'canvas' as const, key: `canvas:${page.id}`, page })),
     ...links.map((link) => ({ kind: 'link' as const, key: `link:${link.url}`, link })),
     ...others.map((file) => ({ kind: 'file' as const, key: `file:${deliveryKey(file)}`, file })),
   ];
@@ -503,7 +564,9 @@ function DeliveryFiles({
   const visibleCompact = compactItems.slice(0, COMPACT_VISIBLE_LIMIT);
   const overflowCompact = compactItems.slice(COMPACT_VISIBLE_LIMIT);
   const renderCompact = (item: (typeof compactItems)[number]) =>
-    item.kind === 'link' ? (
+    item.kind === 'canvas' ? (
+      <DeliveryCanvasPill key={item.key} page={item.page} />
+    ) : item.kind === 'link' ? (
       <DeliveryLinkCard key={item.key} link={item.link} />
     ) : (
       <DeliveryMediaCard key={item.key} file={item.file} localState={failedStateOf(item.file.path)} onUpload={upload ? () => upload(item.file.path) : undefined} />
@@ -531,7 +594,14 @@ function DeliveryFiles({
           </button>
         )}
       </div>
-      {/* 第 1 层：直接可消费的视觉/音频媒体 */}
+      {/* 第 1 层：直接可消费的视觉/音频媒体与网页报告预览 */}
+      {staticPages.length > 0 && (
+        <div className="flex flex-wrap items-start gap-2">
+          {staticPages.map((p) => (
+            <PageCard key={p.id} id={p.id} title={p.title} version={p.version} />
+          ))}
+        </div>
+      )}
       {videos.length > 0 && (
         <div className="flex flex-wrap items-start gap-2">
           {videos.map((f) => (

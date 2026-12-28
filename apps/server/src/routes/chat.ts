@@ -166,6 +166,8 @@ export async function chatRoutes(app: FastifyInstance) {
               url: schema.artifacts.url,
               path: schema.artifacts.path,
               sourcePath: schema.artifacts.sourcePath,
+              version: schema.artifacts.version,
+              canvas: sql<boolean>`${schema.artifacts.source} is not null`,
             })
             .from(schema.artifacts)
             .where(and(
@@ -173,14 +175,14 @@ export async function chatRoutes(app: FastifyInstance) {
               eq(schema.artifacts.conversationId, conv.id),
               eq(schema.artifacts.tier, 'deliverable'),
               inArray(schema.artifacts.runId, formRunIds),
-              inArray(schema.artifacts.kind, ['file', 'link']),
+              inArray(schema.artifacts.kind, ['page', 'file', 'link']),
             ))
             .orderBy(asc(schema.artifacts.createdAt))
         : Promise.resolve([]),
     ]);
-    const runArtifacts: Record<string, Array<{ id: string; kind: 'file' | 'link'; botId: string | null; title: string; description: string; url: string | null; path: string | null; sourcePath: string | null }>> = {};
+    const runArtifacts: Record<string, Array<{ id: string; kind: 'page' | 'file' | 'link'; botId: string | null; title: string; description: string; url: string | null; path: string | null; sourcePath: string | null; version: number; canvas: boolean }>> = {};
     for (const a of artifactRows) {
-      if (!a.runId || (a.kind !== 'file' && a.kind !== 'link')) continue;
+      if (!a.runId || (a.kind !== 'page' && a.kind !== 'file' && a.kind !== 'link')) continue;
       (runArtifacts[a.runId] ??= []).push({
         id: a.id,
         kind: a.kind,
@@ -190,6 +192,8 @@ export async function chatRoutes(app: FastifyInstance) {
         url: a.url,
         path: a.path,
         sourcePath: a.sourcePath,
+        version: a.version,
+        canvas: Boolean(a.canvas),
       });
     }
     const runStats = Object.fromEntries(
