@@ -156,11 +156,11 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
         deliverySteps.add(tool.id);
         const result = readDeliveryResult(tool.output);
         for (const failure of result?.cloudFailures ?? []) local.set(failure.path, failure.message);
-        for (const path of result?.unavailable ?? []) unavailable.add(path);
       }
     }
   } else {
     // 兼容旧历史轮次（run_id 字段上线前未入库关联的运行）
+    let lastDeliverSucceeded = false;
     for (const tool of tools) {
       if (tool.pending) continue;
       if (tool.name === 'publish_page' || tool.name === 'canvas_write' || tool.name === 'canvas_edit') {
@@ -193,12 +193,17 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
       }
       if (tool.name !== 'deliver_files' && tool.name !== 'cloud_task' && tool.name !== 'run_subtask' && tool.name !== 'run_subtasks') continue;
       const result = readDeliveryResult(tool.output);
-      if (!result?.files?.length && !result?.cloudFailures?.length) continue;
+      if (!result?.files?.length && !result?.cloudFailures?.length && !result?.unavailable?.length) continue;
       for (const file of result.files ?? []) delivered.set(deliveryKey(file), file);
       for (const failure of result.cloudFailures ?? []) local.set(failure.path, failure.message);
       for (const path of result.unavailable ?? []) unavailable.add(path);
+      if (tool.name === 'deliver_files') {
+        lastDeliverSucceeded = Boolean(result.files?.length) && !(result.unavailable?.length);
+      }
       deliverySteps.add(tool.id);
     }
+    // 同轮后续重试已成功交付且无缺失，清掉前面失败尝试留下的旧 unavailable 告警
+    if (lastDeliverSucceeded && delivered.size > 0) unavailable.clear();
   }
 
   const reply = final.map((step) => step.kind === 'text' ? step.text : '').join('\n');

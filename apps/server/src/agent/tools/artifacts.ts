@@ -100,7 +100,7 @@ export function deliveryTools(ctx: RunContext): ToolSet {
         const readCloudHead = async (cloudPath: string): Promise<Buffer | undefined> => {
           try {
             const { getSandbox } = await import('../../sandbox/index.js');
-            const res = await (await getSandbox(ctx.bot.teamId)).raw(cloudPath);
+            const res = await (await getSandbox(ctx.bot.teamId)).raw(cloudPath, undefined, ctx.bot.id);
             if (!res.ok || !res.body) {
               await res.body?.cancel().catch(() => {});
               return undefined;

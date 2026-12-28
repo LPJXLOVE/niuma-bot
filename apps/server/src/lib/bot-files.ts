@@ -23,7 +23,7 @@ export async function readBotFile(bot: typeof schema.bots.$inferSelect, p: strin
       const norm = path.posix.normalize(p.startsWith('/') ? p : `/workspace/${p}`);
       if (!norm.startsWith('/workspace/')) return null;
       const { getSandbox } = await import('../sandbox/index.js');
-      const res = await (await getSandbox(bot.teamId)).raw(norm);
+      const res = await (await getSandbox(bot.teamId)).raw(norm, undefined, bot.id);
       return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
     }
     const root = await realpath(bot.agentConfig?.cwd || defaultAgentCwd(bot.id));

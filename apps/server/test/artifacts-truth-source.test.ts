@@ -2,7 +2,7 @@ import './unit-env.js';
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/db/index.js';
-import { isMachineWorkingFile } from '../src/lib/artifacts.js';
+import { isAllowedDeliverablePath, isMachineWorkingFile } from '../src/lib/artifacts.js';
 
 describe('artifacts 单一事实源与过程文件过滤', () => {
   it('isMachineWorkingFile 识别面向机器的内部状态/清单/过程截图，归入 working', () => {
@@ -31,6 +31,15 @@ describe('artifacts 单一事实源与过程文件过滤', () => {
     ]) {
       assert.equal(isMachineWorkingFile(p), false, `不应误伤正式交付物：${p}`);
     }
+  });
+
+  it('isAllowedDeliverablePath 放行 Bot 自己的私有目录，拦截其他 Bot 私有目录与隐藏文件', () => {
+    assert.equal(isAllowedDeliverablePath('/workspace/.bots/bot_a/douyin/report.md', 'bot_a'), true);
+    assert.equal(isAllowedDeliverablePath('/workspace/reports/summary.md', 'bot_a'), true);
+    assert.equal(isAllowedDeliverablePath('/workspace/.bots/bot_b/douyin/report.md', 'bot_a'), false);
+    assert.equal(isAllowedDeliverablePath('/workspace/.bots/bot_a/.env', 'bot_a'), false);
+    assert.equal(isAllowedDeliverablePath('/workspace/.browser-profile/Cookies', 'bot_a'), false);
+    assert.equal(isAllowedDeliverablePath('/workspace/.git/config', 'bot_a'), false);
   });
 
   after(async () => {

@@ -196,9 +196,24 @@ export async function pruneSupersededLocalArtifact(teamId: string, botId: string
   );
 }
 
+/** 校验交付路径是否允许：禁止隐藏文件（.git / .env / .browser-profile 等），但放行 Bot 自己的私有目录 /workspace/.bots/<botId>/ */
+export function isAllowedDeliverablePath(input: string, botId: string): boolean {
+  if (!input || input.includes('\0') || input.includes('://')) return false;
+  const parts = input.split('/');
+  const ownPrivatePrefix = `/workspace/.bots/${botId}/`;
+  const norm = nodePath.posix.normalize(input);
+  if (norm.startsWith('/workspace/.bots/') || norm === '/workspace/.bots') {
+    if (!norm.startsWith(ownPrivatePrefix)) return false;
+    const rel = norm.slice(ownPrivatePrefix.length);
+    if (!rel) return false;
+    return !rel.split('/').some((part) => part.startsWith('.') && !['.', '..'].includes(part));
+  }
+  return !parts.some((part) => part.startsWith('.') && !['.', '..'].includes(part));
+}
+
 /** 显式交付前确认文件在该 Bot 可读的工作目录、确实存在且可读取。 */
 export async function verifyDeliverable(bot: Bot, input: string): Promise<{ path: string; size?: number } | null> {
-  if (!input || input.includes('\0') || input.includes('://') || input.split('/').some((part) => part.startsWith('.') && !['.', '..'].includes(part))) return null;
+  if (!isAllowedDeliverablePath(input, bot.id)) return null;
   const path = nodePath.posix.normalize(input.startsWith('/') || !onCloud(bot, input) ? input : `/workspace/${input}`);
   try {
     // 没有云电脑时，模型 Bot 的 /workspace/… 和相对路径都在本机工作区（lib/workspace.ts）
@@ -207,7 +222,7 @@ export async function verifyDeliverable(bot: Bot, input: string): Promise<{ path
     if (onCloud(bot, input) && !localModel) {
       if (!path.startsWith('/workspace/')) return null;
       const { getSandbox } = await import('../sandbox/index.js');
-      const response = await (await getSandbox(bot.teamId)).raw(path);
+      const response = await (await getSandbox(bot.teamId)).raw(path, undefined, bot.id);
       const length = response.headers.get('content-length');
       await response.body?.cancel().catch(() => {});
       if (!response.ok) return null;
