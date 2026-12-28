@@ -13,6 +13,7 @@ import { BotBubble, Reasoning } from './messages';
 import { hasUndo, DelegationResultBody, failureOf, readDeliveryResult, TeammateAnswers, ToolCard, type FullSource } from './tool-card';
 import { Elapsed, extractPlan, liveDoing, RunAvatar, RunLine, RunProgress, type RunInfo } from './run-status';
 import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } from './cloud-artifacts';
+import { DeliveryLinksGrid, type DeliveryLinkItem } from './delivery-link-card';
 
 /**
  * 一轮回复 = 过程（中途的说明、思考、工具调用）+ 最终回复。
@@ -99,7 +100,7 @@ function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
 /** 运行中只显示最近这么多步 */
 const LIVE_TAIL = 6;
 type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string; meta?: { summary?: string } };
-type DeliveryLink = { id?: string; title?: string; url: string; description?: string };
+type DeliveryLink = DeliveryLinkItem;
 const basename = (path: string) => path.split('/').pop() || path;
 
 function readDeliveredLinks(output: unknown): DeliveryLink[] {
@@ -366,38 +367,6 @@ export function Turn({ steps, live, durationMs, runStat, turnArtifacts, streamin
   );
 }
 
-function DeliveryLinks({ links }: { links: DeliveryLink[] }) {
-  const hostOf = (url: string) => {
-    try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
-  };
-  return (
-    <div className="flex flex-wrap items-start gap-2">
-      {links.map((link) => {
-        const host = hostOf(link.url);
-        return (
-          <a
-            key={link.url}
-            href={link.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex min-w-[220px] max-w-sm flex-1 items-start gap-2.5 rounded-2xl border border-line bg-panel px-3.5 py-2.5 text-xs transition hover:border-accent/50 hover:bg-hover/40"
-          >
-            <span className="mt-0.5 shrink-0 text-sm">🔗</span>
-            <span className="min-w-0 flex-1 space-y-0.5">
-              <span className="flex items-center gap-1.5">
-                <span className="truncate font-medium text-fg">{link.title || link.url}</span>
-                {host && <span className="shrink-0 rounded-md bg-hover px-1.5 py-0.5 font-mono text-[10px] text-muted">{host}</span>}
-              </span>
-              {link.description && <span className="block truncate text-[11px] text-muted">{link.description}</span>}
-              <span className="block truncate font-mono text-[11px] text-accent">{link.url}</span>
-            </span>
-          </a>
-        );
-      })}
-    </div>
-  );
-}
-
 function InlineUploadButton({ failure, onUpload }: { failure?: string; onUpload: () => Promise<void> }) {
   const tc = useMessages(chatMessages);
   const [busy, setBusy] = useState(false);
@@ -548,7 +517,7 @@ function DeliveryFiles({
           </button>
         )}
       </div>
-      {links.length > 0 && <DeliveryLinks links={links} />}
+      {links.length > 0 && <DeliveryLinksGrid links={links} />}
       {videos.length > 0 && (
         <div className="flex flex-wrap items-start gap-2.5">
           {videos.map((f) => (

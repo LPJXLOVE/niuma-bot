@@ -7,6 +7,7 @@ import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { BotContext, BotFile, MediaGallery, useBotId } from './media';
 import { PageCard } from './page-card';
+import { DeliveryLinkCard } from './delivery-link-card';
 import { ChangeSetCard } from './change-set';
 import { CanvasChip } from './canvas-panel';
 import { CheckIcon, ChevronIcon, CopyIcon, GroupChatIcon, XIcon } from './icons';
@@ -318,20 +319,8 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
       {failure && !extrasOnly && !open && <div className="-mt-0.5 mb-0.5 ml-7 truncate text-xs text-err/90" title={failure}>{shortenPaths(failure)}</div>}
       {!pending && <UndoChip output={output} />}
       {deliveredLink?.url && (
-        <div className="mt-1 mb-1 ml-6">
-          <a
-            href={deliveredLink.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex max-w-md items-start gap-2.5 rounded-2xl border border-line bg-panel px-3.5 py-2.5 text-xs transition hover:border-accent/50 hover:bg-hover/40"
-          >
-            <span className="mt-0.5 shrink-0 text-sm">🔗</span>
-            <span className="min-w-0 flex-1 space-y-0.5">
-              <span className="block truncate font-medium text-fg">{deliveredLink.title || deliveredLink.url}</span>
-              {deliveredLink.description && <span className="line-clamp-2 block text-muted">{deliveredLink.description}</span>}
-              <span className="block truncate font-mono text-[11px] text-accent">{deliveredLink.url}</span>
-            </span>
-          </a>
+        <div className="mt-1.5 mb-1 ml-6 max-w-[440px]">
+          <DeliveryLinkCard link={{ title: deliveredLink.title, url: deliveredLink.url, description: deliveredLink.description }} />
         </div>
       )}
       {name === 'publish_page' && (output as any)?.pageId && (
