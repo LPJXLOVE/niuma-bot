@@ -127,8 +127,18 @@ async function openExternalUrl(raw: string): Promise<boolean> {
       });
       if (ok) return true;
     }
-    await shell.openExternal(url, { activate: true });
-    return true;
+    try {
+      await shell.openExternal(url, { activate: true });
+      return true;
+    } catch (e) {
+      if (process.platform === 'darwin') {
+        const ok = await new Promise<boolean>((resolve) => {
+          execFile('open', [url], (err) => resolve(!err));
+        });
+        if (ok) return true;
+      }
+      throw e;
+    }
   } catch (e) {
     console.error('[desktop] openExternal failed:', url, e);
     return false;
@@ -735,6 +745,20 @@ function createMainWindow(forceConnectPage = false, initialTab: 'connect' | 'loc
       void openExternalUrl(url);
     }
     return { action: 'deny' };
+  });
+
+  // 不带 target="_blank" 的跨源 http(s) 导航同样交由系统浏览器打开，不劫持桌面端主窗口
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+    const allowedOrigin = getAllowedOrigin();
+    try {
+      const target = new URL(url);
+      if (allowedOrigin && target.origin === allowedOrigin) return;
+    } catch {
+      return;
+    }
+    event.preventDefault();
+    void openExternalUrl(url);
   });
 
   // 加载失败时回到内置服务器设置页并提示原因

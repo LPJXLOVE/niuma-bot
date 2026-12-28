@@ -45,6 +45,27 @@ const desktopApi = {
 
 contextBridge.exposeInMainWorld('openbotDesktop', desktopApi);
 
+// 桌面端全局兜底：拦截所有跨源 http(s) <a> 点击（无论是否带 target="_blank" 或 rel="noopener"），
+// 直接走主进程 IPC 唤起系统默认浏览器并置顶，避免 Electron 35 沙箱渲染进程中点击外链无响应。
+window.addEventListener('click', (event) => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const target = event.target as HTMLElement | null;
+  const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+  if (!anchor || anchor.hasAttribute('download')) return;
+  const rawHref = anchor.getAttribute('href')?.trim();
+  if (!rawHref || rawHref.startsWith('#')) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(anchor.href);
+  } catch {
+    return;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+  if (window.location.protocol !== 'file:' && parsed.origin === window.location.origin) return;
+  event.preventDefault();
+  void ipcRenderer.invoke('desktop:open-external', parsed.href);
+});
+
 // 仅在内置的服务器连接/设置页暴露配置与本机服务托管接口
 if (window.location.protocol === 'file:') {
   contextBridge.exposeInMainWorld('openbotConnect', {
