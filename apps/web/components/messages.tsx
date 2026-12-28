@@ -53,34 +53,33 @@ export function TimeDivider({ iso }: { iso: string }) {
   return <div className="py-2 text-center text-xs text-muted">{timeLabel(iso, locale)}</div>;
 }
 
-function RoutinePromptBox({ text }: { text: string }) {
+function RoutineTriggerBlock({ label, body }: { label: string; body: string }) {
   const [open, setOpen] = useState(false);
-  const body = text.trim();
-  if (!body) return null;
-  const lines = body.split('\n');
-  const collapsible = body.length > 120 || lines.length > 2;
-  if (!collapsible) {
-    return (
-      <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">
-        {body}
-      </div>
-    );
+  const clean = body.trim();
+  if (!clean) {
+    return <SystemLine icon={<ClockIcon className="size-3.5" />}>{label}</SystemLine>;
   }
-  const preview = lines.find((l) => l.trim())?.trim() ?? body.slice(0, 100);
+  const lines = clean.split('\n');
+  const collapsible = clean.length > 120 || lines.length > 2;
   return (
-    <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line text-[13px] text-muted">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3.5 py-2 text-left transition hover:text-fg"
-      >
-        <span className="min-w-0 flex-1 truncate">{preview}</span>
-        <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
-      </button>
-      {open && (
-        <div className="border-t border-dashed border-line/70 px-3.5 py-2 whitespace-pre-wrap break-words">
-          {body}
+    <div>
+      <SystemLine icon={<ClockIcon className="size-3.5" />}>
+        <span>{label}</span>
+        {collapsible && (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="ml-1.5 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] text-muted transition hover:bg-hover hover:text-fg"
+          >
+            <span>{open ? '收起' : '查看指令'}</span>
+            <ChevronIcon className={`size-3 transition ${open ? 'rotate-90' : ''}`} />
+          </button>
+        )}
+      </SystemLine>
+      {(!collapsible || open) && (
+        <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap break-words text-muted">
+          {clean}
         </div>
       )}
     </div>
@@ -474,12 +473,12 @@ export function MessageList({ messages, speakers, busyBotIds, authors, feedback,
             return (
               <div key={m.id}>
                 {divider}
-                {routine && <>
-                  <SystemLine icon={<ClockIcon className="size-3.5" />}>
-                    {`${routine[2].startsWith('（收到邮件）') ? tc('msg.trigger.email') : routine[2].startsWith('（到了你约定的时间）') ? tc('msg.trigger.once') : routine[2].startsWith('（Webhook 触发）') ? tc('msg.trigger.webhook') : tc('msg.trigger.routine')} · ${routine[1]}`}
-                  </SystemLine>
-                  <RoutinePromptBox text={routine[2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '')} />
-                </>}
+                {routine && (
+                  <RoutineTriggerBlock
+                    label={`${routine[2].startsWith('（收到邮件）') ? tc('msg.trigger.email') : routine[2].startsWith('（到了你约定的时间）') ? tc('msg.trigger.once') : routine[2].startsWith('（Webhook 触发）') ? tc('msg.trigger.webhook') : tc('msg.trigger.routine')} · ${routine[1]}`}
+                    body={routine[2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '')}
+                  />
+                )}
                 {delegated && <ReceivedDelegation sender={delegated[1]} kind={delegated[2]} text={delegated[3].trim()}
                   source={delegatedFrom && (delegatedFrom.kind === 'group' ? `/g/${delegatedFrom.conversationId}` : `/b/${delegatedFrom.botId}?c=${delegatedFrom.conversationId}`)} />}
                 {userAttachments(m.content.content).length > 0 && (
