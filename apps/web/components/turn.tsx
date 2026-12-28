@@ -13,7 +13,7 @@ import { BotBubble, Reasoning } from './messages';
 import { hasUndo, DelegationResultBody, failureOf, readDeliveryResult, TeammateAnswers, ToolCard, type FullSource } from './tool-card';
 import { Elapsed, extractPlan, liveDoing, RunAvatar, RunLine, RunProgress, type RunInfo } from './run-status';
 import { CloudCopiesContext, CloudUploadAction, cloudCopyKey, type CloudCopy } from './cloud-artifacts';
-import { DeliveryLinksGrid, type DeliveryLinkItem } from './delivery-link-card';
+import { DeliveryLinkCard, type DeliveryLinkItem } from './delivery-link-card';
 
 /**
  * 一轮回复 = 过程（中途的说明、思考、工具调用）+ 最终回复。
@@ -198,10 +198,9 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   }
 
   const files = Array.from(delivered.values());
-  // 回复里点名的是主要交付物；视频是成品，即使回复只写了文件夹也不该被折起来
-  const named = files.filter((file) => reply.includes(basename(file.path)) || kindOf(file.path) === 'video');
-  const primary = named.length ? named : [...files];
-  const additional = named.length ? files.filter((file) => !named.includes(file)) : [];
+  // 正式交付物已经过过程文件过滤，直接统一呈现，不再用脆弱的文件名文本匹配拆分主次
+  const primary = [...files];
+  const additional: DeliveryFile[] = [];
 
   // 旧对话打包交付时，项目中的单独一份 Markdown 也可以直接预览。
   if (botId && primary.some((file) => /\.zip$/i.test(file.path)) && !files.some((file) => kindOf(file.path) === 'markdown')) {
@@ -495,10 +494,25 @@ function DeliveryFiles({
   const failedPaths = upload && local ? [...files, ...additional].map((f) => f.path).filter((p) => !!local.get(p)) : [];
   const failedStateOf = (p: string) => (local?.get(p) ? { failure: local.get(p) } : undefined);
 
+  const totalCount = links.length + files.length + additional.length;
+  const compactItems: Array<{ kind: 'link'; key: string; link: DeliveryLink } | { kind: 'file'; key: string; file: DeliveryFile }> = [
+    ...links.map((link) => ({ kind: 'link' as const, key: `link:${link.url}`, link })),
+    ...others.map((file) => ({ kind: 'file' as const, key: `file:${deliveryKey(file)}`, file })),
+  ];
+  const COMPACT_VISIBLE_LIMIT = 6;
+  const visibleCompact = compactItems.slice(0, COMPACT_VISIBLE_LIMIT);
+  const overflowCompact = compactItems.slice(COMPACT_VISIBLE_LIMIT);
+  const renderCompact = (item: (typeof compactItems)[number]) =>
+    item.kind === 'link' ? (
+      <DeliveryLinkCard key={item.key} link={item.link} />
+    ) : (
+      <DeliveryMediaCard key={item.key} file={item.file} localState={failedStateOf(item.file.path)} onUpload={upload ? () => upload(item.file.path) : undefined} />
+    );
+
   return (
-    <section aria-label={tc('turn.deliverables')} className="max-w-[min(680px,95%)] space-y-2 pb-1 pl-0.5">
+    <section aria-label={tc('turn.deliverables')} className="mt-1.5 max-w-[min(680px,95%)] space-y-2.5 border-t border-line/50 pt-2.5 pb-1 pl-0.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-xs font-medium text-muted">{tc('turn.deliverablesCount', { n: links.length + files.length })}</div>
+        <div className="text-xs font-medium text-muted">{tc('turn.deliverablesCount', { n: totalCount })}</div>
         {upload && failedPaths.length > 1 && (
           <button
             type="button"
@@ -517,9 +531,9 @@ function DeliveryFiles({
           </button>
         )}
       </div>
-      {links.length > 0 && <DeliveryLinksGrid links={links} />}
+      {/* 第 1 层：直接可消费的视觉/音频媒体 */}
       {videos.length > 0 && (
-        <div className="flex flex-wrap items-start gap-2.5">
+        <div className="flex flex-wrap items-start gap-2">
           {videos.map((f) => (
             <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
           ))}
@@ -546,17 +560,19 @@ function DeliveryFiles({
           ))}
         </div>
       )}
-      {others.length > 0 && (
-        <div className="flex flex-wrap items-start gap-1.5">
-          {others.map((f) => (
-            <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
-          ))}
+      {/* 第 2 层：统一紧凑胶囊行（外链 + 文档/压缩包同排同高） */}
+      {visibleCompact.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {visibleCompact.map(renderCompact)}
         </div>
       )}
-      {additional.length > 0 && (
+      {(overflowCompact.length > 0 || additional.length > 0) && (
         <details>
-          <summary className="w-fit cursor-pointer rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">{tc('turn.otherDeliverables', { n: additional.length })}</summary>
-          <div className="mt-1.5 flex flex-wrap items-start gap-2">
+          <summary className="w-fit cursor-pointer rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">
+            {tc('turn.otherDeliverables', { n: overflowCompact.length + additional.length })}
+          </summary>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {overflowCompact.map(renderCompact)}
             {additional.map((f) => (
               <DeliveryMediaCard key={deliveryKey(f)} file={f} localState={failedStateOf(f.path)} onUpload={upload ? () => upload(f.path) : undefined} />
             ))}
