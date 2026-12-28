@@ -66,10 +66,10 @@
 ## 核心能力
 
 ### 1. 执行引擎与工具手脚
-- **自定义模型与多服务商**：任意 OpenAI 兼容接口、Anthropic 原生、OpenAI 官方、Ollama / vLLM；保存前检测连接并拉取模型，API Key 采用 AES-256-GCM 加密存储且永不返回前端。
+- **自定义模型与多服务商**：任意 OpenAI 兼容接口、Anthropic 原生、OpenAI 官方、Ollama / vLLM；保存前检测连接并拉取模型，API Key 采用 AES-256-GCM 加密存储且永不返回前端；主循环与 `run_subtask` / `cloud_task` / `mobile_task` 子循环统一经由共享执行内核，自动注入粘性 `promptCacheKey`、按需工具加载、分批快照折叠与上下文窗口压缩，降低长任务 Token 消耗。
 - **本机 Agent 引擎**：直接驱动本机已登录的 `Codex`、`Claude Code`、`Antigravity CLI` 与 `DeepSeek Harness`，会话可续接、权限请求转审批卡片、可通过 MCP 操作云电脑。
 - **隔离云电脑沙箱**：每团队独立 Docker 容器（Ubuntu + Chromium + Python/Node/Git），`/workspace` 持久化、多 Bot 独立标签页互不干扰；支持 noVNC 实时画面、受控云端录屏与剪贴板工具，遇到登录/验证码时一键人工接管（`request_human_takeover`）；浏览器身份支持独立代理与**零 Token 定时登录保活及失效提醒**。
-- **视觉浏览器与手机控制**：文字快照 + 元素编号视觉快照，支持 iframe、拖拽、上传下载、表格提取；支持操作连接的 Android（ADB + DroidRun Portal）与 iPhone / iOS 模拟器（WebDriverAgent）。
+- **视觉浏览器与手机控制**：文字快照 + 元素编号视觉快照，支持 Shadow DOM、iframe、拖拽、上传下载、表格提取；支持 `browser_run` / `mobile_run` 批量多步合并执行与期望核对（`expect` / `expect.gone`），点击动作自动返回**因果 Diff 反馈（`actionEffect`）**（命中元素与页面变化差量，无变化即时告警防盲猜）与快捷键自动归一化；支持操作连接的 Android（ADB + DroidRun Portal）与 iPhone / iOS 模拟器（WebDriverAgent）。
 - **MCP 与官方连接器**：支持任意 stdio / HTTP MCP；内置 Notion、Linear、Jira / Confluence、Asana、Sentry、Stripe 等远程 MCP 自动 OAuth / PKCE 授权，消息中 `@连接器` 点名调用。
 - **图片生成**：服务商级统一登记图片模型（`gpt-image-1`、CogView、xAI 等），支持参考图与 24 小时团队张数上限管控。
 
