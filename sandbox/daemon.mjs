@@ -6,7 +6,7 @@ import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as stat
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
-import { collect, fillField, hoverWithDiag, locateRef, newLines, readPage, runSteps, selectOn, uploadToElement, waitAfterNavigate, waitForPaint, waitUntil } from './browser-dom.mjs';
+import { buildActionEffect, collect, elementAtPoint, fillField, hoverWithDiag, locateRef, newLines, normalizeKey, readPage, runSteps, selectOn, uploadToElement, waitAfterNavigate, waitForPaint, waitUntil } from './browser-dom.mjs';
 import { acceptsBrowserDialog } from './browser-run.mjs';
 import { createIsolatedWindowPage, shouldStealFocus, shouldUseIsolatedWindow } from './browser-spaces.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
@@ -1305,16 +1305,27 @@ async function browser(body) {
       return { profile: slot.id, url: p.url(), title: await p.title() };
     case 'click': {
       const before = count();
+      const beforeState = await readPage(p).catch(() => null);
       const loc = await locateRef(p, body.ref);
       await recordVisualAction(slot, owner, p, 'click', loc);
       await loc.click({ timeout: 10_000, clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
-      return snapshot(await settle(p, before, owner, slot), {}, slot);
+      const afterPage = await settle(p, before, owner, slot);
+      const afterState = await readPage(afterPage).catch(() => null);
+      const actionEffect = buildActionEffect({ action: 'click', target: String(body.ref), before: beforeState, after: afterState });
+      const snap = await snapshot(afterPage, {}, slot);
+      return actionEffect ? { actionEffect, ...snap } : snap;
     }
     case 'click_xy': {
+      const x = Number(body.x), y = Number(body.y);
       const before = count();
-      await recordVisualAction(slot, owner, p, 'click', { x: Number(body.x), y: Number(body.y) });
-      await p.mouse.click(Number(body.x), Number(body.y), { clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
-      return snapshot(await settle(p, before, owner, slot), {}, slot);
+      const [beforeState, hit] = await Promise.all([readPage(p).catch(() => null), elementAtPoint(p, x, y)]);
+      await recordVisualAction(slot, owner, p, 'click', { x, y });
+      await p.mouse.click(x, y, { clickCount: body.double ? 2 : 1, button: body.button ?? 'left' });
+      const afterPage = await settle(p, before, owner, slot);
+      const afterState = await readPage(afterPage).catch(() => null);
+      const actionEffect = buildActionEffect({ action: 'click_xy', target: `(${x}, ${y})`, hit, before: beforeState, after: afterState });
+      const snap = await snapshot(afterPage, {}, slot);
+      return actionEffect ? { actionEffect, ...snap } : snap;
     }
     case 'hover': {
       const loc = await locateRef(p, body.ref);
@@ -1499,11 +1510,12 @@ async function browser(body) {
       await waitForPaint(p);
       return snapshot(p, {}, slot);
     case 'press': {
-      // 回车、Ctrl+Enter 这类按键也可能在新标签页打开结果
+      // 回车、Ctrl+Enter 这类按键也可能在新标签页打开结果；先归一化快捷键大小写（如 CTRL+V → Control+V）
+      const key = normalizeKey(body.key);
       const before = count();
-      const isEnter = /Enter$/.test(String(body.key));
+      const isEnter = /Enter$/.test(key);
       const textBefore = isEnter ? await p.evaluate(() => document.body?.innerText ?? '').catch(() => null) : null;
-      await p.keyboard.press(body.key);
+      await p.keyboard.press(key);
       return snapshot(await settle(p, before, owner, slot, { popupWaitMs: isEnter ? 2000 : 0, textBefore }), {}, slot);
     }
     case 'back':

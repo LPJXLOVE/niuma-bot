@@ -1,9 +1,121 @@
 /** 云电脑浏览器（Playwright）这一侧：按编号找元素、上传、等待、browser_run 的 driver。在页面里执行的函数在 browser-page.mjs。 */
 import { actionContext, choiceTargets, deepText, fieldValue, findTarget, readState, selectedOptions, toggleState } from './browser-page.mjs';
-import { runSteps as runEngine, sameActionTarget, selectChoice } from './browser-run.mjs';
+import { newLines, runSteps as runEngine, sameActionTarget, selectChoice } from './browser-run.mjs';
 
 export { collect, deepText, readState } from './browser-page.mjs';
 export { newLines, RUN_MAX_STEPS } from './browser-run.mjs';
+
+const KEY_ALIASES = {
+  ctrl: 'Control',
+  control: 'Control',
+  cmd: 'Meta',
+  command: 'Meta',
+  meta: 'Meta',
+  win: 'Meta',
+  super: 'Meta',
+  alt: 'Alt',
+  opt: 'Alt',
+  option: 'Alt',
+  shift: 'Shift',
+  esc: 'Escape',
+  escape: 'Escape',
+  del: 'Delete',
+  delete: 'Delete',
+  bs: 'Backspace',
+  backspace: 'Backspace',
+  return: 'Enter',
+  enter: 'Enter',
+  space: 'Space',
+  spacebar: 'Space',
+  tab: 'Tab',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+};
+
+/** 归一化快捷键写法（如 CTRL+V → Control+V、esc → Escape），避免 Playwright 因大小写静默失效 */
+export function normalizeKey(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return s;
+  return s
+    .split('+')
+    .map((part) => {
+      const p = part.trim();
+      const hit = KEY_ALIASES[p.toLowerCase()];
+      return hit ?? p;
+    })
+    .join('+');
+}
+
+/** 探测坐标 (x, y) 实际命中的最内层元素（穿透开放 Shadow DOM），供 click_xy 因果反馈使用 */
+export async function elementAtPoint(page, x, y) {
+  return page
+    .evaluate(
+      ({ cx, cy }) => {
+        let el = document.elementFromPoint(cx, cy);
+        let depth = 0;
+        while (el?.shadowRoot && depth < 6) {
+          const inner = el.shadowRoot.elementFromPoint(cx, cy);
+          if (!inner || inner === el) break;
+          el = inner;
+          depth++;
+        }
+        if (!el) return null;
+        const tag = el.tagName?.toLowerCase() ?? '';
+        const role = el.getAttribute?.('role') || '';
+        const text = (el.getAttribute?.('aria-label') || el.innerText || el.value || '').toString().replace(/\s+/g, ' ').trim().slice(0, 60);
+        const cursor = (() => {
+          try {
+            return getComputedStyle(el).cursor;
+          } catch {
+            return '';
+          }
+        })();
+        const interactive =
+          ['a', 'button', 'input', 'select', 'textarea', 'label', 'option'].includes(tag) ||
+          ['button', 'link', 'menuitem', 'option', 'tab', 'checkbox', 'radio', 'switch', 'combobox', 'textbox'].includes(role) ||
+          el.isContentEditable === true ||
+          cursor === 'pointer';
+        return { tag, ...(role ? { role } : {}), ...(text ? { text } : {}), interactive };
+      },
+      { cx: Number(x), cy: Number(y) },
+    )
+    .catch(() => null);
+}
+
+/**
+ * 对比动作前后页面状态，生成精简因果反馈（actionEffect）：
+ * - changed: 网址 / 文本 / 表单值 / 标签页数是否任一发生变化
+ * - newText / goneText: 动作前后新出现与消失的文字行（便于判断弹窗/下拉框是否打开或关闭）
+ * - warning: 点击后完全无变化时给出显式提醒，打断“截图 → 盲猜坐标 → 再截图”死循环
+ */
+export function buildActionEffect({ action, target, hit, before, after }) {
+  if (!before || !after) return hit ? { hit } : null;
+  const urlChanged = after.url !== before.url;
+  const changed = urlChanged || after.text !== before.text || after.form !== before.form || after.pages !== before.pages;
+  const newText = after.text !== before.text ? newLines(before.text, after.text, 12) : [];
+  const goneText = after.text !== before.text ? newLines(after.text, before.text, 8) : [];
+  let warning;
+  if (!changed) {
+    if (action === 'click_xy') {
+      const hitDesc = hit
+        ? `<${hit.tag}${hit.role ? ` role="${hit.role}"` : ''}${hit.text ? ` "${hit.text}"` : ''}>（${hit.interactive ? '可交互' : '非交互背景'}）`
+        : '空白区域';
+      warning = `点击坐标 ${target} 落在 ${hitDesc} 上，但页面文字、表单和网址没有任何变化（changed=false）。不要在附近继续盲猜坐标；请优先用 browser_run(target: { text: "..." }) 按文字定位，或检查是否有遮罩/弹窗阻挡。`;
+    } else if (action === 'click') {
+      warning = `点击 [${target}] 后页面文字、表单和网址没有任何变化（changed=false）。请确认该元素是否被遮罩阻挡、已是目标状态，或改用 browser_run(target: { text })。`;
+    }
+  }
+  return {
+    changed,
+    ...(urlChanged ? { urlChanged: true } : {}),
+    ...(hit ? { hit } : {}),
+    ...(newText.length ? { newText } : {}),
+    ...(goneText.length ? { goneText } : {}),
+    ...(warning ? { warning } : {}),
+  };
+}
 
 /** 等待浏览器完成一帧布局与绘制（约 16–32ms），替代 400–700ms 盲等 */
 export async function waitForPaint(page) {
@@ -415,7 +527,7 @@ export async function runSteps(page, steps, hooks = {}) {
     press: async (key) => {
       const pg = keyPage ?? cur;
       keyPage = undefined;
-      await pg.keyboard.press(key);
+      await pg.keyboard.press(normalizeKey(key));
     },
     choices: (h, values) => choicesOn(inspected.get(h)?.element ?? h, values),
     select: async (h, values) => {
