@@ -128,12 +128,18 @@ async function openExternalUrl(raw: string): Promise<boolean> {
       if (ok) return true;
     }
     try {
-      await shell.openExternal(url, { activate: true });
+      await shell.openExternal(url, process.platform === 'darwin' ? { activate: true } : undefined);
       return true;
     } catch (e) {
       if (process.platform === 'darwin') {
         const ok = await new Promise<boolean>((resolve) => {
           execFile('open', [url], (err) => resolve(!err));
+        });
+        if (ok) return true;
+      } else if (process.platform === 'win32') {
+        // rundll32 直接调用系统 URL 处理器，不经过 cmd.exe，不会因 URL 中的 & 被截断
+        const ok = await new Promise<boolean>((resolve) => {
+          execFile('rundll32.exe', ['url.dll,FileProtocolHandler', url], { windowsHide: true }, (err) => resolve(!err));
         });
         if (ok) return true;
       }
