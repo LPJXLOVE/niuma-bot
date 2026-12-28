@@ -10,7 +10,7 @@ import {
   type BrowserKeepaliveState,
   type StoredBrowserProfile,
 } from './browser-profiles.js';
-import { detectKeepaliveExpired } from './browser-keepalive-rules.js';
+import { detectKeepaliveExpired, KEEPALIVE_SETTLE_HINTS } from './browser-keepalive-rules.js';
 
 export { detectKeepaliveExpired };
 
@@ -146,18 +146,21 @@ export async function runBrowserKeepalive(
         { action: 'navigate', url: targetUrl, owner },
         45_000,
       );
-      // 给 SPA 后台留出前端路由鉴权跳转时间（如视频号 /platform -> /login.html）
-      await callBrowser({ action: 'wait', ms: 1800, owner }, 15_000).catch(() => {});
-      const snap = await callBrowser<{ url?: string; title?: string; elements?: string[]; text?: string }>(
+      // 给 SPA / 微前端（如微信视频号 wujie）留出鉴权跳转与 Cookie 续期时间：命中任一已登录或登录页信号立即返回，最多等 6 秒
+      await callBrowser({ action: 'wait', until: KEEPALIVE_SETTLE_HINTS, timeoutSec: 6, owner }, 15_000).catch(() => {});
+      const snap = await callBrowser<{ url?: string; title?: string; interactiveElements?: string; elements?: string[]; text?: string }>(
         { action: 'snapshot', owner },
         25_000,
       ).catch(() => null);
 
       finalUrl = snap?.url || openRes?.url || targetUrl;
       const snapText = [
+        typeof snap?.interactiveElements === 'string' ? snap.interactiveElements.slice(0, 1500) : '',
         ...(Array.isArray(snap?.elements) ? snap.elements.slice(0, 60) : []),
         typeof snap?.text === 'string' ? snap.text.slice(0, 1500) : '',
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const verdict = detectKeepaliveExpired({
         finalUrl,

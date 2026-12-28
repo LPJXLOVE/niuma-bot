@@ -1,9 +1,23 @@
-const LOGIN_URL_RE = /(?:^|[/?&#.])(login|signin|sign-in|passport|oauth|auth\/login)(?:$|[/?&#.]|\.html)/i;
+const LOGIN_URL_RE = /(?:^|[/?&#._-])(login|signin|sign-in|passport|oauth|auth\/login)(?:$|[/?&#._-]|\.html)/i;
 const LOGIN_HOST_RE = /^(?:login|passport|sso|auth|accounts)\./i;
 const LOGIN_PROMPT_RE =
-  /(微信扫码登录|使用微信扫一扫|请使用微信扫描二维码|扫码登录|登录已过期|登录状态已失效|重新登录|扫描二维码登录|scan qr code to sign in|session expired)/i;
+  /(微信扫码登录|使用微信扫一扫|请使用微信扫描二维码|扫码登录|扫码进入|微信视频号助手登录|登录已过期|登录状态已失效|重新登录|扫描二维码登录|二维码加载失败|加载失败[，,]?\s*点击重试|scan qr code to sign in|session expired)/i;
 const AUTHENTICATED_HINT_RE =
   /(发表视频|内容管理|作品管理|草稿箱|创作者服务|数据中心|退出登录|账号设置|发布作品)/i;
+
+/** 用于 SPA / 微前端（如微信视频号 wujie）等待鉴权渲染就绪的信号词 */
+export const KEEPALIVE_SETTLE_HINTS = [
+  '发表视频',
+  '内容管理',
+  '作品管理',
+  '创作者服务',
+  '数据中心',
+  '发布作品',
+  '扫码登录',
+  '扫一扫',
+  '重新登录',
+  '加载失败',
+];
 
 /** 纯函数：根据最终 URL、标题和页面快照判断是否已掉线（无 DB/Redis 依赖，便于纯单测） */
 export function detectKeepaliveExpired(input: {

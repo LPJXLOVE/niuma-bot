@@ -17,9 +17,17 @@ describe('browser-keepalive', () => {
       title: '登录',
     });
     assert.equal(r2.expired, true);
+
+    // 微信视频号掉线跳转 /platform/login-for-iframe（同时满足 expectedUrlPrefix，必须由 LOGIN_URL_RE 捕获）
+    const r3 = detectKeepaliveExpired({
+      finalUrl: 'https://channels.weixin.qq.com/platform/login-for-iframe?from=post',
+      title: '视频号助手',
+      expectedUrlPrefix: 'https://channels.weixin.qq.com/platform',
+    });
+    assert.equal(r3.expired, true);
   });
 
-  it('detectKeepaliveExpired: flags QR login prompt when authenticated hints are absent', () => {
+  it('detectKeepaliveExpired: flags QR login prompt and QR load failure when authenticated hints are absent', () => {
     const r = detectKeepaliveExpired({
       finalUrl: 'https://channels.weixin.qq.com/platform',
       title: '微信视频号助手',
@@ -27,6 +35,14 @@ describe('browser-keepalive', () => {
       expectedUrlPrefix: 'https://channels.weixin.qq.com/platform',
     });
     assert.equal(r.expired, true);
+
+    const rFail = detectKeepaliveExpired({
+      finalUrl: 'https://channels.weixin.qq.com/platform',
+      title: '视频号助手',
+      snapshotText: '加载失败，点击重试',
+      expectedUrlPrefix: 'https://channels.weixin.qq.com/platform',
+    });
+    assert.equal(rFail.expired, true);
   });
 
   it('detectKeepaliveExpired: treats authenticated creator backend as healthy', () => {
