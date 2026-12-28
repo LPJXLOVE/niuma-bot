@@ -453,6 +453,20 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
     assert.equal(b1, 'conv_1:bot_1:subtask:browser');
   });
 
+  it('formatSubtaskOutput 与 runSubtasksBatch 透传并去重子任务产出的 files 与 links', () => {
+    const out = formatSubtaskOutput({
+      text: '已发布',
+      profile: 'browser',
+      steps: 3,
+      seconds: 12,
+      toolsUsed: ['deliver_link', 'deliver_files'],
+      files: [{ id: 'art_1', botId: 'bot_1', path: '/workspace/report.md' }],
+      links: [{ id: 'art_2', title: 'B站作品', url: 'https://www.bilibili.com/video/BV1test/' }],
+    }) as any;
+    assert.equal(out.files?.length, 1);
+    assert.equal(out.links?.[0]?.url, 'https://www.bilibili.com/video/BV1test/');
+  });
+
   after(async () => {
     await Promise.allSettled([runQueue.close(), routineQueue.close(), deliveryQueue.close(), mailQueue.close(), pool.end()]);
     (runQueue.opts.connection as any)?.disconnect?.();

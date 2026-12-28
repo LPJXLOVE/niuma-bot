@@ -99,7 +99,18 @@ function StepView({ s, deliveryShown }: { s: Step; deliveryShown?: boolean }) {
 /** 运行中只显示最近这么多步 */
 const LIVE_TAIL = 6;
 type DeliveryFile = { botId: string; path: string; sourcePath?: string | null; sourceRef?: string; meta?: { summary?: string } };
+type DeliveryLink = { id?: string; title?: string; url: string; description?: string };
 const basename = (path: string) => path.split('/').pop() || path;
+
+function readDeliveredLinks(output: unknown): DeliveryLink[] {
+  let raw: any = output;
+  if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw); } catch { return []; }
+  }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.links)) return [];
+  return raw.links.filter((x: any): x is DeliveryLink => Boolean(x && typeof x.url === 'string' && /^https?:\/\//i.test(x.url)));
+}
 const deliveryKey = ({ botId, path }: DeliveryFile) => `${botId}:${path}`;
 const deliveryOrder = { video: 0, image: 1, html: 2, audio: 2, markdown: 3, text: 3, pdf: 3, file: 5 };
 const deliveryRank = (path: string) => /\.zip$/i.test(path) ? 4 : deliveryOrder[kindOf(path)];
@@ -108,11 +119,24 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   const tools = process.filter((step): step is Extract<Step, { kind: 'tool' }> => step.kind === 'tool');
   const writes = writtenPaths(tools.map((tool) => ({ name: tool.name, input: tool.input, failed: !!failureOf(tool.output, tool.isError) })));
   const delivered = new Map<string, DeliveryFile>();
+  const deliveredLinks = new Map<string, DeliveryLink>();
+  const directLinkUrls = new Set<string>();
   const deliverySteps = new Set<string>();
   const unavailable = new Set<string>();
   const local = new Map<string, string | undefined>();
   for (const tool of tools) {
-    if ((tool.name !== 'deliver_files' && tool.name !== 'cloud_task') || tool.pending) continue;
+    if (tool.pending) continue;
+    if (tool.name === 'deliver_link') {
+      let raw: any = tool.output;
+      if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
+      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+      if (raw?.ok && typeof raw.url === 'string') directLinkUrls.add(raw.url);
+      continue;
+    }
+    if (tool.name === 'run_subtask' || tool.name === 'run_subtasks') {
+      for (const link of readDeliveredLinks(tool.output)) deliveredLinks.set(link.url, link);
+    }
+    if (tool.name !== 'deliver_files' && tool.name !== 'cloud_task' && tool.name !== 'run_subtask' && tool.name !== 'run_subtasks') continue;
     const result = readDeliveryResult(tool.output);
     if (!result?.files?.length && !result?.cloudFailures?.length) continue;
     for (const file of result.files ?? []) delivered.set(deliveryKey(file), file);
@@ -120,6 +144,7 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
     for (const path of result.unavailable ?? []) unavailable.add(path);
     deliverySteps.add(tool.id);
   }
+  for (const url of directLinkUrls) deliveredLinks.delete(url);
 
   const reply = final.map((step) => step.kind === 'text' ? step.text : '').join('\n');
   if (botId) {
@@ -175,7 +200,7 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   for (const path of unavailable) {
     if (paths.has(path)) unavailable.delete(path);
   }
-  return { primary, additional, paths, deliverySteps, local, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
+  return { primary, additional, links: Array.from(deliveredLinks.values()), paths, deliverySteps, local, unavailable: unavailable.size, work: writes.filter((path) => !paths.has(path)) };
 }
 
 function fmtTokens(n: number): string {
@@ -297,6 +322,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
         return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} deliveredPaths={delivery?.paths} />;
       })}
       {/* 交付物放在回复下面：先看结论，再看产出 */}
+      {delivery && delivery.links.length > 0 && <DeliveryLinks links={delivery.links} />}
       {delivery && delivery.primary.length > 0 && (
         <DeliveryFiles
           files={delivery.primary}
@@ -310,6 +336,38 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
         .filter(([path, failure]) => !!failure && !delivery.primary.some((f) => f.path === path) && !delivery.additional.some((f) => f.path === path))
         .map(([path, failure]) => <CloudUploadAction key={path} path={path} failure={failure} upload={() => upload(botId, path)} />)}
       {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0} />}
+    </div>
+  );
+}
+
+function DeliveryLinks({ links }: { links: DeliveryLink[] }) {
+  const hostOf = (url: string) => {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
+  };
+  return (
+    <div className="flex max-w-[min(680px,85%)] flex-wrap items-start gap-2 pt-0.5 pl-0.5">
+      {links.map((link) => {
+        const host = hostOf(link.url);
+        return (
+          <a
+            key={link.url}
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-w-[220px] max-w-sm flex-1 items-start gap-2.5 rounded-2xl border border-line bg-panel px-3.5 py-2.5 text-xs transition hover:border-accent/50 hover:bg-hover/40"
+          >
+            <span className="mt-0.5 shrink-0 text-sm">🔗</span>
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="flex items-center gap-1.5">
+                <span className="truncate font-medium text-fg">{link.title || link.url}</span>
+                {host && <span className="shrink-0 rounded-md bg-hover px-1.5 py-0.5 font-mono text-[10px] text-muted">{host}</span>}
+              </span>
+              {link.description && <span className="block truncate text-[11px] text-muted">{link.description}</span>}
+              <span className="block truncate font-mono text-[11px] text-accent">{link.url}</span>
+            </span>
+          </a>
+        );
+      })}
     </div>
   );
 }

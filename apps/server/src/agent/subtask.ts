@@ -268,7 +268,10 @@ export function buildSubtaskPrompt(input: Pick<SubtaskInput, 'goal' | 'context' 
   return parts.join('\n\n');
 }
 
-/** 裁剪并脱敏子任务返回，保证不会撑爆主上下文 */
+export type SubtaskDeliveredFile = { id?: string; botId: string; path: string; sourcePath?: string | null; meta?: { summary?: string } };
+export type SubtaskDeliveredLink = { id?: string; title?: string; url: string; description?: string };
+
+/** 裁剪并脱敏子任务返回，保证不会撑爆主上下文；透传子任务内部登记的文件与外链成果供主界面展示 */
 export function formatSubtaskOutput(raw: {
   text: string;
   error?: string | null;
@@ -279,6 +282,8 @@ export function formatSubtaskOutput(raw: {
   toolsUsed: string[];
   tokens?: number;
   secrets?: string[];
+  files?: SubtaskDeliveredFile[];
+  links?: SubtaskDeliveredLink[];
 }) {
   const clean = (s: string) => {
     const redacted = raw.secrets?.length ? scrub(s, raw.secrets) : s;
@@ -291,6 +296,8 @@ export function formatSubtaskOutput(raw: {
     steps: raw.steps,
     ...(raw.tokens && raw.tokens > 0 ? { tokens: raw.tokens } : {}),
     toolsUsed: [...new Set(raw.toolsUsed)],
+    ...(raw.files?.length ? { files: raw.files } : {}),
+    ...(raw.links?.length ? { links: raw.links } : {}),
   };
   if (raw.incomplete || raw.error) {
     const status = raw.incomplete ? ('incomplete' as const) : ('error' as const);
@@ -403,6 +410,8 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
 
   const startedAt = new Date();
   const used: string[] = [];
+  const deliveredFiles = new Map<string, SubtaskDeliveredFile>();
+  const deliveredLinks = new Map<string, SubtaskDeliveredLink>();
   let status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded';
   let text = '';
   let usage: unknown = null;
@@ -481,11 +490,23 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
         },
       });
 
-      // 不把子任务内部每次 tool-call 平铺发到主时间线（避免刷屏污染界面），改为轻量 run-status 进度提示
+      // 不把子任务内部每次 tool-call 平铺发到主时间线（避免刷屏污染界面），改为轻量 run-status 进度提示；
+      // 但把子任务内部登记的正式成果（deliver_files / deliver_link）透传回主结果，避免外链与成品文件在主界面隐身。
       for await (const part of result.fullStream) {
         if (part.type === 'tool-call') {
           used.push(part.toolName);
           await publishStatus(`子任务（${profile}）第 ${used.length} 步：${toolTitle(part.toolName)}…`);
+        } else if (part.type === 'tool-result') {
+          const out = (part.output && typeof part.output === 'object' ? part.output : null) as any;
+          if (part.toolName === 'deliver_files' && Array.isArray(out?.files)) {
+            for (const f of out.files) {
+              if (f && typeof f.path === 'string' && typeof f.botId === 'string') {
+                deliveredFiles.set(f.id ?? `${f.botId}:${f.path}`, { id: f.id, botId: f.botId, path: f.path, sourcePath: f.sourcePath, meta: f.meta });
+              }
+            }
+          } else if (part.toolName === 'deliver_link' && out?.ok && typeof out.url === 'string') {
+            deliveredLinks.set(out.url, { id: out.id, title: out.title, url: out.url, description: out.description });
+          }
         } else if (part.type === 'error') {
           throw (part as any).error;
         }
@@ -565,7 +586,19 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
   }
 
   const seconds = Math.round((Date.now() - startedAt.getTime()) / 1000);
-  return formatSubtaskOutput({ text, error, incomplete, profile, steps: used.length, seconds, toolsUsed: used, tokens: recordedTokens || undefined, secrets });
+  return formatSubtaskOutput({
+    text,
+    error,
+    incomplete,
+    profile,
+    steps: used.length,
+    seconds,
+    toolsUsed: used,
+    tokens: recordedTokens || undefined,
+    secrets,
+    files: [...deliveredFiles.values()],
+    links: [...deliveredLinks.values()],
+  });
 }
 
 /** 批量受控并发执行多个独立子任务：用显式数组 + 信号量消除模型“概率性串行”与容器资源过载 */
@@ -595,12 +628,28 @@ export async function runSubtasksBatch(
 
   await Promise.all(Array.from({ length: limit }, () => worker()));
   const failed = results.filter((r) => Boolean(r.error) || r.incomplete === true).length;
+  const aggFiles = new Map<string, SubtaskDeliveredFile>();
+  const aggLinks = new Map<string, SubtaskDeliveredLink>();
+  for (const r of results) {
+    if (Array.isArray(r.files)) {
+      for (const f of r.files as SubtaskDeliveredFile[]) {
+        if (f && typeof f.path === 'string' && typeof f.botId === 'string') aggFiles.set(f.id ?? `${f.botId}:${f.path}`, f);
+      }
+    }
+    if (Array.isArray(r.links)) {
+      for (const l of r.links as SubtaskDeliveredLink[]) {
+        if (l && typeof l.url === 'string') aggLinks.set(l.url, l);
+      }
+    }
+  }
   return {
     total: results.length,
     succeeded: results.length - failed,
     failed,
     concurrency: limit,
     wallSeconds: Math.round((Date.now() - startedAt) / 1000),
+    ...(aggFiles.size ? { files: [...aggFiles.values()] } : {}),
+    ...(aggLinks.size ? { links: [...aggLinks.values()] } : {}),
     results,
   };
 }
