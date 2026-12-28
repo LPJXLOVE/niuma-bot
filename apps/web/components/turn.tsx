@@ -120,7 +120,6 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   const writes = writtenPaths(tools.map((tool) => ({ name: tool.name, input: tool.input, failed: !!failureOf(tool.output, tool.isError) })));
   const delivered = new Map<string, DeliveryFile>();
   const deliveredLinks = new Map<string, DeliveryLink>();
-  const directLinkUrls = new Set<string>();
   const deliverySteps = new Set<string>();
   const unavailable = new Set<string>();
   const local = new Map<string, string | undefined>();
@@ -130,11 +129,16 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
       let raw: any = tool.output;
       if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
       if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
-      if (raw?.ok && typeof raw.url === 'string') directLinkUrls.add(raw.url);
+      if (raw?.ok && typeof raw.url === 'string' && /^https?:\/\//i.test(raw.url)) {
+        deliveredLinks.set(raw.url, { id: raw.id, title: raw.title, url: raw.url, description: raw.description });
+        deliverySteps.add(tool.id);
+      }
       continue;
     }
     if (tool.name === 'run_subtask' || tool.name === 'run_subtasks') {
-      for (const link of readDeliveredLinks(tool.output)) deliveredLinks.set(link.url, link);
+      const subLinks = readDeliveredLinks(tool.output);
+      for (const link of subLinks) deliveredLinks.set(link.url, link);
+      if (subLinks.length) deliverySteps.add(tool.id);
     }
     if (tool.name !== 'deliver_files' && tool.name !== 'cloud_task' && tool.name !== 'run_subtask' && tool.name !== 'run_subtasks') continue;
     const result = readDeliveryResult(tool.output);
@@ -144,7 +148,6 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
     for (const path of result.unavailable ?? []) unavailable.add(path);
     deliverySteps.add(tool.id);
   }
-  for (const url of directLinkUrls) deliveredLinks.delete(url);
 
   const reply = final.map((step) => step.kind === 'text' ? step.text : '').join('\n');
   if (botId) {
@@ -321,10 +324,10 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
         if (fail) return <RunEnded key={i} error={fail[1]} />;
         return <BotBubble key={i} text={x.text} streaming={streaming && i === final.length - 1} deliveredPaths={delivery?.paths} />;
       })}
-      {/* 交付物放在回复下面：先看结论，再看产出 */}
-      {delivery && delivery.links.length > 0 && <DeliveryLinks links={delivery.links} />}
-      {delivery && delivery.primary.length > 0 && (
+      {/* 交付物放在回复下面：先看结论，再看产出（外链与文件统一收口在交付物区块） */}
+      {delivery && (delivery.links.length > 0 || delivery.primary.length > 0) && (
         <DeliveryFiles
+          links={delivery.links}
           files={delivery.primary}
           additional={delivery.additional}
           unavailable={delivery.unavailable}
@@ -335,7 +338,7 @@ export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, use
       {botId && upload && delivery && [...delivery.local]
         .filter(([path, failure]) => !!failure && !delivery.primary.some((f) => f.path === path) && !delivery.additional.some((f) => f.path === path))
         .map(([path, failure]) => <CloudUploadAction key={path} path={path} failure={failure} upload={() => upload(botId, path)} />)}
-      {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0} />}
+      {delivery && <ProducedFiles paths={delivery.work} collapsed={delivery.primary.length > 0 || delivery.links.length > 0} />}
     </div>
   );
 }
@@ -345,7 +348,7 @@ function DeliveryLinks({ links }: { links: DeliveryLink[] }) {
     try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
   };
   return (
-    <div className="flex max-w-[min(680px,85%)] flex-wrap items-start gap-2 pt-0.5 pl-0.5">
+    <div className="flex flex-wrap items-start gap-2">
       {links.map((link) => {
         const host = hostOf(link.url);
         return (
@@ -466,12 +469,14 @@ function DeliveryMediaCard({
 }
 
 function DeliveryFiles({
+  links,
   files,
   additional,
   unavailable,
   local,
   upload,
 }: {
+  links: DeliveryLink[];
   files: DeliveryFile[];
   additional: DeliveryFile[];
   unavailable: number;
@@ -501,7 +506,7 @@ function DeliveryFiles({
   return (
     <section aria-label={tc('turn.deliverables')} className="max-w-[min(680px,95%)] space-y-2 pb-1 pl-0.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-xs font-medium text-muted">{tc('turn.deliverablesCount', { n: files.length })}</div>
+        <div className="text-xs font-medium text-muted">{tc('turn.deliverablesCount', { n: links.length + files.length })}</div>
         {upload && failedPaths.length > 1 && (
           <button
             type="button"
@@ -520,6 +525,7 @@ function DeliveryFiles({
           </button>
         )}
       </div>
+      {links.length > 0 && <DeliveryLinks links={links} />}
       {videos.length > 0 && (
         <div className="flex flex-wrap items-start gap-2.5">
           {videos.map((f) => (

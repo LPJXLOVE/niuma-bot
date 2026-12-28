@@ -274,7 +274,7 @@ export function ToolCard({ name, input: rawInput, output: rawOutput, isError, pe
   };
   const delivered = name === 'deliver_files' && !deliveryShown ? readDeliveryResult(output) : null;
   let deliveredLink: { title?: string; url?: string; description?: string } | null = null;
-  if (name === 'deliver_link' && !pending) {
+  if (name === 'deliver_link' && !pending && !deliveryShown) {
     let raw: any = output;
     if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
     if (typeof raw === 'string') {
