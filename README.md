@@ -17,9 +17,11 @@
   </p>
   <p>
     <a href="#快速部署"><strong>快速部署</strong></a> ·
+    <a href="#为什么选择-niuma-bot">产品对比</a> ·
     <a href="#核心能力">核心能力</a> ·
-    <a href="#企业商业授权与白标">企业私有化与白标</a> ·
-    <a href="COMMERCIAL-LICENSE.md">商业授权条款</a> ·
+    <a href="#速度与成本工程">速度与成本工程</a> ·
+    <a href="#系统架构与目录">系统架构</a> ·
+    <a href="#企业商业授权与白标">私有化与白标</a> ·
     <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light"><strong>预约 1v1 企业演示</strong></a>
   </p>
 </div>
@@ -66,12 +68,26 @@
 ## 核心能力
 
 ### 1. 执行引擎与工具手脚
-- **自定义模型与多服务商**：任意 OpenAI 兼容接口、Anthropic 原生、OpenAI 官方、Ollama / vLLM；保存前检测连接并拉取模型，API Key 采用 AES-256-GCM 加密存储且永不返回前端；主循环与 `run_subtask` / `cloud_task` / `mobile_task` 子循环统一经由共享执行内核，自动注入粘性 `promptCacheKey`、按需工具加载、分批快照折叠与上下文窗口压缩，降低长任务 Token 消耗。
-- **本机 Agent 引擎**：直接驱动本机已登录的 `Codex`、`Claude Code`、`Antigravity CLI` 与 `DeepSeek Harness`，会话可续接、权限请求转审批卡片、可通过 MCP 操作云电脑。
-- **隔离云电脑沙箱**：每团队独立 Docker 容器（Ubuntu + Chromium + Python/Node/Git），`/workspace` 持久化、多 Bot 独立标签页互不干扰；支持 noVNC 实时画面、受控云端录屏与剪贴板工具，遇到登录/验证码时一键人工接管（`request_human_takeover`）；浏览器身份支持独立代理与**零 Token 定时登录保活及失效提醒**。
-- **视觉浏览器与手机控制**：文字快照 + 元素编号视觉快照，支持 Shadow DOM、iframe、拖拽、上传下载、表格提取；支持 `browser_run` / `mobile_run` 批量多步合并执行与期望核对（`expect` / `expect.gone`），点击动作自动返回**因果 Diff 反馈（`actionEffect`）**（命中元素与页面变化差量，无变化即时告警防盲猜）与快捷键自动归一化；支持操作连接的 Android（ADB + DroidRun Portal）与 iPhone / iOS 模拟器（WebDriverAgent）。
-- **MCP 与官方连接器**：支持任意 stdio / HTTP MCP；内置 Notion、Linear、Jira / Confluence、Asana、Sentry、Stripe 等远程 MCP 自动 OAuth / PKCE 授权，消息中 `@连接器` 点名调用。
-- **图片生成**：服务商级统一登记图片模型（`gpt-image-1`、CogView、xAI 等），支持参考图与 24 小时团队张数上限管控。
+- **自定义模型与多服务商**：支持任意 OpenAI 兼容接口、Anthropic 原生、OpenAI 官方、Ollama / vLLM；保存前自动连通性检测与模型发现，API Key 采用 AES-256-GCM 加密存储且永不返回前端。
+- **本机 Agent 引擎**：直接驱动本机已登录的 `Codex`、`Claude Code`、`Antigravity CLI` 与 `DeepSeek Harness`，支持会话续接、权限请求转审批卡片，并通过 MCP 桥接操作云电脑。
+- **隔离云电脑沙箱**：每团队独立 Docker 容器（Ubuntu + Chromium + Python/Node/Git），`/workspace` 持久化、多 Bot 独立标签页互不干扰；内置 noVNC 实时接管（`request_human_takeover`）、受控录屏与剪贴板，支持浏览器多身份独立代理与**零 Token 定时保活**。
+- **浏览器与手机操控**：文字快照 + 元素编号视觉快照，穿透 Shadow DOM 与 iframe，支持拖拽、上传下载与表格提取；内置 `browser_run` / `mobile_run` 批量动作合并执行、点击**因果 Diff 反馈（`actionEffect`）**与快捷键自动归一化；支持 Android（ADB + DroidRun Portal）与 iPhone / iOS 模拟器（WebDriverAgent）。
+- **MCP 与官方连接器**：兼容任意 stdio / HTTP MCP；内置 Notion、Linear、Jira / Confluence、Asana、Sentry、Stripe 等远程 MCP 自动 OAuth / PKCE 授权，聊天中 `@连接器` 直接点名调用。
+- **图片生成**：服务商级统一登记图片模型（`gpt-image-1`、CogView、xAI 等），支持参考图输入与 24 小时团队张数上限管控。
+
+---
+
+## 速度与成本工程
+
+生产环境跑长链路 Agent，真正的成本和耗时大头不在“单次对话”，而在**多步累积的 $O(N^2)$ 上下文税、缓存击穿与无效重试**。Niuma Bot 在执行层内置了 5 项生产级省钱提速机制：
+
+| 机制 | 解决什么问题 | 工程实现 |
+|---|---|---|
+| **统一多步执行内核** | 主循环与子任务各自演进、漏传缓存键与护栏 | `model-loop.ts` 统一收口主循环、`run_subtask`、`cloud_task`、`mobile_task`，自动注入粘性 `promptCacheKey`、重试与窗口压缩 |
+| **高命中 Prompt Cache** | 系统提示微调或滚动裁剪导致 KV Cache 步步作废 | 静态/动态系统提示分层 + 一次性窗口折叠（`COMPACT_KEEP=1`）+ 快照分批折叠，长任务前缀缓存命中率 **90%+** |
+| **按需工具加载** | 全量工具与大型 MCP 定义占单次输入 ~87% Token | `toolsets.ts` 按意图预加载 + `enable_tools` 动态按需启用，跳过未用到的工具与 MCP Schema |
+| **批处理 + 因果 Diff** | 网页操作拆成几十轮单步点击，点偏后陷入截图盲猜循环 | `browser_run` / `mobile_run` 单次合并最多 20 步零 LLM 往返；点击返回 `actionEffect`（命中元素 + 页面差量），无变化即时告警 |
+| **零 Token 巡检与子任务隔离** | 定时轮询空烧额度；高噪声调研撑爆主会话上下文 | 条件触发（Event Source）无异常不唤醒模型；`run_subtask` 独立标签页并行调研，仅回传精简结论 |
 
 ### 2. 多 Agent 协作、触发器与资产沉淀
 - **多 Bot 群聊协作**：2~6 个 Bot 同群协作，支持 `@` 点名、协调者并行分派（`ask_members`）、任务交接（`handoff`）、实时**群聊看板**、插话排队与打断；支持主 Bot 跨线程委派回流（最多 3 层防死循环）。
@@ -203,12 +219,12 @@ Web / Desktop / iOS / Android / 飞书 / 企微 / Slack / Telegram / 邮件 / Ni
               ├── Postgres 17 (Drizzle ORM · 多团队隔离 / 审计 / 凭据保险箱)
               ├── Redis 7     (BullMQ 队列 / 定时与条件触发 / 通道选主 / 事件 pub-sub)
               └── Worker      (apps/server/src/worker.ts · WORKER_ROLE 支持横向扩展)
-                    ├── 智能体循环 (Vercel AI SDK + 多步工具 + 自动审核)
+                    ├── 统一执行内核 (model-loop.ts · 粘性 Prompt Cache / 窗口压缩 / 进展守卫 / 子任务)
                     ├── 本机引擎桥 (Codex / Claude Code / Antigravity / DeepSeek Harness)
                     ├── 通道注册表 (ChannelAdapter 统一飞书 / 企微 / Slack / Telegram / 邮件)
                     ├── MCP 客户端 & 官方远程连接器
                     ├── 手机控制   (Android ADB / iOS WDA)
-                    └── 云电脑沙箱 (Docker 容器 sandbox/daemon.mjs + Chromium + noVNC)
+                    └── 云电脑沙箱 (sandbox/daemon.mjs · Chromium / browser_run / 因果 Diff / noVNC)
 ```
 
 ```text
@@ -242,21 +258,14 @@ npm test -w @openbot/desktop                    # 桌面端测试
 
 ## 路线图
 
-- [x] 多团队隔离、登录鉴权、HTTPS 一键部署、审计日志、凭据保险箱、用量限额
-- [x] 多 Bot 群聊协作（并行分派、交接、看板、插话/打断、审阅）、委派回流、Canvas 画布
-- [x] 云电脑沙箱（noVNC 实时接管、录制技能）、Chrome 扩展、Android / iPhone 手机操作
-- [x] 条件触发、定时任务、Webhook、GitHub 触发、Bot 专属邮箱、飞书 / 企业微信 / Slack / Telegram / iMessage 入口
-- [x] 桌面版（macOS / Windows / Linux）、iPhone / Android 原生 App、PWA 系统推送
-- [x] 离线 Ed25519 商业许可证、配置化白标、预构建云托管与纯内网离线交付套件
-- [x] 企业微信自建应用渠道：加密回调、文字 / 图片 / 文件收发、模板卡片按钮审批与切换 Bot
-- [x] 浏览器身份独立代理：按身份绑定 HTTP / SOCKS5 代理（账密加密存储）、一键检测出口 IP，适合多店铺防关联与内网出口
-- [x] 云手机亮屏 / 息屏控制与真机屏幕状态同步
-- [x] 桌面版 GitHub Releases 自动打包发布（5 个平台，含 SHA256 校验）
-- [x] 浏览器身份零 Token 定时保活与登录失效提醒
-- [x] Niuma Relay 公网中继（桌面端/本地部署免公网接收 Webhook 与回调）
-- [x] 受控云电脑录屏与剪贴板工具、Chrome 扩展一键配对与系统原生通知
-- [x] 多 Worker 横向扩展架构（Redis 通道选主、`WORKER_ROLE`、`@openbot/contracts` 共享契约）
-- [x] 聊天草稿按会话持久化、侧栏 `[草稿]` 提示与失败定时任务原会话重试
+### 已完成里程碑
+- [x] **企业底座与治理**：多团队隔离、分级审批、凭据保险箱、全量审计、月度额度、离线 Ed25519 商业授权、配置化白标、预构建云托管与纯内网离线交付
+- [x] **统一执行内核与降本增效**：`model-loop.ts` 粘性 Prompt Cache、按需工具加载、窗口一次性折叠、`run_subtask` 隔离并发、`browser_run` 批处理与点击因果 Diff（`actionEffect`）
+- [x] **云电脑与多端操控**：隔离 Docker 云电脑（noVNC 接管、录制技能、多身份独立代理与零 Token 保活、受控录屏/剪贴板）、Chrome 扩展一键配对、Android / iOS 真机操控
+- [x] **协作、触发与全办公入口**：多 Bot 群聊看板、Canvas 画布、条件触发、Niuma Relay 公网中继、飞书 / 企业微信 / Slack / Telegram / 邮箱 / iMessage、桌面端（5 平台自动发布）与 iOS / Android 原生 App
+- [x] **横向扩展与体验细节**：Redis 通道选主 + `WORKER_ROLE` 多 Worker 扩展、`@openbot/contracts` 共享契约、会话草稿持久化与失败定时任务原会话重试
+
+### 下一步规划
 - [ ] 电商运营精选岗位模板（经营日报与异常诊断、竞品调价与差评巡检、商品上架与种草审批）
 - [ ] 企业微信组织架构同步
 - [ ] 企业 SSO（OIDC / SAML / LDAP）

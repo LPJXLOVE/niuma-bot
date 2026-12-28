@@ -17,10 +17,12 @@
   </p>
   <p>
     <a href="#quick-start"><strong>Quick Start</strong></a> ·
-    <a href="#core-capabilities">Core Capabilities</a> ·
-    <a href="#enterprise-licensing--white-labeling">Enterprise & White-Label</a> ·
-    <a href="COMMERCIAL-LICENSE.md">Commercial License</a> ·
-    <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light"><strong>Book a 1-on-1 Demo</strong></a>
+    <a href="#why-niuma-bot">Comparison</a> ·
+    <a href="#core-capabilities">Capabilities</a> ·
+    <a href="#speed--cost-engineering">Speed & Cost</a> ·
+    <a href="#architecture--repository-layout">Architecture</a> ·
+    <a href="#enterprise-licensing--white-labeling">Enterprise</a> ·
+    <a href="https://t136hk4p6g.feishu.cn/share/base/shrcn8KhvleidaicIKULJ0jV8Xe?theme=light"><strong>Book 1-on-1 Demo</strong></a>
   </p>
 </div>
 
@@ -66,12 +68,26 @@ Key differentiators:
 ## Core Capabilities
 
 ### 1. Execution Engines & Tooling
-- **Bring Your Own LLM & Providers**: Any OpenAI-compatible API, native Anthropic, OpenAI, Ollama / vLLM. Connection check and model discovery before saving; API keys are encrypted at rest with AES-256-GCM and never returned to the browser. Main runs and sub-loops (`run_subtask`, `cloud_task`, `mobile_task`) share a unified execution kernel with sticky `promptCacheKey` routing, lazy tool loading, batched snapshot pruning, and automatic context-window compaction to minimize token cost on long tasks.
+- **Bring Your Own LLM & Providers**: Any OpenAI-compatible API, native Anthropic, OpenAI, or Ollama / vLLM. Built-in connection checks and model discovery before saving; API keys are encrypted at rest with AES-256-GCM and never returned to the browser.
 - **Local Agent Engines**: Drive locally authenticated `Codex`, `Claude Code`, `Antigravity CLI`, and `DeepSeek Harness` sessions with resumable threads, approval-card permission forwarding, and cloud-computer MCP bridging.
-- **Isolated Cloud Computer Sandbox**: Per-team Docker container (Ubuntu + Chromium + Python/Node/Git) with persistent `/workspace` and isolated per-bot browser tabs; live noVNC view, controlled screen recording & clipboard tools, one-click human takeover (`request_human_takeover`), and browser profiles with dedicated proxies and **zero-LLM scheduled login keep-alive & expiry alerts**.
-- **Vision Browser & Mobile Control**: Text snapshots + numbered visual element overlays supporting Shadow DOM, iframes, drag-and-drop, file uploads/downloads, and table extraction; multi-step batched execution with `browser_run` / `mobile_run` (`expect` / `expect.gone`), **causal diff feedback (`actionEffect`)** on click actions (reporting hit element + state delta and warning immediately on no-op clicks), and automatic keyboard shortcut normalization; control connected Android devices (ADB + DroidRun Portal) and iPhone / iOS simulators (WebDriverAgent).
+- **Isolated Cloud Computer Sandbox**: Per-team Docker container (Ubuntu + Chromium + Python/Node/Git) with persistent `/workspace` and isolated per-bot browser tabs; live noVNC takeover (`request_human_takeover`), controlled screen recording & clipboard tools, dedicated per-profile proxies, and **zero-LLM scheduled login keep-alive**.
+- **Vision Browser & Mobile Control**: Text snapshots + numbered visual overlays penetrating Shadow DOM and iframes, with drag-and-drop, uploads/downloads, and table extraction; batched `browser_run` / `mobile_run` execution, **causal diff feedback (`actionEffect`)** on clicks, and automatic shortcut normalization; supports Android (ADB + DroidRun Portal) and iPhone / iOS simulators (WebDriverAgent).
 - **MCP & Official Connectors**: Connect any stdio / HTTP MCP server; built-in OAuth / PKCE auto-auth for Notion, Linear, Jira / Confluence, Asana, Sentry, Stripe, and more — mention `@connector` directly in chat.
 - **Image Generation**: Provider-level image model registry (`gpt-image-1`, CogView, xAI, etc.) with reference images and rolling 24-hour team quota controls.
+
+---
+
+## Speed & Cost Engineering
+
+In production, multi-step agents rarely get expensive from a single reply — they bleed time and budget on **$O(N^2)$ context growth, broken KV caches, and blind retry loops**. Niuma Bot builds five engineering guardrails directly into the execution layer:
+
+| Mechanism | Problem Solved | How It Works |
+|---|---|---|
+| **Unified Execution Kernel** | Sub-agents drifting from main loop guardrails | `model-loop.ts` wraps main runs, `run_subtask`, `cloud_task`, and `mobile_task` with sticky `promptCacheKey`, retries, and window compaction |
+| **High-Hit Prompt Caching** | Minor prompt edits or rolling trims invalidating KV caches | Static/dynamic system split + one-shot window compaction (`COMPACT_KEEP=1`) + batched snapshot pruning → **90%+** cache hit rate on long tasks |
+| **Lazy Tool Loading** | Full tool & large MCP schemas consuming ~87% of input tokens | `toolsets.ts` preloads by intent + dynamic `enable_tools`, skipping unused tool groups and oversized MCP schemas |
+| **Batched Actions + Causal Diff** | 1-action-per-turn clicks & blind pixel-guessing loops | `browser_run` / `mobile_run` chains up to 20 deterministic steps per turn; clicks return `actionEffect` (hit element + state delta) with instant no-op warnings |
+| **Zero-Token Polling & Subtask Isolation** | Cron jobs burning tokens when idle; noisy research polluting chat | Event Sources only wake an LLM on anomaly matches; `run_subtask` runs in isolated tabs and returns concise findings only |
 
 ### 2. Multi-Agent Collaboration, Triggers & Knowledge
 - **Multi-Bot Group Collaboration**: 2–6 bots collaborating in one group with `@` mentions, parallel coordinator dispatch (`ask_members`), task handoff (`handoff`), live **Group Board**, mid-run message queuing / interruption, and cross-thread delegation (capped at 3 levels to prevent loops).
@@ -203,12 +219,12 @@ Web / Desktop / iOS / Android / Feishu / WeCom / Slack / Telegram / Email / Nium
               ├── Postgres 17 (Drizzle ORM · Multi-team isolation / Audit / Vault)
               ├── Redis 7     (BullMQ queues / Triggers / Leader election / Pub-Sub)
               └── Worker      (apps/server/src/worker.ts · Horizontally scalable via WORKER_ROLE)
-                    ├── Agent Loop       (Vercel AI SDK + multi-step tools + auto-review)
+                    ├── Execution Kernel (model-loop.ts · Sticky Prompt Cache / Compaction / Stall Guard / Subtasks)
                     ├── Local Agents     (Codex / Claude Code / Antigravity / DeepSeek Harness)
                     ├── Channel Registry (ChannelAdapter for Feishu / WeCom / Slack / Telegram / Email)
                     ├── MCP Client & Official Remote Connectors
                     ├── Mobile Control   (Android ADB / iOS WDA)
-                    └── Cloud Sandbox    (Docker sandbox/daemon.mjs + Chromium + noVNC)
+                    └── Cloud Sandbox    (sandbox/daemon.mjs · Chromium / browser_run / Causal Diff / noVNC)
 ```
 
 ```text
@@ -242,20 +258,14 @@ npm test -w @openbot/desktop                    # Desktop test suite
 
 ## Roadmap
 
-- [x] Multi-team isolation, auth, one-command HTTPS deploy, audit logs, credential vault, token quotas
-- [x] Multi-bot group collaboration (parallel dispatch, handoff, board, queue/interrupt, review), cross-thread delegation, interactive Canvas
-- [x] Cloud computer sandbox (noVNC live takeover, record-to-skill), Chrome extension, Android / iPhone control
-- [x] Conditional triggers, Cron routines, Webhooks, GitHub triggers, dedicated Bot Email, Feishu / WeCom / Slack / Telegram / iMessage channels
-- [x] Desktop apps (macOS / Windows / Linux), native iOS / Android apps, PWA push notifications
-- [x] Offline Ed25519 commercial licensing, config-driven white-labeling, managed cloud & air-gapped offline delivery kit
-- [x] WeCom custom-app channel: encrypted callbacks, text/image/file messaging, template-card approvals & bot switching
-- [x] Per-profile browser proxies: encrypted HTTP/SOCKS5 credentials, one-click egress IP verification, and zero-LLM scheduled login keep-alive & expiry alerts
-- [x] Cloud phone screen wake/sleep control and real-device screen state sync
-- [x] Automated GitHub Releases packaging for Desktop across 5 platforms with SHA256 checksums
-- [x] Niuma Relay public webhook/callback relay for desktop & local deployments
-- [x] Controlled cloud screen recording & clipboard tools, one-click Chrome extension pairing, and native desktop OS notifications
-- [x] Horizontally scalable worker architecture (Redis channel leader election, `WORKER_ROLE`, `@openbot/contracts`)
-- [x] Per-conversation chat draft persistence, `[Draft]` sidebar indicator, and in-place retry for failed routine runs
+### Shipped Milestones
+- [x] **Enterprise Core & Governance**: Multi-team isolation, tiered approvals, credential vault, full audit logs, token quotas, offline Ed25519 licensing, config-driven white-labeling, managed cloud & air-gapped offline delivery kit
+- [x] **Unified Execution Kernel & Efficiency**: `model-loop.ts` sticky prompt caching, lazy tool loading, one-shot window compaction, isolated `run_subtask` concurrency, batched `browser_run`, and click causal diff (`actionEffect`)
+- [x] **Cloud Computer & Device Control**: Isolated Docker cloud computers (noVNC takeover, record-to-skill, per-profile proxies & zero-LLM keep-alive, controlled recording/clipboard), one-click Chrome extension pairing, and Android / iOS control
+- [x] **Collaboration, Triggers & Workplace Channels**: Multi-bot group boards, interactive Canvas, conditional triggers, Niuma Relay, Feishu / WeCom / Slack / Telegram / Email / iMessage, 5-platform Desktop releases, and native iOS / Android apps
+- [x] **Horizontal Scale & UX Polish**: Redis channel leader election + `WORKER_ROLE` multi-worker scaling, `@openbot/contracts`, per-conversation draft persistence, and in-place retry for failed routine runs
+
+### Up Next
 - [ ] Curated e-commerce role templates (daily ops digest & anomaly diagnosis, competitor price/review monitoring, listing & campaign approvals)
 - [ ] WeCom org directory sync
 - [ ] Enterprise SSO (OIDC / SAML / LDAP)
