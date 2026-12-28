@@ -7,7 +7,7 @@
  * - run_subtask：临时、无持久化会话、无长期记忆写入、独立浏览器标签页（结束自动关闭）、同步拿回精简结果、可单轮并行多个。
  * - delegate_task：委派给团队里已有专业 Bot（独立人设/模型/连接器/持久化会话，异步回调）。
  */
-import { stepCountIs, streamText, tool, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
+import { tool, type LanguageModel, type ModelMessage, type ToolSet } from 'ai';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../db/index.js';
@@ -19,12 +19,11 @@ import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { supportsImagesInToolResults } from '../models/registry.js';
 import { browserCall } from './tools/browser-backend.js';
 import type { RunContext } from './approval.js';
-import { pruneOldBrowserSnapshots } from './context.js';
 import { guardTools } from './guard.js';
+import { promptCacheKey, streamSubloop } from './model-loop.js';
 import { progressAuditHooks } from './progress-audit.js';
-import { createProgressGuard, stallStep } from './progress.js';
+import { createProgressGuard } from './progress.js';
 import { toolTitle } from './tool-names.js';
-import { inspectScreen } from './visual-check.js';
 
 const cancelKey = (runId: string) => `cancel:${runId}`;
 
@@ -45,6 +44,11 @@ export const SUBTASK_TIMEOUT_MS_BY_PROFILE: Record<SubtaskProfile, number> = {
 };
 export const SUBTASK_WRAPUP_BUFFER_MS = 45_000;
 export const MAX_SUBTASK_RESULT_CHARS = 3000;
+
+/** 同会话同档位子任务共用的缓存键：并发或连续子任务可路由到同一后端共享系统提示与工具定义前缀缓存 */
+export function subtaskPromptCacheKey(conversationId: string, botId: string, profile: SubtaskProfile): string {
+  return promptCacheKey({ conversationId, botId, scope: `subtask:${profile}` });
+}
 
 /**
  * 计算子任务步数上限：
@@ -439,33 +443,31 @@ export async function runSubtask(ctx: RunContext, opts: SubtaskRunnerOptions, in
       );
       let hitStepLimit = false;
       let hitTimeoutWrapUp = false;
-      const result = streamText({
+      const result = await streamSubloop({
         onLanguageModelCallEnd: recordUsage ?? undefined,
         model: opts.model,
         system,
         prompt,
         tools,
-        prepareStep: async ({ stepNumber, messages, steps }) => {
-          const pruned = pruneOldBrowserSnapshots(messages);
-          const wrapUp = subtaskWrapUpStep(stepNumber, maxSteps, pruned);
+        maxSteps,
+        abortSignal: signal,
+        cacheKey: subtaskPromptCacheKey(ctx.conversationId, ctx.bot.id, profile),
+        progress,
+        windowTarget: { providerId: opts.providerId, modelId: opts.modelId, agentConfig: ctx.bot.agentConfig },
+        allowVisualInspect: subCtx.imagesInToolResults,
+        beforeStall: ({ stepNumber, messages }) => {
+          const wrapUp = subtaskWrapUpStep(stepNumber, maxSteps, messages);
           if (wrapUp) {
             hitStepLimit = true;
             return wrapUp;
           }
-          const timeWrapUp = subtaskTimeoutWrapUpStep(clock.remainingMs(), pruned);
+          const timeWrapUp = subtaskTimeoutWrapUpStep(clock.remainingMs(), messages);
           if (timeWrapUp) {
             hitTimeoutWrapUp = true;
             return timeWrapUp;
           }
-          const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruned, {
-            inspect: subCtx.imagesInToolResults
-              ? (img) => inspectScreen(opts.model, img, { abortSignal: signal, onLanguageModelCallEnd: recordUsage ?? undefined })
-              : undefined,
-          });
-          return r;
+          return null;
         },
-        stopWhen: stepCountIs(maxSteps),
-        abortSignal: signal,
       });
 
       // 不把子任务内部每次 tool-call 平铺发到主时间线（避免刷屏污染界面），改为轻量 run-status 进度提示

@@ -1,6 +1,6 @@
 import { MAX_SELECTOR_MEMORIES, contextualRecallQuery } from '../lib/memory-selector.js';
 import { memoryOwner, ownedBy } from '../lib/memory-owner.js';
-import { asSchema, stepCountIs, streamText, type ModelMessage, experimental_createSteering as createSteering } from 'ai';
+import { asSchema, stepCountIs, type ModelMessage, experimental_createSteering as createSteering } from 'ai';
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { publish } from '../lib/events.js';
@@ -43,6 +43,7 @@ import { isPatrolRun } from '../lib/patrol.js';
 import { forgetIntent, noteIntent, resetIntent } from '../lib/approval-evidence.js';
 import { executeExternalEngineRun, groupContext } from './run-external.js';
 import { finalizeRun } from './run-finalize.js';
+import { promptCacheKey, streamModelLoop } from './model-loop.js';
 import { assembleRunTools } from './run-tools.js';
 
 export { interruptStalledRun, recoverStalledRun } from './run-recovery.js';
@@ -591,7 +592,8 @@ export async function executeRun(runId: string) {
       let keepFrom = -1;
       let windowRechecked = false;
       windowTrace.length = 0;
-      const res = streamText({
+      const res = streamModelLoop({
+        cacheKey: promptCacheKey({ conversationId, botId: bot.id, scope: modelTag }),
         experimental_steering: steering,
         onLanguageModelCallEnd: usageRecorder({ runId }),
         onStepEnd: (st) => {
@@ -704,8 +706,6 @@ export async function executeRun(runId: string) {
         temperature: bot.agentConfig?.reasoningEffort ? undefined : (bot.temperature ?? undefined),
         abortSignal: abort.signal,
         maxRetries: sdkMaxRetries,
-        // 同一会话、同一 Bot 的请求带上相同的缓存键，让服务商（尤其是多后端的中转站）把它们路由到同一处命中提示词缓存
-        providerOptions: { openai: { promptCacheKey: `${conversationId}:${bot.id}:${modelTag}` } },
       });
 
       steerPending();

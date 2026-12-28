@@ -18,6 +18,7 @@ import {
   selectSubtaskTools,
   SUBTASK_TOOL_NAME,
   subtaskClock,
+  subtaskPromptCacheKey,
   subtaskTimeoutWrapUpStep,
   subtaskTools,
   subtaskWrapUpStep,
@@ -387,6 +388,15 @@ describe('run_subtask（临时子 Agent 上下文隔离）', () => {
     assert.equal(d.action, 'allow');
     assert.equal(d.basis, 'safe');
     assert.equal(toolTitle(SUBTASK_TOOL_NAME), '派出临时子任务');
+  });
+
+  it('subtaskPromptCacheKey 按 profile 共享缓存键，不同档位互不冲突', () => {
+    const b1 = subtaskPromptCacheKey('conv_1', 'bot_1', 'browser');
+    const b2 = subtaskPromptCacheKey('conv_1', 'bot_1', 'browser');
+    const r1 = subtaskPromptCacheKey('conv_1', 'bot_1', 'research');
+    assert.equal(b1, b2);
+    assert.notEqual(b1, r1);
+    assert.equal(b1, 'conv_1:bot_1:subtask:browser');
   });
 
   after(async () => {

@@ -3,7 +3,7 @@
  * （终端、文件、浏览器、保险箱、发布网页）。工具的执行、审批、审计、凭据脱敏都在 Niuma Bot 服务端完成，
  * 和模型引擎的 Bot 走同一套规则。
  */
-import { asSchema, stepCountIs, streamText, tool, type ToolSet } from 'ai';
+import { asSchema, tool, type ToolSet } from 'ai';
 import { PATROL_TOOL, patrolTools } from '../lib/patrol.js';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -16,9 +16,8 @@ import { scrub, sensitiveStrings } from '../lib/vault.js';
 import { buildModel, supportsImagesInToolResults } from '../models/registry.js';
 import { cancelKey, startRun } from '../queue/index.js';
 import type { RunContext } from './approval.js';
-import { pruneOldBrowserSnapshots } from './context.js';
-import { createProgressGuard, stallStep } from './progress.js';
-import { inspectScreen } from './visual-check.js';
+import { promptCacheKey, streamSubloop } from './model-loop.js';
+import { createProgressGuard } from './progress.js';
 import { progressAuditHooks } from './progress-audit.js';
 import { groupTools } from './group-tools.js';
 import { guardTools } from './guard.js';
@@ -195,21 +194,19 @@ async function runMobileTask(
     const prompt = deviceId ? `指定手机设备 ID：${deviceId}\n\n任务：${task}` : task;
     // 进展检测：子任务在原地打转时同样分级提醒，最后停下来把卡点交回给主 Bot（见 progress.ts）
     const progress = createProgressGuard(progressAuditHooks({ teamId: ctx.bot.teamId, bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, sub: 'mobile_task' }));
-    const result = streamText({
-      onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
+    const recordUsage = usageRecorder({ runId: usageRunId });
+    const result = await streamSubloop({
+      onLanguageModelCallEnd: recordUsage,
       model,
       system: MOBILE_TASK_PROMPT,
       prompt,
       tools,
-      prepareStep: async ({ messages, steps }) => {
-        // 子任务卡住时同样请独立观察者看一眼当前截图（只有工具结果里带截图时才会看）
-        const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruneOldBrowserSnapshots(messages), {
-          inspect: (img) => inspectScreen(model, img, { abortSignal: signal, onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }) }),
-        });
-        return r;
-      },
-      stopWhen: stepCountIs(MAX_CLOUD_STEPS),
+      maxSteps: MAX_CLOUD_STEPS,
       abortSignal: signal,
+      cacheKey: promptCacheKey({ conversationId: ctx.conversationId, botId: ctx.bot.id, scope: `mobile:${d.modelId}` }),
+      progress,
+      windowTarget: { providerId: d.provider.id, modelId: d.modelId },
+      allowVisualInspect: true,
     });
     for await (const part of result.fullStream) {
       if (part.type === 'tool-call') {
@@ -297,22 +294,19 @@ async function runCloudTask(ctx: RunContext, d: NonNullable<Awaited<ReturnType<t
     await db.insert(schema.runs).values({ id: usageRunId, teamId: ctx.bot.teamId, conversationId: ctx.conversationId, botId: ctx.bot.id, parentRunId: ctx.runId, providerId: d.provider.id, modelId: d.modelId, trigger: 'cloud', status: 'running', createdAt: startedAt });
     // 进展检测：子任务在原地打转时同样分级提醒，最后停下来把卡点交回给主 Bot（见 progress.ts）
     const progress = createProgressGuard(progressAuditHooks({ teamId: ctx.bot.teamId, bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, sub: 'cloud_task' }));
-    const result = streamText({
-      onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }),
+    const recordUsage = usageRecorder({ runId: usageRunId });
+    const result = await streamSubloop({
+      onLanguageModelCallEnd: recordUsage,
       model,
       system: CLOUD_TASK_PROMPT,
       prompt: task,
       tools,
-      prepareStep: async ({ messages, steps }) => {
-        // 子任务卡住时同样请独立观察者看一眼当前截图（只有工具结果里带截图时才会看）
-        const { stall: _stall, ...r } = await stallStep(progress, steps, messages, pruneOldBrowserSnapshots(messages), {
-          inspect: (img) => inspectScreen(model, img, { abortSignal: signal, onLanguageModelCallEnd: usageRecorder({ runId: usageRunId }) }),
-        });
-        return r;
-      },
-      stopWhen: stepCountIs(MAX_CLOUD_STEPS),
+      maxSteps: MAX_CLOUD_STEPS,
       abortSignal: signal,
-      maxRetries: 2,
+      cacheKey: promptCacheKey({ conversationId: ctx.conversationId, botId: ctx.bot.id, scope: `cloud:${d.modelId}` }),
+      progress,
+      windowTarget: { providerId: d.provider.id, modelId: d.modelId },
+      allowVisualInspect: true,
     });
     // 子步骤实时显示在原对话里（刷新后只留下 cloud_task 的结果）
     for await (const part of result.fullStream) {
