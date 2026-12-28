@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AssetTabs } from '@/components/asset-tabs';
+import { formatPreviewText } from '@/components/markdown-preview';
 import { PageHeader } from '@/components/shell';
 import { api, groupTopicHref } from '@/lib/api';
 import { useI18n, useMessages } from '@/lib/i18n';
@@ -60,6 +61,7 @@ function FilesBrowser() {
   const [items, setItems] = useState<Item[]>([]);
   const [preview, setPreview] = useState<{ path: string; content: string; source?: FileSource } | null>(null);
   const [htmlMode, setHtmlMode] = useState<'render' | 'source'>('render');
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // 没有云电脑：列的是各个 Bot 在这台电脑上的工作目录
@@ -213,6 +215,19 @@ function FilesBrowser() {
                       {t('files.editInConv')}
                     </Link>
                   )}
+                  <button
+                    type="button"
+                    className="text-muted hover:text-fg"
+                    onClick={() => {
+                      const text = formatPreviewText(preview.path, preview.content);
+                      navigator.clipboard?.writeText(text).then(() => {
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1500);
+                      }).catch(() => {});
+                    }}
+                  >
+                    {copied ? '已复制' : '复制'}
+                  </button>
                   <button className="text-muted hover:text-fg" onClick={() => setPreview(null)}>{tc('close')}</button>
                 </div>
               </div>
@@ -225,7 +240,9 @@ function FilesBrowser() {
                   className="h-[65vh] w-full border-0 bg-white"
                 />
               ) : (
-                <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap p-3 font-mono text-xs">{preview.content}</pre>
+                <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed">
+                  {formatPreviewText(preview.path, preview.content)}
+                </pre>
               )}
             </div>
           )}

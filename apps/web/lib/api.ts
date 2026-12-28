@@ -384,7 +384,14 @@ const EXT_KIND: Record<string, MediaKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', avif: 'image',
   mp4: 'video', webm: 'video', mov: 'video', m4v: 'video',
   mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', flac: 'audio', aac: 'audio', opus: 'audio', weba: 'audio',
-  pdf: 'pdf', md: 'markdown', markdown: 'markdown', txt: 'text', html: 'html', htm: 'html',
+  pdf: 'pdf',
+  md: 'markdown', markdown: 'markdown',
+  html: 'html', htm: 'html',
+  txt: 'text', log: 'text', json: 'text', jsonl: 'text', ndjson: 'text',
+  csv: 'text', tsv: 'text', yaml: 'text', yml: 'text', toml: 'text', xml: 'text', ini: 'text', conf: 'text', cfg: 'text',
+  sh: 'text', bash: 'text', zsh: 'text', py: 'text', js: 'text', jsx: 'text', ts: 'text', tsx: 'text', mjs: 'text', cjs: 'text',
+  css: 'text', scss: 'text', sql: 'text', go: 'text', rs: 'text', java: 'text', rb: 'text', php: 'text',
+  c: 'text', cpp: 'text', h: 'text', hpp: 'text', swift: 'text', kt: 'text',
 };
 export const kindOf = (nameOrType: string): MediaKind => {
   if (nameOrType.includes('/')) {
@@ -392,8 +399,9 @@ export const kindOf = (nameOrType: string): MediaKind => {
     if (t === 'image' || t === 'video' || t === 'audio') return t;
     if (sub === 'pdf') return 'pdf';
     if (t === 'text' && /^(?:x-)?markdown(?:;|$)/i.test(sub)) return 'markdown';
-    if (t === 'text' && /^plain(?:;|$)/i.test(sub)) return 'text';
     if (t === 'text' && /^html(?:;|$)/i.test(sub)) return 'html';
+    if (t === 'text') return 'text';
+    if (t === 'application' && /^(?:json|ld\+json|xml|javascript|x-javascript|x-yaml|yaml|toml|sql)(?:;|$)/i.test(sub)) return 'text';
   }
   return EXT_KIND[nameOrType.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? ''] ?? 'file';
 };

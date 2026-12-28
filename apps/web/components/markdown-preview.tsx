@@ -58,10 +58,21 @@ function documentUrl(url: string, source?: BotFileSource) {
   }
 }
 
+export function formatPreviewText(name: string, raw: string): string {
+  if (/\.json$/i.test(name)) {
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
 export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLabel, source, plain, onClose }: {
   name: string; src: string; downloadSrc: string; downloadLabel?: string; backLabel?: string; source?: BotFileSource; plain?: boolean; onClose: () => void;
 }) {
-  const isPlain = plain ?? /\.txt$/i.test(name);
+  const isPlain = plain ?? !/\.(?:md|markdown)$/i.test(name);
   const tc = useMessages(chatMessages);
   const resolvedDownloadLabel = downloadLabel ?? tc('preview.downloadFile');
   const resolvedBackLabel = backLabel ?? tc('preview.backToChat');
@@ -70,6 +81,7 @@ export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLab
   const botId = source?.botId;
   const path = source?.path;
   const [result, setResult] = useState<{ text: string; resolved?: BotFileSource } | { error: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -102,6 +114,7 @@ export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLab
   }, [src, conversationId, botId, path]);
 
   const resolved = result && 'resolved' in result ? result.resolved : undefined;
+  const displayText = result && 'text' in result ? (isPlain ? formatPreviewText(name, result.text) : result.text) : '';
 
   return createPortal(
     <dialog ref={dialog} aria-label={name} onCancel={(event) => { event.preventDefault(); onClose(); }}
@@ -110,15 +123,29 @@ export function MarkdownPreview({ name, src, downloadSrc, downloadLabel, backLab
         <header className="flex items-center gap-3 border-b border-line bg-panel px-4 py-3">
           <button type="button" className="btn shrink-0" onClick={onClose}>{resolvedBackLabel}</button>
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
+          {displayText && (
+            <button
+              type="button"
+              className="btn shrink-0"
+              onClick={() => {
+                navigator.clipboard?.writeText(displayText).then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }).catch(() => {});
+              }}
+            >
+              {copied ? '已复制' : '复制'}
+            </button>
+          )}
           <a className="btn shrink-0" href={resolved ? mediaUrl(resolved.botId, resolved.path, true) : downloadSrc} download={name}>{resolvedDownloadLabel}</a>
         </header>
         <div className="min-h-0 flex-1 overflow-auto px-4 py-6 sm:px-8 sm:py-9">
-          <article className="mx-auto max-w-3xl">
+          <article className="mx-auto max-w-4xl">
             {!result ? <p role="status" className="text-sm text-muted">{tc('preview.loadingFile')}</p> :
               'error' in result ? <p role="alert" className="text-sm text-err">{result.error}</p> :
               !result.text.trim() ? <p className="text-sm text-muted">{tc('preview.emptyFile')}</p> :
               isPlain ? (
-                <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-relaxed text-fg">{result.text}</pre>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-panel p-4 font-mono text-[13px] leading-relaxed text-fg">{displayText}</pre>
               ) : (
                 <div className="prose-chat [&_h1]:text-2xl [&_h2]:text-xl [&_h3]:text-lg [&_img]:max-w-full [&_table]:max-w-full">
                   <ReactMarkdown

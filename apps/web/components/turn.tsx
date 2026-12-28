@@ -683,7 +683,7 @@ function RunEnded({ error }: { error?: string }) {
 }
 
 const INLINE_FILE_LIMIT = 3;
-const VIEWABLE_OUTPUT = /\.(?:html?|pdf|md|markdown|txt|docx?|xlsx?|pptx?|mp4|mov|webm|mp3|wav|png|jpe?g|gif|webp|svg|zip)$/i;
+const VIEWABLE_OUTPUT = /\.(?:html?|pdf|md|markdown|txt|json|jsonl|csv|tsv|ya?ml|toml|xml|log|sh|py|tsx?|jsx?|sql|docx?|xlsx?|pptx?|mp4|mov|webm|mp3|wav|png|jpe?g|gif|webp|svg|zip)$/i;
 
 /** 工具记录里的文件包含交付物和中间文件，先展示更适合直接查看的格式。 */
 function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boolean }) {
@@ -709,7 +709,7 @@ function ProducedFiles({ paths, collapsed }: { paths: string[]; collapsed: boole
       {shown.length > 0 && <div className="flex flex-wrap items-start gap-1.5">
         {shown.map((path) => {
           const name = path.split('/').pop() || path;
-          if (/\.(?:md|markdown|txt)$/i.test(name)) return <BotFile key={path} path={path} compact />;
+          if (kindOf(name) === 'markdown' || kindOf(name) === 'text') return <BotFile key={path} path={path} compact />;
           const opens = /\.html?$/i.test(name);
           return <FileChip key={path} name={name} href={mediaUrl(botId, path, !opens)} note={opens ? tc('turn.openWebpage') : undefined} />;
         })}

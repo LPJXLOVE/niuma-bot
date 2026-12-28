@@ -985,9 +985,11 @@ export function MediaPreview({
 function fileBadgeTone(ext: string): string {
   if (['PDF'].includes(ext)) return 'bg-err/12 text-err';
   if (['HTML', 'HTM'].includes(ext)) return 'bg-orange-500/12 text-orange-600 dark:text-orange-400';
+  if (['JSON', 'YAML', 'YML', 'TOML', 'XML'].includes(ext)) return 'bg-sky-500/12 text-sky-600 dark:text-sky-400';
+  if (['TS', 'TSX', 'JS', 'JSX', 'PY', 'SH', 'SQL', 'GO', 'RS'].includes(ext)) return 'bg-violet-500/12 text-violet-600 dark:text-violet-400';
   if (['MP3', 'WAV', 'M4A', 'OGG', 'FLAC', 'AAC', 'OPUS'].includes(ext)) return 'bg-amber-500/12 text-amber-600 dark:text-amber-400';
   if (['MP4', 'MOV', 'WEBM', 'M4V'].includes(ext)) return 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-400';
-  if (['XLS', 'XLSX', 'CSV'].includes(ext)) return 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400';
+  if (['XLS', 'XLSX', 'CSV', 'TSV'].includes(ext)) return 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400';
   if (['ZIP', 'TAR', 'GZ', '7Z', 'RAR'].includes(ext)) return 'bg-purple-500/12 text-purple-600 dark:text-purple-400';
   return 'bg-accent-soft text-accent';
 }
