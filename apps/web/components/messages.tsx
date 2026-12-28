@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useId, useState } from 'react';
-import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunStat, type SecretRequest, type StoredMessage, type UserForm } from '@/lib/api';
+import { findMediaPaths, isLocalRef, kindOf, uploadUrl, type Attachment, type ConversationDetail, type RunArtifact, type RunStat, type SecretRequest, type StoredMessage, type UserForm } from '@/lib/api';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { BotContext, FileChip, Lightbox, MediaGallery, MediaPreview, type LightboxItem } from './media';
@@ -81,11 +81,12 @@ function ReceivedDelegation({ sender, kind, text, source }: { sender: string; ki
   );
 }
 
-export function MessageList({ messages, speakers, busyBotIds, authors, feedback, onRegenerate, onRetry, onResume, onFormFallbackSend, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats, workdirSnapshots }: {
+export function MessageList({ messages, speakers, busyBotIds, authors, feedback, onRegenerate, onRetry, onResume, onFormFallbackSend, onEdit, onQuote, editingId, delegatedFrom, askedFrom, userForms, secretRequests, runStats, runArtifacts, workdirSnapshots }: {
   workdirSnapshots?: string[];
   userForms?: UserForm[];
   secretRequests?: SecretRequest[];
   runStats?: Record<string, RunStat>;
+  runArtifacts?: Record<string, RunArtifact[]>;
   delegatedFrom?: ConversationDetail['delegatedFrom']; askedFrom?: ConversationDetail['askedFrom']; messages: StoredMessage[]; speakers?: Map<string, Speaker>; busyBotIds?: Set<string>; authors?: Record<string, string>; feedback?: Record<string, Feedback>; onRegenerate?: () => void;
   /** 编辑自己发的消息并重新发送 */ onEdit?: (messageId: string, text: string) => void;
   /** 把这段内容引用到输入框 */ onQuote?: (text: string) => void;
@@ -277,6 +278,9 @@ export function MessageList({ messages, speakers, busyBotIds, authors, feedback,
           };
         }, null)
       : null;
+    const turnArtifacts: RunArtifact[] = runArtifacts && runIds.length
+      ? runIds.flatMap((id) => runArtifacts[id] ?? [])
+      : [];
     const durationMs = turnStat?.durationMs ?? (lastUserTime ? lastTime - lastUserTime : null);
     const body = (
       <div key={first.id} className="space-y-1.5">
@@ -286,7 +290,7 @@ export function MessageList({ messages, speakers, busyBotIds, authors, feedback,
             <Avatar id={who!.id} emoji={who!.avatar} size={20} /> {who!.name}
           </div>
         )}
-        <Turn steps={steps} durationMs={durationMs} runStat={turnStat} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
+        <Turn steps={steps} durationMs={durationMs} runStat={turnStat} turnArtifacts={turnArtifacts} userForms={msgs.flatMap((message) => formsByMessage.get(message.id) ?? [])}
           secretRequests={msgs.flatMap((message) => secretsByMessage.get(message.id) ?? [])}
           delegationResults={runIds.flatMap((id) => unlinkedResults.get(id) ?? [])}
           onFormFallbackSend={onFormFallbackSend} />

@@ -692,6 +692,8 @@ export const artifacts = pgTable(
     teamId: teamId(),
     botId: text('bot_id').references(() => bots.id, { onDelete: 'set null' }),
     conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    /** 产出该成果的顶层运行 ID（聊天流按轮次展示交付物的单一事实源） */
+    runId: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
     kind: text('kind', { enum: ['page', 'file', 'link'] }).notNull(),
     /** deliverable = 显式交付的正式成果（进成果页与近期交付）；working = 工作区过程文件（留资料库备查，不污染成果页） */
     tier: text('tier', { enum: ['deliverable', 'working'] }).notNull().default('deliverable'),
@@ -714,7 +716,11 @@ export const artifacts = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('artifacts_team_time_idx').on(t.teamId, t.updatedAt), uniqueIndex('artifacts_file_idx').on(t.teamId, t.botId, t.path)],
+  (t) => [
+    index('artifacts_team_time_idx').on(t.teamId, t.updatedAt),
+    index('artifacts_run_idx').on(t.runId),
+    uniqueIndex('artifacts_file_idx').on(t.teamId, t.botId, t.path),
+  ],
 );
 
 /** 网页 / Canvas 的历史版本 */

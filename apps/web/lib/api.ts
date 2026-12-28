@@ -181,6 +181,17 @@ export interface RunStat {
   durationMs: number | null;
 }
 
+export interface RunArtifact {
+  id: string;
+  kind: 'file' | 'link';
+  botId: string | null;
+  title: string;
+  description: string;
+  url: string | null;
+  path: string | null;
+  sourcePath: string | null;
+}
+
 export interface ConversationDetail extends Conversation {
   kind?: 'direct' | 'group' | 'thread' | 'exchange';
   members?: string[] | null;
@@ -194,6 +205,8 @@ export interface ConversationDetail extends Conversation {
   secretRequests?: SecretRequest[];
   engineOverride?: ConversationOverride | null;
   runStats?: Record<string, RunStat>;
+  /** 按运行 ID 分组的正式交付物（来自 artifacts 表的单一事实源） */
+  runArtifacts?: Record<string, RunArtifact[]>;
   /** 本机 Bot：有运行前快照的运行（可以把工作目录恢复到那次运行之前） */
   workdirSnapshots?: string[];
   activeRun: { id: string; botId?: string; status: string; createdAt?: string; reason?: string; statusText?: string } | null;

@@ -57,7 +57,7 @@ async function matchesCopy(sandbox: Sandbox, target: string, size: number, expec
 }
 
 /** 把明确交付的本机文件复制进原对话的云端目录。同内容的重试使用同一路径。 */
-export async function copyArtifactToCloud(bot: Bot, conversationId: string, sourcePath: string) {
+export async function copyArtifactToCloud(bot: Bot, conversationId: string, sourcePath: string, runId?: string | null) {
   if (bot.engine === 'model' || bot.agentConfig.cloudComputer === false) throw deliveryError('此 Bot 未启用本机产物的云电脑交付', 409);
   if (sourcePath.startsWith('/workspace/')) throw deliveryError('文件已经是云电脑路径');
   const source = await verifyDeliverable(bot, sourcePath);
@@ -71,7 +71,7 @@ export async function copyArtifactToCloud(bot: Bot, conversationId: string, sour
     await sandbox.call('/fs/write', { path: target, content: content.toString('base64'), encoding: 'base64' }, 300_000);
     if (!(await matchesCopy(sandbox, target, content.length, hash))) throw deliveryError('写入后无法验证云端文件，请重试', 502);
   }
-  const file = await registerFile(bot, conversationId, target, content.length, true, source.path, 'deliverable');
+  const file = await registerFile(bot, conversationId, target, content.length, true, source.path, 'deliverable', runId);
   await pruneSupersededLocalArtifact(bot.teamId, bot.id, conversationId, source.path).catch(() => {});
   if (file) return file;
   const [existing] = await db.select().from(schema.artifacts).where(and(

@@ -137,7 +137,7 @@ export async function chatRoutes(app: FastifyInstance) {
       ...activeRuns.map((run) => run.id),
       ...messages.flatMap((message) => message.role === 'assistant' && message.runId ? [message.runId] : []),
     ])];
-    const [userForms, secretRequests, statRows] = await Promise.all([
+    const [userForms, secretRequests, statRows, artifactRows] = await Promise.all([
       listUserForms(conv.id, formRunIds),
       listSecretRequests(conv.id, formRunIds),
       formRunIds.length
@@ -154,7 +154,44 @@ export async function chatRoutes(app: FastifyInstance) {
             .from(schema.runs)
             .where(inArray(schema.runs.id, formRunIds))
         : Promise.resolve([]),
+      formRunIds.length
+        ? db
+            .select({
+              id: schema.artifacts.id,
+              runId: schema.artifacts.runId,
+              botId: schema.artifacts.botId,
+              kind: schema.artifacts.kind,
+              title: schema.artifacts.title,
+              description: schema.artifacts.description,
+              url: schema.artifacts.url,
+              path: schema.artifacts.path,
+              sourcePath: schema.artifacts.sourcePath,
+            })
+            .from(schema.artifacts)
+            .where(and(
+              eq(schema.artifacts.teamId, tenant(req).teamId),
+              eq(schema.artifacts.conversationId, conv.id),
+              eq(schema.artifacts.tier, 'deliverable'),
+              inArray(schema.artifacts.runId, formRunIds),
+              inArray(schema.artifacts.kind, ['file', 'link']),
+            ))
+            .orderBy(asc(schema.artifacts.createdAt))
+        : Promise.resolve([]),
     ]);
+    const runArtifacts: Record<string, Array<{ id: string; kind: 'file' | 'link'; botId: string | null; title: string; description: string; url: string | null; path: string | null; sourcePath: string | null }>> = {};
+    for (const a of artifactRows) {
+      if (!a.runId || (a.kind !== 'file' && a.kind !== 'link')) continue;
+      (runArtifacts[a.runId] ??= []).push({
+        id: a.id,
+        kind: a.kind,
+        botId: a.botId,
+        title: a.title,
+        description: a.description,
+        url: a.url,
+        path: a.path,
+        sourcePath: a.sourcePath,
+      });
+    }
     const runStats = Object.fromEntries(
       statRows.map((r) => [
         r.id,
@@ -175,7 +212,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const memberNames = Object.fromEntries((groupMembers ?? []).map((b) => [b.id, b.name]));
     const displayTurns = buildDisplayTurns(displayMessages, conv.botId, memberNames);
     const enrichedApprovals = pending.map(enrichApproval);
-    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, messages: displayMessages, displayTurns, activeRun, activeRuns: enrichedActiveRuns, pendingApprovals: enrichedApprovals, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, delegationReturn, followups, activeDelegations: delegations };
+    return { ...conv, workdirSnapshots, askedFrom, userForms, secretRequests, runStats, runArtifacts, messages: displayMessages, displayTurns, activeRun, activeRuns: enrichedActiveRuns, pendingApprovals: enrichedApprovals, groupMembers, rootGroupId, rootGroupTitle, groupProject, isTopic, authors, delegatedFrom: source, delegationReturn, followups, activeDelegations: delegations };
   });
 
   /**

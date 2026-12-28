@@ -35,7 +35,7 @@ export function pageTools(ctx: RunContext): ToolSet {
         }
         if (!content) return { error: '请提供 html 或 path' };
         const { publishPage } = await import('../../lib/artifacts.js');
-        const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, title, html: content, description, pageId });
+        const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, title, html: content, description, pageId });
         return { ok: true, pageId: page.id, version: page.version, title: page.title, url: `/pages/${page.id}` };
       },
     }),
@@ -52,7 +52,7 @@ export function pageTools(ctx: RunContext): ToolSet {
         const problem = validateCanvas(source);
         if (problem) return { error: problem };
         const { publishPage } = await import('../../lib/artifacts.js');
-        const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, title, source, description, pageId });
+        const page = await publishPage({ bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, title, source, description, pageId });
         return { ok: true, canvas: true, pageId: page.id, version: page.version, title: page.title, url: `/pages/${page.id}`, note: '已发布，用户会在聊天旁边看到。如果页面有运行错误，用户会点「让 Bot 修复」把错误发给你。小改动请用 canvas_edit。' };
       },
     }),
@@ -95,7 +95,7 @@ export function deliveryTools(ctx: RunContext): ToolSet {
       description: '把明确要交付的成品发到聊天和资料库。按 Bot 设置自动复制本机成品到云电脑。请在最终回复前调用，并用返回的路径交付。只填实际独立文件；不要提交项目源文件、缓存或 ZIP 内部文件，除非它们就是用户要求的成品。',
       inputSchema: z.object({ paths: z.array(z.string().trim().min(1).max(2000)).min(1).max(12) }),
       execute: async ({ paths }) => {
-        const { registerFile, verifyDeliverable } = await import('../../lib/artifacts.js');
+        const { isMachineWorkingFile, registerFile, verifyDeliverable } = await import('../../lib/artifacts.js');
         const { inspectDeliverable, needsHeadInspection } = await import('../../lib/deliverable-check.js');
         const readCloudHead = async (cloudPath: string): Promise<Buffer | undefined> => {
           try {
@@ -124,6 +124,7 @@ export function deliveryTools(ctx: RunContext): ToolSet {
           }
         };
         const files = [];
+        const workingFiles: string[] = [];
         const unavailable: string[] = [];
         const invalid: { path: string; reason: string }[] = [];
         const warnings: string[] = [];
@@ -144,25 +145,31 @@ export function deliveryTools(ctx: RunContext): ToolSet {
             continue;
           }
           if (inspection.warnings?.length) warnings.push(...inspection.warnings);
+          // 机器自用的状态/清单/过程截图默认归 working（留资料库备查，不污染聊天与成果页正式交付物）
+          if (isMachineWorkingFile(verified.path)) {
+            await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, false, undefined, 'working', ctx.runId);
+            workingFiles.push(verified.path);
+            continue;
+          }
           if (toCloud && !verified.path.startsWith('/workspace/')) {
             try {
               const { copyArtifactToCloud } = await import('../../lib/cloud-delivery.js');
-              const file = await copyArtifactToCloud(ctx.bot, ctx.conversationId, verified.path);
+              const file = await copyArtifactToCloud(ctx.bot, ctx.conversationId, verified.path, ctx.runId);
               files.push({ id: file.id, botId: ctx.bot.id, path: file.path!, title: file.title, size: file.size, sourcePath: verified.path, sourceRef: input, ...(inspection.meta ? { meta: inspection.meta } : {}) });
               continue;
             } catch (e: any) {
               // 显式指定 deliveryLocation === 'cloud' 时报告云端失败；默认自动同步失败则无缝降级为本机交付，不打断用户
               if (ctx.bot.agentConfig.deliveryLocation === 'cloud') {
-                await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, true, undefined, 'deliverable');
+                await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, true, undefined, 'deliverable', ctx.runId);
                 cloudFailures.push({ path: verified.path, message: e?.statusCode ? e.message : '云电脑暂时无法接收文件，请重试' });
                 continue;
               }
             }
           }
-          const file = await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, false, undefined, 'deliverable');
+          const file = await registerFile(ctx.bot, ctx.conversationId, verified.path, verified.size, false, undefined, 'deliverable', ctx.runId);
           if (file) files.push({ id: file.id, botId: ctx.bot.id, path: verified.path, title: file.title, size: file.size, ...(inspection.meta ? { meta: inspection.meta } : {}) });
         }
-        const error = !files.length
+        const error = !files.length && !workingFiles.length
           ? invalid.length
             ? `交付被质量门禁拦截：${invalid.map((i) => `${i.path.split('/').pop()}（${i.reason}）`).join('；')}`
             : cloudFailures.length
@@ -172,6 +179,7 @@ export function deliveryTools(ctx: RunContext): ToolSet {
         return {
           files,
           unavailable,
+          ...(workingFiles.length ? { workingFiles, note: '过程状态/清单文件已归入资料库 working 分区，不会占据正式交付物栏位。' } : {}),
           ...(invalid.length ? { invalid } : {}),
           ...(warnings.length ? { warnings } : {}),
           ...(cloudFailures.length ? { cloudFailures } : {}),
@@ -189,7 +197,7 @@ export function deliveryTools(ctx: RunContext): ToolSet {
       execute: async ({ title, url, description }) => {
         if (!/^https?:\/\//i.test(url)) return { ok: false, error: '仅支持 http 或 https 链接' };
         const { registerLink } = await import('../../lib/artifacts.js');
-        const row = await registerLink({ bot: ctx.bot, conversationId: ctx.conversationId, title, url, description });
+        const row = await registerLink({ bot: ctx.bot, conversationId: ctx.conversationId, runId: ctx.runId, title, url, description });
         return { ok: true, id: row.id, title: row.title, url: row.url, description: row.description };
       },
     }),

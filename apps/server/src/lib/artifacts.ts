@@ -10,8 +10,21 @@ import { mimeOf } from './media.js';
 export const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 type Bot = typeof schema.bots.$inferSelect;
 
+const MACHINE_WORKING_FILE_RE =
+  /^(?:payload|meta|state|snapshot|status|publish_status|run_manifest|local_inventory)\.json$|^(?:.+_(?:status|manifest|state)|status-[^/]+)\.json$|^.+_state\.(?:png|jpe?g|webp)$|^shot-\d+\.(?:png|jpe?g|webp)$/i;
+
+/**
+ * 识别面向机器的内部状态/清单/调试截图文件（如 payload.json、publish_status.json、run_manifest.json、shot-*.jpg）。
+ * 这类文件默认归入 working（留资料库备查，不稀释成果页与聊天交付物区）。
+ */
+export function isMachineWorkingFile(filePath: string): boolean {
+  const base = (filePath.split('/').pop() || '').trim();
+  if (!base) return false;
+  return MACHINE_WORKING_FILE_RE.test(base);
+}
+
 /** 发布（或更新）网页报告 / Canvas。source 有值时是 Canvas（React 源码），html 由它生成；每次发布都留一个历史版本 */
-export async function publishPage(opts: { bot: Bot; conversationId: string | null; title: string; html?: string; source?: string; description?: string; pageId?: string; author?: 'bot' | 'user'; note?: string }) {
+export async function publishPage(opts: { bot: Bot; conversationId: string | null; runId?: string | null; title: string; html?: string; source?: string; description?: string; pageId?: string; author?: 'bot' | 'user'; note?: string }) {
   const { renderCanvasHtml } = await import('./canvas.js');
   const source = opts.source ?? null;
   const html = source != null ? renderCanvasHtml(source, opts.title) : (opts.html ?? '');
@@ -43,6 +56,7 @@ export async function publishPage(opts: { bot: Bot; conversationId: string | nul
         teamId: opts.bot.teamId,
         botId: opts.bot.id,
         conversationId: opts.conversationId,
+        runId: opts.runId ?? null,
         kind: 'page',
         title: opts.title,
         description: opts.description ?? '',
@@ -75,6 +89,7 @@ export async function registerFile(
   onlyNew = false,
   sourcePath?: string,
   tier: 'deliverable' | 'working' = 'working',
+  runId?: string | null,
 ) {
   if (!path || path.includes('/.browser-profile/')) return;
   if (!sourcePath && !path.startsWith('/workspace/') && conversationId) {
@@ -84,15 +99,22 @@ export async function registerFile(
       .where(and(eq(schema.artifacts.teamId, bot.teamId), eq(schema.artifacts.botId, bot.id), eq(schema.artifacts.conversationId, conversationId), eq(schema.artifacts.sourcePath, path)))
       .limit(1);
     if (synced) {
-      if (tier === 'deliverable' && synced.tier !== 'deliverable') {
-        await db.update(schema.artifacts).set({ tier: 'deliverable', updatedAt: new Date() }).where(eq(schema.artifacts.id, synced.id));
+      if ((tier === 'deliverable' && synced.tier !== 'deliverable') || (runId && synced.runId !== runId)) {
+        await db
+          .update(schema.artifacts)
+          .set({
+            ...(tier === 'deliverable' ? { tier: 'deliverable' as const } : {}),
+            ...(runId ? { runId } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.artifacts.id, synced.id));
       }
       return synced;
     }
   }
   const title = path.split('/').pop() || path;
   const insert = db.insert(schema.artifacts).values({
-    id: newId('art'), teamId: bot.teamId, botId: bot.id, conversationId, kind: 'file', tier, title, path, sourcePath, mediaType: mimeOf(path), size: size ?? null,
+    id: newId('art'), teamId: bot.teamId, botId: bot.id, conversationId, runId: runId ?? null, kind: 'file', tier, title, path, sourcePath, mediaType: mimeOf(path), size: size ?? null,
   });
   const target = [schema.artifacts.teamId, schema.artifacts.botId, schema.artifacts.path];
   const [file] = await (onlyNew
@@ -102,6 +124,7 @@ export async function registerFile(
       set: {
         updatedAt: new Date(),
         conversationId,
+        ...(runId ? { runId } : {}),
         size: size ?? sql`${schema.artifacts.size}`,
         version: sql`${schema.artifacts.version} + 1`,
         ...(tier === 'deliverable' ? { tier: 'deliverable' as const } : {}),
@@ -111,7 +134,7 @@ export async function registerFile(
 }
 
 /** 登记外部平台发布结果链接（抖音/小红书/视频号/GitHub PR/飞书文档等），按同团队同 Bot 同 URL 去重更新 */
-export async function registerLink(opts: { bot: Bot; conversationId: string | null; title: string; url: string; description?: string }) {
+export async function registerLink(opts: { bot: Bot; conversationId: string | null; runId?: string | null; title: string; url: string; description?: string }) {
   const cleanUrl = opts.url.trim();
   const cleanTitle = opts.title.trim().slice(0, 160);
   const cleanDesc = (opts.description ?? '').trim().slice(0, 500);
@@ -132,6 +155,7 @@ export async function registerLink(opts: { bot: Bot; conversationId: string | nu
         title: cleanTitle,
         description: cleanDesc || existing.description,
         conversationId: opts.conversationId ?? existing.conversationId,
+        runId: opts.runId ?? existing.runId,
         tier: 'deliverable',
         version: existing.version + 1,
         updatedAt: new Date(),
@@ -147,6 +171,7 @@ export async function registerLink(opts: { bot: Bot; conversationId: string | nu
       teamId: opts.bot.teamId,
       botId: opts.bot.id,
       conversationId: opts.conversationId,
+      runId: opts.runId ?? null,
       kind: 'link',
       tier: 'deliverable',
       title: cleanTitle,

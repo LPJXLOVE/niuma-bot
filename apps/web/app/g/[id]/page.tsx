@@ -577,6 +577,7 @@ function GroupChat({ routeGroupId, id, openNewTopic }: { routeGroupId: string; i
               workdirSnapshots={d.workdirSnapshots}
               secretRequests={d.secretRequests}
               runStats={d.runStats}
+              runArtifacts={d.runArtifacts}
               speakers={speakers}
               busyBotIds={busyBotIds}
               authors={d.authors}

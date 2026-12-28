@@ -1,6 +1,6 @@
 'use client';
 import { activityParts, friendlyError, writtenPaths } from '@/lib/activity';
-import { kindOf, mediaUrl, type RunStat, type SecretRequest, type UserForm } from '@/lib/api';
+import { kindOf, mediaUrl, type RunArtifact, type RunStat, type SecretRequest, type UserForm } from '@/lib/api';
 import { getLocale, translate, useI18n, useMessages, type Locale } from '@/lib/i18n';
 import { chatMessages } from '@/lib/i18n/locales/chat';
 import { AudioPlayer, BotFile, FileChip, ImageCard, Lightbox, useBotId, VideoCard, type LightboxItem } from './media';
@@ -115,7 +115,7 @@ const deliveryKey = ({ botId, path }: DeliveryFile) => `${botId}:${path}`;
 const deliveryOrder = { video: 0, image: 1, html: 2, audio: 2, markdown: 3, text: 3, pdf: 3, file: 5 };
 const deliveryRank = (path: string) => /\.zip$/i.test(path) ? 4 : deliveryOrder[kindOf(path)];
 
-function turnFiles(process: Step[], final: Step[], botId: string | null, copies: ReadonlyMap<string, CloudCopy>) {
+function turnFiles(process: Step[], final: Step[], botId: string | null, copies: ReadonlyMap<string, CloudCopy>, turnArtifacts?: RunArtifact[]) {
   const tools = process.filter((step): step is Extract<Step, { kind: 'tool' }> => step.kind === 'tool');
   const writes = writtenPaths(tools.map((tool) => ({ name: tool.name, input: tool.input, failed: !!failureOf(tool.output, tool.isError) })));
   const delivered = new Map<string, DeliveryFile>();
@@ -123,30 +123,53 @@ function turnFiles(process: Step[], final: Step[], botId: string | null, copies:
   const deliverySteps = new Set<string>();
   const unavailable = new Set<string>();
   const local = new Map<string, string | undefined>();
-  for (const tool of tools) {
-    if (tool.pending) continue;
-    if (tool.name === 'deliver_link') {
-      let raw: any = tool.output;
-      if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
-      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
-      if (raw?.ok && typeof raw.url === 'string' && /^https?:\/\//i.test(raw.url)) {
-        deliveredLinks.set(raw.url, { id: raw.id, title: raw.title, url: raw.url, description: raw.description });
-        deliverySteps.add(tool.id);
+  const hasTruthSource = Boolean(turnArtifacts && turnArtifacts.length > 0);
+  if (hasTruthSource) {
+    // 单一事实源：优先使用后端 artifacts 表按 runId 查出的 deliverable 成果，确保与成果库 100% 同步
+    for (const a of turnArtifacts!) {
+      if (a.kind === 'link' && a.url && /^https?:\/\//i.test(a.url)) {
+        deliveredLinks.set(a.url, { id: a.id, title: a.title, url: a.url, description: a.description || undefined });
+      } else if (a.kind === 'file' && a.path) {
+        const owner = a.botId ?? botId ?? '';
+        if (owner) delivered.set(deliveryKey({ botId: owner, path: a.path }), { botId: owner, path: a.path, sourcePath: a.sourcePath });
       }
-      continue;
     }
-    if (tool.name === 'run_subtask' || tool.name === 'run_subtasks') {
-      const subLinks = readDeliveredLinks(tool.output);
-      for (const link of subLinks) deliveredLinks.set(link.url, link);
-      if (subLinks.length) deliverySteps.add(tool.id);
+    for (const tool of tools) {
+      if (tool.pending) continue;
+      if (tool.name === 'deliver_files' || tool.name === 'deliver_link' || tool.name === 'cloud_task' || tool.name === 'run_subtask' || tool.name === 'run_subtasks') {
+        deliverySteps.add(tool.id);
+        const result = readDeliveryResult(tool.output);
+        for (const failure of result?.cloudFailures ?? []) local.set(failure.path, failure.message);
+        for (const path of result?.unavailable ?? []) unavailable.add(path);
+      }
     }
-    if (tool.name !== 'deliver_files' && tool.name !== 'cloud_task' && tool.name !== 'run_subtask' && tool.name !== 'run_subtasks') continue;
-    const result = readDeliveryResult(tool.output);
-    if (!result?.files?.length && !result?.cloudFailures?.length) continue;
-    for (const file of result.files ?? []) delivered.set(deliveryKey(file), file);
-    for (const failure of result.cloudFailures ?? []) local.set(failure.path, failure.message);
-    for (const path of result.unavailable ?? []) unavailable.add(path);
-    deliverySteps.add(tool.id);
+  } else {
+    // 兼容旧历史轮次（run_id 字段上线前未入库关联的运行）
+    for (const tool of tools) {
+      if (tool.pending) continue;
+      if (tool.name === 'deliver_link') {
+        let raw: any = tool.output;
+        if (raw && typeof raw === 'object' && raw.type === 'text' && typeof raw.value === 'string') raw = raw.value;
+        if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+        if (raw?.ok && typeof raw.url === 'string' && /^https?:\/\//i.test(raw.url)) {
+          deliveredLinks.set(raw.url, { id: raw.id, title: raw.title, url: raw.url, description: raw.description });
+          deliverySteps.add(tool.id);
+        }
+        continue;
+      }
+      if (tool.name === 'run_subtask' || tool.name === 'run_subtasks') {
+        const subLinks = readDeliveredLinks(tool.output);
+        for (const link of subLinks) deliveredLinks.set(link.url, link);
+        if (subLinks.length) deliverySteps.add(tool.id);
+      }
+      if (tool.name !== 'deliver_files' && tool.name !== 'cloud_task' && tool.name !== 'run_subtask' && tool.name !== 'run_subtasks') continue;
+      const result = readDeliveryResult(tool.output);
+      if (!result?.files?.length && !result?.cloudFailures?.length) continue;
+      for (const file of result.files ?? []) delivered.set(deliveryKey(file), file);
+      for (const failure of result.cloudFailures ?? []) local.set(failure.path, failure.message);
+      for (const path of result.unavailable ?? []) unavailable.add(path);
+      deliverySteps.add(tool.id);
+    }
   }
 
   const reply = final.map((step) => step.kind === 'text' ? step.text : '').join('\n');
@@ -240,13 +263,13 @@ function formatRunStat(stat: RunStat | null | undefined, locale: Locale): { comp
 /** 汇报计划进度的工具（和 extractPlan 认得的一致） */
 const PLAN_TOOLS = new Set(['update_plan', 'TodoWrite', 'todo_list']);
 
-export function Turn({ steps, live, durationMs, runStat, streaming, runInfo, userForms, secretRequests, delegationResults = [], onFormFallbackSend }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; secretRequests?: SecretRequest[]; delegationResults?: ReturnedDelegation[]; onFormFallbackSend?: (text: string) => void | Promise<void> }) {
+export function Turn({ steps, live, durationMs, runStat, turnArtifacts, streaming, runInfo, userForms, secretRequests, delegationResults = [], onFormFallbackSend }: { steps: Step[]; live?: boolean; durationMs?: number | null; runStat?: RunStat | null; turnArtifacts?: RunArtifact[]; streaming?: boolean; runInfo?: RunInfo; userForms?: UserForm[]; secretRequests?: SecretRequest[]; delegationResults?: ReturnedDelegation[]; onFormFallbackSend?: (text: string) => void | Promise<void> }) {
   const { locale } = useI18n();
   const tc = useMessages(chatMessages);
   const { process, final } = splitFinal(steps);
   const botId = useBotId();
   const { copies, upload } = useContext(CloudCopiesContext);
-  const delivery = live ? null : turnFiles(process, final, botId, copies);
+  const delivery = live ? null : turnFiles(process, final, botId, copies, turnArtifacts);
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const meaningful = delegationResults.length > 0 || process.some((s) => s.kind !== 'text' || s.text.trim());
