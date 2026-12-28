@@ -9,7 +9,7 @@ import { Avatar } from './avatar';
 import { Tooltip } from './tooltip';
 
 export interface Speaker { id: string; name: string; avatar: string }
-import { ClockIcon, BoltIcon, CheckIcon } from './icons';
+import { ClockIcon, BoltIcon, CheckIcon, ChevronIcon } from './icons';
 import { Markdown } from './markdown';
 import { useMe } from './me';
 import { FeedbackBar, type Feedback } from './learning';
@@ -51,6 +51,40 @@ export function timeLabel(iso: string, locale: Locale = getLocale()) {
 export function TimeDivider({ iso }: { iso: string }) {
   const { locale } = useI18n();
   return <div className="py-2 text-center text-xs text-muted">{timeLabel(iso, locale)}</div>;
+}
+
+function RoutinePromptBox({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const body = text.trim();
+  if (!body) return null;
+  const lines = body.split('\n');
+  const collapsible = body.length > 120 || lines.length > 2;
+  if (!collapsible) {
+    return (
+      <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">
+        {body}
+      </div>
+    );
+  }
+  const preview = lines.find((l) => l.trim())?.trim() ?? body.slice(0, 100);
+  return (
+    <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line text-[13px] text-muted">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-3.5 py-2 text-left transition hover:text-fg"
+      >
+        <span className="min-w-0 flex-1 truncate">{preview}</span>
+        <ChevronIcon className={`size-3.5 shrink-0 transition ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && (
+        <div className="border-t border-dashed border-line/70 px-3.5 py-2 whitespace-pre-wrap break-words">
+          {body}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function SystemLine({ icon, children }: { icon?: React.ReactNode; children: React.ReactNode }) {
@@ -444,7 +478,7 @@ export function MessageList({ messages, speakers, busyBotIds, authors, feedback,
                   <SystemLine icon={<ClockIcon className="size-3.5" />}>
                     {`${routine[2].startsWith('（收到邮件）') ? tc('msg.trigger.email') : routine[2].startsWith('（到了你约定的时间）') ? tc('msg.trigger.once') : routine[2].startsWith('（Webhook 触发）') ? tc('msg.trigger.webhook') : tc('msg.trigger.routine')} · ${routine[1]}`}
                   </SystemLine>
-                  <div className="mx-auto mt-1 max-w-[80%] rounded-2xl border border-dashed border-line px-3.5 py-2 text-[13px] whitespace-pre-wrap text-muted">{routine[2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '').trim()}</div>
+                  <RoutinePromptBox text={routine[2].replace(/^（(收到邮件|到了你约定的时间|Webhook 触发|测试运行)）\n?/, '')} />
                 </>}
                 {delegated && <ReceivedDelegation sender={delegated[1]} kind={delegated[2]} text={delegated[3].trim()}
                   source={delegatedFrom && (delegatedFrom.kind === 'group' ? `/g/${delegatedFrom.conversationId}` : `/b/${delegatedFrom.botId}?c=${delegatedFrom.conversationId}`)} />}
