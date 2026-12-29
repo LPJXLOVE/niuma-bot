@@ -10,6 +10,7 @@ import { OPS, ROOT, clip, resolvePath } from './fs-ops.mjs';
 import { buildActionEffect, collect, elementAtPoint, fillField, hoverWithDiag, locateRef, newLines, normalizeKey, readPage, runSteps, selectOn, uploadToElement, waitAfterNavigate, waitForPaint, waitUntil } from './browser-dom.mjs';
 import { acceptsBrowserDialog } from './browser-run.mjs';
 import { createIsolatedWindowPage, shouldStealFocus, shouldUseIsolatedWindow } from './browser-spaces.mjs';
+import { hasActiveVncViewer, resolveIdleMs, shouldCloseIdleSlot, shouldEnsureHeadedBrowser } from './browser-lifecycle.mjs';
 import { createEgressProxy } from './egress-proxy.mjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -262,11 +263,13 @@ async function execKill({ tag }) {
 // ---------------- 浏览器（多身份持久化登录状态） ----------------
 const DEFAULT_PROFILE = 'default';
 const PROFILES_ROOT = path.join(ROOT, '.browser-profiles');
-const PROFILE_IDLE_MS = 15 * 60 * 1000;
-const TAB_IDLE_MS = 15 * 60 * 1000;
+const PROFILE_IDLE_MS = resolveIdleMs(process.env.BROWSER_IDLE_MS, 15 * 60 * 1000);
+const TAB_IDLE_MS = resolveIdleMs(process.env.TAB_IDLE_MS, 15 * 60 * 1000);
+const BROWSER_EAGER_START = process.env.BROWSER_EAGER_START === '1';
 const MAX_TABS_PER_PROFILE = 8;
 const START_URL = pathToFileURL(path.join(HERE, 'start.html')).href;
 const HEADED = process.env.HEADED === '1' && !!process.env.DISPLAY;
+let lastLiveViewAt = 0;
 const isStart = (pg) => pg.url() === 'about:blank' || pg.url() === START_URL;
 // 屏幕尺寸：和镜像里的 SCREEN_SIZE 一致（1280x800 是常见的笔记本分辨率，不常见的尺寸本身就是指纹）
 const [SCREEN_W, SCREEN_H] = String(process.env.SCREEN_SIZE || '1280x800').split('x').map(Number);
@@ -486,13 +489,17 @@ async function openPage(slot) {
   return slot.page;
 }
 
-// 有画面模式：开机就打开默认浏览器，并在被关掉后自动重开，避免远程画面一片黑
+// 有画面模式默认按需启动（节省空闲内存）；仅在显式 BROWSER_EAGER_START=1 或有人正连着 VNC 且窗口全关时才拉起默认浏览器
 if (HEADED) {
-  setTimeout(() => getPage(DEFAULT_PROFILE).catch((e) => console.error('[sandbox] browser start failed', e.message)), 1500);
+  if (BROWSER_EAGER_START) {
+    setTimeout(() => getPage(DEFAULT_PROFILE).catch((e) => console.error('[sandbox] browser start failed', e.message)), 1500);
+  }
   setInterval(() => {
-    // 如果有任何一个身份窗口还开着，就不强行拉起默认窗口
     const anyAlive = [...slots.values()].some((s) => s.ctx && s.page && !s.page.isClosed());
-    if (!anyAlive) getPage(DEFAULT_PROFILE).catch(() => {});
+    const vncActive = hasActiveVncViewer({ lastLiveViewAt });
+    if (shouldEnsureHeadedBrowser({ headed: HEADED, eagerStart: BROWSER_EAGER_START, vncActive, anyAlive })) {
+      getPage(DEFAULT_PROFILE).catch(() => {});
+    }
   }, 10_000);
 }
 
@@ -546,15 +553,28 @@ async function trimTabs(slot, { keep = [], idleOnly = false } = {}) {
   }
 }
 
-// 定期回收闲置身份与闲置/超量后台标签页，释放线程和内存（磁盘上的登录态完整保留，下次用到自动拉起）
+// 定期回收闲置身份（含 default）与闲置/超量后台标签页，释放线程和内存（磁盘上的登录态完整保留，下次用到自动拉起）
 setInterval(() => {
-  if (recording.on) return;
+  if (recording.on || screenRec) return;
   const now = Date.now();
+  const vncActive = hasActiveVncViewer({ now, lastLiveViewAt });
   for (const slot of slots.values()) {
     if (!slot.ctx || slot.launching || hasHumanSession(slot)) continue;
-    const idle = now - slot.lastUsedAt > PROFILE_IDLE_MS;
-    const otherAlive = [...slots.values()].some((s) => s !== slot && s.ctx && s.page && !s.page.isClosed());
-    if (idle && (slot.id !== DEFAULT_PROFILE || (frontProfile && frontProfile !== DEFAULT_PROFILE && otherAlive))) {
+    if (
+      shouldCloseIdleSlot({
+        slot,
+        now,
+        idleMs: PROFILE_IDLE_MS,
+        recordingOn: recording.on,
+        screenRecording: Boolean(screenRec),
+        humanSession: hasHumanSession(slot),
+        vncActive,
+        frontProfile,
+        defaultProfile: DEFAULT_PROFILE,
+      })
+    ) {
+      const idleMin = Math.round((now - slot.lastUsedAt) / 60_000);
+      console.log(`[sandbox] closing idle browser (profile=${slot.id}, idle=${idleMin}m)`);
       slot.ctx.close().catch(() => {});
       continue;
     }
@@ -1103,6 +1123,7 @@ async function browser(body) {
     return { done: true };
   }
   if (body.action === 'list_spaces') {
+    lastLiveViewAt = Date.now();
     const spaces = [];
     const now = Date.now();
     if (slot.ctx) {
