@@ -49,11 +49,34 @@ const NO_BROWSER =
   '现在没有能用的浏览器：没有云电脑，也没有连上 Chrome 扩展。能用网页搜索就先用网页搜索把能做的做完；需要打开网页操作时，用一句话告诉用户：' +
   '在「云电脑与设备 → Chrome 扩展」装上 Niuma Bot 扩展，我就能用你自己的 Chrome 上网；或者开通云电脑。不要提 Docker、容器、镜像这些词，也不要反复重试。';
 
-const browserMutexKey = (teamId: string, profile: string) => `browser:mutex:${teamId}:${profile}`;
+const browserMutexKey = (teamId: string, scope: string) => `browser:mutex:${teamId}:${scope}`;
 
-/** 工具层自动互斥：同一团队 + 同一浏览器身份（profile）下的并发浏览器操作自动排队，防止多 Bot 并行互相抢页面 */
-async function withBrowserMutex<T>(teamId: string, profile: string, timeoutMs: number, fn: () => Promise<T>): Promise<T> {
-  const key = browserMutexKey(teamId, profile);
+/** 云电脑下这些动作只读无需互斥 */
+const UNLOCKED_CLOUD_ACTIONS = new Set(['list_spaces']);
+/** 云电脑下这些动作涉及全局焦点/生命周期，需按 profile 互斥 */
+const PROFILE_LEVEL_CLOUD_ACTIONS = new Set(['wake', 'takeover_end', 'delete_profile']);
+
+/**
+ * 计算浏览器互斥锁范围：
+ * - local（本机 Chrome 扩展）：无多窗口 Isolated Spaces 隔离，按 profile 全局串行；
+ * - cloud（云电脑）：底层已支持同 BrowserContext 下按 owner 开独立 Space 窗口并发，
+ *   因此带 owner 的常规页面操作（含 browser_wait / browser_run / snapshot 等）按 profile + owner 互斥，
+ *   既保证单个 Bot/子任务自身有序，又让不同 Bot 真正并行、不再互相阻塞超时。
+ */
+export function resolveBrowserMutexScope(backend: BrowserBackend, body: Record<string, unknown>): string | null {
+  const profile = typeof body.profile === 'string' && body.profile.trim() ? body.profile.trim() : 'default';
+  if (backend === 'local') return profile;
+  const action = typeof body.action === 'string' ? body.action : '';
+  if (UNLOCKED_CLOUD_ACTIONS.has(action)) return null;
+  const owner = typeof body.owner === 'string' ? body.owner.trim() : '';
+  if (!owner || PROFILE_LEVEL_CLOUD_ACTIONS.has(action)) return profile;
+  return `${profile}:owner:${owner}`;
+}
+
+/** 工具层自动互斥：防止同范围并发操作互相抢页面 */
+async function withBrowserMutex<T>(teamId: string, scope: string | null, timeoutMs: number, fn: () => Promise<T>): Promise<T> {
+  if (!scope) return fn();
+  const key = browserMutexKey(teamId, scope);
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const ttlMs = Math.max(timeoutMs + 15_000, 60_000);
   const waitUntil = Date.now() + Math.min(timeoutMs, 60_000);
@@ -70,7 +93,13 @@ async function withBrowserMutex<T>(teamId: string, profile: string, timeoutMs: n
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  if (!locked) throw new Error('浏览器正被另一个 Bot 占用，等待超时，请稍后再试');
+  if (!locked) {
+    throw new Error(
+      scope.includes(':owner:')
+        ? '当前任务的浏览器操作仍在执行中，等待超时，请稍后再试'
+        : '浏览器正被另一个 Bot 占用，等待超时，请稍后再试',
+    );
+  }
   try {
     return await fn();
   } finally {
@@ -84,9 +113,9 @@ async function withBrowserMutex<T>(teamId: string, profile: string, timeoutMs: n
 }
 
 export async function browserCall<T = any>(teamId: string, body: Record<string, unknown>, timeoutMs = 90_000): Promise<T> {
-  const profile = typeof body.profile === 'string' && body.profile.trim() ? body.profile.trim() : 'default';
-  return withBrowserMutex(teamId, profile, timeoutMs, async () => {
-    const { backend, cloudReady } = await resolveBackendState(teamId);
+  const { backend, cloudReady } = await resolveBackendState(teamId);
+  const scope = resolveBrowserMutexScope(backend, body);
+  return withBrowserMutex(teamId, scope, timeoutMs, async () => {
     if (backend === 'local') {
       const res = await callNode(teamId, undefined, 'browser', body, timeoutMs);
       if (!res.ok) throw new Error(res.error ?? '浏览器扩展执行失败');

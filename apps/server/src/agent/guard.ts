@@ -1,5 +1,6 @@
 import type { ToolSet } from 'ai';
 import { and, eq } from 'drizzle-orm';
+import { config } from '../config.js';
 import { db, schema } from '../db/index.js';
 import { registerFile } from '../lib/artifacts.js';
 import { audit } from '../lib/audit.js';
@@ -23,6 +24,54 @@ function memoryToolInput(tool: string, input: unknown) {
   if (tool !== 'remember' || !input || typeof input !== 'object') return input;
   const i = input as { content?: unknown; type?: unknown; title?: unknown };
   return { type: i.type, titleChars: typeof i.title === 'string' ? i.title.length : 0, contentChars: typeof i.content === 'string' ? i.content.length : 0 };
+}
+
+const desktopTakeoverKey = (teamId: string) => `takeover:desktop:${teamId}`;
+
+/**
+ * 同一台云电脑只有一个 VNC 画面：多个 Bot 同时请求桌面人工接管时按顺序排队，
+ * 避免后请求的 Bot 把前台窗口抢走、或同时弹出多张接管卡片让用户困惑。
+ */
+async function withDesktopTakeoverLease<T>(
+  teamId: string,
+  runId: string,
+  abortSignal: AbortSignal | undefined,
+  fn: () => Promise<T>,
+): Promise<{ acquired: true; result: T } | { acquired: false; reason: 'cancelled' | 'aborted' | 'expired' }> {
+  const key = desktopTakeoverKey(teamId);
+  const token = `${runId}:${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  const ttlMs = 60_000;
+  const waitUntil = Date.now() + config.approvalTimeoutMs;
+  let locked = false;
+  while (Date.now() < waitUntil) {
+    if (abortSignal?.aborted) return { acquired: false, reason: 'aborted' };
+    try {
+      if (await redis.get(cancelKey(runId))) return { acquired: false, reason: 'cancelled' };
+      if ((await redis.set(key, token, 'PX', ttlMs, 'NX')) === 'OK') {
+        locked = true;
+        break;
+      }
+    } catch {
+      // Redis 不可用时不阻塞接管主流程
+      return { acquired: true, result: await fn() };
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!locked) return { acquired: false, reason: 'expired' };
+  const renew = setInterval(() => {
+    redis
+      .eval('if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end', 1, key, token, String(ttlMs))
+      .catch(() => {});
+  }, 20_000);
+  renew.unref();
+  try {
+    return { acquired: true, result: await fn() };
+  } finally {
+    clearInterval(renew);
+    await redis
+      .eval('if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end', 1, key, token)
+      .catch(() => {});
+  }
 }
 
 /** 给工具加上审批、取消检查，并把输出里的凭据明文抹掉 */
@@ -275,14 +324,39 @@ export function guardTools(ctx: RunContext, tools: ToolSet, needles: string[], t
         if (decision.action === 'ask') {
           const desktopTakeover = name === 'request_human_takeover' && (input as any)?.target !== 'mobile';
           const browserOptions = { owner: browserOwner, profile: bot.agentConfig?.browserProfileId || 'default' };
-          if (desktopTakeover) {
-            await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', manualDialogs: true, ...browserOptions }, 30_000).catch(() => {});
-          }
-          const { status, note } = await requestApprovalWithNote(ctx, name, input, decision.reason, proposal).finally(async () => {
+          const askApproval = async () => {
             if (desktopTakeover) {
-              await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'takeover_end', ...browserOptions }, 5000).catch(() => {});
+              await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'wake', manualDialogs: true, ...browserOptions }, 30_000).catch(() => {});
             }
-          });
+            return requestApprovalWithNote(ctx, name, input, decision.reason, proposal).finally(async () => {
+              if (desktopTakeover) {
+                await (await import('./tools/browser-backend.js')).browserCall(ctx.userId, { action: 'takeover_end', ...browserOptions }, 5000).catch(() => {});
+              }
+            });
+          };
+          let status: 'approved' | 'denied' | 'expired';
+          let note: string | undefined;
+          if (desktopTakeover) {
+            const leased = await withDesktopTakeoverLease(ctx.userId, ctx.runId, ctx.abortSignal, askApproval);
+            if (!leased.acquired) {
+              if (leased.reason === 'cancelled') {
+                ctx.abort?.();
+                throw new Error('任务已被用户停止');
+              }
+              if (leased.reason === 'aborted') {
+                await record('denied', input, '等待接管排队期间任务已中止，未执行');
+                throw new Error('等待审批期间任务已中止，操作未执行');
+              }
+              await record('denied', input, '等待其他 Bot 结束云电脑接管超时');
+              return { done: false, message: '云电脑长时间被其他接管任务占用，排队超时。请稍后再试或告知用户。' };
+            }
+            status = leased.result.status;
+            note = leased.result.note;
+          } else {
+            const res = await askApproval();
+            status = res.status;
+            note = res.note;
+          }
           // 用户点了“停止”时，审批会被自动拒绝；这里直接中止，不再让模型继续下一步
           if (await redis.get(cancelKey(ctx.runId))) {
             ctx.abort?.();

@@ -1,6 +1,7 @@
 // Niuma Bot sandbox daemon：在执行环境（Docker 容器或本机目录）里提供命令、文件、浏览器能力。
 // 只依赖 Node 内置模块；浏览器功能需要 playwright（容器镜像里已安装）。
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, createReadStream, existsSync, readFileSync } from 'node:fs';
 import { chmod, chown, readFile as readFileP, realpath, rename, rm, stat as statP } from 'node:fs/promises';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -924,7 +925,7 @@ async function snapshot(p, opts = {}, slot = null) {
     await p.evaluate(drawLabels).catch(() => {});
     const dir = path.join(ROOT, 'screenshots');
     await mkdir(dir, { recursive: true });
-    const file = path.join(dir, `snap-${Date.now()}.jpg`);
+    const file = path.join(dir, `snap-${Date.now()}-${randomBytes(3).toString('hex')}.jpg`);
     try {
       out.base64 = (await shoot(p, file, false, { background: Boolean(opts.background) })).toString('base64');
       out.mediaType = 'image/jpeg';
@@ -1369,7 +1370,8 @@ async function browser(body) {
       return snapshot(p, {}, slot);
     }
     case 'download': {
-      const dir = path.join(ROOT, 'downloads');
+      // 按 owner 分目录保存，避免多 Bot 并发下载同名文件（如 report.csv / export.xlsx）互相覆盖
+      const dir = owner ? path.join(ROOT, 'downloads', botDirName(owner)) : path.join(ROOT, 'downloads');
       await mkdir(dir, { recursive: true });
       const [dl] = await Promise.all([
         p.waitForEvent('download', { timeout: 30_000 }),
@@ -1378,6 +1380,7 @@ async function browser(body) {
       const name = (dl.suggestedFilename() || `download-${Date.now()}`).replace(/[\\/\0]/g, '_');
       const file = path.join(dir, name);
       await dl.saveAs(file);
+      await chmod(file, 0o664).catch(() => {});
       const st = await stat(file);
       return { path: file, filename: name, size: st.size, url: dl.url().slice(0, 200) };
     }
@@ -1524,7 +1527,7 @@ async function browser(body) {
     case 'screenshot': {
       const dir = path.join(ROOT, 'screenshots');
       await mkdir(dir, { recursive: true });
-      const file = path.join(dir, `shot-${Date.now()}.jpg`);
+      const file = path.join(dir, `shot-${Date.now()}-${randomBytes(3).toString('hex')}.jpg`);
       const buf = await shoot(p, file, !!body.fullPage, bgOpts);
       return { path: file, url: p.url(), base64: buf.toString('base64'), mediaType: 'image/jpeg' };
     }
@@ -1632,30 +1635,37 @@ async function addCookies({ cookies, profile }) {
   }
 }
 
+/** 记录最近一次剪贴板写入者，便于并发多 Bot 时提示内容已被其他任务覆盖 */
+let clipboardMeta = { writer: '', at: 0 };
+
 /** POST /clipboard {action: 'get' | 'set', text?, as?}：通过 xclip 读写云电脑 X11 剪贴板（完整支持 UTF-8 / 中文） */
 async function clipboard({ action = 'get', text = '', as } = {}) {
   // 带 as 说明是 Bot 工具调用（网页端用户操作不带 as）：人工接管期间禁止 Bot 读写剪贴板
   if (as && humanDialogs.size > 0) throw new Error('当前正处于用户人工接管期间，为保护隐私禁止读写剪贴板');
   if (action === 'set') {
     const val = String(text ?? '').slice(0, 512 * 1024);
-    return new Promise((resolve) => {
+    const res = await new Promise((resolve) => {
       // xclip -i 会 fork 后台进程持有 X11 selection；stdout/stderr 必须 ignore，否则管道不关闭会一直挂起
       const p = spawn('xclip', ['-i', '-selection', 'clipboard'], { stdio: ['pipe', 'ignore', 'ignore'] });
       let done = false;
-      const finish = (res) => { if (!done) { done = true; clearTimeout(timer); resolve(res); } };
+      const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
       const timer = setTimeout(() => { try { p.kill(); } catch {} finish({ ok: false, error: 'timeout' }); }, 5000);
       p.on('error', (err) => finish({ ok: false, unavailable: err?.code === 'ENOENT', error: err?.message }));
       p.on('close', (code) => finish({ ok: code === 0 }));
       p.stdin.on('error', () => {});
       p.stdin.end(val, 'utf8');
     });
+    if (res.ok) {
+      clipboardMeta = val ? { writer: as ? String(as) : 'human', at: Date.now() } : { writer: '', at: 0 };
+    }
+    return res;
   }
-  return new Promise((resolve) => {
+  const res = await new Promise((resolve) => {
     const p = spawn('xclip', ['-o', '-selection', 'clipboard'], { stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = [];
     let total = 0;
     let done = false;
-    const finish = (res) => { if (!done) { done = true; clearTimeout(timer); resolve(res); } };
+    const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
     const timer = setTimeout(() => { try { p.kill(); } catch {} finish({ text: '' }); }, 5000);
     p.stdout.on('data', (d) => {
       if (total < 512 * 1024) { chunks.push(d); total += d.length; }
@@ -1663,6 +1673,14 @@ async function clipboard({ action = 'get', text = '', as } = {}) {
     p.on('error', (err) => finish({ text: '', unavailable: err?.code === 'ENOENT' }));
     p.on('close', (code) => finish({ text: code === 0 ? Buffer.concat(chunks).toString('utf8') : '' }));
   });
+  if (as && res.text && clipboardMeta.writer && clipboardMeta.writer !== 'human' && clipboardMeta.writer !== String(as)) {
+    return {
+      ...res,
+      writtenByOther: true,
+      note: '提示：剪贴板内容最近由另一个并发任务写入，使用前请确认是否为你需要的内容。',
+    };
+  }
+  return res;
 }
 
 /** ---------------- 受控屏幕录屏（pwuser 通过 ffmpeg x11grab 录制 :99，不向 Bot 暴露 XAUTHORITY） ---------------- */
@@ -1724,7 +1742,7 @@ async function stopScreenRecord(byTakeover = false) {
   };
 }
 
-async function screenRecord({ action = 'status', path: outPath, fps, maxDurationSec, profile, as } = {}) {
+async function screenRecord({ action = 'status', path: outPath, fps, maxDurationSec, profile, as, force } = {}) {
   if (action === 'status') {
     if (!screenRec) return { recording: false };
     return {
@@ -1737,18 +1755,28 @@ async function screenRecord({ action = 'status', path: outPath, fps, maxDuration
       owner: screenRec.owner,
     };
   }
-  if (action === 'stop') return stopScreenRecord(false);
+  if (action === 'stop') {
+    if (screenRec && as && !force && screenRec.owner && screenRec.owner !== String(as)) {
+      throw new Error(`当前录屏正由另一个 Bot（${screenRec.owner}）发起，无法跨任务停止；如需查看状态请用 action="status"`);
+    }
+    return stopScreenRecord(false);
+  }
   if (action !== 'start') throw new Error(`未知的录屏操作: ${action}`);
   if (!HEADED) throw new Error('当前云电脑未启用虚拟显示器，无法录屏');
   if (humanDialogs.size > 0) throw new Error('当前正处于用户人工接管期间，为保护隐私禁止录屏');
-  if (screenRec) throw new Error(`已有正在进行的录屏（${screenRec.path}），请先停止当前录屏`);
+  if (screenRec) {
+    const elapsedSec = Math.max(0, Math.round((Date.now() - screenRec.startedAt) / 1000));
+    const who = screenRec.owner ? `，发起方：${screenRec.owner}` : '';
+    throw new Error(`已有正在进行的录屏（${screenRec.path}${who}，已录制 ${elapsedSec} 秒），请等待其结束或先停止当前录屏`);
+  }
 
-  // 如果指定了浏览器身份，先把该身份窗口置顶，避免录到后台页面
+  // 如果指定了浏览器身份，优先把当前 Bot 自己的窗口置顶，避免录到其他 Bot 的后台页面
   if (profile) {
     const slot = getSlot(profile);
     if (slot.ctx) {
-      const p = slot.ctx.pages().find((pg) => !pg.isClosed());
-      if (p) await focusWindow(slot, p).catch(() => {});
+      const owned = as ? slot.owned.get(String(as)) : null;
+      const p = (owned && !owned.isClosed() ? owned : null) ?? slot.ctx.pages().find((pg) => !pg.isClosed());
+      if (p) await focusWindow(slot, p, as ? String(as) : '').catch(() => {});
     }
   }
 

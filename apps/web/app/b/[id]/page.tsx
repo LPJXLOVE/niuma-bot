@@ -60,7 +60,8 @@ function BotChatPage({ botId }: { botId: string }) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const wantConv = searchParams.get('c');
-  const draftRef = useRef<string | null>(null);
+  const draftSeqRef = useRef(0);
+  const [pendingDraft, setPendingDraft] = useState<{ text: string; id: number } | null>(null);
   const [bot, setBot] = useState<Bot | null>(null);
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
@@ -142,7 +143,7 @@ function BotChatPage({ botId }: { botId: string }) {
     // ?new=1：直接开新对话（侧栏右键菜单、⌘⇧O）；?screen=1：打开云电脑画面
     const wantNew = searchParams.get('new') === '1';
     const draft = searchParams.get('draft');
-    if (draft) draftRef.current = draft;
+    if (draft) setPendingDraft({ text: draft, id: ++draftSeqRef.current });
     if (searchParams.get('screen') === '1') setScreen({ open: true, control: false });
     loadConvs()
       .then((list) => {
@@ -218,25 +219,25 @@ function BotChatPage({ botId }: { botId: string }) {
 
   // ?draft=：试运行技能时预填输入框（只用一次）
   useEffect(() => {
-    if (!ready || !draftRef.current) return;
-    const t = setTimeout(() => {
-      const d = draftRef.current;
-      draftRef.current = null;
-      if (d) fillRef.current?.(d, 'replace');
-    }, 100);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
+    if (!ready || !pendingDraft || !fillRef.current) return;
+    fillRef.current(pendingDraft.text, 'replace');
+    setPendingDraft(null);
+  }, [ready, pendingDraft, convId, detail]);
 
   // 已经在这个 Bot 的页面上，又从菜单 / 快捷键要新对话或实时画面
   useEffect(() => {
     if (!ready) return;
-    if (searchParams.get('draft') && !draftRef.current) draftRef.current = searchParams.get('draft');
-    if (searchParams.get('new') === '1') {
+    const draft = searchParams.get('draft');
+    const wantNew = searchParams.get('new') === '1';
+    if (wantNew) {
       newChat();
     }
-    if (searchParams.get('draft')) {
-      router.replace(searchParams.get('new') === '1' ? `/b/${botId}` : convId ? `/b/${botId}?c=${convId}` : `/b/${botId}`, { scroll: false });
+    if (draft) {
+      setPendingDraft({ text: draft, id: ++draftSeqRef.current });
+      setSettings((s) => (s.open ? { open: false } : s));
+      if (!wantNew) {
+        router.replace(convId ? `/b/${botId}?c=${convId}` : `/b/${botId}`, { scroll: false });
+      }
     }
     if (searchParams.get('screen') === '1') {
       setScreen({ open: true, control: false });

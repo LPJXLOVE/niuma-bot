@@ -37,6 +37,10 @@ export const config = {
   sandboxPrefix: process.env.SANDBOX_PREFIX || 'openbot-sandbox',
   /** 云电脑容器内存上限（MB，默认 4096；多身份有头 Chromium + 重页面至少 4 GiB） */
   sandboxMemoryMb: Math.max(1024, Number(process.env.SANDBOX_MEMORY_MB || '4096') || 4096),
+  /** 云电脑容器 CPU 核数上限（默认 2，多 Bot 并发重页面可按需调大） */
+  sandboxCpus: Math.max(1, Number(process.env.SANDBOX_CPUS || '2') || 2),
+  /** 云电脑容器 /dev/shm 共享内存大小（MB，默认 512；多 Bot 并发重页面可调大以防 Chromium 崩溃） */
+  sandboxShmMb: Math.max(256, Number(process.env.SANDBOX_SHM_MB || '512') || 512),
   /** 云电脑容器进程+线程上限（cgroup pids.max，默认 2048；Chromium 单渲染进程即占 ~20 线程） */
   sandboxPidsLimit: Math.max(512, Number(process.env.SANDBOX_PIDS_LIMIT || '2048') || 2048),
   /** 启动时执行数据库迁移（生产环境） */

@@ -184,12 +184,12 @@ async function ensureDockerSandbox(userId: string): Promise<Sandbox> {
           : { PortBindings: { '7070/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }], '6080/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }] } }),
         Binds: [`${volume}:/workspace`],
         Memory: config.sandboxMemoryMb * 1024 ** 2,
-        NanoCpus: 2e9,
+        NanoCpus: Math.round(config.sandboxCpus * 1e9),
         PidsLimit: config.sandboxPidsLimit,
         RestartPolicy: { Name: 'unless-stopped' },
         // 1 号进程用 Docker 自带的 init：回收后台命令留下的僵尸进程（否则会占满 PidsLimit，pgrep 也会看到一堆 <defunct>）
         Init: true,
-        ShmSize: 512 * 1024 ** 2,
+        ShmSize: config.sandboxShmMb * 1024 ** 2,
         // 只给入口脚本用：以 root 给 Bot 的 uid 装网络出口规则，随即降权并丢掉这个能力（见 sandbox/entry.sh）
         CapAdd: ['NET_ADMIN'],
       },
